@@ -353,7 +353,7 @@ internal sealed partial class AgentChatService
             AgentRuntimeResult runtimeResult;
             using (NetworkAccessContext.BeginScope(userId: userId, agentId: agentId, purpose: "agent-run", service: "ai-model"))
             {
-                runtimeResult = await runtimeFactory.BuildAsync(agentId, sessionId, userId, stageTransitionId, memoryFacts, isContinuationResume, string.Equals(runTrigger, "workflow_test", StringComparison.Ordinal), continuationRequest?.SessionStateJson, continuationRequest?.EffectiveBehaviorJson, ct).ConfigureAwait(false);
+                runtimeResult = await runtimeFactory.BuildAsync(agentId, sessionId, userId, stageTransitionId, memoryFacts, isContinuationResume, string.Equals(runTrigger, "workflow_test", StringComparison.Ordinal), continuationRequest?.SessionStateJson, continuationRequest?.EffectiveBehaviorJson, ct, executionSource: runTrigger).ConfigureAwait(false);
             }
             RestoreRunActivity();
             if (!runtimeResult.IsSuccess)

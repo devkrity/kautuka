@@ -56,3 +56,5 @@ export { UsersInviteCard } from './components/UsersInviteCard';
 export { UsersFilterCard } from './components/UsersFilterCard';
 export { UserAccessCard } from './components/UserAccessCard';
 export { CatalogRecommendationCard } from './components/shared/CatalogRecommendationCard';
+
+export { RegionalPicker } from './components/RegionalPicker';

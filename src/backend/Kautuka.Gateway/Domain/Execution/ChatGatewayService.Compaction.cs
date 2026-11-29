@@ -45,28 +45,6 @@ internal sealed partial class ChatGatewayService
         return await sessionCompactionService.CompactAsync(session.Id, "auto-threshold", cancellationToken).ConfigureAwait(false) ?? session;
     }
 
-    private static IReadOnlyList<InjectedMemoryFact> AppendCompactionContext(
-        IReadOnlyList<InjectedMemoryFact> memoryFacts,
-        GatewaySession session)
-    {
-        if (!session.Compacted || string.IsNullOrWhiteSpace(session.CompactSummary))
-        {
-            return memoryFacts;
-        }
-
-        return
-        [
-            new InjectedMemoryFact(
-                SourceScope: "agent",
-                SourceId: session.TargetId,
-                Title: "Compacted session context",
-                Content: session.CompactSummary,
-                Category: "session_compaction",
-                UpdatedAt: session.LastCompactedAt ?? session.UpdatedAt),
-            .. memoryFacts,
-        ];
-    }
-
     private static bool TryResolveAutoCompactionThreshold(
         PlatformConfiguration config,
         string targetType,

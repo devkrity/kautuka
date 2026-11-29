@@ -196,7 +196,6 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         string? stageTransitionId = GatewayJsonExtensions.GetStringProperty(body, "stage_transition_id", "").Trim() is var sti2 && string.IsNullOrWhiteSpace(sti2) ? null : sti2;
         session = await TryAutoCompactSessionAsync(session, targetType, targetId, message, cancellationToken).ConfigureAwait(false);
         IReadOnlyList<InjectedMemoryFact> memoryFacts = await memoryAssembler.AssembleAsync(targetType, targetId, message, userId, cancellationToken).ConfigureAwait(false);
-        memoryFacts = AppendCompactionContext(memoryFacts, session);
 
         ChatGatewayServiceLog.ExecutingStreamChat(logger, memoryFacts.Count, targetType, targetId);
 
@@ -299,10 +298,7 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         };
 
         IReadOnlyList<InjectedMemoryFact> memoryFacts = await memoryAssembler.AssembleAsync(targetType, targetId, continuationApprovalResponse.Reason, userId, cancellationToken).ConfigureAwait(false);
-        if (sessions.TryGetSession(sessionId, out GatewaySession? continuationSession) && continuationSession is not null)
-        {
-            memoryFacts = AppendCompactionContext(memoryFacts, continuationSession);
-        }
+        sessions.TryGetSession(sessionId, out GatewaySession? continuationSession);
 
         AgentContinuationRequest? continuationRequest = null;
         RunWaitState? waitState = null;

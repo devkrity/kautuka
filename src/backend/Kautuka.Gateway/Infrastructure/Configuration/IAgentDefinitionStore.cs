@@ -122,7 +122,7 @@ internal interface IAgentDefinitionStore
 
     IReadOnlyDictionary<string, AgentMemoryEmbeddingState> ListMemoryEmbeddingStates(string storageLocatorKey);
 
-    IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit);
+    IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit, string? ownerUserId = null);
 
     bool DeleteStore(string storageLocatorKey);
 }

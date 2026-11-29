@@ -515,6 +515,35 @@ internal sealed class GatewayAutopilotStore(KautukaDatabase database) : IGateway
             });
     }
 
+    public void SetScheduleZoneWarning(GatewayAutopilotSchedule schedule, bool invalid, DateTimeOffset nowUtc)
+    {
+        using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction();
+        var args = new
+        {
+            scheduleId = schedule.Id,
+            owner = schedule.OwnerUserId,
+            now = nowUtc.ToString("O"),
+            id = $"azone-{Guid.NewGuid():N}",
+            payload = new System.Text.Json.Nodes.JsonObject
+            {
+                ["scheduleId"] = schedule.Id,
+                ["message"] = $"This Autopilot schedule cannot run because its time zone '{schedule.TimeZoneId}' is unrecognised. Edit the schedule and choose a time zone.",
+            }.ToJsonString()
+        };
+        if (invalid)
+            connection.Execute("""
+                INSERT INTO autopilot_notifications (id, scheduled_run_id, owner_user_id, channel_type, destination, status, payload_json, created_at, sent_at)
+                SELECT @id, '', @owner, 'ui_inbox', @owner, 'invalid_time_zone', @payload, @now, @now
+                WHERE NOT EXISTS (SELECT 1 FROM autopilot_notifications WHERE owner_user_id = @owner AND status = 'invalid_time_zone' AND json_extract(payload_json, '$.scheduleId') = @scheduleId)
+                """, args, transaction);
+        else
+            connection.Execute("""
+                UPDATE autopilot_notifications SET status = 'resolved', is_read = 1, read_at = COALESCE(read_at, @now) WHERE owner_user_id = @owner AND status = 'invalid_time_zone' AND json_extract(payload_json, '$.scheduleId') = @scheduleId
+                """, args, transaction);
+        transaction.Commit();
+    }
+
     public void RecordNotification(GatewayAutopilotNotification notification)
     {
         using var connection = OpenConnection();

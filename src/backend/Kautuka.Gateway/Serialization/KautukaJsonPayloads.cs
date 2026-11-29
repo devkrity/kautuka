@@ -726,9 +726,10 @@ internal sealed record GatewayAdvancedSettingsResponse(
     JsonObject PersonaDefinitions,
     GatewayProviderPathPolicySettingsResponse ProviderPathPolicy,
     GatewayMemorySettingsResponse Memory,
-    GatewayProviderCatalogItem[] ProviderTypeCatalog);
+    GatewayProviderCatalogItem[] ProviderTypeCatalog,
+    JsonObject? HelperSetup = null);
 
-internal sealed record GatewayOrganizationSettingsPayload(string? Name, string? Industry);
+internal sealed record GatewayOrganizationSettingsPayload(string? Name, string? Industry, string Locale = "en-US", string TimeZone = "");
 
 internal sealed record GatewayOrganizationSettingsResponse(GatewayOrganizationSettingsPayload Organization);
 
@@ -748,7 +749,8 @@ internal sealed record GatewayMemorySettingsResponse(
     double FactInjectThreshold,
     int MaxInjectedFacts,
     int InjectionTokenBudget,
-    string? SessionCompactionModelId);
+    string? SessionCompactionModelId,
+    int? NoteLength = null, string? NoteCategories = null);
 
 internal sealed record GatewayProviderCatalogItem(
     string Type,

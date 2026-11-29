@@ -288,7 +288,7 @@ public sealed class AutopilotSchedulerServiceTests
         public bool DeleteSchedule(string scheduleId, string ownerUserId) => throw new NotSupportedException();
         public GatewayAutopilotSchedule? GetSchedule(string scheduleId) => scheduleId == schedule.Id ? schedule : null;
         public IReadOnlyList<GatewayAutopilotSchedule> ListSchedulesByOwner(string ownerUserId) => throw new NotSupportedException();
-        public IReadOnlyList<GatewayAutopilotSchedule> ListAllSchedules(int limit, int offset) => throw new NotSupportedException();
+        public IReadOnlyList<GatewayAutopilotSchedule> ListAllSchedules(int limit, int offset) => [];
         public IReadOnlyList<GatewayAutopilotSchedule> LeaseDueSchedules(string leaseOwner, DateTimeOffset nowUtc, TimeSpan leaseDuration, int limit) => [schedule];
         public GatewayScheduledRun InsertRun(GatewayScheduledRun run) { InsertedRuns.Add(run); return run; }
         public GatewayScheduledRun? GetLatestRunBySchedule(string scheduleId) => existingNonTerminal;

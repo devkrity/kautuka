@@ -38,5 +38,9 @@ internal sealed class MemorySettings
     /// Optional model id used for summarization-based session compaction.
     /// When unset, only non-LLM compaction strategies are available.
     /// </summary>
+    public int NoteLength { get; init; } = 320;
+
+    public string NoteCategories { get; init; } = "general, preference, environment, workflow, identity, constraint";
+
     public string? SessionCompactionModelId { get; init; }
 }

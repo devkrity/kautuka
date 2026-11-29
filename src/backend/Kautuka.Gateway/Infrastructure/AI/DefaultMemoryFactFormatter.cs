@@ -1,12 +1,27 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
 namespace Kautuka.Gateway.Infrastructure.AI;
 
-internal sealed class DefaultMemoryFactFormatter : IMemoryFactFormatter
+internal sealed partial class DefaultMemoryFactFormatter(IPlatformConfigurationProvider? configuration = null) : IMemoryFactFormatter
 {
-    public string Format(InjectedMemoryFact fact)
+    public string Format(InjectedMemoryFact fact, MemorySettings? settings = null)
     {
-        string category = string.IsNullOrWhiteSpace(fact.Category) ? "general" : fact.Category.Trim();
-        string title = string.IsNullOrWhiteSpace(fact.Title) ? "Fact" : fact.Title.Trim();
-        string content = fact.Content.Trim();
-        return $"- [{category}] {title}: {content}";
+        settings ??= configuration?.GetCurrent().Memory ?? new MemorySettings();
+        string[] categories = settings.NoteCategories.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        string category = categories.FirstOrDefault(item => string.Equals(item, fact.Category, StringComparison.OrdinalIgnoreCase)) ?? categories.FirstOrDefault() ?? "general";
+        string date = DateTimeOffset.TryParse(fact.UpdatedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset updated)
+            ? updated.ToUniversalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "date unknown";
+        string prefix = $"- {date} [{Clean(category)}] ";
+        if (settings.NoteLength <= prefix.Length) return string.Empty;
+        string line = prefix + $"{Clean(fact.Title)}: {Clean(fact.Content)}";
+        int length = Math.Clamp(settings.NoteLength, 0, line.Length);
+        if (length > 0 && char.IsHighSurrogate(line[length - 1])) length--;
+        return line[..length];
     }
+
+    private static string Clean(string text) => HelperPromptComposer.Clean(Markup().Replace(text, " "));
+
+    [GeneratedRegex(@"(?<!\w)#{1,6}(?=\s|$)|(?m)^\s*[-*>]+\s*", RegexOptions.CultureInvariant)]
+    private static partial Regex Markup();
 }

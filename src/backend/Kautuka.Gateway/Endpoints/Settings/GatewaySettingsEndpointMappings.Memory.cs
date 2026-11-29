@@ -27,7 +27,8 @@ internal static partial class GatewaySettingsEndpointMappings
                 return unauthorized;
             }
 
-            settings.SaveMemorySettings(body);
+            try { settings.SaveMemorySettings(body); }
+            catch (ArgumentException ex) { return Results.Json(new GatewayErrorResponse(ex.Message), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: 400); }
             return Results.Json(settings.GetMemorySettingsPayload(), KautukaJsonContext.Default.GatewayMemorySettingsResponse);
         });
     }

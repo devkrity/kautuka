@@ -18,7 +18,7 @@ Kautuka is process-oriented: an agent is a persona of a real person. Memory serv
 
 - **Enhance orchestration; do not absorb it.** HITL, checkpoints, autopilot run status, and MAF session state remain **process/run state**. Memory governance never owns resume/wait/approval waiters.
 - **Model proposes; governance decides; platform enforces.** Admit / Continue / Evict are deterministic, policy-ID-logged decisions. The model never authorizes retention or activation.
-- **Persona ≠ soft prompt only forever**, but Phase 1 does not replace [`BuildScopeContractContext`](../../src/backend/Kautuka.Gateway/Domain/Execution/ChatExecutionHelpers.cs) with LLM judgment—hard gates first.
+- **Persona ≠ soft prompt only forever**, but Phase 1 does not replace the guidance in [`HelperPromptComposer`](../../src/backend/Kautuka.Gateway/Infrastructure/Agents/HelperPromptComposer.cs) with LLM judgment—hard gates first.
 - **Declared roots stay small:** `RoleSpec`, `ObligationSet`, `MemoryGovernance`. Nested fields for tone, retention, access—not six peer top-level products.
 - **Continuation caveat:** resume may freeze [`EffectiveRunBehavior.MemoryContext`](../../src/backend/Kautuka.Gateway/Domain/Execution/EffectiveRunBehavior.cs). Later phases must define whether memory is refreshed on resume or stays frozen with the run (default: freeze for run integrity; refresh only on new user/admin turn).
 

@@ -361,7 +361,7 @@ public sealed class NaradIntentEarlyLifecycleTests
             bool requireApprovalForAllTools,
             string? sessionStateOverrideJson,
             string? effectiveBehaviorOverrideJson,
-            CancellationToken ct)
+            CancellationToken ct, string? executionSource = null)
             => throw new InvalidOperationException("Runtime should not be constructed for this test.");
 
         public ValueTask SaveSessionAsync(AgentRuntime runtime, CancellationToken ct)

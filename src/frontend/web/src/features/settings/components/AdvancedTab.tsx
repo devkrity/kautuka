@@ -1,5 +1,5 @@
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { PageState } from '@/components/layout/PageState';
-import { StatusPanels } from '@/components/layout/StatusPanels';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -15,6 +15,16 @@ import { NetworkAccessLimitsSection } from './NetworkAccessLimitsSection';
 import { ChannelPublicAddressSection } from './ChannelPublicAddressSection';
 import { ChannelSettingsSection } from './ChannelSettingsSection';
 
+const NotePresentationSection = lazy(() => import('./NotePresentationSection').then(module => ({ default: module.NotePresentationSection })));
+const HelperSetupSection = lazy(() => import('./HelperSetupSection').then(module => ({ default: module.HelperSetupSection })));
+
+const advancedSections = [
+  ['workspace', 'Workspace'], ['document-ingestion', 'Reading files'], ['updates', 'Updates'],
+  ['helper-instructions', 'Helper instructions'], ['runtime', 'Tasks and approvals'], ['observability', 'Logging'],
+  ['persona', 'Personality'], ['provider-catalog', 'Provider Catalog'], ['provider-path', 'Model compatibility'],
+  ['memory', 'Memory'], ['authentication', 'Authentication'], ['network-access', 'Network access'],
+];
+
 const structuredJsonStrictPromotionThresholdLabel = 'Structured JSON strict promotion threshold';
 const structuredJsonStrictPromotionThresholdId = 'structured-json-strict-promotion-threshold';
 const structuredJsonMinObservationsLabel = 'Structured JSON min observations';
@@ -23,6 +33,8 @@ const providerPathFallbackModeLabel = 'Provider path fallback mode enabled';
 const providerPathFallbackModeId = 'provider-path-fallback-mode-enabled';
 
 export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?: 'workspace' | 'network-access' }) {
+  const [activeSection, setActiveSection] = useState<string>(initialSection);
+  useEffect(() => setActiveSection(initialSection), [initialSection]);
   const {
     loading,
     saving,
@@ -30,8 +42,6 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     captureMessageContent,
     logLevel,
     releaseChannel,
-    locale,
-    timeZone,
     modelTimeoutSeconds,
     maxRunDurationSeconds,
     hitlExpirySeconds,
@@ -51,6 +61,8 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     parseRequiredExtensions,
     pdfImageFallbackEnabled,
     visionRouteAllowed,
+    personaCategories,
+    setPersonaCategories,
     personaStyles,
     personaTones,
     personaVerbosityLevels,
@@ -71,15 +83,12 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     sessionCompactionModelId,
     systemSettings,
     kautukaSettings,
-    statusItems,
     dirtyTabs,
     dirtyTabCount,
     hasUnsavedChanges,
     setCaptureMessageContent,
     setLogLevel,
     setReleaseChannel,
-    setLocale,
-    setTimeZone,
     setModelTimeoutSeconds,
     setMaxRunDurationSeconds,
     setHitlExpirySeconds,
@@ -118,6 +127,13 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     setInjectionTokenBudget: setMemoryInjectionBudget,
     setSessionCompactionModelId,
     save,
+    noteLength,
+    noteCategories,
+    setNoteLength,
+    setNoteCategories,
+    helperSetup,
+    setHelperSetup,
+    resetNoteLimits,
     resetChanges,
   } = useAdvancedTab();
 
@@ -141,8 +157,8 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                 <div className="text-sm font-medium">Advanced Settings</div>
                 <p className="text-xs text-muted-foreground">
                   {hasUnsavedChanges
-                    ? `Unsaved changes across ${dirtyTabCount} tab${dirtyTabCount === 1 ? '' : 's'}.`
-                    : 'All tabs are in sync with the last saved state.'}
+                    ? `You have unsaved changes in ${dirtyTabCount} section${dirtyTabCount === 1 ? '' : 's'}.`
+                    : 'No unsaved changes.'}
                 </p>
               </div>
               <div className="flex gap-2">
@@ -160,8 +176,9 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
             </div>
           </div>
 
-          <Tabs key={initialSection} defaultValue={initialSection} className="mt-1">
-            <TabsList className="mb-4 flex h-auto w-full flex-wrap justify-start gap-1 rounded-xl border border-border/70 bg-muted/40 p-1">
+          <Tabs key={initialSection} value={activeSection} onValueChange={setActiveSection} className="mt-1">
+            <div className="mb-4 space-y-1 md:hidden"><label htmlFor="advanced-section" className="block text-sm font-medium">Settings section</label><select id="advanced-section" className="input w-full" value={activeSection} onChange={event => setActiveSection(event.target.value)}>{advancedSections.map(([key, label]) => <option key={key} value={key}>{label}{key in dirtyTabs && dirtyTabs[key as keyof typeof dirtyTabs] ? ' · unsaved' : ''}</option>)}</select></div>
+            <TabsList className="mb-4 hidden h-auto w-full flex-wrap md:flex justify-start gap-1 rounded-xl border border-border/70 bg-muted/40 p-1">
               <TabsTrigger
                 className="rounded-lg border border-transparent px-3 py-2 text-sm data-[state=active]:border-border data-[state=active]:bg-card data-[state=active]:text-foreground"
                 value="workspace"
@@ -172,7 +189,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                 className="rounded-lg border border-transparent px-3 py-2 text-sm data-[state=active]:border-border data-[state=active]:bg-card data-[state=active]:text-foreground"
                 value="document-ingestion"
               >
-                <TabLabel label="Document Ingestion" dirty={dirtyTabs['document-ingestion']} />
+                <TabLabel label="Reading files" dirty={dirtyTabs['document-ingestion']} />
               </TabsTrigger>
               <TabsTrigger
                 className="rounded-lg border border-transparent px-3 py-2 text-sm data-[state=active]:border-border data-[state=active]:bg-card data-[state=active]:text-foreground"
@@ -180,23 +197,26 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
               >
                 <TabLabel label="Updates" dirty={dirtyTabs.updates} />
               </TabsTrigger>
+              <TabsTrigger className="rounded-lg px-3 py-2 text-sm" value="helper-instructions">
+                <TabLabel label="Helper instructions" dirty={dirtyTabs['helper-instructions']} />
+              </TabsTrigger>
               <TabsTrigger
                 className="rounded-lg border border-transparent px-3 py-2 text-sm data-[state=active]:border-border data-[state=active]:bg-card data-[state=active]:text-foreground"
                 value="runtime"
               >
-                <TabLabel label="Runtime" dirty={dirtyTabs.runtime} />
+                <TabLabel label="Tasks and approvals" dirty={dirtyTabs.runtime} />
               </TabsTrigger>
               <TabsTrigger
                 className="rounded-lg border border-transparent px-3 py-2 text-sm data-[state=active]:border-border data-[state=active]:bg-card data-[state=active]:text-foreground"
                 value="observability"
               >
-                <TabLabel label="Observability" dirty={dirtyTabs.observability} />
+                <TabLabel label="Logging" dirty={dirtyTabs.observability} />
               </TabsTrigger>
               <TabsTrigger
                 className="rounded-lg border border-transparent px-3 py-2 text-sm data-[state=active]:border-border data-[state=active]:bg-card data-[state=active]:text-foreground"
                 value="persona"
               >
-                <TabLabel label="Persona" dirty={dirtyTabs.persona} />
+                <TabLabel label="Personality" dirty={dirtyTabs.persona} />
               </TabsTrigger>
               <TabsTrigger
                 className="rounded-lg border border-transparent px-3 py-2 text-sm data-[state=active]:border-border data-[state=active]:bg-card data-[state=active]:text-foreground"
@@ -208,7 +228,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                 className="rounded-lg border border-transparent px-3 py-2 text-sm data-[state=active]:border-border data-[state=active]:bg-card data-[state=active]:text-foreground"
                 value="provider-path"
               >
-                <TabLabel label="Provider Path" dirty={dirtyTabs['provider-path']} />
+                <TabLabel label="Model compatibility" dirty={dirtyTabs['provider-path']} />
               </TabsTrigger>
               <TabsTrigger
                 className="rounded-lg border border-transparent px-3 py-2 text-sm data-[state=active]:border-border data-[state=active]:bg-card data-[state=active]:text-foreground"
@@ -316,36 +336,14 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
               </div>
             </TabsContent>
 
+            <TabsContent value="helper-instructions" className="space-y-4">
+              {helperSetup ? <Suspense fallback={<PageState message="Loading helper instructions…" />}><HelperSetupSection setup={helperSetup} onChange={setHelperSetup} disabled={saving} /></Suspense> : <PageState message="Reload Kautuka to load helper instructions." />}
+            </TabsContent>
             <TabsContent value="runtime" className="space-y-4">
-              <div className="rounded border border-border p-4">
-                <div className="mb-3 text-sm font-medium">Runtime Grounding</div>
-                <div className="grid gap-3 md:grid-cols-2">
-                  <Field label="Locale" id="runtime-grounding-locale">
-                    <Input
-                      id="runtime-grounding-locale"
-                      value={locale}
-                      onChange={(event) => setLocale(event.target.value)}
-                      placeholder="en-US"
-                    />
-                  </Field>
-                  <Field label="Time zone" id="runtime-grounding-timezone">
-                    <Input
-                      id="runtime-grounding-timezone"
-                      value={timeZone}
-                      onChange={(event) => setTimeZone(event.target.value)}
-                      placeholder="UTC"
-                    />
-                  </Field>
-                </div>
-                <p className="mt-2 text-xs text-muted-foreground">
-                  These values are used to ground the agent with the current local date and time at
-                  runtime.
-                </p>
-              </div>
               <div className="rounded border border-border p-4">
                 <div className="mb-3 text-sm font-medium">Run limits</div>
                 <div className="grid gap-3 md:grid-cols-2">
-                  <Field label="Model timeout (seconds)" id="runtime-model-timeout-seconds">
+                  <Field label="Time to wait for a model reply (seconds)" id="runtime-model-timeout-seconds">
                     <Input
                       id="runtime-model-timeout-seconds"
                       type="number"
@@ -354,7 +352,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                       onChange={(event) => setModelTimeoutSeconds(event.target.value)}
                     />
                   </Field>
-                  <Field label="Max run duration (seconds)" id="runtime-max-run-duration-seconds">
+                  <Field label="Maximum time for a task (seconds)" id="runtime-max-run-duration-seconds">
                     <Input
                       id="runtime-max-run-duration-seconds"
                       type="number"
@@ -363,7 +361,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                       onChange={(event) => setMaxRunDurationSeconds(event.target.value)}
                     />
                   </Field>
-                  <Field label="HITL expiry (seconds)" id="runtime-hitl-expiry-seconds">
+                  <Field label="How long an approval can wait (seconds)" id="runtime-hitl-expiry-seconds">
                     <Input
                       id="runtime-hitl-expiry-seconds"
                       type="number"
@@ -372,7 +370,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                       onChange={(event) => setHitlExpirySeconds(event.target.value)}
                     />
                   </Field>
-                  <Field label="On HITL expiry" id="runtime-hitl-expiry-action">
+                  <Field label="When an approval expires" id="runtime-hitl-expiry-action">
                     <Select
                       id="runtime-hitl-expiry-action"
                       value={hitlExpiryAction}
@@ -381,22 +379,21 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                         setHitlExpiryAction(next === 'inform' || next === 'retry' ? next : 'abort');
                       }}
                       options={[
-                        { value: 'abort', label: 'Abort' },
-                        { value: 'inform', label: 'Inform' },
-                        { value: 'retry', label: 'Retry once' },
+                        { value: 'abort', label: 'Stop the task' },
+                        { value: 'inform', label: 'Tell the helper it expired' },
+                        { value: 'retry', label: 'Ask once more' },
                       ]}
                     />
                   </Field>
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  Model timeout seeds provider HTTP when a provider does not set its own timeout. 0
-                  on max run duration is infinite; 0 on HITL expiry means never. Expiry is not a
-                  deny: abort stops the run, inform resumes with an expired tool result, and retry
-                  issues one replacement interrupt.
+                  A model connection can have its own timeout. Set task time to 0 for no time limit,
+                  or approval wait to 0 to wait without an expiry. An expired approval is not a refusal:
+                  choose whether to stop the task, tell the helper it expired, or ask once more.
                 </p>
               </div>
               <div className="rounded border border-border p-4">
-                <div className="mb-3 text-sm font-medium">Tool invocation</div>
+                <div className="mb-3 text-sm font-medium">Using tools</div>
                 <div className="grid gap-3 md:grid-cols-2">
                   <div className="rounded border border-border/70 p-3">
                     <label
@@ -409,11 +406,10 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                         checked={allowMultipleToolCalls}
                         onChange={(event) => setAllowMultipleToolCalls(event.target.checked)}
                       />
-                      Allow multiple tool calls
+                      Allow several tool requests in a reply
                     </label>
                     <p className="mt-2 text-xs text-muted-foreground">
-                      Lets the model request several tools in one turn. Turn this off on hosts that
-                      should never fan out a single response into more than one call.
+                      A helper can ask to use more than one tool in a single reply.
                     </p>
                   </div>
                   <div className="rounded border border-border/70 p-3">
@@ -428,15 +424,13 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                         disabled={!allowMultipleToolCalls}
                         onChange={(event) => setAllowConcurrentInvocation(event.target.checked)}
                       />
-                      Allow concurrent invocation
+                      Let tools run at the same time
                     </label>
                     <p className="mt-2 text-xs text-muted-foreground">
-                      Starts independent tool calls together instead of one after another. Requires
-                      multiple tool calls. Keep this off unless the tools on this host are safe to
-                      run in parallel.
+                      Turn this off when one action needs to finish before another starts.
                     </p>
                   </div>
-                  <Field label="Max parallel tools" id="runtime-max-parallel-tools">
+                  <Field label="Most tools running at once" id="runtime-max-parallel-tools">
                     <Input
                       id="runtime-max-parallel-tools"
                       type="number"
@@ -449,9 +443,9 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                   </Field>
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  0 means no cap. 1 forces serial execution even when concurrent invocation is on.
-                  The cap is per agent run and does not count human-approval waits. Maximum 64.
-                  Agents can inherit or override these defaults on their Runtime tab.
+                  Use 0 for no limit or 1 for one tool at a time. This limit applies to each helper’s
+                  task and does not count time waiting for approval. A helper can use its own limit
+                  in its Runtime settings. The highest supported limit is 64.
                 </p>
               </div>
             </TabsContent>
@@ -472,6 +466,8 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
 
             <TabsContent value="persona" className="space-y-4">
               <PersonaDefinitionsSection
+                categories={personaCategories}
+                onCategoriesChange={setPersonaCategories}
                 styles={personaStyles}
                 tones={personaTones}
                 verbosityLevels={personaVerbosityLevels}
@@ -595,9 +591,10 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
             </TabsContent>
 
             <TabsContent value="memory" className="space-y-4">
-              <div className="rounded border border-border p-4">
-                <div className="mb-3 text-sm font-medium">Memory</div>
-                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+              <Suspense fallback={<PageState message="Loading note settings…" />}><NotePresentationSection noteLength={noteLength} noteCategories={noteCategories} onLengthChange={setNoteLength} onCategoriesChange={setNoteCategories} maximumNotes={maxInjectedFacts} tokenBudget={memoryInjectionBudget} onMaximumChange={setMaxInjectedFacts} onBudgetChange={setMemoryInjectionBudget} onRestore={() => void resetNoteLimits()} /></Suspense>
+              <details className="rounded border border-border p-4">
+                <summary className="cursor-pointer text-sm font-medium">Advanced memory processing</summary>
+                <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                   <div className="rounded border border-border/70 p-3 md:col-span-2 xl:col-span-4">
                     <label
                       className="flex items-center gap-2 text-sm font-medium"
@@ -639,24 +636,6 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                       onChange={(e) => setFactInjectThreshold(e.target.value)}
                     />
                   </Field>
-                  <Field label="Max injected facts" id="max-injected-facts">
-                    <Input
-                      id="max-injected-facts"
-                      type="number"
-                      min={1}
-                      value={maxInjectedFacts}
-                      onChange={(e) => setMaxInjectedFacts(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Injection budget" id="injection-budget">
-                    <Input
-                      id="injection-budget"
-                      type="number"
-                      min={1}
-                      value={memoryInjectionBudget}
-                      onChange={(e) => setMemoryInjectionBudget(e.target.value)}
-                    />
-                  </Field>
                   <Field label="Session compaction model" id="session-compaction-model-id">
                     <Input
                       id="session-compaction-model-id"
@@ -666,11 +645,10 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                     />
                   </Field>
                 </div>
-              </div>
+              </details>
             </TabsContent>
           </Tabs>
 
-          <StatusPanels items={statusItems} />
         </>
       )}
     </div>

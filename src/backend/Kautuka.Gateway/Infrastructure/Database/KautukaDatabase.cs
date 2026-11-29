@@ -43,6 +43,7 @@ internal sealed class KautukaDatabase
         pragmaCmd.ExecuteNonQuery();
 
         SqliteGatewaySchemaBootstrapper.EnsureCurrent(connection);
+        RegionalSettingsUpgrade.Apply(connection);
         RestrictDatabaseFiles();
     }
 

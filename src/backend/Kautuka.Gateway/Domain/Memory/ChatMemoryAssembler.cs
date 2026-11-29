@@ -16,7 +16,6 @@ internal sealed partial class ChatMemoryAssembler(
     IAgentDefinitionStore agentDefinitionStore,
     ILogger<ChatMemoryAssembler> logger) : IChatMemoryAssembler
 {
-    private const int maxFacts = 40;
     private const int maxVectorFacts = 12;
 
     public async Task<IReadOnlyList<InjectedMemoryFact>> AssembleAsync(string targetType, string targetId, string? queryText, string? actingUserId, CancellationToken cancellationToken = default)
@@ -63,7 +62,6 @@ internal sealed partial class ChatMemoryAssembler(
             .OrderBy(static fact => GetScopeRank(fact.SourceScope))
             .ThenBy(fact => fact.SourceId, StringComparer.OrdinalIgnoreCase)
             .ThenByDescending(GetSortTimestamp)
-            .Take(maxFacts)
             .ToList();
     }
 
@@ -142,7 +140,7 @@ internal sealed partial class ChatMemoryAssembler(
             storageLocatorKey,
             modelKey,
             generated[0].Vector.Span,
-            maxVectorFacts);
+            maxVectorFacts, actingUserId);
         if (hits.Count == 0)
         {
             return new Dictionary<string, GatewayMemoryFact>(StringComparer.Ordinal);

@@ -41,6 +41,32 @@ public sealed class GatewayAutopilotStoreTests
         Assert.Equal("overlap_skipped", store.GetRunById(run.Id)?.SkipReason);
     }
 
+    [Fact]
+    public void InvalidZoneWarningSurvivesRestartAndIsOncePerUnresolvedEpisode()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        KautukaDatabase database = CreateDatabase(temp.SqlitePath);
+        var store = new GatewayAutopilotStore(database);
+        var schedule = new GatewayAutopilotSchedule("schedule-zone", "owner", "agent", "a", "0 9 * * *", "bad-zone", "on", false,
+            "", [], false, false, "never", null, "skip_silently", false, "", "", null, null, null, null);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        store.SetScheduleZoneWarning(schedule, true, now);
+        store = new GatewayAutopilotStore(CreateDatabase(temp.SqlitePath));
+        store.SetScheduleZoneWarning(schedule, true, now.AddMinutes(1));
+        GatewayAutopilotNotification warning = Assert.Single(store.ListNotifications("owner", 100, 0, false));
+        Assert.Equal("", warning.ScheduledRunId);
+        Assert.Contains("bad-zone", warning.PayloadJson!, StringComparison.Ordinal);
+        Assert.Empty(store.ListNotifications("another-owner", 100, 0, false));
+        Assert.True(store.MarkNotificationRead("owner", warning.Id, now));
+        store.SetScheduleZoneWarning(schedule, true, now.AddMinutes(2));
+        Assert.Single(store.ListNotifications("owner", 100, 0, false));
+        store.SetScheduleZoneWarning(schedule with { TimeZoneId = "UTC" }, false, now.AddMinutes(3));
+        Assert.Empty(store.ListNotifications("owner", 100, 0, true));
+        store.SetScheduleZoneWarning(schedule, true, now.AddMinutes(4));
+        Assert.Equal(2, store.ListNotifications("owner", 100, 0, false).Count);
+        Assert.Empty(store.ListRuns("owner", null, 100, 0));
+    }
+
     private static GatewayScheduledRun CreateRun(string id, string status, DateTimeOffset createdAt) =>
         new(
             Id: id,

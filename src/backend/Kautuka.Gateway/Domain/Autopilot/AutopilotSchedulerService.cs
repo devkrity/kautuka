@@ -61,6 +61,13 @@ internal sealed class AutopilotSchedulerService(
 
     internal async Task RunCycleOnceAsync(CancellationToken cancellationToken)
     {
+        for (int offset = 0; ; offset += 100)
+        {
+            IReadOnlyList<GatewayAutopilotSchedule> schedules = autopilotStore.ListAllSchedules(100, offset);
+            foreach (GatewayAutopilotSchedule schedule in schedules)
+                autopilotStore.SetScheduleZoneWarning(schedule, RegionalSettings.Zone(schedule.TimeZoneId) is null, DateTimeOffset.UtcNow);
+            if (schedules.Count < 100) break;
+        }
         await SyncWorkflowRunsAsync(cancellationToken).ConfigureAwait(false);
         await ProcessDueSchedulesAsync(cancellationToken).ConfigureAwait(false);
         await ProcessAwaitingPreRunApprovalsAsync(cancellationToken).ConfigureAwait(false);
@@ -100,6 +107,12 @@ internal sealed class AutopilotSchedulerService(
 
         try
         {
+            if (RegionalSettings.Zone(schedule.TimeZoneId) is null)
+            {
+                autopilotStore.SetScheduleZoneWarning(schedule, true, nowUtc);
+                autopilotStore.UpdateSchedule(schedule with { LeaseOwner = null, LeaseExpiresAt = null });
+                return;
+            }
             if (!TryGetActiveOwner(schedule.OwnerUserId, out _))
             {
                 autopilotStore.RecordSuppression(new GatewayAutopilotSuppression(
@@ -500,25 +513,7 @@ internal sealed class AutopilotSchedulerService(
     }
 
     private static TimeZoneInfo ResolveTimeZone(string timeZoneId)
-    {
-        if (string.IsNullOrWhiteSpace(timeZoneId))
-        {
-            return TimeZoneInfo.Utc;
-        }
-
-        try
-        {
-            return TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            return TimeZoneInfo.Utc;
-        }
-        catch (InvalidTimeZoneException)
-        {
-            return TimeZoneInfo.Utc;
-        }
-    }
+        => RegionalSettings.Zone(timeZoneId) ?? throw new InvalidOperationException("The schedule time zone is unrecognised. Choose a time zone before running it.");
 
     private async Task ReconcileNonTerminalRunsAsync(CancellationToken cancellationToken)
     {

@@ -45,7 +45,7 @@ public sealed class AutomaticFallbackApprovalTests
         var runtimeConfiguration = new FixedConfiguration();
         var factory = new AgentRuntimeFactory(runtimeConfiguration,
             new KautukaAiClientFactory([new FakeProvider(scripted)], null!), new Workspace(), new Catalogue(tool),
-            new SourceAwareMemoryContextBuilder(new DefaultMemoryFactFormatter()), new ChatClientMemoryDecorator(),
+            new SourceAwareMemoryContextBuilder(new DefaultMemoryFactFormatter()),
             new Skills(), new ProviderPathTelemetryChatClientDecorator(store, resolver, new GatewayUsageCaptureAccessor(), NullLogger<ProviderPathTelemetryChatClient>.Instance),
             new Persona(), new SamplingPolicyResolver(), new MafSessionStore(database), new Capabilities(), new InvocationSettings(),
             services, NullLogger<AgentRuntimeFactory>.Instance);

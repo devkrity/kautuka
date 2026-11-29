@@ -14,5 +14,6 @@ internal static partial class GatewaySettingsEndpointMappings
         MapPersonaSettingsEndpoints(app);
         MapUserSettingsEndpoints(app);
         MapOrganizationEndpoints(app);
+        MapHelperSetupEndpoints(app);
     }
 }

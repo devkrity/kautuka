@@ -2,6 +2,7 @@ import { settingsAdmin } from '@/features/settings';
 import { useEffect, useMemo, useState } from 'react';
 import type {
   AdvancedSettingsEntry,
+  HelperSetupSettings,
   KautukaInfrastructureSettingsEntry,
   ProviderCatalogEntry,
   SystemSettingsEntry,
@@ -12,6 +13,7 @@ type AdvancedSettingsTabKey =
   | 'workspace'
   | 'document-ingestion'
   | 'updates'
+  | 'helper-instructions'
   | 'runtime'
   | 'observability'
   | 'persona'
@@ -44,6 +46,7 @@ type AdvancedSettingsDraft = {
   parseRequiredExtensions: string;
   pdfImageFallbackEnabled: boolean;
   visionRouteAllowed: boolean;
+  personaCategories: string;
   personaStyles: string;
   personaTones: string;
   personaVerbosityLevels: string;
@@ -61,6 +64,8 @@ type AdvancedSettingsDraft = {
   factInjectThreshold: string;
   maxInjectedFacts: string;
   injectionTokenBudget: string;
+  noteLength: string;
+  noteCategories: string;
   sessionCompactionModelId: string;
 };
 
@@ -68,6 +73,7 @@ const emptyDirtyTabs: Record<AdvancedSettingsTabKey, boolean> = {
   workspace: false,
   'document-ingestion': false,
   updates: false,
+  'helper-instructions': false,
   runtime: false,
   observability: false,
   persona: false,
@@ -113,8 +119,8 @@ function buildDraft(settings: AdvancedSettingsEntry): AdvancedSettingsDraft {
     captureMessageContent: Boolean(settings.system.observability.captureMessageContent),
     logLevel: String(settings.system.logLevel || 'DEBUG').toUpperCase(),
     releaseChannel: settings.system.updates.releaseChannel === 'preview' ? 'preview' : 'stable',
-    locale: settings.system.runtimeGrounding.locale ?? 'en-US',
-    timeZone: settings.system.runtimeGrounding.timeZone ?? 'UTC',
+    locale: settings.system.runtimeGrounding?.locale ?? 'en-US',
+    timeZone: settings.system.runtimeGrounding?.timeZone ?? 'UTC',
     modelTimeoutSeconds: String(settings.system.runtimeLimits?.modelTimeoutSeconds ?? 300),
     maxRunDurationSeconds: String(settings.system.runtimeLimits?.maxRunDurationSeconds ?? 0),
     hitlExpirySeconds: String(settings.system.runtimeLimits?.hitlExpirySeconds ?? 0),
@@ -141,6 +147,7 @@ function buildDraft(settings: AdvancedSettingsEntry): AdvancedSettingsDraft {
       settings.kautuka.documentIngestion.parseRequiredExtensions ?? '.pdf,.docx,.pptx,.xlsx',
     pdfImageFallbackEnabled: Boolean(settings.kautuka.documentIngestion.pdfImageFallbackEnabled),
     visionRouteAllowed: Boolean(settings.kautuka.documentIngestion.visionRouteAllowed),
+    personaCategories: (personaDefinitions.categories ?? ['general']).join(', '),
     personaStyles: personaDefinitions.styles.join(', '),
     personaTones: personaDefinitions.tones.join(', '),
     personaVerbosityLevels: personaDefinitions.verbosity_levels.join(', '),
@@ -164,6 +171,8 @@ function buildDraft(settings: AdvancedSettingsEntry): AdvancedSettingsDraft {
     factInjectThreshold: String(settings.memory.factInjectThreshold),
     maxInjectedFacts: String(settings.memory.maxInjectedFacts),
     injectionTokenBudget: String(settings.memory.injectionTokenBudget),
+    noteLength: String(settings.memory.noteLength ?? ''),
+    noteCategories: settings.memory.noteCategories ?? '',
     sessionCompactionModelId: settings.memory.sessionCompactionModelId ?? '',
   };
 }
@@ -181,6 +190,8 @@ function haveFieldsChanged(
 }
 
 export function useAdvancedTab() {
+  const [helperSetup, setHelperSetup] = useState<HelperSetupSettings | null>(null);
+  const [savedHelperSetup, setSavedHelperSetup] = useState<HelperSetupSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<{ success: boolean; message: string } | null>(null);
@@ -212,6 +223,7 @@ export function useAdvancedTab() {
   const [parseRequiredExtensions, setParseRequiredExtensions] = useState('.pdf,.docx,.pptx,.xlsx');
   const [pdfImageFallbackEnabled, setPdfImageFallbackEnabled] = useState(false);
   const [visionRouteAllowed, setVisionRouteAllowed] = useState(false);
+  const [personaCategories, setPersonaCategories] = useState('general');
   const [personaStyles, setPersonaStyles] = useState('');
   const [personaTones, setPersonaTones] = useState('');
   const [personaVerbosityLevels, setPersonaVerbosityLevels] = useState('');
@@ -230,6 +242,8 @@ export function useAdvancedTab() {
   const [factInjectThreshold, setFactInjectThreshold] = useState('0.6');
   const [maxInjectedFacts, setMaxInjectedFacts] = useState('10');
   const [injectionTokenBudget, setInjectionTokenBudget] = useState('1024');
+  const [noteLength, setNoteLength] = useState('');
+  const [noteCategories, setNoteCategories] = useState('');
   const [sessionCompactionModelId, setSessionCompactionModelId] = useState('');
   const [baselineDraft, setBaselineDraft] = useState<AdvancedSettingsDraft | null>(null);
 
@@ -258,6 +272,7 @@ export function useAdvancedTab() {
     setParseRequiredExtensions(draft.parseRequiredExtensions);
     setPdfImageFallbackEnabled(draft.pdfImageFallbackEnabled);
     setVisionRouteAllowed(draft.visionRouteAllowed);
+    setPersonaCategories(draft.personaCategories);
     setPersonaStyles(draft.personaStyles);
     setPersonaTones(draft.personaTones);
     setPersonaVerbosityLevels(draft.personaVerbosityLevels);
@@ -274,10 +289,14 @@ export function useAdvancedTab() {
     setFactInjectThreshold(draft.factInjectThreshold);
     setMaxInjectedFacts(draft.maxInjectedFacts);
     setInjectionTokenBudget(draft.injectionTokenBudget);
+    setNoteLength(draft.noteLength);
+    setNoteCategories(draft.noteCategories);
     setSessionCompactionModelId(draft.sessionCompactionModelId);
   };
 
   const applyAdvancedSettings = (settings: AdvancedSettingsEntry) => {
+    setHelperSetup(settings.helperSetup ?? null);
+    setSavedHelperSetup(settings.helperSetup ?? null);
     setSystemSettings(settings.system);
     setKautukaSettings(settings.kautuka);
     setProviderTypeCatalog(normalizeProviderCatalog(settings.providerTypeCatalog));
@@ -312,7 +331,8 @@ export function useAdvancedTab() {
       parseRequiredExtensions,
       pdfImageFallbackEnabled,
       visionRouteAllowed,
-      personaStyles,
+      personaCategories,
+    personaStyles,
       personaTones,
       personaVerbosityLevels,
       providerCatalogSignature: providerCatalogSignature(providerTypeCatalog),
@@ -329,6 +349,8 @@ export function useAdvancedTab() {
       factInjectThreshold,
       maxInjectedFacts,
       injectionTokenBudget,
+      noteLength,
+      noteCategories,
       sessionCompactionModelId,
     }),
     [
@@ -354,7 +376,8 @@ export function useAdvancedTab() {
       parseRequiredExtensions,
       parserTimeoutSeconds,
       pdfImageFallbackEnabled,
-      personaStyles,
+      personaCategories,
+    personaStyles,
       personaTones,
       personaVerbosityLevels,
       providerTypeCatalog,
@@ -365,6 +388,8 @@ export function useAdvancedTab() {
       sandboxMemory,
       sandboxTimeout,
       sandboxEnvironment,
+      noteLength,
+      noteCategories,
       sessionCompactionModelId,
       structuredJsonMinObservations,
       structuredJsonStrictPromotionThreshold,
@@ -379,6 +404,7 @@ export function useAdvancedTab() {
 
   const dirtyTabs = useMemo<Record<AdvancedSettingsTabKey, boolean>>(
     () => ({
+      'helper-instructions': JSON.stringify(helperSetup?.sections) !== JSON.stringify(savedHelperSetup?.sections),
       workspace: haveFieldsChanged(baselineDraft, currentDraft, [
         'sandboxImage',
         'sandboxCpus',
@@ -412,6 +438,7 @@ export function useAdvancedTab() {
         'logLevel',
       ]),
       persona: haveFieldsChanged(baselineDraft, currentDraft, [
+        'personaCategories',
         'personaStyles',
         'personaTones',
         'personaVerbosityLevels',
@@ -435,10 +462,12 @@ export function useAdvancedTab() {
         'factInjectThreshold',
         'maxInjectedFacts',
         'injectionTokenBudget',
+        'noteLength',
+        'noteCategories',
         'sessionCompactionModelId',
       ]),
     }),
-    [baselineDraft, currentDraft]
+    [baselineDraft, currentDraft, helperSetup, savedHelperSetup]
   );
 
   const dirtyTabCount = useMemo(() => Object.values(dirtyTabs).filter(Boolean).length, [dirtyTabs]);
@@ -446,6 +475,7 @@ export function useAdvancedTab() {
   const hasUnsavedChanges = dirtyTabCount > 0;
 
   const buildPayload = (): AdvancedSettingsEntry => ({
+    ...(dirtyTabs['helper-instructions'] && helperSetup ? { helperSetup } : {}),
     system: {
       logLevel,
       observability: {
@@ -493,6 +523,7 @@ export function useAdvancedTab() {
       },
     },
     personaDefinitions: {
+      categories: parseCsvList(personaCategories),
       styles: parseCsvList(personaStyles),
       tones: parseCsvList(personaTones),
       verbosity_levels: parseCsvList(personaVerbosityLevels),
@@ -515,6 +546,8 @@ export function useAdvancedTab() {
       factInjectThreshold: Number.parseFloat(factInjectThreshold) || 0.6,
       maxInjectedFacts: Number.parseInt(maxInjectedFacts, 10) || 10,
       injectionTokenBudget: Number.parseInt(injectionTokenBudget, 10) || 1024,
+      ...((noteLength || baselineDraft?.noteLength) ? { noteLength: Number.parseInt(noteLength, 10) } : {}),
+      ...((noteCategories || baselineDraft?.noteCategories) ? { noteCategories } : {}),
       sessionCompactionModelId: sessionCompactionModelId.trim() || null,
     },
   });
@@ -547,7 +580,10 @@ export function useAdvancedTab() {
     setSaving(true);
     setResult(null);
     try {
-      const response = await settingsAdmin.saveAdvancedSettings(buildPayload());
+      const payload = buildPayload();
+      const { runtimeGrounding, ...system } = payload.system;
+      void runtimeGrounding;
+      const response = await settingsAdmin.saveAdvancedSettings({ ...payload, system: baselineDraft && (locale !== baselineDraft.locale || timeZone !== baselineDraft.timeZone) ? payload.system : system });
       applyAdvancedSettings({
         ...response.data,
         personaDefinitions: normalizePersonaDefinitions(response.data.personaDefinitions),
@@ -561,12 +597,24 @@ export function useAdvancedTab() {
     }
   };
 
+  const resetNoteLimits = async () => {
+    try {
+      const response = await settingsAdmin.getMemoryNoteDefaults();
+      setNoteLength(String(response.data.defaults.noteLength));
+      setNoteCategories(response.data.defaults.noteCategories);
+      setMaxInjectedFacts(String(response.data.defaults.maxInjectedFacts));
+      setInjectionTokenBudget(String(response.data.defaults.injectionTokenBudget));
+      setResult({ success: true, message: 'Default note limits restored. Save to apply.' });
+    } catch (error) { setResult({ success: false, message: apiError(error) }); }
+  };
+
   const resetChanges = () => {
     if (!baselineDraft) {
       return;
     }
 
     applyDraft(baselineDraft);
+    setHelperSetup(savedHelperSetup);
     setResult(null);
   };
 
@@ -610,6 +658,8 @@ export function useAdvancedTab() {
       providerTypeCatalog.length,
       providerPathFallbackModeEnabled,
       result?.message,
+      noteLength,
+      noteCategories,
       sessionCompactionModelId,
     ]
   );
@@ -642,6 +692,7 @@ export function useAdvancedTab() {
     parseRequiredExtensions,
     pdfImageFallbackEnabled,
     visionRouteAllowed,
+    personaCategories,
     personaStyles,
     personaTones,
     personaVerbosityLevels,
@@ -690,6 +741,7 @@ export function useAdvancedTab() {
     setParseRequiredExtensions,
     setPdfImageFallbackEnabled,
     setVisionRouteAllowed,
+    setPersonaCategories,
     setPersonaStyles,
     setPersonaTones,
     setPersonaVerbosityLevels,
@@ -709,6 +761,13 @@ export function useAdvancedTab() {
     setInjectionTokenBudget,
     setSessionCompactionModelId,
     save,
+    noteLength,
+    noteCategories,
+    setNoteLength,
+    setNoteCategories,
+    helperSetup,
+    setHelperSetup: (setup: HelperSetupSettings | null) => { setHelperSetup(setup); setResult(null); },
+    resetNoteLimits,
     resetChanges,
   };
 }

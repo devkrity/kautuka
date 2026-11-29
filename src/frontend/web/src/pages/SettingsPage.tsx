@@ -99,7 +99,7 @@ export const SettingsPage: React.FC = () => {
       label: 'Advanced',
       description: 'Runtime and telemetry controls',
       summary:
-        'Advanced controls govern lower-level runtime and observability behavior for production operations.',
+        'Shared helper instructions, task limits, memory and other administrator settings.',
       impact:
         'Incorrect advanced settings can reduce diagnostics depth, affect diagnostics, or change runtime streaming behavior.',
       icon: SlidersHorizontal,
@@ -124,8 +124,8 @@ export const SettingsPage: React.FC = () => {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <PageIntro
           kicker="Configuration Workspace"
-          title="Refine Your System"
-          description="Explore how everything connects, then manage providers, models, agents, and who can access them."
+          title="Settings"
+          description="Manage helpers, connected services, people and organization preferences."
         />
         <div className="mt-4 shrink-0">
           <Button variant="outline" onClick={() => navigate('/onboarding')}>

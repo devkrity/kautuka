@@ -240,6 +240,9 @@ public sealed class PersonaSettingsEndpointsTests
                 mcpBindings = Array.Empty<object>(),
                 persona = new
                 {
+                    category = "research",
+                    companyName = "Family shop",
+                    industry = "Retail",
                     temperature = 0.5,
                     style = "professional",
                     tone = "neutral",
@@ -287,6 +290,9 @@ public sealed class PersonaSettingsEndpointsTests
 
         JsonElement persona = agent.GetProperty("persona");
         Assert.Equal(0.5d, persona.GetProperty("temperature").GetDouble());
+        Assert.Equal("research", persona.GetProperty("category").GetString());
+        Assert.Equal("Family shop", persona.GetProperty("companyName").GetString());
+        Assert.Equal("Retail", persona.GetProperty("industry").GetString());
         Assert.Equal("✨", persona.GetProperty("icon").GetString());
         Assert.Equal("#2563EB", persona.GetProperty("color").GetString());
         Assert.False(persona.TryGetProperty("office_worker", out _));
@@ -299,6 +305,9 @@ public sealed class PersonaSettingsEndpointsTests
             .First(item => string.Equals(item.GetProperty("id").GetString(), "agent-persona-roundtrip", StringComparison.Ordinal));
         Assert.Equal("✨", restartedAgent.GetProperty("persona").GetProperty("icon").GetString());
         Assert.Equal("#2563EB", restartedAgent.GetProperty("persona").GetProperty("color").GetString());
+        Assert.Equal("research", restartedAgent.GetProperty("persona").GetProperty("category").GetString());
+        Assert.Equal("Family shop", restartedAgent.GetProperty("persona").GetProperty("companyName").GetString());
+        Assert.Equal("Retail", restartedAgent.GetProperty("persona").GetProperty("industry").GetString());
         JsonElement restartedRuntime = restartedAgent.GetProperty("runtime");
         Assert.Equal(900, restartedRuntime.GetProperty("maxRunDurationSeconds").GetInt32());
         Assert.Equal(240, restartedRuntime.GetProperty("hitlExpirySeconds").GetInt32());
@@ -643,6 +652,74 @@ public sealed class PersonaSettingsEndpointsTests
         Assert.DoesNotContain(
             diff.RootElement.GetProperty("changes").EnumerateArray(),
             static change => string.Equals(change.GetProperty("settingId").GetString(), "scope", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task HelperTemplatesRegionalAndNoteSettingsRoundTripWithoutChangingPersonalDefaults()
+    {
+        await using var fixture = await PersonaApiFixture.CreateAsync();
+        string token = await fixture.LoginAsBootstrapAdminAsync();
+        using JsonDocument personal = await fixture.SendJsonAsync(HttpMethod.Get, "/api/auth/me/time-zone", null, token);
+        Assert.Equal("", personal.RootElement.GetProperty("timeZone").GetString());
+        using JsonDocument org = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/organization", new { name = "Family", industry = "Retail", locale = "EN_au", timeZone = "E. Australia Standard Time" }, token);
+        Assert.Equal("en-AU", org.RootElement.GetProperty("organization").GetProperty("locale").GetString());
+        Assert.Equal("Australia/Brisbane", org.RootElement.GetProperty("organization").GetProperty("timeZone").GetString());
+        using JsonDocument defaultZone = await fixture.SendJsonAsync(HttpMethod.Get, "/api/autopilot/default-time-zone", null, token);
+        Assert.Equal("Australia/Brisbane", defaultZone.RootElement.GetProperty("timeZone").GetString());
+        using JsonDocument own = await fixture.SendJsonAsync(HttpMethod.Put, "/api/auth/me/time-zone", new { timeZone = "Australia/Sydney" }, token);
+        using JsonDocument personalDefault = await fixture.SendJsonAsync(HttpMethod.Get, "/api/autopilot/default-time-zone", null, token);
+        Assert.Equal("Australia/Sydney", personalDefault.RootElement.GetProperty("timeZone").GetString());
+        using JsonDocument unchangedOrg = await fixture.SendJsonAsync(HttpMethod.Get, "/api/settings/organization", null, token);
+        Assert.Equal("Australia/Brisbane", unchangedOrg.RootElement.GetProperty("organization").GetProperty("timeZone").GetString());
+        using JsonDocument copy = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/helper-setup", new { version = 1, sections = new { identity = "You are {helper_name}." } }, token);
+        Assert.Equal("You are {helper_name}.", copy.RootElement.GetProperty("sections").GetProperty("identity").GetString());
+        using JsonDocument notes = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/memory/notes", new { noteLength = 200, noteCategories = "general, personal" }, token);
+        await fixture.RestartAsync();
+        using JsonDocument login = await fixture.SendJsonAsync(HttpMethod.Post, "/api/auth/login", new { username = "admin", password = "Testing1" }, authenticated: false);
+        token = login.RootElement.GetProperty("accessToken").GetString()!;
+        using JsonDocument reloaded = await fixture.SendJsonAsync(HttpMethod.Get, "/api/settings/helper-setup", null, token);
+        Assert.Equal("You are {helper_name}.", reloaded.RootElement.GetProperty("sections").GetProperty("identity").GetString());
+        using JsonDocument reloadedNotes = await fixture.SendJsonAsync(HttpMethod.Get, "/api/settings/memory/notes", null, token);
+        Assert.Equal(200, reloadedNotes.RootElement.GetProperty("noteLength").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("/api/settings/organization", "{\"locale\":\"nonsense\"}")]
+    [InlineData("/api/settings/organization", "{\"timeZone\":\"nonsense\"}")]
+    [InlineData("/api/auth/me/time-zone", "{\"timeZone\":\"nonsense\"}")]
+    [InlineData("/api/settings/helper-setup", "{\"version\":1,\"sections\":{\"identity\":\"{unknown}\"}}")]
+    public async Task InvalidHelperSetupSettingsReturnPlainPageErrors(string path, string json)
+    {
+        await using var fixture = await PersonaApiFixture.CreateAsync();
+        string token = await fixture.LoginAsBootstrapAdminAsync();
+        using JsonDocument body = JsonDocument.Parse(json);
+        using HttpResponseMessage response = await fixture.SendAsync(HttpMethod.Put, path, body.RootElement, token);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using JsonDocument error = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.False(string.IsNullOrWhiteSpace(error.RootElement.GetProperty("detail").GetString()));
+    }
+
+    [Fact]
+    public async Task SharedWordingAndNoteFormattingUseTheAdvancedSaveAndValidateBeforeOtherChanges()
+    {
+        await using var fixture = await PersonaApiFixture.CreateAsync();
+        string token = await fixture.LoginAsBootstrapAdminAsync();
+        using JsonDocument original = await fixture.SendJsonAsync(HttpMethod.Get, "/api/settings/advanced", null, token);
+        var body = System.Text.Json.Nodes.JsonNode.Parse(original.RootElement.GetRawText())!.AsObject();
+        int originalLimit = body["memory"]!["maxInjectedFacts"]!.GetValue<int>();
+        body["helperSetup"]!["sections"]!["identity"] = "Hello {unknown}.";
+        body["memory"]!["maxInjectedFacts"] = originalLimit + 1;
+        using HttpResponseMessage invalid = await fixture.SendAsync(HttpMethod.Put, "/api/settings/advanced", body, token);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using JsonDocument unchanged = await fixture.SendJsonAsync(HttpMethod.Get, "/api/settings/advanced", null, token);
+        Assert.Equal(originalLimit, unchanged.RootElement.GetProperty("memory").GetProperty("maxInjectedFacts").GetInt32());
+        body["helperSetup"]!["sections"]!["identity"] = "Hello {helper_name}.";
+        body["memory"]!["noteLength"] = 180;
+        body["memory"]!["noteCategories"] = "general, preferences";
+        using JsonDocument saved = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/advanced", body, token);
+        Assert.Equal("Hello {helper_name}.", saved.RootElement.GetProperty("helperSetup").GetProperty("sections").GetProperty("identity").GetString());
+        Assert.Equal(180, saved.RootElement.GetProperty("memory").GetProperty("noteLength").GetInt32());
+        Assert.Equal("general, preferences", saved.RootElement.GetProperty("memory").GetProperty("noteCategories").GetString());
     }
 
     private sealed class PersonaApiFixture : IAsyncDisposable

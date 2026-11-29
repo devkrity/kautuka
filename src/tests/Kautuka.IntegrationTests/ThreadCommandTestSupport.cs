@@ -260,7 +260,7 @@ internal static class ThreadCommandTestSupport
         public void UpsertMemoryEmbeddings(string storageLocatorKey, IReadOnlyList<AgentMemoryEmbeddingRecord> embeddings) => throw new NotSupportedException();
         public void DeleteMemoryEmbedding(string storageLocatorKey, string factId) => throw new NotSupportedException();
         public IReadOnlyDictionary<string, AgentMemoryEmbeddingState> ListMemoryEmbeddingStates(string storageLocatorKey) => throw new NotSupportedException();
-        public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit) => throw new NotSupportedException();
+        public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit, string? ownerUserId = null) => throw new NotSupportedException();
         public bool DeleteStore(string storageLocatorKey) => throw new NotSupportedException();
     }
 
@@ -623,7 +623,7 @@ internal static class ThreadCommandTestSupport
         public IReadOnlyDictionary<string, AgentMemoryEmbeddingState> ListMemoryEmbeddingStates(string storageLocatorKey)
             => throw new NotSupportedException();
 
-        public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit)
+        public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit, string? ownerUserId = null)
             => throw new NotSupportedException();
 
         public bool DeleteStore(string storageLocatorKey) => throw new NotSupportedException();

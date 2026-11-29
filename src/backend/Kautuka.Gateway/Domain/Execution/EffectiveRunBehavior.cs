@@ -15,10 +15,6 @@ internal sealed record EffectiveRuntimeGrounding(
     string Locale,
     string TimeZone);
 
-internal sealed record EffectiveModelVisibleContext(
-    EffectivePersonaProfile Persona,
-    EffectiveRuntimeGrounding RuntimeGrounding);
-
 internal sealed record EffectiveSystemContextSection(
     string Name,
     string Content);
@@ -50,4 +46,5 @@ internal sealed record EffectiveRunBehavior(
     string ScopeContractContext,
     string MemoryContext,
     int MemoryFactCount,
-    EffectiveToolingSnapshot Tooling);
+    EffectiveToolingSnapshot Tooling,
+    HelperPromptSnapshot? PromptSnapshot = null);

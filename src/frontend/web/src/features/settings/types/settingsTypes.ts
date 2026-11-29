@@ -68,12 +68,16 @@ export interface ApprovalPolicyConfig {
 }
 
 export interface PersonaDefinitions {
+  categories?: string[];
   styles: string[];
   tones: string[];
   verbosity_levels: string[];
 }
 
 export interface AgentPersonaProfile {
+  category?: string;
+  companyName?: string | null;
+  industry?: string | null;
   temperature: number;
   style: string;
   tone: string;
@@ -109,6 +113,8 @@ export interface ProviderPathPolicySettingsEntry {
 }
 
 export interface MemorySettingsEntry {
+  noteLength?: number | null;
+  noteCategories?: string | null;
   embeddingsEnabled: boolean;
   factPersistThreshold: number;
   factInjectThreshold: number;
@@ -271,7 +277,10 @@ export interface KautukaInfrastructureSettingsEntry {
   documentIngestion: KautukaDocumentIngestionSettingsEntry;
 }
 
+export interface HelperSetupSettings { version: number; sections: Record<string, string>; defaults: Record<string, string> }
+
 export interface AdvancedSettingsEntry {
+  helperSetup?: HelperSetupSettings;
   system: SystemSettingsEntry;
   kautuka: KautukaInfrastructureSettingsEntry;
   personaDefinitions: PersonaDefinitions;
@@ -302,6 +311,8 @@ export interface ProviderTypeInfo {
 }
 
 export interface OrganizationSettingsEntry {
+  locale?: string;
+  timeZone?: string;
   name: string | null;
   industry: string | null;
 }
