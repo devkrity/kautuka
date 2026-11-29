@@ -153,3 +153,9 @@ Approving from another tab or the Approvals page has no original browser respons
 ## Recovery guarantees
 
 Durable leases and conditional transitions protect approval continuation, invocation completion, run waits, and outbox delivery. Restart may delay work but must not change lineage or create a second parent completion. Provider `HttpClient` timeouts surface as `TaskCanceledException` and must retry or log inside background workers (`ApprovalContinuationDispatcherService`, `NaradIntentExecutionDispatcherService`, memory extraction) rather than escaping `ExecuteAsync` and stopping the Gateway host. Crash-point and aggregate tests under `Kautuka.IntegrationTests` exercise event ordering, repeated child approvals, expired leases, negative outcomes, and restart recovery.
+
+## Provider tool compatibility
+
+Provider paths begin with native tool calling and can select prompted-JSON compatibility after recorded native tool failures. The compatibility adapter translates explicit JSON tool requests into MAF function-call content. The existing MAF and Gateway approval paths perform invocation, approval handling and journaling. Reasoning text never supplies an executable tool request.
+
+`AutomaticFallbackApprovalTests` exercises the runtime factory with a scripted provider and real SQLite observation store. It records five native failures to trigger compatibility mode and verifies that an approval-required counting tool stays uncalled until approval, remains uncalled after decline and runs once after approval, for streaming and non-streaming calls.

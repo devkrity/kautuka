@@ -1,10 +1,10 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
+
 using System.Text.RegularExpressions;
 
-using Kautuka.Gateway.Domain.Execution;
+
 
 using Microsoft.Extensions.AI;
 
@@ -17,112 +17,37 @@ internal sealed partial class ProviderPathTelemetryChatClient
         ChatOptions original,
         CancellationToken ct)
     {
-        var toolFunctions = (original.Tools ?? [])
-            .OfType<AIFunction>()
-            .ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
-
-        var strippedOptions = new ChatOptions
-        {
-            MaxOutputTokens = original.MaxOutputTokens,
-            Temperature = original.Temperature,
-        };
-
-        IReadOnlyList<AITool> toolList = (IReadOnlyList<AITool>?)original.Tools ?? [];
-        List<ChatMessage> messages = [.. BuildMessagesWithToolSchema(originalMessages, toolList)];
-
-        const int maxTurns = 6;
-        for (int turn = 0; turn < maxTurns; turn++)
-        {
-            usageCaptureAccessor.RecordProviderRequestStarted();
-            ChatResponse response = await base.GetResponseAsync(messages, strippedOptions, ct).ConfigureAwait(false);
-            if (response.Messages.SelectMany(static message => message.Contents).Any())
-            {
-                usageCaptureAccessor.RecordFirstModelOutput(DateTimeOffset.UtcNow);
-            }
-            string text = response.Text?.Trim() ?? string.Empty;
-
-            if (!TryParseJsonToolCall(text, out string? toolName, out JsonElement toolArgs)
-                || toolName is null)
-            {
-                string reasoningText = string.Join("\n", response.Messages
-                    .SelectMany(static m => m.Contents)
-                    .OfType<TextReasoningContent>()
-                    .Where(static r => !string.IsNullOrWhiteSpace(r.Text))
-                    .Select(static r => r.Text!));
-
-                if (!TryParseJsonToolCall(reasoningText, out toolName, out toolArgs)
-                    || toolName is null)
-                {
-                    ProviderPathTelemetryChatClientLog.PromptedJsonNoToolCallFound(logger, turn + 1, text.Length, reasoningText.Length, pathStoreKey);
-
-                    if (string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(reasoningText))
-                    {
-                        ProviderPathTelemetryChatClientLog.PromptedJsonInjectingSummaryPrompt(logger, turn + 1, pathStoreKey);
-                        messages.Add(new ChatMessage(ChatRole.User,
-                            "Please provide a plain text summary of what happened and what the current state is."));
-                        usageCaptureAccessor.RecordProviderRequestStarted();
-                        ChatResponse summaryResponse = await base.GetResponseAsync(messages, strippedOptions, ct).ConfigureAwait(false);
-                        if (summaryResponse.Messages.SelectMany(static message => message.Contents).Any())
-                        {
-                            usageCaptureAccessor.RecordFirstModelOutput(DateTimeOffset.UtcNow);
-                        }
-                        await store.RecordNativeToolSuccessAsync(pathKey, ct).ConfigureAwait(false);
-                        return summaryResponse;
-                    }
-
-                    // Non-empty text but no tool call — model produced a final answer; return it.
-                    await store.RecordNativeToolSuccessAsync(pathKey, ct).ConfigureAwait(false);
-                    return response;
-                }
-            }
-
-            if (!toolFunctions.TryGetValue(toolName!, out AIFunction? func))
-            {
-                ProviderPathTelemetryChatClientLog.PromptedJsonUnknownTool(logger, toolName!, pathStoreKey);
-                await store.RecordNativeToolSuccessAsync(pathKey, ct).ConfigureAwait(false);
-                return response;
-            }
-
-            ProviderPathTelemetryChatClientLog.PromptedJsonDispatchingTool(logger, toolName!, turn + 1, pathStoreKey);
-
-            var argsDict = toolArgs.ValueKind == JsonValueKind.Object
-                ? toolArgs.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value)
-                : [];
-            var funcArgs = new AIFunctionArguments(argsDict);
-
-            string toolResult;
-            try
-            {
-                object? raw = await func.InvokeAsync(funcArgs, ct).ConfigureAwait(false);
-                toolResult = raw switch
-                {
-                    null => "(no output)",
-                    string s => s,
-                    JsonNode node => node.ToJsonString(),
-                    JsonElement element => ChatToolResultProcessor.ExtractToolResultText(toolName!, element),
-                    _ => ChatToolResultProcessor.SerializeToolResult(raw, toolName!) ?? "(no output)",
-                };
-            }
-            catch (Exception)
-            {
-                throw;
-            }
-
-            messages.Add(new ChatMessage(ChatRole.Assistant, text));
-            messages.Add(new ChatMessage(ChatRole.User, $"[Tool result for {toolName}]\n{toolResult}"));
-        }
-
-        ProviderPathTelemetryChatClientLog.PromptedJsonExceededMaxTurns(logger, maxTurns, pathStoreKey);
-        messages.Add(new ChatMessage(ChatRole.User,
-            "Please provide a plain text summary of what happened and what the current state is."));
+        // Translate provider output into MAF's tool-call protocol. MAF and Gateway own
+        // approval, invocation, journaling and continuation for every tool call.
+        ChatOptions strippedOptions = original.Clone();
+        strippedOptions.Tools = null;
+        strippedOptions.ToolMode = null;
+        List<ChatMessage> messages = BuildMessagesWithToolSchema(originalMessages, original.Tools?.ToArray());
         usageCaptureAccessor.RecordProviderRequestStarted();
-        ChatResponse finalResponse = await base.GetResponseAsync(messages, strippedOptions, ct).ConfigureAwait(false);
-        if (finalResponse.Messages.SelectMany(static message => message.Contents).Any())
-        {
+        ChatResponse response = await base.GetResponseAsync(messages, strippedOptions, ct).ConfigureAwait(false);
+        if (response.Messages.SelectMany(static message => message.Contents).Any())
             usageCaptureAccessor.RecordFirstModelOutput(DateTimeOffset.UtcNow);
+
+        string text = response.Text?.Trim() ?? string.Empty;
+        if (TryParseJsonToolCall(text, out string? toolName, out JsonElement toolArgs) && toolName is not null)
+        {
+            if (!(original.Tools ?? []).OfType<AIFunction>().Any(tool => string.Equals(tool.Name, toolName, StringComparison.Ordinal)))
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant, "The requested tool is unavailable."));
+
+            var arguments = toolArgs.ValueKind == JsonValueKind.Object
+                ? toolArgs.EnumerateObject().ToDictionary(property => property.Name, property => (object?)property.Value.Clone())
+                : [];
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                [new FunctionCallContent(Guid.NewGuid().ToString("N"), toolName, arguments)]))
+            {
+                Usage = response.Usage,
+            };
         }
-        await store.RecordNativeToolSuccessAsync(pathKey, ct).ConfigureAwait(false);
-        return finalResponse;
+
+        // Reasoning is never an executable request or a substitute user-facing reply.
+        return string.IsNullOrWhiteSpace(text)
+            ? new ChatResponse(new ChatMessage(ChatRole.Assistant, "I couldn't determine an action to take. Please clarify your request.")) { Usage = response.Usage }
+            : response;
     }
 
     private static List<ChatMessage> BuildMessagesWithToolSchema(
