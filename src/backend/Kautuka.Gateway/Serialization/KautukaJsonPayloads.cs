@@ -734,14 +734,13 @@ internal sealed record GatewayOrganizationSettingsPayload(string? Name, string? 
 internal sealed record GatewayOrganizationSettingsResponse(GatewayOrganizationSettingsPayload Organization);
 
 internal sealed record GatewayProviderPathPolicySettingsResponse(
-    double ToolNativePromotionThreshold,
     int ToolMinObservations,
     double ToolNativeDemotionThreshold,
     double StructuredJsonStrictPromotionThreshold,
     int StructuredJsonMinObservations,
     double VisionEnableThreshold,
     int ObservationDecayWindowDays,
-    bool ProviderPathFallbackModeEnabled);
+    bool ResponseCompatibilityEnabled);
 
 internal sealed record GatewayMemorySettingsResponse(
     bool EmbeddingsEnabled,

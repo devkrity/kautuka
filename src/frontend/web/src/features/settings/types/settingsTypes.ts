@@ -102,14 +102,13 @@ export interface AgentRuntimeSettings {
 }
 
 export interface ProviderPathPolicySettingsEntry {
-  toolNativePromotionThreshold: number;
   toolMinObservations: number;
   toolNativeDemotionThreshold: number;
   structuredJsonStrictPromotionThreshold: number;
   structuredJsonMinObservations: number;
   visionEnableThreshold: number;
   observationDecayWindowDays: number;
-  providerPathFallbackModeEnabled: boolean;
+  responseCompatibilityEnabled: boolean;
 }
 
 export interface MemorySettingsEntry {

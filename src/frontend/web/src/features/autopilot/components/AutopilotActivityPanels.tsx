@@ -120,11 +120,16 @@ export function AutopilotActivityPanels(props: Readonly<AutopilotActivityPanelsP
   } = props;
   const [showRunHistory, setShowRunHistory] = React.useState(false);
   const [showInbox, setShowInbox] = React.useState(false);
-  const visibleInbox = inbox.filter(item => item.status !== 'resolved');
+  const visibleInbox = inbox.filter(item => {
+    if (item.status === 'resolved') return false;
+    if (item.status !== 'invalid_time_zone') return true;
+    try { const payload = JSON.parse(item.payloadJson ?? '{}') as { scheduleId?: string }; return schedules.some(schedule => schedule.id === payload.scheduleId); }
+    catch { return false; }
+  });
   const unreadCount = visibleInbox.filter(item => !item.isRead).length;
-  const getTargetName = (type: string, id: string) => type === 'workflow'
-    ? workflows.find((workflow) => workflow.id === id)?.name ?? id
-    : agents.find((agent) => agent.id === id)?.name ?? id;
+  const getTargetName = (type: string, id: string, fallback = id) => type === 'workflow'
+    ? workflows.find((workflow) => workflow.id === id)?.name ?? fallback
+    : agents.find((agent) => agent.id === id)?.name ?? fallback;
 
   return (
     <>
@@ -393,8 +398,11 @@ export function AutopilotActivityPanels(props: Readonly<AutopilotActivityPanelsP
 
                 const problemSchedule = schedules.find(schedule => schedule.id === scheduleId);
                 const scheduleProblem = item.status === 'invalid_time_zone';
+                const warningName = problemSchedule ? getTargetName(problemSchedule.targetType, problemSchedule.targetId, problemSchedule.targetType === 'workflow' ? 'Workflow' : 'Helper') : '';
+                const timetable = problemSchedule ? getAutopilotCronLabel(problemSchedule.cronExpression) : '';
+                const warningTimetable = timetable === problemSchedule?.cronExpression ? 'Custom timetable' : timetable;
                 if (scheduleProblem && problemSchedule)
-                  payloadSummary = `${getAutopilotCronLabel(problemSchedule.cronExpression)}. The time zone '${problemSchedule.timeZoneId}' is unrecognised. Edit the schedule and choose a time zone.`;
+                  payloadSummary = `${warningTimetable}. The time zone '${problemSchedule.timeZoneId}' is unrecognised. Edit the schedule and choose a time zone.`;
 
                 return (
                   <div
@@ -410,7 +418,7 @@ export function AutopilotActivityPanels(props: Readonly<AutopilotActivityPanelsP
                         )}
                         <div>
                           <p className="text-sm font-medium">
-                            {scheduleProblem ? `Schedule needs attention${problemSchedule ? `: ${getTargetName(problemSchedule.targetType, problemSchedule.targetId)}` : ''}` : item.isRead ? 'Run notification' : '🔔 Run finished'}
+                            {scheduleProblem ? `Schedule needs attention${problemSchedule ? `: ${warningName}` : ''}` : item.isRead ? 'Run notification' : '🔔 Run finished'}
                           </p>
                           {scheduleProblem && problemSchedule && <Button type="button" variant="outline" size="xs" className="mt-2" onClick={() => {
                             setEditingScheduleId(problemSchedule.id);

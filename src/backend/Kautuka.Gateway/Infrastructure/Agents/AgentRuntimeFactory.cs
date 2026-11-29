@@ -134,7 +134,10 @@ internal sealed class AgentRuntimeFactory(
             ClientType: providerPathClientType,
             ModelKey: modelDef.ModelName);
 
-        IChatClient chatClient = providerPathTelemetryChatClientDecorator.Decorate(rawChatClient, pathKey);
+        GatewayUser? actingPerson = state?.Users.Values.FirstOrDefault(user => user.Id == userId);
+        bool canChangeModel = state is null || (state.Agents.TryGetValue(agentId, out GatewayAgent? storedAgent)
+            && GatewayOwnershipAccess.CanManageAgent(actingPerson, storedAgent));
+        IChatClient chatClient = providerPathTelemetryChatClientDecorator.Decorate(rawChatClient, pathKey, canChangeModel);
         try
         {
             // ── End compatibility middleware ──────────────────────────────────────
@@ -143,13 +146,16 @@ internal sealed class AgentRuntimeFactory(
             EffectivePersonaProfile persona = BuildPersonaProfile(personaProfile);
             HelperSetupTemplates copy = resumedBehavior?.PromptSnapshot is { } saved
                 ? new HelperSetupTemplates(saved.Templates) : HelperSetupTemplates.Load(settingsStore);
-            string source = isContinuationResume ? "approval_continuation" : executionSource ?? resumedBehavior?.PromptSnapshot?.ExecutionSource ?? "web";
+            string? savedSource = resumedBehavior?.PromptSnapshot?.ExecutionSource;
+            if (isContinuationResume && string.IsNullOrWhiteSpace(savedSource)
+                && state?.Sessions.TryGetValue(sessionId, out GatewaySession? sourceSession) == true)
+                savedSource = sourceSession.Messages.LastOrDefault(message => message.Role == "user" && !message.Internal)?.Source;
+            string source = !string.IsNullOrWhiteSpace(savedSource) ? savedSource : isContinuationResume ? "unknown" : executionSource ?? "web";
             string zone = RegionalSettings.EffectiveZone(settingsStore, userId, config.System.TimeZone);
             EffectiveRuntimeGrounding runtimeGrounding = HelperPromptComposer.Grounding(config.System.Locale, zone, clock ?? TimeProvider.System, copy);
-            string serializedModelVisibleContext = string.Empty;
             string memoryContext = resumedBehavior?.PromptSnapshot?.Notes ?? resumedBehavior?.MemoryContext ?? memoryContextBuilder.Build(memoryFacts);
-            string skillAdvertisingContext = resumedBehavior?.SkillAdvertisingContext ?? ChatExecutionHelpers.BuildSkillAdvertisingContext(effectiveSkillManifest, copy);
-            string scopeContractContext = copy.Render("honesty");
+            string skillAdvertisingContext = resumedBehavior?.PromptSnapshot is null
+                ? resumedBehavior?.SkillAdvertisingContext ?? ChatExecutionHelpers.BuildSkillAdvertisingContext(effectiveSkillManifest, copy) : string.Empty;
             ResolvedToolInvocationSettings invocation = resumedBehavior?.Tooling is { } persistedTooling
                 ? ToolInvocationSettings.FromSnapshot(
                     persistedTooling.AllowMultipleToolCalls,
@@ -197,9 +203,8 @@ internal sealed class AgentRuntimeFactory(
             var dynamicTemplates = new JsonObject();
             foreach (string key in new[] { "person", "automated_person", "time", "unknown_time" })
                 dynamicTemplates[key] = copy.ToJson()[key]?.DeepClone();
-            var snapshot = new HelperPromptSnapshot(1, baseInstructions, memoryContext, null, dynamicTemplates);
+            var snapshot = new HelperPromptSnapshot(1, baseInstructions, memoryContext, source, dynamicTemplates);
             string suffix = HelperPromptComposer.Suffix(copy, memoryContext, person, source, runtimeGrounding);
-            string combinedContext = baseInstructions + "\n\n" + suffix;
             var chatOptions = new ChatOptions
             {
                 Instructions = baseInstructions,
@@ -220,16 +225,9 @@ internal sealed class AgentRuntimeFactory(
                 persona,
                 runtimeGrounding,
                 samplingPolicy,
-                agentDef.SystemPrompt,
-                skillAdvertisingContext,
-                serializedModelVisibleContext,
-                scopeContractContext,
-                memoryContext,
-                combinedContext,
                 string.IsNullOrEmpty(memoryContext) ? 0 : memoryContext.Split('\n').Count(line => line.StartsWith("- ", StringComparison.Ordinal)),
                 tools,
                 invocation,
-                toolCallGuidance,
                 toolSet);
 
             var historyProvider = new InMemoryChatHistoryProvider(new InMemoryChatHistoryProviderOptions());
@@ -397,16 +395,9 @@ internal sealed class AgentRuntimeFactory(
         EffectivePersonaProfile persona,
         EffectiveRuntimeGrounding runtimeGrounding,
         EffectiveSamplingPolicy samplingPolicy,
-        string? systemPrompt,
-        string skillAdvertisingContext,
-        string serializedModelVisibleContext,
-        string scopeContractContext,
-        string memoryContext,
-        string combinedContext,
         int memoryFactCount,
         IReadOnlyList<AIFunction> tools,
         ResolvedToolInvocationSettings invocation,
-        string toolCallGuidance,
         AgentRunToolSet toolSet)
     {
         string[] toolNames = [.. tools.Select(static tool => tool.Name).OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)];
@@ -422,19 +413,7 @@ internal sealed class AgentRuntimeFactory(
             persona,
             runtimeGrounding,
             samplingPolicy,
-            [
-                new EffectiveSystemContextSection("systemPrompt", systemPrompt ?? string.Empty),
-                new EffectiveSystemContextSection("skillAdvertising", skillAdvertisingContext),
-                new EffectiveSystemContextSection("modelVisibleContext", serializedModelVisibleContext),
-                new EffectiveSystemContextSection("scopeContract", scopeContractContext),
-                new EffectiveSystemContextSection("memory", memoryContext),
-                new EffectiveSystemContextSection("toolCallGuidance", toolCallGuidance),
-            ],
-            combinedContext,
-            serializedModelVisibleContext,
-            skillAdvertisingContext,
-            scopeContractContext,
-            memoryContext,
+            [], null, null, null, null, null,
             memoryFactCount,
             new EffectiveToolingSnapshot(
                 toolNames,

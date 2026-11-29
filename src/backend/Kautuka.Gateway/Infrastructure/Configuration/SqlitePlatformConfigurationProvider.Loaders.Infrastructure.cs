@@ -243,10 +243,6 @@ internal partial class SqlitePlatformConfigurationProvider
         var defaults = new ProviderPathPolicySettings();
         return new ProviderPathPolicySettings
         {
-            ToolNativePromotionThreshold = LoadDouble(
-                connection,
-                "provider_path.tool_native_promotion_threshold",
-                defaults.ToolNativePromotionThreshold),
             ToolMinObservations = LoadInt(
                 connection,
                 "provider_path.tool_min_observations",
@@ -271,7 +267,7 @@ internal partial class SqlitePlatformConfigurationProvider
                 connection,
                 "provider_path.observation_decay_window_days",
                 defaults.ObservationDecayWindowDays),
-            ProviderPathFallbackModeEnabled = !string.Equals(
+            ResponseCompatibilityEnabled = !string.Equals(
                 LoadSetting(connection, "provider_path.fallback_mode_enabled"),
                 "false",
                 StringComparison.OrdinalIgnoreCase),

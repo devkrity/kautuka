@@ -23,13 +23,4 @@ public sealed class GeminiParallelToolCallGuidanceTests
     public void BuildIsEmptyForNonGeminiProviders()
         => Assert.Equal(string.Empty, GeminiParallelToolCallGuidance.Build("ollama", allowMultipleToolCalls: true));
 
-    [Fact]
-    public void AppendLeavesContextUnchangedWithoutGuidance()
-        => Assert.Equal("base", GeminiParallelToolCallGuidance.Append("base", guidance: string.Empty));
-
-    [Fact]
-    public void AppendJoinsGuidanceAfterExistingContext()
-        => Assert.Equal(
-            "base\n\n" + GeminiParallelToolCallGuidance.Text,
-            GeminiParallelToolCallGuidance.Append("base", GeminiParallelToolCallGuidance.Text));
 }

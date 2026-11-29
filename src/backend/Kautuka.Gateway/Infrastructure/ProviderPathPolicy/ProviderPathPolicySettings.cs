@@ -9,12 +9,6 @@ internal sealed class ProviderPathPolicySettings
     // --- Tool execution ---
 
     /// <summary>
-    /// Legacy promotion setting retained for existing settings payloads; tools no longer switch modes.
-    /// Range 0–1. Default 0.8 (80 % success over min observations).
-    /// </summary>
-    public double ToolNativePromotionThreshold { get; init; } = 0.80;
-
-    /// <summary>
     /// Minimum actual tool-calling failures before showing model advice.
     /// </summary>
     public int ToolMinObservations { get; init; } = 5;
@@ -55,11 +49,11 @@ internal sealed class ProviderPathPolicySettings
     /// </summary>
     public int ObservationDecayWindowDays { get; init; } = 30;
 
-    // --- Global kill-switch ---
+    // --- Model response compatibility ---
 
     /// <summary>
-    /// When false, all provider-path adaptation is disabled and every path
-    /// uses its default modes (Native/Relaxed/Disabled/TextFirst).
+    /// When false, structured-output, vision and reasoning use their default modes.
+    /// Native tooling and its failure diagnostics are independent of this switch.
     /// </summary>
-    public bool ProviderPathFallbackModeEnabled { get; init; } = true;
+    public bool ResponseCompatibilityEnabled { get; init; } = true;
 }

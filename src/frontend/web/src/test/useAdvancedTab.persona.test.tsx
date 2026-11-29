@@ -77,14 +77,13 @@ describe('useAdvancedTab persona definitions behavior', () => {
           },
         ],
         providerPathPolicy: {
-          toolNativePromotionThreshold: 0.8,
           toolMinObservations: 5,
           toolNativeDemotionThreshold: 0.4,
           structuredJsonStrictPromotionThreshold: 0.9,
           structuredJsonMinObservations: 5,
           visionEnableThreshold: 0.8,
           observationDecayWindowDays: 30,
-          providerPathFallbackModeEnabled: true,
+          responseCompatibilityEnabled: true,
         },
         memory: {
           embeddingsEnabled: false,

@@ -16,33 +16,30 @@ public sealed class AdvancedSettingsEndpointTests
             null,
             accessToken);
 
-        Assert.True(initial.RootElement.TryGetProperty("toolNativePromotionThreshold", out _));
-        Assert.True(initial.RootElement.TryGetProperty("providerPathFallbackModeEnabled", out _));
+        Assert.True(initial.RootElement.TryGetProperty("responseCompatibilityEnabled", out _));
 
         using JsonDocument updated = await fixture.SendJsonAsync(
             HttpMethod.Put,
             "/api/settings/provider-path-policy",
             new
             {
-                tool_native_promotion_threshold = 0.91,
                 tool_min_observations = 9,
                 tool_native_demotion_threshold = 0.33,
                 structured_json_strict_promotion_threshold = 0.97,
                 structured_json_min_observations = 7,
                 vision_enable_threshold = 0.72,
                 observation_decay_window_days = 45,
-                provider_path_fallback_mode_enabled = false,
+                response_compatibility_enabled = false,
             },
             accessToken);
 
-        Assert.Equal(0.91, updated.RootElement.GetProperty("toolNativePromotionThreshold").GetDouble(), 3);
         Assert.Equal(9, updated.RootElement.GetProperty("toolMinObservations").GetInt32());
         Assert.Equal(0.33, updated.RootElement.GetProperty("toolNativeDemotionThreshold").GetDouble(), 3);
         Assert.Equal(0.97, updated.RootElement.GetProperty("structuredJsonStrictPromotionThreshold").GetDouble(), 3);
         Assert.Equal(7, updated.RootElement.GetProperty("structuredJsonMinObservations").GetInt32());
         Assert.Equal(0.72, updated.RootElement.GetProperty("visionEnableThreshold").GetDouble(), 3);
         Assert.Equal(45, updated.RootElement.GetProperty("observationDecayWindowDays").GetInt32());
-        Assert.False(updated.RootElement.GetProperty("providerPathFallbackModeEnabled").GetBoolean());
+        Assert.False(updated.RootElement.GetProperty("responseCompatibilityEnabled").GetBoolean());
     }
 
     [Fact]

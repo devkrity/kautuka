@@ -42,7 +42,7 @@ public sealed class AutopilotSchedulerServiceTests
         scheduler.CheckScheduleTimeZones();
         Assert.Equal(1, store.AllScheduleReads);
         Assert.Equal(1, store.ZoneWarningChecks);
-        Assert.Null(store.LastScheduleUpdate!.NextDueAt);
+        Assert.False(store.ScheduleUpdated);
         await scheduler.RunCycleOnceAsync(TestContext.Current.CancellationToken);
         await scheduler.RunCycleOnceAsync(TestContext.Current.CancellationToken);
         Assert.Equal(1, store.AllScheduleReads);
@@ -51,7 +51,7 @@ public sealed class AutopilotSchedulerServiceTests
         await scheduler.RunCycleOnceAsync(TestContext.Current.CancellationToken);
         Assert.Equal(2, store.ZoneWarningChecks);
         Assert.Empty(store.InsertedRuns);
-        Assert.Null(store.LastScheduleUpdate!.NextDueAt);
+        Assert.False(store.ScheduleUpdated);
     }
 
     [Theory]
@@ -309,7 +309,7 @@ public sealed class AutopilotSchedulerServiceTests
         public int AllScheduleReads { get; private set; }
         public int ZoneWarningChecks { get; private set; }
         public GatewayAutopilotSchedule? LastScheduleUpdate { get; private set; }
-        public void SetScheduleZoneWarning(GatewayAutopilotSchedule schedule, bool invalid, DateTimeOffset nowUtc) => ZoneWarningChecks++;
+        public bool SetScheduleZoneWarning(GatewayAutopilotSchedule schedule, bool invalid, DateTimeOffset nowUtc) { ZoneWarningChecks++; return false; }
 
         public GatewayAutopilotSchedule CreateSchedule(GatewayAutopilotSchedule schedule) => throw new NotSupportedException();
         public bool UpdateSchedule(GatewayAutopilotSchedule schedule) { ScheduleUpdated = true; LastScheduleUpdate = schedule; return true; }

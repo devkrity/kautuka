@@ -69,6 +69,13 @@ describe('AutopilotActivityPanels', () => {
     expect(setEditingScheduleId).toHaveBeenCalledWith('schedule-zone');
     expect(setDraftFromSchedule).toHaveBeenCalledWith('schedule-zone');
     expect(setShowScheduleForm).toHaveBeenCalledWith(true);
+    view.rerender(<AutopilotActivityPanels {...props} agents={[]} schedules={[{ ...schedule, cronExpression: '17 3 * * 2,5' }]} />);
+    const warningCard = screen.getByText('Schedule needs attention: Helper').parentElement!;
+    expect(warningCard).toHaveTextContent('Custom timetable');
+    expect(warningCard).not.toHaveTextContent('17 3 * * 2,5');
+    expect(warningCard).not.toHaveTextContent('agent-1');
+    view.rerender(<AutopilotActivityPanels {...props} schedules={[]} />);
+    expect(screen.queryByText(/Schedule needs attention/)).not.toBeInTheDocument();
     view.rerender(<AutopilotActivityPanels {...props} inbox={[{ ...warning, status: 'resolved', isRead: true }]} />);
     expect(screen.queryByText('Schedule needs attention: Planner')).not.toBeInTheDocument();
     expect(screen.queryByText('Its time zone is unrecognised.')).not.toBeInTheDocument();

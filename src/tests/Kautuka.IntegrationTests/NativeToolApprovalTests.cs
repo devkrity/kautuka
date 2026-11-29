@@ -99,11 +99,13 @@ public sealed class NativeToolApprovalTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task NormalChatPersistsNativeApprovalAndExecutesOnlyWhenApproved(bool streaming, bool approved)
+    [InlineData(false, false, "chat")]
+    [InlineData(false, true, "chat")]
+    [InlineData(true, false, "chat")]
+    [InlineData(true, true, "chat")]
+    [InlineData(false, true, "autopilot")]
+    [InlineData(true, true, "autopilot")]
+    public async Task NormalChatPersistsNativeApprovalAndExecutesOnlyWhenApproved(bool streaming, bool approved, string source)
     {
         int invocations = 0;
         string toolResult = Guid.NewGuid().ToString("N");
@@ -124,18 +126,21 @@ public sealed class NativeToolApprovalTests
         var sessions = fixture.Services.GetRequiredService<IGatewaySessionStore>();
         GatewaySession session = sessions.CreateSession("agent", "helper", owner);
         var chat = fixture.Services.GetRequiredService<IChatGatewayService>();
-        using JsonDocument request = JsonDocument.Parse(new JsonObject { ["target_id"] = "helper", ["session_id"] = session.Id, ["user_id"] = owner, ["message"] = "Please count", ["source"] = "chat" }.ToJsonString());
+        using JsonDocument request = JsonDocument.Parse(new JsonObject { ["target_id"] = "helper", ["session_id"] = session.Id, ["user_id"] = owner, ["message"] = "Please count", ["source"] = source }.ToJsonString());
         var events = new List<Narad.Contracts.NaradPersistedEvent>();
         await foreach (var item in chat.StreamChatAsync(request.RootElement, cancellationToken: TestContext.Current.CancellationToken)) events.Add(item);
         Assert.DoesNotContain(events, item => item.EventType == Narad.Contracts.NaradEventTypes.RunError);
         var approvals = fixture.Services.GetRequiredService<IGatewayApprovalStore>();
         GatewayToolApprovalRequest pending = Assert.Single(approvals.ListPending(owner, false));
         Assert.Equal(0, invocations);
+        Assert.Contains(source == "chat" ? "You are talking with" : "for a scheduled run", provider.Setup, StringComparison.Ordinal);
         Assert.True(sessions.TryGetSession(session.Id, out GatewaySession? paused));
         Assert.Equal("count", pending.ToolName);
         Assert.Contains(paused!.Messages, message => message.Role == "user" && message.Content == "Please count");
         // Resume from disk, not the original in-memory MAF object.
         await fixture.RestartAsync();
+        GatewayState resumedState = fixture.Services.GetRequiredService<GatewayState>();
+        resumedState.Users["admin"] = resumedState.Users["admin"] with { DisplayName = "Updated person" };
         approvals = fixture.Services.GetRequiredService<IGatewayApprovalStore>();
         Assert.Null(approvals.GetById(pending.Id)!.Decision);
         Assert.True(approvals.Resolve(pending.Id, approved, null, owner, "browser"));
@@ -154,6 +159,9 @@ public sealed class NativeToolApprovalTests
         if (approved)
         {
             Assert.True(provider.SawResult);
+            Assert.Contains(source == "chat" ? "You are talking with Updated person" : "on behalf of Updated person", provider.Setup, StringComparison.Ordinal);
+            if (source != "chat") Assert.Contains("for a scheduled run", provider.Setup, StringComparison.Ordinal);
+            Assert.DoesNotContain("approval continuation", provider.Setup, StringComparison.Ordinal);
             Assert.Contains(completed!.Messages, message => message.Content.Contains(toolResult, StringComparison.Ordinal));
             Assert.NotNull(approvals.GetToolExecutionResult(pending.Id));
         }
@@ -181,7 +189,7 @@ public sealed class NativeToolApprovalTests
             command.CommandText = "UPDATE provider_path_effective_modes SET toolMode = 'PromptedJson'";
             await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         }
-        Assert.Equal(ToolCompatibilityMode.Native, (await resolver.ResolveAsync(key, TestContext.Current.CancellationToken)).ToolMode);
+        await resolver.ResolveAsync(key, TestContext.Current.CancellationToken);
         Assert.Equal(JsonCompatibilityMode.Strict, (await store.GetEffectiveModeAsync(key, TestContext.Current.CancellationToken))!.JsonMode);
         var scripted = new ObservationClient();
         using var client = new ProviderPathTelemetryChatClient(scripted, key, store, resolver, new GatewayUsageCaptureAccessor(), NullLogger<ProviderPathTelemetryChatClient>.Instance);
@@ -203,14 +211,93 @@ public sealed class NativeToolApprovalTests
         scripted.Error = new HttpRequestException("tools temporarily unavailable", null, System.Net.HttpStatusCode.ServiceUnavailable);
         await Assert.ThrowsAsync<HttpRequestException>(() => AskAsync(new ChatMessage(ChatRole.User, "count")));
         Assert.Null(await store.GetAsync(key, TestContext.Current.CancellationToken));
-        scripted.Error = new NotSupportedException("This model does not support tool calling.");
+        scripted.Error = new NotSupportedException("The function-call response is malformed.");
         for (int i = 0; i < 4; i++) await Assert.ThrowsAsync<NotSupportedException>(() => AskAsync(new ChatMessage(ChatRole.User, "count")));
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => AskAsync(new ChatMessage(ChatRole.User, "count")));
         Assert.Equal(ProviderPathTelemetryChatClient.ToolFailureAdvice, error.Message);
         Assert.Equal(5, (await store.GetAsync(key, TestContext.Current.CancellationToken))!.NativeToolFailureCount);
-        Assert.Equal(ToolCompatibilityMode.Native, (await resolver.ResolveAsync(key, TestContext.Current.CancellationToken)).ToolMode);
+        await resolver.ResolveAsync(key, TestContext.Current.CancellationToken);
         scripted.Error = null;
         Assert.Equal(scripted.Answer, await AskAsync(new ChatMessage(ChatRole.User, "Hello")));
+    }
+
+    [Theory]
+    [InlineData("ollama", false, false)]
+    [InlineData("ollama", false, true)]
+    [InlineData("ollama", true, false)]
+    [InlineData("ollama", true, true)]
+    [InlineData("openai", false, false)]
+    [InlineData("openai", false, true)]
+    [InlineData("openai", true, false)]
+    [InlineData("openai", true, true)]
+    [InlineData("google", false, false)]
+    [InlineData("google", false, true)]
+    [InlineData("google", true, false)]
+    [InlineData("google", true, true)]
+    public async Task UnsupportedToolsGiveProviderIndependentAdviceForOwnersAndMembers(string provider, bool streaming, bool canChangeModel)
+    {
+        using var temp = new ObservationDirectory();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Kautuka:ContainerStateRoot"] = temp.Root }).Build();
+        var database = new KautukaDatabase(configuration);
+        database.EnsureReady();
+        var store = new SqliteProviderPathObservationStore(database);
+        var policy = new SqlitePlatformConfigurationProvider(database, new SqliteAgentDefinitionStore(configuration, database));
+        var scripted = new ObservationClient
+        {
+            Error = provider switch
+            {
+                "ollama" => new OllamaSharp.Models.Exceptions.ModelDoesNotSupportToolsException(),
+                "openai" => new System.ClientModel.ClientResultException("This model does not support tools.", new ToolErrorResponse(), null),
+                _ => new Google.GenAI.ClientError("Function calling is not enabled for this model.", 400, "INVALID_ARGUMENT", null),
+            }
+        };
+        using var client = new ProviderPathTelemetryChatClient(scripted, new(provider, "http://localhost/", "IChatClient", "test"), store,
+            new ProviderPathPolicyResolver(store, policy), new GatewayUsageCaptureAccessor(), NullLogger<ProviderPathTelemetryChatClient>.Instance, canChangeModel);
+        var options = new ChatOptions { Tools = [AIFunctionFactory.Create(() => "unused", "count")] };
+        async Task AskAsync()
+        {
+            if (!streaming) await client.GetResponseAsync([new(ChatRole.User, "count")], options, TestContext.Current.CancellationToken);
+            else await foreach (var _ in client.GetStreamingResponseAsync([new(ChatRole.User, "count")], options, TestContext.Current.CancellationToken)) { }
+        }
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(AskAsync);
+        Assert.Equal(canChangeModel ? ProviderPathTelemetryChatClient.ToolFailureAdvice : ProviderPathTelemetryChatClient.MemberToolFailureAdvice, error.Message);
+    }
+
+    [Fact]
+    public async Task OllamaUnsupportedToolProbeDoesNotAbortHelperSetup()
+    {
+        using var client = new ToolProbeClient();
+        var prober = new DefaultModelCapabilityProber(NullLogger<DefaultModelCapabilityProber>.Instance);
+        ProbedCapabilities result = await prober.ProbeAsync(client, TestContext.Current.CancellationToken);
+        Assert.False(result.SupportsFunctionCalling);
+    }
+
+    private sealed class ToolProbeClient : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            if (options?.Tools is { Count: > 0 }) throw new OllamaSharp.Models.Exceptions.ModelDoesNotSupportToolsException();
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Hello.")));
+        }
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            foreach (var update in (await GetResponseAsync(messages, options, cancellationToken)).ToChatResponseUpdates()) yield return update;
+        }
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class ToolErrorResponse : System.ClientModel.Primitives.PipelineResponse
+    {
+        public override int Status => 400;
+        public override string ReasonPhrase => "Bad Request";
+        protected override System.ClientModel.Primitives.PipelineResponseHeaders HeadersCore => null!;
+        public override Stream? ContentStream { get; set; }
+        public override BinaryData Content => BinaryData.FromString("{}");
+        public override BinaryData BufferContent(CancellationToken cancellationToken = default) => Content;
+        public override ValueTask<BinaryData> BufferContentAsync(CancellationToken cancellationToken = default) => ValueTask.FromResult(Content);
+        public override void Dispose() { }
     }
 
     private sealed class ObservationDirectory : IDisposable
@@ -250,9 +337,11 @@ public sealed class NativeToolApprovalTests
 
     private sealed class ChatEntryClient(bool streaming, string expectedResult) : IChatClient
     {
+        public string Setup { get; private set; } = "";
         public bool SawResult { get; private set; }
         private ChatResponse Reply(IEnumerable<ChatMessage> messages, ChatOptions? options)
         {
+            Setup = options?.Instructions + "\n" + string.Join("\n", messages.Where(message => message.Role == ChatRole.System).Select(message => message.Text));
             Assert.NotEmpty(options?.Tools ?? []);
             var result = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().LastOrDefault();
             if (result is not null)

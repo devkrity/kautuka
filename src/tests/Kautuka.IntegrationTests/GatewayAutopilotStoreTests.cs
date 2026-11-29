@@ -50,12 +50,13 @@ public sealed class GatewayAutopilotStoreTests
         var schedule = new GatewayAutopilotSchedule("schedule-zone", "owner", "agent", "a", "0 9 * * *", "bad-zone", "on", false,
             "", [], false, false, "never", null, "skip_silently", false, "", "", null, null, null, null);
         DateTimeOffset now = DateTimeOffset.UtcNow;
+        store.CreateSchedule(schedule);
         store.SetScheduleZoneWarning(schedule, true, now);
         store = new GatewayAutopilotStore(CreateDatabase(temp.SqlitePath));
         store.SetScheduleZoneWarning(schedule, true, now.AddMinutes(1));
         GatewayAutopilotNotification warning = Assert.Single(store.ListNotifications("owner", 100, 0, false));
         Assert.Equal("", warning.ScheduledRunId);
-        Assert.Contains("bad-zone", warning.PayloadJson!, StringComparison.Ordinal);
+        Assert.Contains("time zone is unrecognised", warning.PayloadJson!, StringComparison.Ordinal);
         Assert.Empty(store.ListNotifications("another-owner", 100, 0, false));
         Assert.True(store.MarkNotificationRead("owner", warning.Id, now));
         store.SetScheduleZoneWarning(schedule, true, now.AddMinutes(2));
@@ -63,7 +64,7 @@ public sealed class GatewayAutopilotStoreTests
         store.SetScheduleZoneWarning(schedule with { TimeZoneId = "UTC" }, false, now.AddMinutes(3));
         Assert.Empty(store.ListNotifications("owner", 100, 0, true));
         store.SetScheduleZoneWarning(schedule, true, now.AddMinutes(4));
-        Assert.Equal(2, store.ListNotifications("owner", 100, 0, false).Count);
+        Assert.Single(store.ListNotifications("owner", 100, 0, false));
         Assert.Empty(store.ListRuns("owner", null, 100, 0));
     }
 
@@ -75,6 +76,7 @@ public sealed class GatewayAutopilotStoreTests
         var schedule = new GatewayAutopilotSchedule("schedule-zone", "owner", "agent", "a", "0 9 * * *", "bad-zone", "on", false,
             "", [], false, false, "never", null, "skip_silently", false, "", "", null, null, null, null);
         GatewayScheduledRun run = CreateRun("blocked", AutopilotRunStatuses.Scheduled, DateTimeOffset.UtcNow) with { ScheduleId = schedule.Id, OwnerUserId = "owner" };
+        store.CreateSchedule(schedule);
         store.InsertRun(run);
         var launcher = new AutopilotRunLaunchService(store, null!, null!, null!, Microsoft.Extensions.Logging.Abstractions.NullLogger<AutopilotRunLaunchService>.Instance, null!);
         await launcher.LaunchAsync(schedule, run, TestContext.Current.CancellationToken);
@@ -87,7 +89,37 @@ public sealed class GatewayAutopilotStoreTests
         Assert.Contains("schedule_problem", warning.PayloadJson!, StringComparison.Ordinal);
         Assert.Contains("schedule-zone", warning.PayloadJson!, StringComparison.Ordinal);
         store.SetScheduleZoneWarning(schedule with { TimeZoneId = "UTC" }, false, DateTimeOffset.UtcNow);
-        Assert.Equal("resolved", Assert.Single(store.ListNotifications("owner", 100, 0, false)).Status);
+        Assert.Empty(store.ListNotifications("owner", 100, 0, false));
+    }
+
+    [Fact]
+    public void DeletingScheduleClearsItsWarningAndOrphansNeverReachInbox()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        KautukaDatabase database = CreateDatabase(temp.SqlitePath);
+        var store = new GatewayAutopilotStore(database);
+        var schedule = new GatewayAutopilotSchedule("schedule-internal-15", "owner", "agent", "helper-internal-27", "0 9 * * *", "bad-zone", "on", false,
+            "", [], false, false, "never", null, "skip_silently", false, "", "", null, null, null, null);
+        store.CreateSchedule(schedule);
+        store.SetScheduleZoneWarning(schedule, true, DateTimeOffset.UtcNow);
+        GatewayAutopilotNotification warning = Assert.Single(store.ListNotifications("owner", 100, 0, false));
+        string message = System.Text.Json.Nodes.JsonNode.Parse(warning.PayloadJson!)!["message"]!.GetValue<string>();
+        Assert.DoesNotContain(schedule.Id, message, StringComparison.Ordinal);
+        Assert.DoesNotContain(schedule.TargetId, message, StringComparison.Ordinal);
+        Assert.DoesNotContain(schedule.CronExpression, message, StringComparison.Ordinal);
+        Assert.False(store.DeleteSchedule(schedule.Id, "someone-else"));
+        Assert.Single(store.ListNotifications("owner", 100, 0, false));
+        Assert.True(store.DeleteSchedule(schedule.Id, "owner"));
+        Assert.Empty(store.ListNotifications("owner", 100, 0, false));
+        // Also exclude orphan warnings left by an older version or a concurrent stale response.
+        store.CreateSchedule(schedule);
+        store.SetScheduleZoneWarning(schedule, true, DateTimeOffset.UtcNow);
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection(database.ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM autopilot_schedules";
+        command.ExecuteNonQuery();
+        Assert.Empty(store.ListNotifications("owner", 100, 0, false));
     }
 
     private static GatewayScheduledRun CreateRun(string id, string status, DateTimeOffset createdAt) =>

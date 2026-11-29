@@ -1,13 +1,5 @@
 namespace Kautuka.Gateway.Infrastructure.ProviderPathPolicy;
 
-/// <summary>How tool/function-calling is executed on a given provider path.</summary>
-internal enum ToolCompatibilityMode
-{
-    /// <summary>Use the provider's native function-calling API.</summary>
-    Native,
-
-}
-
 /// <summary>How structured JSON responses are requested.</summary>
 internal enum JsonCompatibilityMode
 {

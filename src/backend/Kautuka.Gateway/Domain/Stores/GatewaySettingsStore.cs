@@ -484,14 +484,13 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
     {
         GatewayProviderPathPolicySettings settings = GatewayProviderPathPolicySettings.FromConfiguration(configurationProvider.GetCurrent());
         return new GatewayProviderPathPolicySettingsResponse(
-            settings.ToolNativePromotionThreshold,
             settings.ToolMinObservations,
             settings.ToolNativeDemotionThreshold,
             settings.StructuredJsonStrictPromotionThreshold,
             settings.StructuredJsonMinObservations,
             settings.VisionEnableThreshold,
             settings.ObservationDecayWindowDays,
-            settings.ProviderPathFallbackModeEnabled);
+            settings.ResponseCompatibilityEnabled);
     }
 
     public GatewayMemorySettingsResponse GetMemorySettingsPayload()
@@ -677,9 +676,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
     {
         var defaults = new GatewayProviderPathPolicySettings();
 
-        double toolNativePromotion = body.GetDoubleProperty(
-            "toolNativePromotionThreshold",
-            body.GetDoubleProperty("tool_native_promotion_threshold", defaults.ToolNativePromotionThreshold));
         int toolMinObservations = body.GetIntProperty(
             "toolMinObservations",
             body.GetIntProperty("tool_min_observations", defaults.ToolMinObservations));
@@ -698,20 +694,19 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         int observationDecayDays = body.GetIntProperty(
             "observationDecayWindowDays",
             body.GetIntProperty("observation_decay_window_days", defaults.ObservationDecayWindowDays));
-        bool fallbackEnabled = body.GetBoolProperty(
-            "providerPathFallbackModeEnabled",
-            body.GetBoolProperty("provider_path_fallback_mode_enabled", defaults.ProviderPathFallbackModeEnabled));
+        bool responseCompatibilityEnabled = body.GetBoolProperty(
+            "responseCompatibilityEnabled",
+            body.GetBoolProperty("response_compatibility_enabled", defaults.ResponseCompatibilityEnabled));
 
         return new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["provider_path.tool_native_promotion_threshold"] = toolNativePromotion.ToString(CultureInfo.InvariantCulture),
             ["provider_path.tool_min_observations"] = toolMinObservations.ToString(CultureInfo.InvariantCulture),
             ["provider_path.tool_native_demotion_threshold"] = toolNativeDemotion.ToString(CultureInfo.InvariantCulture),
             ["provider_path.structured_json_strict_promotion_threshold"] = structuredJsonPromotion.ToString(CultureInfo.InvariantCulture),
             ["provider_path.structured_json_min_observations"] = structuredJsonMinObs.ToString(CultureInfo.InvariantCulture),
             ["provider_path.vision_enable_threshold"] = visionEnable.ToString(CultureInfo.InvariantCulture),
             ["provider_path.observation_decay_window_days"] = observationDecayDays.ToString(CultureInfo.InvariantCulture),
-            ["provider_path.fallback_mode_enabled"] = fallbackEnabled ? "true" : "false",
+            ["provider_path.fallback_mode_enabled"] = responseCompatibilityEnabled ? "true" : "false",
         };
     }
 

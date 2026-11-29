@@ -22,18 +22,4 @@ internal static class GeminiParallelToolCallGuidance
         return string.Equals(normalized, "gemini", StringComparison.Ordinal) ? Text : string.Empty;
     }
 
-    internal static string Append(string combinedSystemContext, string guidance)
-    {
-        if (string.IsNullOrWhiteSpace(guidance))
-        {
-            return combinedSystemContext;
-        }
-
-        if (string.IsNullOrWhiteSpace(combinedSystemContext))
-        {
-            return guidance;
-        }
-
-        return combinedSystemContext + "\n\n" + guidance;
-    }
 }

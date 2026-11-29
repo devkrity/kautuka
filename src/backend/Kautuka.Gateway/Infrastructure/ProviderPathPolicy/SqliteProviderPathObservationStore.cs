@@ -25,7 +25,6 @@ internal sealed class SqliteProviderPathObservationStore(KautukaDatabase db) : I
         string LastObservedAt);
 
     internal sealed record EffectiveModeRow(
-        string ToolMode,
         string JsonMode,
         string VisionMode,
         string ReasoningMode,
@@ -98,7 +97,7 @@ internal sealed class SqliteProviderPathObservationStore(KautukaDatabase db) : I
 
         var row = await conn.QueryFirstOrDefaultAsync<EffectiveModeRow>(
             """
-            SELECT toolMode AS ToolMode, jsonMode AS JsonMode,
+            SELECT jsonMode AS JsonMode,
                    visionMode AS VisionMode, reasoningMode AS ReasoningMode,
                  resolved_at AS ResolvedAt
              FROM provider_path_effective_modes
@@ -111,8 +110,6 @@ internal sealed class SqliteProviderPathObservationStore(KautukaDatabase db) : I
         return new ProviderPathEffectiveMode
         {
             Key = key,
-            // Legacy PromptedJson records remain readable; tooling always uses the native protocol.
-            ToolMode = ToolCompatibilityMode.Native,
             JsonMode = Enum.Parse<JsonCompatibilityMode>(row.JsonMode),
             VisionMode = Enum.Parse<VisionCompatibilityMode>(row.VisionMode),
             ReasoningMode = Enum.Parse<ReasoningCompatibilityMode>(row.ReasoningMode),
@@ -132,9 +129,9 @@ internal sealed class SqliteProviderPathObservationStore(KautukaDatabase db) : I
             INSERT INTO provider_path_effective_modes
                 (pathKey, toolMode, jsonMode, visionMode, reasoningMode, resolved_at)
             VALUES
-                (@Key, @ToolMode, @JsonMode, @VisionMode, @ReasoningMode, @ResolvedAt)
+                (@Key, 'Native', @JsonMode, @VisionMode, @ReasoningMode, @ResolvedAt)
             ON CONFLICT(pathKey) DO UPDATE SET
-                toolMode      = excluded.toolMode,
+                toolMode      = 'Native',
                 jsonMode      = excluded.jsonMode,
                 visionMode    = excluded.visionMode,
                 reasoningMode = excluded.reasoningMode,
@@ -143,7 +140,6 @@ internal sealed class SqliteProviderPathObservationStore(KautukaDatabase db) : I
             new
             {
                 Key = mode.Key.ToStoreKey(),
-                ToolMode = mode.ToolMode.ToString(),
                 JsonMode = mode.JsonMode.ToString(),
                 VisionMode = mode.VisionMode.ToString(),
                 ReasoningMode = mode.ReasoningMode.ToString(),

@@ -788,28 +788,26 @@ internal sealed class GatewayOrganizationSettings
 
 internal sealed class GatewayProviderPathPolicySettings
 {
-    public double ToolNativePromotionThreshold { get; init; } = 0.80;
     public int ToolMinObservations { get; init; } = 5;
     public double ToolNativeDemotionThreshold { get; init; } = 0.40;
     public double StructuredJsonStrictPromotionThreshold { get; init; } = 0.90;
     public int StructuredJsonMinObservations { get; init; } = 5;
     public double VisionEnableThreshold { get; init; } = 0.80;
     public int ObservationDecayWindowDays { get; init; } = 30;
-    public bool ProviderPathFallbackModeEnabled { get; init; } = true;
+    public bool ResponseCompatibilityEnabled { get; init; } = true;
 
     public static GatewayProviderPathPolicySettings FromConfiguration(PlatformConfiguration configuration)
     {
         var p = configuration.ProviderPathPolicy;
         return new GatewayProviderPathPolicySettings
         {
-            ToolNativePromotionThreshold = p.ToolNativePromotionThreshold,
             ToolMinObservations = p.ToolMinObservations,
             ToolNativeDemotionThreshold = p.ToolNativeDemotionThreshold,
             StructuredJsonStrictPromotionThreshold = p.StructuredJsonStrictPromotionThreshold,
             StructuredJsonMinObservations = p.StructuredJsonMinObservations,
             VisionEnableThreshold = p.VisionEnableThreshold,
             ObservationDecayWindowDays = p.ObservationDecayWindowDays,
-            ProviderPathFallbackModeEnabled = p.ProviderPathFallbackModeEnabled,
+            ResponseCompatibilityEnabled = p.ResponseCompatibilityEnabled,
         };
     }
 }

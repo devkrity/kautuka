@@ -29,8 +29,8 @@ const structuredJsonStrictPromotionThresholdLabel = 'Structured JSON strict prom
 const structuredJsonStrictPromotionThresholdId = 'structured-json-strict-promotion-threshold';
 const structuredJsonMinObservationsLabel = 'Structured JSON min observations';
 const structuredJsonMinObservationsId = 'structured-json-min-observations';
-const providerPathFallbackModeLabel = 'Adapt structured output and reasoning to the model';
-const providerPathFallbackModeId = 'provider-path-fallback-mode-enabled';
+const responseCompatibilityLabel = 'Adapt model responses';
+const responseCompatibilityId = 'response-compatibility-enabled';
 
 export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?: 'workspace' | 'network-access' }) {
   const [activeSection, setActiveSection] = useState<string>(initialSection);
@@ -73,7 +73,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     structuredJsonMinObservations,
     visionEnableThreshold,
     observationDecayWindowDays,
-    providerPathFallbackModeEnabled,
+    responseCompatibilityEnabled,
     embeddingsEnabled,
     factPersistThreshold,
     factInjectThreshold,
@@ -117,7 +117,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     setStructuredJsonMinObservations,
     setVisionEnableThreshold,
     setObservationDecayWindowDays,
-    setProviderPathFallbackModeEnabled,
+    setResponseCompatibilityEnabled,
     setEmbeddingsEnabled,
     setFactPersistThreshold,
     setFactInjectThreshold,
@@ -556,18 +556,18 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                   <div className="rounded border border-border/70 p-3">
                     <label
                       className="flex items-center gap-2 text-sm font-medium"
-                      htmlFor={providerPathFallbackModeId}
+                      htmlFor={responseCompatibilityId}
                     >
                       <input
-                        id={providerPathFallbackModeId}
+                        id={responseCompatibilityId}
                         type="checkbox"
-                        checked={providerPathFallbackModeEnabled}
-                        onChange={(e) => setProviderPathFallbackModeEnabled(e.target.checked)}
+                        checked={responseCompatibilityEnabled}
+                        onChange={(e) => setResponseCompatibilityEnabled(e.target.checked)}
                       />
-                      {providerPathFallbackModeLabel}
+                      {responseCompatibilityLabel}
                     </label>
                     <p className="mt-2 text-xs text-muted-foreground">
-                      Adjusts response handling for model compatibility. Tools always use native tool calling.
+                      Controls structured output, image compatibility and reasoning handling. Tools always use native tool calling.
                     </p>
                   </div>
                 </div>

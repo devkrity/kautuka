@@ -15,6 +15,7 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
     private readonly IGatewayUsageCaptureAccessor usageCaptureAccessor;
     private readonly ILogger<ProviderPathTelemetryChatClient> logger;
     private readonly string pathStoreKey;
+    private readonly bool canChangeModel;
     private ProviderPathEffectiveMode? cachedMode;
 
     public ProviderPathTelemetryChatClient(
@@ -23,10 +24,11 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
         IProviderPathObservationStore store,
         IProviderPathPolicyResolver resolver,
         IGatewayUsageCaptureAccessor usageCaptureAccessor,
-        ILogger<ProviderPathTelemetryChatClient> logger)
+        ILogger<ProviderPathTelemetryChatClient> logger, bool canChangeModel = true)
         : base(innerClient)
     {
         this.pathKey = pathKey;
+        this.canChangeModel = canChangeModel;
         this.store = store;
         this.resolver = resolver;
         this.usageCaptureAccessor = usageCaptureAccessor;
@@ -61,8 +63,8 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
         }
         catch (Exception error) when (hasTools && IsToolProtocolFailure(error))
         {
-            if (await RecordToolFailureAsync(cancellationToken).ConfigureAwait(false))
-                throw new InvalidOperationException(ToolFailureAdvice, error);
+            if (await RecordToolFailureAsync(cancellationToken).ConfigureAwait(false) || IsUnsupportedToolModel(error))
+                throw new InvalidOperationException(canChangeModel ? ToolFailureAdvice : MemberToolFailureAdvice, error);
             throw;
         }
         if (response.Messages.SelectMany(static message => message.Contents).Any())
@@ -79,9 +81,6 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
 
             if (toolCalled)
                 await store.RecordNativeToolSuccessAsync(pathKey, cancellationToken).ConfigureAwait(false);
-            else if (options?.ToolMode is RequiredChatToolMode)
-                if (await RecordToolFailureAsync(cancellationToken).ConfigureAwait(false))
-                    throw new InvalidOperationException(ToolFailureAdvice);
         }
 
         if (effectiveOptions?.ResponseFormat == ChatResponseFormat.Json)
@@ -157,8 +156,8 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
             try { available = await updates.MoveNextAsync().ConfigureAwait(false); }
             catch (Exception error) when (hasTools && IsToolProtocolFailure(error))
             {
-                if (await RecordToolFailureAsync(cancellationToken).ConfigureAwait(false))
-                    throw new InvalidOperationException(ToolFailureAdvice, error);
+                if (await RecordToolFailureAsync(cancellationToken).ConfigureAwait(false) || IsUnsupportedToolModel(error))
+                    throw new InvalidOperationException(canChangeModel ? ToolFailureAdvice : MemberToolFailureAdvice, error);
                 throw;
             }
             if (!available) break;
@@ -195,9 +194,6 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
         {
             if (gotToolCall)
                 await store.RecordNativeToolSuccessAsync(pathKey, cancellationToken).ConfigureAwait(false);
-            else if (options?.ToolMode is RequiredChatToolMode)
-                if (await RecordToolFailureAsync(cancellationToken).ConfigureAwait(false))
-                    throw new InvalidOperationException(ToolFailureAdvice);
         }
 
         bool hadReasoning = reasoningBuffer.Length > 0;
@@ -225,10 +221,22 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
         }
     }
 
-    internal const string ToolFailureAdvice = "This model has repeatedly failed to use tools correctly. Choose another model for this helper that supports tool calling.";
+    internal const string ToolFailureAdvice = "This model cannot use this helper's tools reliably. Choose another model that supports tool calling.";
+
+    internal const string MemberToolFailureAdvice = "This model cannot use this helper's tools reliably. Ask your administrator to choose another model that supports tool calling.";
+
+    private static bool IsUnsupportedToolModel(Exception error)
+        => error is OllamaSharp.Models.Exceptions.ModelDoesNotSupportToolsException
+            || IsToolProtocolFailure(error) &&
+                (error.Message.Contains("not support", StringComparison.OrdinalIgnoreCase)
+                    || error.Message.Contains("unsupported", StringComparison.OrdinalIgnoreCase)
+                    || error.Message.Contains("doesn't support", StringComparison.OrdinalIgnoreCase)
+                    || error.Message.Contains("not enabled", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsToolProtocolFailure(Exception error)
-        => (error is NotSupportedException or System.Text.Json.JsonException
+        => error is OllamaSharp.Models.Exceptions.ModelDoesNotSupportToolsException
+            || (error is NotSupportedException or System.Text.Json.JsonException
+                || error is Google.GenAI.ApiException { StatusCode: 400 or 422 }
                 || error is System.ClientModel.ClientResultException { Status: 400 or 422 }
                 || error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.UnprocessableEntity })
             && (error.Message.Contains("tool", StringComparison.OrdinalIgnoreCase)

@@ -51,14 +51,13 @@ type AdvancedSettingsDraft = {
   personaTones: string;
   personaVerbosityLevels: string;
   providerCatalogSignature: string;
-  toolNativePromotionThreshold: string;
   toolMinObservations: string;
   toolNativeDemotionThreshold: string;
   structuredJsonStrictPromotionThreshold: string;
   structuredJsonMinObservations: string;
   visionEnableThreshold: string;
   observationDecayWindowDays: string;
-  providerPathFallbackModeEnabled: boolean;
+  responseCompatibilityEnabled: boolean;
   embeddingsEnabled: boolean;
   factPersistThreshold: string;
   factInjectThreshold: string;
@@ -152,7 +151,6 @@ function buildDraft(settings: AdvancedSettingsEntry): AdvancedSettingsDraft {
     personaTones: personaDefinitions.tones.join(', '),
     personaVerbosityLevels: personaDefinitions.verbosity_levels.join(', '),
     providerCatalogSignature: providerCatalogSignature(settings.providerTypeCatalog),
-    toolNativePromotionThreshold: String(settings.providerPathPolicy.toolNativePromotionThreshold),
     toolMinObservations: String(settings.providerPathPolicy.toolMinObservations),
     toolNativeDemotionThreshold: String(settings.providerPathPolicy.toolNativeDemotionThreshold),
     structuredJsonStrictPromotionThreshold: String(
@@ -163,8 +161,8 @@ function buildDraft(settings: AdvancedSettingsEntry): AdvancedSettingsDraft {
     ),
     visionEnableThreshold: String(settings.providerPathPolicy.visionEnableThreshold),
     observationDecayWindowDays: String(settings.providerPathPolicy.observationDecayWindowDays),
-    providerPathFallbackModeEnabled: Boolean(
-      settings.providerPathPolicy.providerPathFallbackModeEnabled
+    responseCompatibilityEnabled: Boolean(
+      settings.providerPathPolicy.responseCompatibilityEnabled
     ),
     embeddingsEnabled: Boolean(settings.memory.embeddingsEnabled),
     factPersistThreshold: String(settings.memory.factPersistThreshold),
@@ -228,7 +226,6 @@ export function useAdvancedTab() {
   const [personaTones, setPersonaTones] = useState('');
   const [personaVerbosityLevels, setPersonaVerbosityLevels] = useState('');
   const [providerTypeCatalog, setProviderTypeCatalog] = useState<ProviderCatalogEntry[]>([]);
-  const [toolNativePromotionThreshold, setToolNativePromotionThreshold] = useState('0.8');
   const [toolMinObservations, setToolMinObservations] = useState('5');
   const [toolNativeDemotionThreshold, setToolNativeDemotionThreshold] = useState('0.4');
   const [structuredJsonStrictPromotionThreshold, setStructuredJsonStrictPromotionThreshold] =
@@ -236,7 +233,7 @@ export function useAdvancedTab() {
   const [structuredJsonMinObservations, setStructuredJsonMinObservations] = useState('5');
   const [visionEnableThreshold, setVisionEnableThreshold] = useState('0.8');
   const [observationDecayWindowDays, setObservationDecayWindowDays] = useState('30');
-  const [providerPathFallbackModeEnabled, setProviderPathFallbackModeEnabled] = useState(true);
+  const [responseCompatibilityEnabled, setResponseCompatibilityEnabled] = useState(true);
   const [embeddingsEnabled, setEmbeddingsEnabled] = useState(false);
   const [factPersistThreshold, setFactPersistThreshold] = useState('0.7');
   const [factInjectThreshold, setFactInjectThreshold] = useState('0.6');
@@ -276,14 +273,13 @@ export function useAdvancedTab() {
     setPersonaStyles(draft.personaStyles);
     setPersonaTones(draft.personaTones);
     setPersonaVerbosityLevels(draft.personaVerbosityLevels);
-    setToolNativePromotionThreshold(draft.toolNativePromotionThreshold);
     setToolMinObservations(draft.toolMinObservations);
     setToolNativeDemotionThreshold(draft.toolNativeDemotionThreshold);
     setStructuredJsonStrictPromotionThreshold(draft.structuredJsonStrictPromotionThreshold);
     setStructuredJsonMinObservations(draft.structuredJsonMinObservations);
     setVisionEnableThreshold(draft.visionEnableThreshold);
     setObservationDecayWindowDays(draft.observationDecayWindowDays);
-    setProviderPathFallbackModeEnabled(draft.providerPathFallbackModeEnabled);
+    setResponseCompatibilityEnabled(draft.responseCompatibilityEnabled);
     setEmbeddingsEnabled(draft.embeddingsEnabled);
     setFactPersistThreshold(draft.factPersistThreshold);
     setFactInjectThreshold(draft.factInjectThreshold);
@@ -336,14 +332,13 @@ export function useAdvancedTab() {
       personaTones,
       personaVerbosityLevels,
       providerCatalogSignature: providerCatalogSignature(providerTypeCatalog),
-      toolNativePromotionThreshold,
       toolMinObservations,
       toolNativeDemotionThreshold,
       structuredJsonStrictPromotionThreshold,
       structuredJsonMinObservations,
       visionEnableThreshold,
       observationDecayWindowDays,
-      providerPathFallbackModeEnabled,
+      responseCompatibilityEnabled,
       embeddingsEnabled,
       factPersistThreshold,
       factInjectThreshold,
@@ -381,7 +376,7 @@ export function useAdvancedTab() {
       personaTones,
       personaVerbosityLevels,
       providerTypeCatalog,
-      providerPathFallbackModeEnabled,
+      responseCompatibilityEnabled,
       releaseChannel,
       sandboxCpus,
       sandboxImage,
@@ -396,7 +391,6 @@ export function useAdvancedTab() {
       timeZone,
       toolMinObservations,
       toolNativeDemotionThreshold,
-      toolNativePromotionThreshold,
       visionEnableThreshold,
       visionRouteAllowed,
     ]
@@ -447,14 +441,13 @@ export function useAdvancedTab() {
         'providerCatalogSignature',
       ]),
       'provider-path': haveFieldsChanged(baselineDraft, currentDraft, [
-        'toolNativePromotionThreshold',
         'toolMinObservations',
         'toolNativeDemotionThreshold',
         'structuredJsonStrictPromotionThreshold',
         'structuredJsonMinObservations',
         'visionEnableThreshold',
         'observationDecayWindowDays',
-        'providerPathFallbackModeEnabled',
+        'responseCompatibilityEnabled',
       ]),
       memory: haveFieldsChanged(baselineDraft, currentDraft, [
         'embeddingsEnabled',
@@ -530,7 +523,6 @@ export function useAdvancedTab() {
     },
     providerTypeCatalog: normalizeProviderCatalog(providerTypeCatalog),
     providerPathPolicy: {
-      toolNativePromotionThreshold: Number.parseFloat(toolNativePromotionThreshold) || 0.8,
       toolMinObservations: Number.parseInt(toolMinObservations, 10) || 5,
       toolNativeDemotionThreshold: Number.parseFloat(toolNativeDemotionThreshold) || 0.4,
       structuredJsonStrictPromotionThreshold:
@@ -538,7 +530,7 @@ export function useAdvancedTab() {
       structuredJsonMinObservations: Number.parseInt(structuredJsonMinObservations, 10) || 5,
       visionEnableThreshold: Number.parseFloat(visionEnableThreshold) || 0.8,
       observationDecayWindowDays: Number.parseInt(observationDecayWindowDays, 10) || 30,
-      providerPathFallbackModeEnabled,
+      responseCompatibilityEnabled,
     },
     memory: {
       embeddingsEnabled,
@@ -635,7 +627,7 @@ export function useAdvancedTab() {
       },
       {
         title: 'Provider Path Fallback',
-        value: providerPathFallbackModeEnabled ? 'Enabled' : 'Disabled',
+        value: responseCompatibilityEnabled ? 'Enabled' : 'Disabled',
       },
       {
         title: 'Provider Catalog',
@@ -656,7 +648,7 @@ export function useAdvancedTab() {
       hasUnsavedChanges,
       injectionTokenBudget,
       providerTypeCatalog.length,
-      providerPathFallbackModeEnabled,
+      responseCompatibilityEnabled,
       result?.message,
       noteLength,
       noteCategories,
@@ -697,14 +689,13 @@ export function useAdvancedTab() {
     personaTones,
     personaVerbosityLevels,
     providerTypeCatalog,
-    toolNativePromotionThreshold,
     toolMinObservations,
     toolNativeDemotionThreshold,
     structuredJsonStrictPromotionThreshold,
     structuredJsonMinObservations,
     visionEnableThreshold,
     observationDecayWindowDays,
-    providerPathFallbackModeEnabled,
+    responseCompatibilityEnabled,
     embeddingsEnabled,
     factPersistThreshold,
     factInjectThreshold,
@@ -746,14 +737,13 @@ export function useAdvancedTab() {
     setPersonaTones,
     setPersonaVerbosityLevels,
     setProviderTypeCatalog,
-    setToolNativePromotionThreshold,
     setToolMinObservations,
     setToolNativeDemotionThreshold,
     setStructuredJsonStrictPromotionThreshold,
     setStructuredJsonMinObservations,
     setVisionEnableThreshold,
     setObservationDecayWindowDays,
-    setProviderPathFallbackModeEnabled,
+    setResponseCompatibilityEnabled,
     setEmbeddingsEnabled,
     setFactPersistThreshold,
     setFactInjectThreshold,

@@ -17,12 +17,11 @@ internal sealed class ProviderPathPolicyResolver(
         var obs = await store.GetAsync(key, ct).ConfigureAwait(false);
         bool unreliable = obs is not null && obs.NativeToolFailureCount >= policy.ToolMinObservations
             && obs.NativeToolSuccessRate <= policy.ToolNativeDemotionThreshold;
-        if (!policy.ProviderPathFallbackModeEnabled)
+        if (!policy.ResponseCompatibilityEnabled)
         {
             return new ProviderPathEffectiveMode
             {
                 Key = key,
-                ToolMode = ToolCompatibilityMode.Native,
                 ToolCallingUnreliable = unreliable,
                 JsonMode = JsonCompatibilityMode.Relaxed,
                 VisionMode = VisionCompatibilityMode.Disabled,
@@ -41,7 +40,6 @@ internal sealed class ProviderPathPolicyResolver(
         var resolved = new ProviderPathEffectiveMode
         {
             Key = key,
-            ToolMode = ToolCompatibilityMode.Native,
             ToolCallingUnreliable = unreliable,
             JsonMode = jsonMode,
             VisionMode = visionMode,
