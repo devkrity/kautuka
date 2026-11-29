@@ -267,11 +267,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         state.PersistRawSettingsAuthoritatively(BuildProviderPathPolicyRawSettings(body));
     }
 
-    public void SaveMemorySettings(JsonElement body)
-    {
-        state.PersistRawSettingsAuthoritatively(BuildMemoryRawSettings(body));
-    }
-
     public GatewaySystemSettingsResponse GetPayload() => new(
         new GatewaySystemSettingsPayload(
             state.SystemSettings.LogLevel,

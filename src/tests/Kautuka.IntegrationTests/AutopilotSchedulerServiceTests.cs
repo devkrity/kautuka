@@ -32,6 +32,28 @@ public sealed class AutopilotSchedulerServiceTests
         Assert.Equal(1, completedTicks);
     }
 
+    [Fact]
+    public async Task ZoneWarningsAreCheckedAtStartupAndWhenDueNotOnEveryTick()
+    {
+        var schedule = new GatewayAutopilotSchedule("schedule-zone", "owner", "agent", "a", "0 9 * * *", "bad-zone", "on", false,
+            "", [], false, false, "never", null, "skip_silently", false, "", "", DateTimeOffset.UtcNow.ToString("O"), null, null, null);
+        var store = new RecordingAutopilotStore(schedule) { IncludeInStartup = true, LeaseEnabled = false };
+        var scheduler = new AutopilotSchedulerService(store, new NoOpApprovalStore(), null!, null!, null!, new TestGatewayWorkflowStore(), NullLogger<AutopilotSchedulerService>.Instance);
+        scheduler.CheckScheduleTimeZones();
+        Assert.Equal(1, store.AllScheduleReads);
+        Assert.Equal(1, store.ZoneWarningChecks);
+        Assert.Null(store.LastScheduleUpdate!.NextDueAt);
+        await scheduler.RunCycleOnceAsync(TestContext.Current.CancellationToken);
+        await scheduler.RunCycleOnceAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, store.AllScheduleReads);
+        Assert.Equal(1, store.ZoneWarningChecks);
+        store.LeaseEnabled = true;
+        await scheduler.RunCycleOnceAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, store.ZoneWarningChecks);
+        Assert.Empty(store.InsertedRuns);
+        Assert.Null(store.LastScheduleUpdate!.NextDueAt);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
@@ -282,14 +304,20 @@ public sealed class AutopilotSchedulerServiceTests
         public List<GatewayAutopilotSuppression> Suppressions { get; } = [];
         public List<string> TransitionTargets { get; } = [];
         public bool ScheduleUpdated { get; private set; }
+        public bool IncludeInStartup { get; set; }
+        public bool LeaseEnabled { get; set; } = true;
+        public int AllScheduleReads { get; private set; }
+        public int ZoneWarningChecks { get; private set; }
+        public GatewayAutopilotSchedule? LastScheduleUpdate { get; private set; }
+        public void SetScheduleZoneWarning(GatewayAutopilotSchedule schedule, bool invalid, DateTimeOffset nowUtc) => ZoneWarningChecks++;
 
         public GatewayAutopilotSchedule CreateSchedule(GatewayAutopilotSchedule schedule) => throw new NotSupportedException();
-        public bool UpdateSchedule(GatewayAutopilotSchedule schedule) { ScheduleUpdated = true; return true; }
+        public bool UpdateSchedule(GatewayAutopilotSchedule schedule) { ScheduleUpdated = true; LastScheduleUpdate = schedule; return true; }
         public bool DeleteSchedule(string scheduleId, string ownerUserId) => throw new NotSupportedException();
         public GatewayAutopilotSchedule? GetSchedule(string scheduleId) => scheduleId == schedule.Id ? schedule : null;
         public IReadOnlyList<GatewayAutopilotSchedule> ListSchedulesByOwner(string ownerUserId) => throw new NotSupportedException();
-        public IReadOnlyList<GatewayAutopilotSchedule> ListAllSchedules(int limit, int offset) => [];
-        public IReadOnlyList<GatewayAutopilotSchedule> LeaseDueSchedules(string leaseOwner, DateTimeOffset nowUtc, TimeSpan leaseDuration, int limit) => [schedule];
+        public IReadOnlyList<GatewayAutopilotSchedule> ListAllSchedules(int limit, int offset) { AllScheduleReads++; return IncludeInStartup && offset == 0 ? [schedule] : []; }
+        public IReadOnlyList<GatewayAutopilotSchedule> LeaseDueSchedules(string leaseOwner, DateTimeOffset nowUtc, TimeSpan leaseDuration, int limit) => LeaseEnabled ? [schedule] : [];
         public GatewayScheduledRun InsertRun(GatewayScheduledRun run) { InsertedRuns.Add(run); return run; }
         public GatewayScheduledRun? GetLatestRunBySchedule(string scheduleId) => existingNonTerminal;
         public GatewayScheduledRun? GetLatestNonTerminalRunBySchedule(string scheduleId)

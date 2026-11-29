@@ -21,7 +21,15 @@ internal sealed class AutopilotRunLaunchService(
     {
         if (RegionalSettings.Zone(schedule.TimeZoneId) is null)
         {
-            autopilotStore.SetScheduleZoneWarning(schedule, true, DateTimeOffset.UtcNow);
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            autopilotStore.SetScheduleZoneWarning(schedule, true, now);
+            GatewayScheduledRun blocked = autopilotStore.GetRunById(run.Id) ?? run;
+            if (!AutopilotRunStatuses.IsTerminal(blocked.Status))
+                autopilotStore.TransitionRunState(blocked.Id, blocked.Status, AutopilotRunStatuses.Failed,
+                    "The schedule cannot run because its time zone is unrecognised. Edit the schedule and choose a time zone.",
+                    null, blocked.SessionId, blocked.RuntimeRunId, blocked.PreRunApprovalRequestId, now, false, true);
+            if (blocked.PreRunApprovalRequestId is { Length: > 0 } requestId)
+                approvalStore.Expire(requestId, now, "The schedule cannot run because its time zone is unrecognised.");
             return;
         }
         GatewayScheduledRun current = autopilotStore.GetRunById(run.Id) ?? run;

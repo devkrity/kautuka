@@ -9,18 +9,18 @@ internal sealed class ProviderPathPolicySettings
     // --- Tool execution ---
 
     /// <summary>
-    /// Native tool success rate required to promote a path from PromptedJson → Native.
+    /// Legacy promotion setting retained for existing settings payloads; tools no longer switch modes.
     /// Range 0–1. Default 0.8 (80 % success over min observations).
     /// </summary>
     public double ToolNativePromotionThreshold { get; init; } = 0.80;
 
     /// <summary>
-    /// Minimum tool-call observations before promotion/demotion decisions are made.
+    /// Minimum actual tool-calling failures before showing model advice.
     /// </summary>
     public int ToolMinObservations { get; init; } = 5;
 
     /// <summary>
-    /// Native tool success rate at which a path is demoted from Native → PromptedJson.
+    /// Native tool success rate below which repeated failures show model advice.
     /// Range 0–1. Default 0.4.
     /// </summary>
     public double ToolNativeDemotionThreshold { get; init; } = 0.40;

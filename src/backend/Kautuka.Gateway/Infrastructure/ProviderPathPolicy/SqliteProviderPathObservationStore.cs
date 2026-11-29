@@ -111,7 +111,8 @@ internal sealed class SqliteProviderPathObservationStore(KautukaDatabase db) : I
         return new ProviderPathEffectiveMode
         {
             Key = key,
-            ToolMode = Enum.Parse<ToolCompatibilityMode>(row.ToolMode),
+            // Legacy PromptedJson records remain readable; tooling always uses the native protocol.
+            ToolMode = ToolCompatibilityMode.Native,
             JsonMode = Enum.Parse<JsonCompatibilityMode>(row.JsonMode),
             VisionMode = Enum.Parse<VisionCompatibilityMode>(row.VisionMode),
             ReasoningMode = Enum.Parse<ReasoningCompatibilityMode>(row.ReasoningMode),

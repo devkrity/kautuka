@@ -6,8 +6,6 @@ internal enum ToolCompatibilityMode
     /// <summary>Use the provider's native function-calling API.</summary>
     Native,
 
-    /// <summary>Encode tool intent as a structured JSON prompt (fallback).</summary>
-    PromptedJson,
 }
 
 /// <summary>How structured JSON responses are requested.</summary>

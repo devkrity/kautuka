@@ -53,4 +53,25 @@ describe('AutopilotActivityPanels', () => {
     expect(screen.getByText('Finished successfully')).toBeInTheDocument();
     expect(markInboxRead).toHaveBeenCalledWith('notification-1');
   });
+  it('shows a named schedule problem, opens its editor, and hides it after resolution', async () => {
+    const schedule = { id: 'schedule-zone', targetType: 'agent', targetId: 'agent-1', cronExpression: '0 9 * * *', timeZoneId: 'bad-zone', mode: 'on', isPaused: false } as AutopilotSchedule;
+    const warning = { id: 'warning', isRead: false, status: 'invalid_time_zone', payloadJson: JSON.stringify({ scheduleId: schedule.id, message: 'Its time zone is unrecognised.' }) } as AutopilotInboxItem;
+    const setDraftFromSchedule = vi.fn();
+    const setEditingScheduleId = vi.fn();
+    const setShowScheduleForm = vi.fn();
+    const props = { schedules: [schedule], runs: [], inbox: [warning], agents: [{ id: 'agent-1', name: 'Planner' }], setDraft: vi.fn(), setEditingScheduleId, setDraftFromSchedule, setShowScheduleForm, pauseSchedule: vi.fn(), resumeSchedule: vi.fn(), runNow: vi.fn(), deleteSchedule: vi.fn(), markInboxRead: vi.fn(), mutating: false };
+    const view = render(<AutopilotActivityPanels {...props} />);
+    await userEvent.click(screen.getByRole('button', { name: /inbox notifications/i }));
+    expect(screen.getByText('Schedule needs attention: Planner')).toBeInTheDocument();
+    expect(screen.queryByText(/Run finished/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Daily at 9 am.*bad-zone.*unrecognised/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Edit schedule' }));
+    expect(setEditingScheduleId).toHaveBeenCalledWith('schedule-zone');
+    expect(setDraftFromSchedule).toHaveBeenCalledWith('schedule-zone');
+    expect(setShowScheduleForm).toHaveBeenCalledWith(true);
+    view.rerender(<AutopilotActivityPanels {...props} inbox={[{ ...warning, status: 'resolved', isRead: true }]} />);
+    expect(screen.queryByText('Schedule needs attention: Planner')).not.toBeInTheDocument();
+    expect(screen.queryByText('Its time zone is unrecognised.')).not.toBeInTheDocument();
+  });
+
 });

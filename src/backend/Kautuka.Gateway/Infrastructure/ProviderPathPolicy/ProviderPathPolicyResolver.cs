@@ -14,12 +14,16 @@ internal sealed class ProviderPathPolicyResolver(
         var config = configProvider.GetCurrent();
         var policy = config.ProviderPathPolicy;
 
+        var obs = await store.GetAsync(key, ct).ConfigureAwait(false);
+        bool unreliable = obs is not null && obs.NativeToolFailureCount >= policy.ToolMinObservations
+            && obs.NativeToolSuccessRate <= policy.ToolNativeDemotionThreshold;
         if (!policy.ProviderPathFallbackModeEnabled)
         {
             return new ProviderPathEffectiveMode
             {
                 Key = key,
                 ToolMode = ToolCompatibilityMode.Native,
+                ToolCallingUnreliable = unreliable,
                 JsonMode = JsonCompatibilityMode.Relaxed,
                 VisionMode = VisionCompatibilityMode.Disabled,
                 ReasoningMode = ReasoningCompatibilityMode.TextFirst,
@@ -27,10 +31,9 @@ internal sealed class ProviderPathPolicyResolver(
             };
         }
 
-        var obs = await store.GetAsync(key, ct).ConfigureAwait(false);
         var cached = await store.GetEffectiveModeAsync(key, ct).ConfigureAwait(false);
 
-        ToolCompatibilityMode toolMode = ResolveToolMode(obs, policy, cached);
+
         JsonCompatibilityMode jsonMode = ResolveJsonMode(obs, policy, cached);
         VisionCompatibilityMode visionMode = ResolveVisionMode(obs, policy, cached);
         ReasoningCompatibilityMode reasoningMode = ResolveReasoningMode(obs, cached);
@@ -38,7 +41,8 @@ internal sealed class ProviderPathPolicyResolver(
         var resolved = new ProviderPathEffectiveMode
         {
             Key = key,
-            ToolMode = toolMode,
+            ToolMode = ToolCompatibilityMode.Native,
+            ToolCallingUnreliable = unreliable,
             JsonMode = jsonMode,
             VisionMode = visionMode,
             ReasoningMode = reasoningMode,
@@ -47,24 +51,6 @@ internal sealed class ProviderPathPolicyResolver(
 
         await store.SaveEffectiveModeAsync(resolved, ct).ConfigureAwait(false);
         return resolved;
-    }
-
-    private static ToolCompatibilityMode ResolveToolMode(
-        ProviderPathObservation? obs,
-        ProviderPathPolicySettings policy,
-        ProviderPathEffectiveMode? cached)
-    {
-        if (obs is null || obs.TotalToolAttempts < policy.ToolMinObservations)
-            return cached?.ToolMode ?? ToolCompatibilityMode.Native;
-
-        double rate = obs.NativeToolSuccessRate;
-        if (rate >= policy.ToolNativePromotionThreshold)
-            return ToolCompatibilityMode.Native;
-        if (rate <= policy.ToolNativeDemotionThreshold)
-            return ToolCompatibilityMode.PromptedJson;
-
-        // Borderline — keep current mode to avoid oscillation.
-        return cached?.ToolMode ?? ToolCompatibilityMode.Native;
     }
 
     private static JsonCompatibilityMode ResolveJsonMode(

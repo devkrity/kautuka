@@ -143,7 +143,7 @@ internal sealed class AgentRuntimeFactory(
             EffectivePersonaProfile persona = BuildPersonaProfile(personaProfile);
             HelperSetupTemplates copy = resumedBehavior?.PromptSnapshot is { } saved
                 ? new HelperSetupTemplates(saved.Templates) : HelperSetupTemplates.Load(settingsStore);
-            string source = resumedBehavior?.PromptSnapshot?.ExecutionSource ?? executionSource ?? "web";
+            string source = isContinuationResume ? "approval_continuation" : executionSource ?? resumedBehavior?.PromptSnapshot?.ExecutionSource ?? "web";
             string zone = RegionalSettings.EffectiveZone(settingsStore, userId, config.System.TimeZone);
             EffectiveRuntimeGrounding runtimeGrounding = HelperPromptComposer.Grounding(config.System.Locale, zone, clock ?? TimeProvider.System, copy);
             string serializedModelVisibleContext = string.Empty;
@@ -194,7 +194,10 @@ internal sealed class AgentRuntimeFactory(
             string[] connectors = config.McpServers.Where(server => connectorIds.Contains(server.Id)).Select(server => server.Name).Order(StringComparer.Ordinal).ToArray();
             string baseInstructions = resumedBehavior?.PromptSnapshot?.BaseInstructions ?? HelperPromptComposer.BuildBase(copy, agentDef, personaProfile, owner,
                 state?.OrganizationSettings ?? new GatewayOrganizationSettings(), toolSet.Catalogue, connectors, skillAdvertisingContext, toolCallGuidance);
-            var snapshot = new HelperPromptSnapshot(1, baseInstructions, memoryContext, source, copy.ToJson());
+            var dynamicTemplates = new JsonObject();
+            foreach (string key in new[] { "person", "automated_person", "time", "unknown_time" })
+                dynamicTemplates[key] = copy.ToJson()[key]?.DeepClone();
+            var snapshot = new HelperPromptSnapshot(1, baseInstructions, memoryContext, null, dynamicTemplates);
             string suffix = HelperPromptComposer.Suffix(copy, memoryContext, person, source, runtimeGrounding);
             string combinedContext = baseInstructions + "\n\n" + suffix;
             var chatOptions = new ChatOptions
@@ -304,8 +307,12 @@ internal sealed class AgentRuntimeFactory(
             effectiveBehavior = effectiveBehavior with
             {
                 RuntimeGrounding = runtimeGrounding,
-                CombinedSystemContext = combinedContext,
-                SystemContextSections = [new("baseInstructions", baseInstructions), new("runContext", suffix)],
+                CombinedSystemContext = null,
+                SerializedModelVisibleContext = null,
+                SkillAdvertisingContext = null,
+                ScopeContractContext = null,
+                MemoryContext = null,
+                SystemContextSections = [new("runContext", HelperPromptComposer.Suffix(copy, "", person, source, runtimeGrounding))],
                 PromptSnapshot = snapshot,
             };
             KautukaAgentSession.BindWorkspace(

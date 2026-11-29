@@ -42,14 +42,6 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
         ProviderPathEffectiveMode mode = await GetModeAsync(cancellationToken).ConfigureAwait(false);
 
         bool hasTools = options?.Tools is { Count: > 0 };
-        bool usePromptedJsonFallback = hasTools && mode.ToolMode == ToolCompatibilityMode.PromptedJson;
-
-        if (usePromptedJsonFallback)
-        {
-            ProviderPathTelemetryChatClientLog.PromptedJsonModeActive(logger, pathStoreKey);
-            return await RunPromptedJsonGetResponseAsync(chatMessages, options!, cancellationToken).ConfigureAwait(false);
-        }
-
         usageCaptureAccessor.RecordProviderRequestStarted();
 
         ChatOptions? effectiveOptions = options;
@@ -62,7 +54,17 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
             effectiveOptions = relaxedOptions;
         }
 
-        ChatResponse response = await base.GetResponseAsync(chatMessages, effectiveOptions, cancellationToken).ConfigureAwait(false);
+        ChatResponse response;
+        try
+        {
+            response = await base.GetResponseAsync(chatMessages, effectiveOptions, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (hasTools && IsToolProtocolFailure(error))
+        {
+            if (await RecordToolFailureAsync(cancellationToken).ConfigureAwait(false))
+                throw new InvalidOperationException(ToolFailureAdvice, error);
+            throw;
+        }
         if (response.Messages.SelectMany(static message => message.Contents).Any())
         {
             usageCaptureAccessor.RecordFirstModelOutput(DateTimeOffset.UtcNow);
@@ -77,8 +79,9 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
 
             if (toolCalled)
                 await store.RecordNativeToolSuccessAsync(pathKey, cancellationToken).ConfigureAwait(false);
-            else
-                await store.RecordNativeToolFailureAsync(pathKey, cancellationToken).ConfigureAwait(false);
+            else if (options?.ToolMode is RequiredChatToolMode)
+                if (await RecordToolFailureAsync(cancellationToken).ConfigureAwait(false))
+                    throw new InvalidOperationException(ToolFailureAdvice);
         }
 
         if (effectiveOptions?.ResponseFormat == ChatResponseFormat.Json)
@@ -128,24 +131,6 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
         ProviderPathEffectiveMode mode = await GetModeAsync(cancellationToken).ConfigureAwait(false);
 
         bool hasTools = options?.Tools is { Count: > 0 };
-        bool usePromptedJsonFallback = hasTools && mode.ToolMode == ToolCompatibilityMode.PromptedJson;
-
-        if (usePromptedJsonFallback)
-        {
-            ProviderPathTelemetryChatClientLog.PromptedJsonStreamingModeActive(logger, pathStoreKey);
-
-            ChatResponse completed = await RunPromptedJsonGetResponseAsync(chatMessages, options!, cancellationToken).ConfigureAwait(false);
-            foreach (ChatMessage msg in completed.Messages)
-            {
-                yield return new ChatResponseUpdate
-                {
-                    Contents = [.. msg.Contents],
-                    Role = msg.Role,
-                };
-            }
-            yield break;
-        }
-
         ChatOptions? effectiveOptions = options;
         if (effectiveOptions?.ResponseFormat == ChatResponseFormat.Json
             && mode.JsonMode == JsonCompatibilityMode.Relaxed)
@@ -163,9 +148,21 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
 
         usageCaptureAccessor.RecordProviderRequestStarted();
 
-        await foreach (ChatResponseUpdate update in base.GetStreamingResponseAsync(
-            chatMessages, effectiveOptions, cancellationToken).ConfigureAwait(false))
+        IAsyncEnumerator<ChatResponseUpdate> updates = base.GetStreamingResponseAsync(chatMessages, effectiveOptions, cancellationToken)
+            .GetAsyncEnumerator(cancellationToken);
+        await using var updatesLifetime = updates.ConfigureAwait(false);
+        while (true)
         {
+            bool available;
+            try { available = await updates.MoveNextAsync().ConfigureAwait(false); }
+            catch (Exception error) when (hasTools && IsToolProtocolFailure(error))
+            {
+                if (await RecordToolFailureAsync(cancellationToken).ConfigureAwait(false))
+                    throw new InvalidOperationException(ToolFailureAdvice, error);
+                throw;
+            }
+            if (!available) break;
+            ChatResponseUpdate update = updates.Current;
             if (!firstOutputRecorded && update.Contents.Count > 0)
             {
                 firstOutputRecorded = true;
@@ -198,8 +195,9 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
         {
             if (gotToolCall)
                 await store.RecordNativeToolSuccessAsync(pathKey, cancellationToken).ConfigureAwait(false);
-            else
-                await store.RecordNativeToolFailureAsync(pathKey, cancellationToken).ConfigureAwait(false);
+            else if (options?.ToolMode is RequiredChatToolMode)
+                if (await RecordToolFailureAsync(cancellationToken).ConfigureAwait(false))
+                    throw new InvalidOperationException(ToolFailureAdvice);
         }
 
         bool hadReasoning = reasoningBuffer.Length > 0;
@@ -225,6 +223,22 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
                 };
             }
         }
+    }
+
+    internal const string ToolFailureAdvice = "This model has repeatedly failed to use tools correctly. Choose another model for this helper that supports tool calling.";
+
+    private static bool IsToolProtocolFailure(Exception error)
+        => (error is NotSupportedException or System.Text.Json.JsonException
+                || error is System.ClientModel.ClientResultException { Status: 400 or 422 }
+                || error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.UnprocessableEntity })
+            && (error.Message.Contains("tool", StringComparison.OrdinalIgnoreCase)
+                || error.Message.Contains("function", StringComparison.OrdinalIgnoreCase));
+
+    private async ValueTask<bool> RecordToolFailureAsync(CancellationToken ct)
+    {
+        await store.RecordNativeToolFailureAsync(pathKey, ct).ConfigureAwait(false);
+        cachedMode = await resolver.ResolveAsync(pathKey, ct).ConfigureAwait(false);
+        return cachedMode.ToolCallingUnreliable;
     }
 
     private async ValueTask<ProviderPathEffectiveMode> GetModeAsync(CancellationToken ct)

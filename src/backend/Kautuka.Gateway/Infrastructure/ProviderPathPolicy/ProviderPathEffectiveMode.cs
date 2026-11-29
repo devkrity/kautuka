@@ -10,6 +10,8 @@ internal sealed record ProviderPathEffectiveMode
 
     public ToolCompatibilityMode ToolMode { get; init; } = ToolCompatibilityMode.Native;
 
+    public bool ToolCallingUnreliable { get; init; }
+
     public JsonCompatibilityMode JsonMode { get; init; } = JsonCompatibilityMode.Relaxed;
 
     public VisionCompatibilityMode VisionMode { get; init; } = VisionCompatibilityMode.Disabled;

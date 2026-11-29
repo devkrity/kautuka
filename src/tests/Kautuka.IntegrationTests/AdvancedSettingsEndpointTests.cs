@@ -46,38 +46,41 @@ public sealed class AdvancedSettingsEndpointTests
     }
 
     [Fact]
-    public async Task MemorySettingsEndpointsRoundTrip()
+    public async Task MemorySettingsUseTheAdvancedSave()
     {
         await using var fixture = await ProviderModelFixture.CreateAsync();
         string accessToken = await fixture.LoginAsBootstrapAdminAsync();
 
         using JsonDocument initial = await fixture.SendJsonAsync(
             HttpMethod.Get,
-            "/api/settings/memory",
+            "/api/settings/advanced",
             null,
             accessToken);
 
-        Assert.True(initial.RootElement.TryGetProperty("embeddingsEnabled", out _));
-        Assert.True(initial.RootElement.TryGetProperty("factPersistThreshold", out _));
-        Assert.True(initial.RootElement.TryGetProperty("maxInjectedFacts", out _));
+        Assert.True(initial.RootElement.GetProperty("memory").TryGetProperty("embeddingsEnabled", out _));
+        Assert.True(initial.RootElement.GetProperty("memory").TryGetProperty("factPersistThreshold", out _));
+        Assert.True(initial.RootElement.GetProperty("memory").TryGetProperty("maxInjectedFacts", out _));
 
         using JsonDocument updated = await fixture.SendJsonAsync(
             HttpMethod.Put,
-            "/api/settings/memory",
+            "/api/settings/advanced",
             new
             {
-                embeddings_enabled = true,
-                fact_persist_threshold = 0.83,
-                fact_inject_threshold = 0.64,
-                max_injected_facts = 14,
-                injection_token_budget = 1536,
+                memory = new
+                {
+                    embeddings_enabled = true,
+                    fact_persist_threshold = 0.83,
+                    fact_inject_threshold = 0.64,
+                    max_injected_facts = 14,
+                    injection_token_budget = 1536,
+                }
             },
             accessToken);
 
-        Assert.True(updated.RootElement.GetProperty("embeddingsEnabled").GetBoolean());
-        Assert.Equal(0.83, updated.RootElement.GetProperty("factPersistThreshold").GetDouble(), 3);
-        Assert.Equal(0.64, updated.RootElement.GetProperty("factInjectThreshold").GetDouble(), 3);
-        Assert.Equal(14, updated.RootElement.GetProperty("maxInjectedFacts").GetInt32());
-        Assert.Equal(1536, updated.RootElement.GetProperty("injectionTokenBudget").GetInt32());
+        Assert.True(updated.RootElement.GetProperty("memory").GetProperty("embeddingsEnabled").GetBoolean());
+        Assert.Equal(0.83, updated.RootElement.GetProperty("memory").GetProperty("factPersistThreshold").GetDouble(), 3);
+        Assert.Equal(0.64, updated.RootElement.GetProperty("memory").GetProperty("factInjectThreshold").GetDouble(), 3);
+        Assert.Equal(14, updated.RootElement.GetProperty("memory").GetProperty("maxInjectedFacts").GetInt32());
+        Assert.Equal(1536, updated.RootElement.GetProperty("memory").GetProperty("injectionTokenBudget").GetInt32());
     }
 }

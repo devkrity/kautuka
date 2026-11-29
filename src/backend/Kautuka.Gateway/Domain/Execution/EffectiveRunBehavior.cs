@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Kautuka.Gateway.Domain.Execution;
 
 internal sealed record EffectiveSamplingPolicy(
@@ -40,11 +42,11 @@ internal sealed record EffectiveRunBehavior(
     EffectiveRuntimeGrounding RuntimeGrounding,
     EffectiveSamplingPolicy SamplingPolicy,
     EffectiveSystemContextSection[] SystemContextSections,
-    string CombinedSystemContext,
-    string SerializedModelVisibleContext,
-    string SkillAdvertisingContext,
-    string ScopeContractContext,
-    string MemoryContext,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CombinedSystemContext,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SerializedModelVisibleContext,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SkillAdvertisingContext,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ScopeContractContext,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MemoryContext,
     int MemoryFactCount,
     EffectiveToolingSnapshot Tooling,
     HelperPromptSnapshot? PromptSnapshot = null);

@@ -29,7 +29,7 @@ const structuredJsonStrictPromotionThresholdLabel = 'Structured JSON strict prom
 const structuredJsonStrictPromotionThresholdId = 'structured-json-strict-promotion-threshold';
 const structuredJsonMinObservationsLabel = 'Structured JSON min observations';
 const structuredJsonMinObservationsId = 'structured-json-min-observations';
-const providerPathFallbackModeLabel = 'Provider path fallback mode enabled';
+const providerPathFallbackModeLabel = 'Adapt structured output and reasoning to the model';
 const providerPathFallbackModeId = 'provider-path-fallback-mode-enabled';
 
 export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?: 'workspace' | 'network-access' }) {
@@ -67,7 +67,6 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     personaTones,
     personaVerbosityLevels,
     providerTypeCatalog,
-    toolNativePromotionThreshold,
     toolMinObservations,
     toolNativeDemotionThreshold,
     structuredJsonStrictPromotionThreshold,
@@ -112,7 +111,6 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     setPersonaTones,
     setPersonaVerbosityLevels,
     setProviderTypeCatalog,
-    setToolNativePromotionThreshold,
     setToolMinObservations,
     setToolNativeDemotionThreshold,
     setStructuredJsonStrictPromotionThreshold,
@@ -489,21 +487,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
               <div className="rounded border border-border p-4">
                 <div className="mb-3 text-sm font-medium">Provider Path Policy</div>
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                  <Field
-                    label="Tool native promotion threshold"
-                    id="tool-native-promotion-threshold"
-                  >
-                    <Input
-                      id="tool-native-promotion-threshold"
-                      type="number"
-                      min={0}
-                      max={1}
-                      step="0.01"
-                      value={toolNativePromotionThreshold}
-                      onChange={(e) => setToolNativePromotionThreshold(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Tool min observations" id="tool-min-observations">
+                  <Field label="Tool failures before showing model advice" id="tool-min-observations">
                     <Input
                       id="tool-min-observations"
                       type="number"
@@ -512,7 +496,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                       onChange={(e) => setToolMinObservations(e.target.value)}
                     />
                   </Field>
-                  <Field label="Tool native demotion threshold" id="tool-native-demotion-threshold">
+                  <Field label="Warn when tool success rate is below" id="tool-native-demotion-threshold">
                     <Input
                       id="tool-native-demotion-threshold"
                       type="number"
@@ -583,7 +567,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                       {providerPathFallbackModeLabel}
                     </label>
                     <p className="mt-2 text-xs text-muted-foreground">
-                      Allows runtime fallback when observations do not justify a stricter route.
+                      Adjusts response handling for model compatibility. Tools always use native tool calling.
                     </p>
                   </div>
                 </div>

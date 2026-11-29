@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -8,7 +9,7 @@ using Microsoft.Agents.AI;
 
 namespace Kautuka.Gateway.Infrastructure.Agents;
 
-internal sealed record HelperPromptSnapshot(int Version, string BaseInstructions, string Notes, string ExecutionSource, JsonObject Templates);
+internal sealed record HelperPromptSnapshot(int Version, string BaseInstructions, string Notes, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExecutionSource, JsonObject Templates);
 
 internal static partial class HelperPromptComposer
 {
@@ -27,8 +28,11 @@ internal static partial class HelperPromptComposer
         if (!string.IsNullOrWhiteSpace(industry)) sections.Add(copy.Render("industry", ("industry", Clean(industry))));
         sections.Add(copy.Render("voice", ("style", Clean(Optional(persona, "style") ?? "professional")),
             ("tone", Clean(Optional(persona, "tone") ?? "neutral")), ("verbosity", Clean(Optional(persona, "verbosity") ?? "concise"))));
-        if (!string.IsNullOrWhiteSpace(agent.SystemPrompt)) sections.Add(agent.SystemPrompt);
-        sections.Add(HelperSetupTemplates.OwnerBoundary);
+        if (!string.IsNullOrWhiteSpace(agent.SystemPrompt))
+        {
+            sections.Add(agent.SystemPrompt);
+            sections.Add(HelperSetupTemplates.OwnerBoundary);
+        }
         if (catalogue.Entries.Count > 0)
         {
             if (catalogue.Entries.Any(entry => entry.Source == AgentToolSurfaceSources.Shell)) sections.Add(copy.Render("workspace"));
@@ -67,11 +71,21 @@ internal static partial class HelperPromptComposer
             string language = RegionalSettings.Culture(time.Locale)?.EnglishName ?? "English (United States)";
             parts.Add(copy.Render(automated ? "automated_person" : "person", ("person_name", Clean(person.DisplayName ?? person.Username)),
                 ("person_role", person.Role == "admin" ? "an administrator" : "a member"),
-                ("language", $"{language} ({time.Locale})"), ("execution_source", Clean(source))));
+                ("language", $"{language} ({time.Locale})"), ("execution_source", SourceLabel(source))));
         }
         parts.Add(time.CurrentLocal);
         return string.Join("\n\n", parts);
     }
+
+    internal static string SourceLabel(string source) => source.ToUpperInvariant() switch
+    {
+        "AUTOPILOT" or "CRON" or "SCHEDULED" or "SCHEDULED_RUN" => "a scheduled run",
+        "WORKFLOW" => "a workflow",
+        "WORKFLOW_TEST" or "TEST" => "a test run",
+        "AGENT_TOOL" or "AGENT_AS_TOOL" or "DELEGATED" or "AAAT" => "another helper",
+        "HITL" or "APPROVAL" or "APPROVAL_RESUME" or "APPROVAL_CONTINUATION" or "CONTINUATION" => "an approval continuation",
+        _ => "an automated task",
+    };
 
     private static string? Optional(JsonObject persona, string key) => persona[key] is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text) ? text : null;
 

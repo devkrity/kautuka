@@ -23,6 +23,8 @@ internal sealed class AutopilotSchedulerService(
             await RunSafelyAsync(logger, "startup workflow synchronization", () => SyncWorkflowRunsAsync(stoppingToken), stoppingToken).ConfigureAwait(false);
             await RunSafelyAsync(logger, "startup run reconciliation", () => ReconcileNonTerminalRunsAsync(stoppingToken), stoppingToken).ConfigureAwait(false);
 
+            CheckScheduleTimeZones();
+
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
             while (!stoppingToken.IsCancellationRequested
                 && await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
@@ -61,16 +63,25 @@ internal sealed class AutopilotSchedulerService(
 
     internal async Task RunCycleOnceAsync(CancellationToken cancellationToken)
     {
+        await SyncWorkflowRunsAsync(cancellationToken).ConfigureAwait(false);
+        await ProcessDueSchedulesAsync(cancellationToken).ConfigureAwait(false);
+        await ProcessAwaitingPreRunApprovalsAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    internal void CheckScheduleTimeZones()
+    {
         for (int offset = 0; ; offset += 100)
         {
             IReadOnlyList<GatewayAutopilotSchedule> schedules = autopilotStore.ListAllSchedules(100, offset);
             foreach (GatewayAutopilotSchedule schedule in schedules)
-                autopilotStore.SetScheduleZoneWarning(schedule, RegionalSettings.Zone(schedule.TimeZoneId) is null, DateTimeOffset.UtcNow);
+            {
+                bool invalid = RegionalSettings.Zone(schedule.TimeZoneId) is null;
+                autopilotStore.SetScheduleZoneWarning(schedule, invalid, DateTimeOffset.UtcNow);
+                if (invalid && schedule.NextDueAt is not null)
+                    autopilotStore.UpdateSchedule(schedule with { NextDueAt = null, LeaseOwner = null, LeaseExpiresAt = null });
+            }
             if (schedules.Count < 100) break;
         }
-        await SyncWorkflowRunsAsync(cancellationToken).ConfigureAwait(false);
-        await ProcessDueSchedulesAsync(cancellationToken).ConfigureAwait(false);
-        await ProcessAwaitingPreRunApprovalsAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task ProcessDueSchedulesAsync(CancellationToken cancellationToken)
@@ -110,7 +121,9 @@ internal sealed class AutopilotSchedulerService(
             if (RegionalSettings.Zone(schedule.TimeZoneId) is null)
             {
                 autopilotStore.SetScheduleZoneWarning(schedule, true, nowUtc);
-                autopilotStore.UpdateSchedule(schedule with { LeaseOwner = null, LeaseExpiresAt = null });
+                if (autopilotStore.GetLatestNonTerminalRunBySchedule(schedule.Id) is { } blocked)
+                    await runLaunchService.LaunchAsync(schedule, blocked, cancellationToken).ConfigureAwait(false);
+                autopilotStore.UpdateSchedule(schedule with { NextDueAt = null, LeaseOwner = null, LeaseExpiresAt = null });
                 return;
             }
             if (!TryGetActiveOwner(schedule.OwnerUserId, out _))

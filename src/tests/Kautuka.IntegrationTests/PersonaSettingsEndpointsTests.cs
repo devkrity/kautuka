@@ -671,23 +671,23 @@ public sealed class PersonaSettingsEndpointsTests
         Assert.Equal("Australia/Sydney", personalDefault.RootElement.GetProperty("timeZone").GetString());
         using JsonDocument unchangedOrg = await fixture.SendJsonAsync(HttpMethod.Get, "/api/settings/organization", null, token);
         Assert.Equal("Australia/Brisbane", unchangedOrg.RootElement.GetProperty("organization").GetProperty("timeZone").GetString());
-        using JsonDocument copy = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/helper-setup", new { version = 1, sections = new { identity = "You are {helper_name}." } }, token);
-        Assert.Equal("You are {helper_name}.", copy.RootElement.GetProperty("sections").GetProperty("identity").GetString());
-        using JsonDocument notes = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/memory/notes", new { noteLength = 200, noteCategories = "general, personal" }, token);
+        using JsonDocument copy = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/advanced", new { helperSetup = new { version = 1, sections = new { identity = "You are {helper_name}." } } }, token);
+        Assert.Equal("You are {helper_name}.", copy.RootElement.GetProperty("helperSetup").GetProperty("sections").GetProperty("identity").GetString());
+        using JsonDocument notes = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/advanced", new { memory = new { noteLength = 200, noteCategories = "general, personal" } }, token);
         await fixture.RestartAsync();
         using JsonDocument login = await fixture.SendJsonAsync(HttpMethod.Post, "/api/auth/login", new { username = "admin", password = "Testing1" }, authenticated: false);
         token = login.RootElement.GetProperty("accessToken").GetString()!;
-        using JsonDocument reloaded = await fixture.SendJsonAsync(HttpMethod.Get, "/api/settings/helper-setup", null, token);
-        Assert.Equal("You are {helper_name}.", reloaded.RootElement.GetProperty("sections").GetProperty("identity").GetString());
-        using JsonDocument reloadedNotes = await fixture.SendJsonAsync(HttpMethod.Get, "/api/settings/memory/notes", null, token);
-        Assert.Equal(200, reloadedNotes.RootElement.GetProperty("noteLength").GetInt32());
+        using JsonDocument reloaded = await fixture.SendJsonAsync(HttpMethod.Get, "/api/settings/advanced", null, token);
+        Assert.Equal("You are {helper_name}.", reloaded.RootElement.GetProperty("helperSetup").GetProperty("sections").GetProperty("identity").GetString());
+        using JsonDocument reloadedNotes = await fixture.SendJsonAsync(HttpMethod.Get, "/api/settings/advanced", null, token);
+        Assert.Equal(200, reloadedNotes.RootElement.GetProperty("memory").GetProperty("noteLength").GetInt32());
     }
 
     [Theory]
     [InlineData("/api/settings/organization", "{\"locale\":\"nonsense\"}")]
     [InlineData("/api/settings/organization", "{\"timeZone\":\"nonsense\"}")]
     [InlineData("/api/auth/me/time-zone", "{\"timeZone\":\"nonsense\"}")]
-    [InlineData("/api/settings/helper-setup", "{\"version\":1,\"sections\":{\"identity\":\"{unknown}\"}}")]
+    [InlineData("/api/settings/advanced", "{\"helperSetup\":{\"version\":1,\"sections\":{\"identity\":\"{unknown}\"}}}")]
     public async Task InvalidHelperSetupSettingsReturnPlainPageErrors(string path, string json)
     {
         await using var fixture = await PersonaApiFixture.CreateAsync();
@@ -697,6 +697,18 @@ public sealed class PersonaSettingsEndpointsTests
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         using JsonDocument error = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         Assert.False(string.IsNullOrWhiteSpace(error.RootElement.GetProperty("detail").GetString()));
+    }
+
+    [Theory]
+    [InlineData("/api/settings/helper-setup")]
+    [InlineData("/api/settings/memory/notes")]
+    [InlineData("/api/settings/memory")]
+    public async Task UnusedSettingsSaveRoutesAreRemoved(string path)
+    {
+        await using var fixture = await PersonaApiFixture.CreateAsync();
+        string token = await fixture.LoginAsBootstrapAdminAsync();
+        using HttpResponseMessage response = await fixture.SendAsync(HttpMethod.Put, path, new { }, token);
+        Assert.True(response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
     }
 
     [Fact]
@@ -722,11 +734,12 @@ public sealed class PersonaSettingsEndpointsTests
         Assert.Equal("general, preferences", saved.RootElement.GetProperty("memory").GetProperty("noteCategories").GetString());
     }
 
-    private sealed class PersonaApiFixture : IAsyncDisposable
+    internal sealed class PersonaApiFixture : IAsyncDisposable
     {
         private readonly string root;
         private readonly string? previousEnvironment;
         private WebApplication app;
+        private Action<IServiceCollection>? configureServices;
 
         private PersonaApiFixture(string root, string? previousEnvironment, WebApplication app)
         {
@@ -741,7 +754,7 @@ public sealed class PersonaSettingsEndpointsTests
 
         public IServiceProvider Services { get; private set; }
 
-        public static async Task<PersonaApiFixture> CreateAsync()
+        public static async Task<PersonaApiFixture> CreateAsync(Action<IServiceCollection>? configureServices = null)
         {
             string root = Path.Combine(Path.GetTempPath(), "kautuka-persona-api-tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
@@ -749,20 +762,20 @@ public sealed class PersonaSettingsEndpointsTests
             string? previousEnvironment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
             Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", Environments.Development);
 
-            WebApplication app = await BuildAppAsync(root);
-            return new PersonaApiFixture(root, previousEnvironment, app);
+            WebApplication app = await BuildAppAsync(root, configureServices);
+            return new PersonaApiFixture(root, previousEnvironment, app) { configureServices = configureServices };
         }
 
         public async Task RestartAsync()
         {
             Client.Dispose();
             await app.DisposeAsync();
-            app = await BuildAppAsync(root);
+            app = await BuildAppAsync(root, configureServices);
             Client = app.GetTestClient();
             Services = app.Services;
         }
 
-        private static async Task<WebApplication> BuildAppAsync(string root)
+        private static async Task<WebApplication> BuildAppAsync(string root, Action<IServiceCollection>? configureServices = null)
         {
             string sqlitePath = Path.Combine(root, "gateway.db");
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -795,6 +808,7 @@ public sealed class PersonaSettingsEndpointsTests
             builder.Services.AddSingleton<IChannelRegistrationProvisioningService>(new NoOpChannelRegistrationProvisioningService());
             builder.Services.Configure<HostOptions>(o => o.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.Ignore);
 
+            configureServices?.Invoke(builder.Services);
             WebApplication app = builder.Build();
             var database = app.Services.GetRequiredService<KautukaDatabase>();
             GatewayAppBootstrap.ConfigureApp(app, database);

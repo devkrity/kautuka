@@ -67,6 +67,29 @@ public sealed class GatewayAutopilotStoreTests
         Assert.Empty(store.ListRuns("owner", null, 100, 0));
     }
 
+    [Fact]
+    public async Task InvalidZoneTerminalizesAnAlreadyCreatedRun()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        var store = new GatewayAutopilotStore(CreateDatabase(temp.SqlitePath));
+        var schedule = new GatewayAutopilotSchedule("schedule-zone", "owner", "agent", "a", "0 9 * * *", "bad-zone", "on", false,
+            "", [], false, false, "never", null, "skip_silently", false, "", "", null, null, null, null);
+        GatewayScheduledRun run = CreateRun("blocked", AutopilotRunStatuses.Scheduled, DateTimeOffset.UtcNow) with { ScheduleId = schedule.Id, OwnerUserId = "owner" };
+        store.InsertRun(run);
+        var launcher = new AutopilotRunLaunchService(store, null!, null!, null!, Microsoft.Extensions.Logging.Abstractions.NullLogger<AutopilotRunLaunchService>.Instance, null!);
+        await launcher.LaunchAsync(schedule, run, TestContext.Current.CancellationToken);
+        GatewayScheduledRun failed = store.GetRunById(run.Id)!;
+        Assert.Equal(AutopilotRunStatuses.Failed, failed.Status);
+        Assert.NotNull(failed.EndedAt);
+        Assert.Contains("time zone", failed.Error!, StringComparison.Ordinal);
+        GatewayAutopilotNotification warning = Assert.Single(store.ListNotifications("owner", 100, 0, false));
+        Assert.Equal("invalid_time_zone", warning.Status);
+        Assert.Contains("schedule_problem", warning.PayloadJson!, StringComparison.Ordinal);
+        Assert.Contains("schedule-zone", warning.PayloadJson!, StringComparison.Ordinal);
+        store.SetScheduleZoneWarning(schedule with { TimeZoneId = "UTC" }, false, DateTimeOffset.UtcNow);
+        Assert.Equal("resolved", Assert.Single(store.ListNotifications("owner", 100, 0, false)).Status);
+    }
+
     private static GatewayScheduledRun CreateRun(string id, string status, DateTimeOffset createdAt) =>
         new(
             Id: id,

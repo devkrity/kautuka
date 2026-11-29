@@ -10,7 +10,6 @@ import type {
     AgentSettingsEntry,
     KautukaInfrastructureSettingsEntry,
     DiscoveredModelEntry,
-    MemorySettingsEntry,
     ModelEntry,
     OrganizationSettingsEntry,
     PersonaDefinitions,
@@ -202,9 +201,6 @@ export const settingsAdmin = {
     apiClient.put<ProviderPathPolicySettingsEntry>('/settings/provider-path-policy', body),
   // Memory
   getMemoryNoteDefaults: () => apiClient.get<{ defaults: { maxInjectedFacts: number; injectionTokenBudget: number; noteLength: number; noteCategories: string } }>('/settings/memory/notes'),
-  getMemorySettings: () => apiClient.get<MemorySettingsEntry>('/settings/memory'),
-  saveMemorySettings: (body: Record<string, unknown>) =>
-    apiClient.put<MemorySettingsEntry>('/settings/memory', body),
   // Organization
   getOrganization: () =>
     apiClient.get<{ organization: OrganizationSettingsEntry }>('/settings/organization'),

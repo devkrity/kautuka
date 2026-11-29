@@ -7,7 +7,6 @@ internal static partial class GatewaySettingsEndpointMappings
         MapAdvancedSettingsEndpoints(app);
         MapSystemSettingsEndpoints(app);
         MapProviderPathPolicySettingsEndpoints(app);
-        MapMemorySettingsEndpoints(app);
         MapProviderSettingsEndpoints(app);
         MapModelSettingsEndpoints(app);
         MapAgentSettingsEndpoints(app);

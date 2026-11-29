@@ -528,7 +528,9 @@ internal sealed class GatewayAutopilotStore(KautukaDatabase database) : IGateway
             payload = new System.Text.Json.Nodes.JsonObject
             {
                 ["scheduleId"] = schedule.Id,
-                ["message"] = $"This Autopilot schedule cannot run because its time zone '{schedule.TimeZoneId}' is unrecognised. Edit the schedule and choose a time zone.",
+                ["scheduleName"] = $"{schedule.TargetType} {schedule.TargetId} ({schedule.CronExpression})",
+                ["kind"] = "schedule_problem",
+                ["message"] = $"The schedule for {schedule.TargetType} {schedule.TargetId} ({schedule.CronExpression}) cannot run because its time zone '{schedule.TimeZoneId}' is unrecognised. Edit the schedule and choose a time zone.",
             }.ToJsonString()
         };
         if (invalid)

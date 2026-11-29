@@ -42,6 +42,29 @@ public sealed class HelperPromptTests
         Assert.Contains("Saturday 28 November 2026, 23:03 UTC", time.CurrentLocal, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("autopilot", "a scheduled run")]
+    [InlineData("workflow", "a workflow")]
+    [InlineData("workflow_test", "a test run")]
+    [InlineData("agent_tool", "another helper")]
+    [InlineData("hitl", "an approval continuation")]
+    public void AutomatedSourcesUsePlainWords(string source, string label)
+    {
+        var person = new GatewayUser("p", "priya", "", "user", true, null, "Priya");
+        var time = HelperPromptComposer.Grounding("en-AU", "Australia/Sydney", TimeProvider.System, new());
+        string text = HelperPromptComposer.Suffix(new(), "", person, source, time);
+        Assert.Contains(label, text, StringComparison.Ordinal);
+        Assert.EndsWith(time.CurrentLocal, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("talking with", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EmptyOwnerInstructionsDoNotProduceAnOwnerBoundary()
+    {
+        string text = HelperPromptComposer.BuildBase(new(), new AgentDefinition { Name = "Helper", SystemPrompt = " " }, new(), null, new(), new(), [], "", "");
+        Assert.DoesNotContain(HelperSetupTemplates.OwnerBoundary, text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void RegionalListsCanonicalizeRecognizedValues()
     {
