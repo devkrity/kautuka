@@ -72,10 +72,38 @@ public sealed class HelperPromptTests
         Assert.Equal("Australia/Brisbane", RegionalSettings.Zone("E. Australia Standard Time")?.Id);
         Assert.Null(RegionalSettings.Culture("nonsense"));
         Assert.Null(RegionalSettings.Zone("nonsense"));
-        JsonObject choices = RegionalSettings.Choices(DateTimeOffset.UtcNow);
+        JsonObject choices = RegionalSettings.Choices(new DateTimeOffset(2026, 11, 28, 23, 3, 0, TimeSpan.Zero));
         Assert.Contains("English", choices["languages"]!["en-AU"]!.GetValue<string>(), StringComparison.Ordinal);
         Assert.Contains("UTC+10:00", choices["zones"]!["Australia/Brisbane"]!.GetValue<string>(), StringComparison.Ordinal);
-        Assert.NotNull(RegionalSettings.Choices(DateTimeOffset.UtcNow, "US/Eastern")["zones"]!["US/Eastern"]);
+        Assert.NotNull(choices["zones"]!["America/New_York"]);
+    }
+
+    [Theory]
+    [InlineData("2026-11-28T23:03:00Z", "-05:00")]
+    [InlineData("2026-07-01T00:03:00Z", "-04:00")]
+    public void CurrentLegacyZoneIsRetainedOnlyWhenTheHostSupportsIt(string instant, string offset)
+    {
+        const string alias = "US/Eastern";
+        DateTimeOffset utc = DateTimeOffset.Parse(instant, System.Globalization.CultureInfo.InvariantCulture);
+        JsonNode? choice = RegionalSettings.Choices(utc, alias)["zones"]![alias];
+        EffectiveRuntimeGrounding time = HelperPromptComposer.Grounding("en-AU", alias, new FixedClock(utc), new());
+
+        // Legacy aliases are optional host time-zone data, not guaranteed IANA list entries.
+        if (TimeZoneInfo.TryFindSystemTimeZoneById(alias, out _))
+        {
+            Assert.NotNull(choice);
+            Assert.Equal($"{alias} (UTC{offset})", choice.GetValue<string>());
+            Assert.Equal(alias, time.TimeZone);
+            Assert.Contains($"{alias} (UTC{offset})", time.CurrentLocal, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Null(choice);
+            Assert.Null(RegionalSettings.Zone(alias));
+            Assert.Equal("UTC", time.TimeZone);
+            Assert.Contains("unrecognised", time.CurrentLocal, StringComparison.Ordinal);
+            Assert.Contains(utc.ToString("dddd d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " UTC", time.CurrentLocal, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
