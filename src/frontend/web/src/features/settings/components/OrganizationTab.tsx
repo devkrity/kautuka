@@ -1,3 +1,4 @@
+import { RegionalPicker } from './RegionalPicker';
 import React from 'react';
 import { Building2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -6,7 +7,7 @@ import { PageState } from '@/components/layout/PageState';
 import { useOrganizationTab } from '../hooks/useOrganizationTab';
 
 export function OrganizationTab() {
-  const { draft, loading, saving, dirty, patch, save } = useOrganizationTab();
+  const { draft, loading, saving, dirty, patch, save, error } = useOrganizationTab();
 
   if (loading) {
     return <PageState message="Loading organization settings…" />;
@@ -26,8 +27,8 @@ export function OrganizationTab() {
           <div>
             <h3 className="text-base font-semibold">Organization</h3>
             <p className="mt-0.5 text-sm text-muted-foreground">
-              Set your organization name and industry. These are used as defaults for all agent
-              personas — individual agents can override them.
+              Set your organization name and industry. These are used as defaults for all helper
+              profiles — individual helpers can override them.
             </p>
           </div>
         </div>
@@ -44,7 +45,7 @@ export function OrganizationTab() {
               onChange={(e) => patch({ name: e.target.value || null })}
             />
             <p className="mt-1 text-xs text-muted-foreground">
-              Shown to agents as their company context. Leave blank if not applicable.
+              Shared with helpers as their company name. Leave blank if not applicable.
             </p>
           </div>
 
@@ -59,11 +60,18 @@ export function OrganizationTab() {
               onChange={(e) => patch({ industry: e.target.value || null })}
             />
             <p className="mt-1 text-xs text-muted-foreground">
-              Helps agents tailor responses to your sector. Leave blank if not applicable.
+              Helps helpers tailor responses to your sector. Leave blank if not applicable.
             </p>
           </div>
         </div>
 
+        <div className="mt-4 grid gap-4 md:grid-cols-2">
+          <RegionalPicker label="Language and region" kind="languages" value={draft.locale ?? ''} onChange={locale => patch({ locale })} />
+          <RegionalPicker label="Time zone" kind="zones" value={draft.timeZone ?? ''} onChange={timeZone => patch({ timeZone })} />
+        </div>
+        <Button variant="secondary" className="mt-3" onClick={() => patch({ locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })}>Use this browser's language and time zone</Button>
+        <p className="mt-1 text-xs text-muted-foreground">Review these suggestions, then Save to confirm. Personal time zones take priority for each person's chats and new schedules.</p>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="mt-4 flex items-center gap-3">
           <Button onClick={handleSave} disabled={saving || !dirty}>
             {saving ? 'Saving…' : 'Save'}

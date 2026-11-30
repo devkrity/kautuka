@@ -120,10 +120,16 @@ export function AutopilotActivityPanels(props: Readonly<AutopilotActivityPanelsP
   } = props;
   const [showRunHistory, setShowRunHistory] = React.useState(false);
   const [showInbox, setShowInbox] = React.useState(false);
-  const unreadCount = inbox.filter((item) => !item.isRead).length;
-  const getTargetName = (type: string, id: string) => type === 'workflow'
-    ? workflows.find((workflow) => workflow.id === id)?.name ?? id
-    : agents.find((agent) => agent.id === id)?.name ?? id;
+  const visibleInbox = inbox.filter(item => {
+    if (item.status === 'resolved') return false;
+    if (item.status !== 'invalid_time_zone') return true;
+    try { const payload = JSON.parse(item.payloadJson ?? '{}') as { scheduleId?: string }; return schedules.some(schedule => schedule.id === payload.scheduleId); }
+    catch { return false; }
+  });
+  const unreadCount = visibleInbox.filter(item => !item.isRead).length;
+  const getTargetName = (type: string, id: string, fallback = id) => type === 'workflow'
+    ? workflows.find((workflow) => workflow.id === id)?.name ?? fallback
+    : agents.find((agent) => agent.id === id)?.name ?? fallback;
 
   return (
     <>
@@ -363,7 +369,7 @@ export function AutopilotActivityPanels(props: Readonly<AutopilotActivityPanelsP
         </button>
 
         {showInbox &&
-          (inbox.length === 0 ? (
+          (visibleInbox.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border bg-muted/30 p-6 text-center">
               <p className="text-sm text-muted-foreground">
                 No notifications yet. When a run finishes and you've enabled "Notify me here", a
@@ -372,11 +378,13 @@ export function AutopilotActivityPanels(props: Readonly<AutopilotActivityPanelsP
             </div>
           ) : (
             <div className="space-y-2">
-              {inbox.map((item) => {
+              {visibleInbox.map((item) => {
                 let payloadSummary: string | null = null;
+                let scheduleId: string | undefined;
                 if (item.payloadJson) {
                   try {
                     const parsed = JSON.parse(item.payloadJson) as Record<string, unknown>;
+                    if (typeof parsed.scheduleId === 'string') scheduleId = parsed.scheduleId;
                     payloadSummary =
                       typeof parsed['summary'] === 'string'
                         ? parsed['summary']
@@ -387,6 +395,14 @@ export function AutopilotActivityPanels(props: Readonly<AutopilotActivityPanelsP
                     payloadSummary = item.payloadJson;
                   }
                 }
+
+                const problemSchedule = schedules.find(schedule => schedule.id === scheduleId);
+                const scheduleProblem = item.status === 'invalid_time_zone';
+                const warningName = problemSchedule ? getTargetName(problemSchedule.targetType, problemSchedule.targetId, problemSchedule.targetType === 'workflow' ? 'Workflow' : 'Helper') : '';
+                const timetable = problemSchedule ? getAutopilotCronLabel(problemSchedule.cronExpression) : '';
+                const warningTimetable = timetable === problemSchedule?.cronExpression ? 'Custom timetable' : timetable;
+                if (scheduleProblem && problemSchedule)
+                  payloadSummary = `${warningTimetable}. The time zone '${problemSchedule.timeZoneId}' is unrecognised. Edit the schedule and choose a time zone.`;
 
                 return (
                   <div
@@ -402,8 +418,13 @@ export function AutopilotActivityPanels(props: Readonly<AutopilotActivityPanelsP
                         )}
                         <div>
                           <p className="text-sm font-medium">
-                            {item.isRead ? 'Run notification' : '🔔 Run finished'}
+                            {scheduleProblem ? `Schedule needs attention${problemSchedule ? `: ${warningName}` : ''}` : item.isRead ? 'Run notification' : '🔔 Run finished'}
                           </p>
+                          {scheduleProblem && problemSchedule && <Button type="button" variant="outline" size="xs" className="mt-2" onClick={() => {
+                            setEditingScheduleId(problemSchedule.id);
+                            setDraftFromSchedule(problemSchedule.id);
+                            setShowScheduleForm(true);
+                          }}>Edit schedule</Button>}
                           {payloadSummary && (
                             <p className="mt-0.5 text-xs text-muted-foreground">{payloadSummary}</p>
                           )}

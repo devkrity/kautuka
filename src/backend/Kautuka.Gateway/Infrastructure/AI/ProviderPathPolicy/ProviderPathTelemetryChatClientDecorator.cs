@@ -10,6 +10,6 @@ internal sealed class ProviderPathTelemetryChatClientDecorator(
     IGatewayUsageCaptureAccessor usageCaptureAccessor,
     ILogger<ProviderPathTelemetryChatClient> compatibilityLogger) : IProviderPathTelemetryChatClientDecorator
 {
-    public IChatClient Decorate(IChatClient chatClient, ProviderPathKey pathKey)
-        => new ProviderPathTelemetryChatClient(chatClient, pathKey, observationStore, policyResolver, usageCaptureAccessor, compatibilityLogger);
+    public IChatClient Decorate(IChatClient chatClient, ProviderPathKey pathKey, bool canChangeModel = true)
+        => new ProviderPathTelemetryChatClient(chatClient, pathKey, observationStore, policyResolver, usageCaptureAccessor, compatibilityLogger, canChangeModel);
 }

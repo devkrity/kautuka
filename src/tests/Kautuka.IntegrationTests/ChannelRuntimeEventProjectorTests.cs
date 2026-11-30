@@ -794,7 +794,6 @@ public sealed class ChannelRuntimeEventProjectorTests
         public GatewayAdvancedSettingsResponse GetAdvancedSettingsPayload() => throw new NotSupportedException();
         public Task SaveAdvancedSettingsAsync(JsonElement body, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public void SaveProviderPathPolicySettings(JsonElement body) => throw new NotSupportedException();
-        public void SaveMemorySettings(JsonElement body) => throw new NotSupportedException();
         public GatewayProviderPathPolicySettingsResponse GetProviderPathPolicyPayload() => throw new NotSupportedException();
         public GatewayMemorySettingsResponse GetMemorySettingsPayload() => throw new NotSupportedException();
         public GatewayPersonaDefinitionsResponse GetPersonaDefinitionsPayload() => throw new NotSupportedException();

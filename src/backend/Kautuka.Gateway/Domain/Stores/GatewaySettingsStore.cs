@@ -98,8 +98,10 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             if (system.TryGetProperty("runtimeGrounding", out JsonElement runtimeGrounding)
                 && runtimeGrounding.ValueKind == JsonValueKind.Object)
             {
-                locale = ValidateLocale(runtimeGrounding.GetStringProperty("locale", locale));
-                timeZone = ValidateTimeZone(runtimeGrounding.GetStringProperty("timeZone", timeZone));
+                string requestedLocale = runtimeGrounding.GetStringProperty("locale", locale);
+                if (requestedLocale != locale) locale = ValidateLocale(requestedLocale);
+                string requestedZone = runtimeGrounding.GetStringProperty("timeZone", timeZone);
+                if (requestedZone != timeZone) timeZone = ValidateTimeZone(requestedZone);
             }
 
             if (system.TryGetProperty("runtimeLimits", out JsonElement runtimeLimits)
@@ -265,11 +267,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         state.PersistRawSettingsAuthoritatively(BuildProviderPathPolicyRawSettings(body));
     }
 
-    public void SaveMemorySettings(JsonElement body)
-    {
-        state.PersistRawSettingsAuthoritatively(BuildMemoryRawSettings(body));
-    }
-
     public GatewaySystemSettingsResponse GetPayload() => new(
         new GatewaySystemSettingsPayload(
             state.SystemSettings.LogLevel,
@@ -367,13 +364,18 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
                     entry.RequiresBaseUrl,
                     entry.SupportsHttpTimeoutSeconds,
                     entry.IsBuiltIn,
-                    entry.SeedVersion))]);
+                    entry.SeedVersion))], HelperSetupTemplates.Payload(this));
     }
 
     public async Task SaveAdvancedSettingsAsync(JsonElement body, CancellationToken cancellationToken = default)
     {
         JsonObject? normalizedPersonaDefinitions = null;
         Dictionary<string, string> rawSettings = new(StringComparer.Ordinal);
+        if (body.TryGetProperty("helperSetup", out JsonElement setup))
+        {
+            JsonObject supplied = JsonNode.Parse(setup.GetRawText()) as JsonObject ?? throw new ArgumentException("Enter valid helper instructions.");
+            rawSettings[HelperSetupTemplates.SettingKey] = HelperSetupTemplates.ValidatePayload(supplied);
+        }
 
         if (body.TryGetProperty("personaDefinitions", out JsonElement personaDefinitions)
             && personaDefinitions.ValueKind is not JsonValueKind.Undefined and not JsonValueKind.Null)
@@ -482,26 +484,25 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
     {
         GatewayProviderPathPolicySettings settings = GatewayProviderPathPolicySettings.FromConfiguration(configurationProvider.GetCurrent());
         return new GatewayProviderPathPolicySettingsResponse(
-            settings.ToolNativePromotionThreshold,
             settings.ToolMinObservations,
             settings.ToolNativeDemotionThreshold,
             settings.StructuredJsonStrictPromotionThreshold,
             settings.StructuredJsonMinObservations,
             settings.VisionEnableThreshold,
             settings.ObservationDecayWindowDays,
-            settings.ProviderPathFallbackModeEnabled);
+            settings.ResponseCompatibilityEnabled);
     }
 
     public GatewayMemorySettingsResponse GetMemorySettingsPayload()
     {
-        GatewayMemorySettings settings = GatewayMemorySettings.FromConfiguration(configurationProvider.GetCurrent());
+        MemorySettings settings = configurationProvider.GetCurrent().Memory;
         return new GatewayMemorySettingsResponse(
             settings.EmbeddingsEnabled,
             settings.FactPersistThreshold,
             settings.FactInjectThreshold,
             settings.MaxInjectedFacts,
             settings.InjectionTokenBudget,
-            settings.SessionCompactionModelId);
+            settings.SessionCompactionModelId, settings.NoteLength, settings.NoteCategories);
     }
 
     private static string NormalizeReleaseChannel(string? candidate, string fallback)
@@ -515,42 +516,10 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         => HitlExpiryActions.ToStorage(HitlExpiryActions.Parse(candidate));
 
     private static string ValidateLocale(string? candidate)
-    {
-        if (string.IsNullOrWhiteSpace(candidate))
-        {
-            throw new InvalidOperationException("System locale is required.");
-        }
-
-        try
-        {
-            return CultureInfo.GetCultureInfo(candidate.Trim()).Name;
-        }
-        catch (CultureNotFoundException ex)
-        {
-            throw new InvalidOperationException($"Unsupported locale '{candidate}'.", ex);
-        }
-    }
+        => RegionalSettings.Culture(candidate)?.Name ?? throw new InvalidOperationException("Choose a supported language and region from the list.");
 
     private static string ValidateTimeZone(string? candidate)
-    {
-        if (string.IsNullOrWhiteSpace(candidate))
-        {
-            throw new InvalidOperationException("System time zone is required.");
-        }
-
-        try
-        {
-            return TimeZoneInfo.FindSystemTimeZoneById(candidate.Trim()).Id;
-        }
-        catch (TimeZoneNotFoundException ex)
-        {
-            throw new InvalidOperationException($"Unsupported time zone '{candidate}'.", ex);
-        }
-        catch (InvalidTimeZoneException ex)
-        {
-            throw new InvalidOperationException($"Invalid time zone '{candidate}'.", ex);
-        }
-    }
+        => RegionalSettings.Zone(candidate)?.Id ?? throw new InvalidOperationException("Choose a supported time zone from the list.");
 
     public GatewayPersonaDefinitionsResponse GetPersonaDefinitionsPayload()
         => new(GetPersonaDefinitions());
@@ -603,10 +572,19 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
     public GatewayOrganizationSettingsResponse GetOrganizationPayload()
         => new(new GatewayOrganizationSettingsPayload(
             state.OrganizationSettings.Name,
-            state.OrganizationSettings.Industry));
+            state.OrganizationSettings.Industry, state.SystemSettings.Locale, state.SystemSettings.TimeZone));
 
     public void SaveOrganization(JsonElement body)
     {
+        string locale = body.TryGetProperty("locale", out JsonElement localeValue) ? ValidateLocale(localeValue.GetString()) : state.SystemSettings.Locale;
+        string zone = body.TryGetProperty("timeZone", out JsonElement zoneValue) ? ValidateTimeZone(zoneValue.GetString()) : state.SystemSettings.TimeZone;
+        if (body.TryGetProperty("locale", out _) || body.TryGetProperty("timeZone", out _))
+        {
+            JsonObject regional = new() { ["system"] = new JsonObject { ["runtimeGrounding"] = new JsonObject { ["locale"] = locale, ["timeZone"] = zone } } };
+            using JsonDocument document = JsonDocument.Parse(regional.ToJsonString());
+            Save(document.RootElement);
+        }
+
         string? name = body.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String
             ? (string.IsNullOrWhiteSpace(nameEl.GetString()) ? null : nameEl.GetString()!.Trim())
             : state.OrganizationSettings.Name;
@@ -698,9 +676,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
     {
         var defaults = new GatewayProviderPathPolicySettings();
 
-        double toolNativePromotion = body.GetDoubleProperty(
-            "toolNativePromotionThreshold",
-            body.GetDoubleProperty("tool_native_promotion_threshold", defaults.ToolNativePromotionThreshold));
         int toolMinObservations = body.GetIntProperty(
             "toolMinObservations",
             body.GetIntProperty("tool_min_observations", defaults.ToolMinObservations));
@@ -719,20 +694,19 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         int observationDecayDays = body.GetIntProperty(
             "observationDecayWindowDays",
             body.GetIntProperty("observation_decay_window_days", defaults.ObservationDecayWindowDays));
-        bool fallbackEnabled = body.GetBoolProperty(
-            "providerPathFallbackModeEnabled",
-            body.GetBoolProperty("provider_path_fallback_mode_enabled", defaults.ProviderPathFallbackModeEnabled));
+        bool responseCompatibilityEnabled = body.GetBoolProperty(
+            "responseCompatibilityEnabled",
+            body.GetBoolProperty("response_compatibility_enabled", defaults.ResponseCompatibilityEnabled));
 
         return new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["provider_path.tool_native_promotion_threshold"] = toolNativePromotion.ToString(CultureInfo.InvariantCulture),
             ["provider_path.tool_min_observations"] = toolMinObservations.ToString(CultureInfo.InvariantCulture),
             ["provider_path.tool_native_demotion_threshold"] = toolNativeDemotion.ToString(CultureInfo.InvariantCulture),
             ["provider_path.structured_json_strict_promotion_threshold"] = structuredJsonPromotion.ToString(CultureInfo.InvariantCulture),
             ["provider_path.structured_json_min_observations"] = structuredJsonMinObs.ToString(CultureInfo.InvariantCulture),
             ["provider_path.vision_enable_threshold"] = visionEnable.ToString(CultureInfo.InvariantCulture),
             ["provider_path.observation_decay_window_days"] = observationDecayDays.ToString(CultureInfo.InvariantCulture),
-            ["provider_path.fallback_mode_enabled"] = fallbackEnabled ? "true" : "false",
+            ["provider_path.fallback_mode_enabled"] = responseCompatibilityEnabled ? "true" : "false",
         };
     }
 
@@ -759,7 +733,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             "sessionCompactionModelId",
             body.GetStringProperty("session_compaction_model_id", defaults.SessionCompactionModelId ?? string.Empty));
 
-        return new Dictionary<string, string>(StringComparer.Ordinal)
+        var result = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["memory.embeddings_enabled"] = embeddingsEnabled ? "true" : "false",
             ["memory.fact_persist_threshold"] = persistThreshold.ToString(CultureInfo.InvariantCulture),
@@ -768,6 +742,17 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ["memory.injection_token_budget"] = injectionTokenBudget.ToString(CultureInfo.InvariantCulture),
             ["memory.session_compaction_model_id"] = sessionCompactionModelId.Trim(),
         };
+        if (body.TryGetProperty("noteLength", out JsonElement noteLength))
+        {
+            if (noteLength.ValueKind != JsonValueKind.Number || !noteLength.TryGetInt32(out int length) || length <= 0) throw new ArgumentException("Enter a positive length for each note.");
+            result["memory.note_length"] = length.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("noteCategories", out JsonElement noteCategories))
+        {
+            if (noteCategories.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(noteCategories.GetString())) throw new ArgumentException("Enter at least one note category.");
+            result["memory.note_categories"] = noteCategories.GetString()!;
+        }
+        return result;
     }
 
     private static JsonObject? CreateSystemSettingsBody(JsonElement body)

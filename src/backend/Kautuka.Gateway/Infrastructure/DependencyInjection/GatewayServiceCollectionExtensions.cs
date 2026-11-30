@@ -27,7 +27,6 @@ internal static class GatewayServiceCollectionExtensions
         services.AddSingleton<IGatewayUsageCaptureAccessor, GatewayUsageCaptureAccessor>();
         services.AddSingleton<IMemoryFactFormatter, DefaultMemoryFactFormatter>();
         services.AddSingleton<IInjectedMemoryContextBuilder, SourceAwareMemoryContextBuilder>();
-        services.AddSingleton<IChatClientMemoryDecorator, ChatClientMemoryDecorator>();
         services.AddSingleton<IProviderPathTelemetryChatClientDecorator, ProviderPathTelemetryChatClientDecorator>();
         services.AddSingleton<IRunLimitResolver, RunLimitResolver>();
         services.AddSingleton<IToolInvocationSettingsResolver, ToolInvocationSettingsResolver>();

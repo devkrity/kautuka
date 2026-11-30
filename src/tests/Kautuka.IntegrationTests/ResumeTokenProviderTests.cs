@@ -12,7 +12,10 @@ public sealed class ResumeTokenProviderTests
     {
         var store = new FakeGatewayContinuationStore();
         var provider = new ResumeTokenProvider(store);
-        EffectiveRunBehavior behavior = CreateBehavior();
+        EffectiveRunBehavior behavior = CreateBehavior() with
+        {
+            PromptSnapshot = new HelperPromptSnapshot(1, "Stable owner instructions", "Saved private notes", "workflow", HelperSetupTemplates.Defaults()),
+        };
 
         IssuedCheckpointedContinuationResult issued = await provider.IssueCheckpointAsync(
             new ContinuationCheckpointCreateRequest(
@@ -36,6 +39,10 @@ public sealed class ResumeTokenProviderTests
         EffectiveRunBehavior? roundTripped = JsonSerializer.Deserialize(validated.EffectiveBehaviorJson, KautukaJsonContext.Default.EffectiveRunBehavior);
         Assert.NotNull(roundTripped);
         Assert.Equal("agent-1", roundTripped.AgentId);
+        Assert.NotNull(roundTripped.PromptSnapshot);
+        Assert.Equal("Saved private notes", roundTripped.PromptSnapshot.Notes);
+        Assert.Equal("workflow", roundTripped.PromptSnapshot.ExecutionSource);
+        Assert.Equal(HelperSetupTemplates.Defaults().ToJsonString(), roundTripped.PromptSnapshot.Templates.ToJsonString());
         Assert.Equal(0.5f, roundTripped.SamplingPolicy.Temperature);
         Assert.Equal("tool-a", Assert.Single(roundTripped.Tooling.ToolNames));
     }
@@ -76,6 +83,19 @@ public sealed class ResumeTokenProviderTests
             CancellationToken.None);
 
         Assert.Equal(1, resumed.CheckpointIndex);
+    }
+
+    [Fact]
+    public void V0127SnapshotWithoutPromptSnapshotKeepsSavedNotesSamplingAndTooling()
+    {
+        // This is the v0.1.27 record shape; the new field is deliberately absent.
+        System.Text.Json.Nodes.JsonObject legacy = JsonSerializer.SerializeToNode(CreateBehavior(), KautukaJsonContext.Default.EffectiveRunBehavior)!.AsObject();
+        legacy.Remove("promptSnapshot");
+        EffectiveRunBehavior saved = JsonSerializer.Deserialize(legacy.ToJsonString(), KautukaJsonContext.Default.EffectiveRunBehavior)!;
+        Assert.Null(saved.PromptSnapshot);
+        Assert.Equal("Memory section", saved.MemoryContext);
+        Assert.Equal(0.5f, saved.SamplingPolicy.Temperature);
+        Assert.Equal("tool-a", Assert.Single(saved.Tooling.ToolNames));
     }
 
     private static EffectiveRunBehavior CreateBehavior()

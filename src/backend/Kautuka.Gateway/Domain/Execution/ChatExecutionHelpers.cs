@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 using Microsoft.Extensions.AI;
@@ -610,7 +609,7 @@ internal static class ChatExecutionHelpers
         return (textOut.ToString(), thinkOut.ToString(), string.Empty, inThought);
     }
 
-    internal static string BuildSkillAdvertisingContext(IReadOnlyList<EffectiveSkillManifestEntry>? manifest)
+    internal static string BuildSkillAdvertisingContext(IReadOnlyList<EffectiveSkillManifestEntry>? manifest, HelperSetupTemplates? copy = null)
     {
         if (manifest is null || manifest.Count == 0)
         {
@@ -618,7 +617,7 @@ internal static class ChatExecutionHelpers
         }
 
         var builder = new StringBuilder();
-        builder.AppendLine("Skills (NOT directly callable — use load_skill to access them):");
+        builder.AppendLine("Skills");
 
         foreach (EffectiveSkillManifestEntry entry in manifest.OrderBy(static entry => entry.Name, StringComparer.OrdinalIgnoreCase))
         {
@@ -637,109 +636,8 @@ internal static class ChatExecutionHelpers
             builder.AppendLine();
         }
 
-        builder.AppendLine("IMPORTANT: Skill names are NOT function names. Do not call them directly as tools.");
-        builder.Append("To use a skill: call load_skill(skillId) first to get its instructions, ");
-        builder.Append("then follow those instructions — which may involve calling run_skill_script. ");
-        builder.Append("Use read_skill_resource only when you need supplementary files from a skill.");
+        builder.Append((copy ?? new HelperSetupTemplates()).Render("skills"));
         return builder.ToString();
-    }
-
-    internal static string BuildScopeContractContext(string personaCategory, string agentName)
-    {
-        string normalizedCategory = string.IsNullOrWhiteSpace(personaCategory) ? "general" : personaCategory.Trim();
-        string normalizedAgentName = string.IsNullOrWhiteSpace(agentName) ? "this agent" : agentName.Trim();
-
-        return $"Scope contract for {normalizedAgentName}: Operate only within the responsibilities implied by persona category {normalizedCategory}, the system instructions, the loaded skills, and the currently available tools. If the user asks for work outside that scope, unsupported capabilities, or an action you cannot actually perform or verify, say that directly and decline instead of improvising or pretending completion.";
-    }
-
-    internal static EffectiveRuntimeGrounding BuildRuntimeGrounding(string locale, string timeZone)
-    {
-        DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
-        CultureInfo culture = ResolveCulture(locale);
-        TimeZoneInfo zone = ResolveTimeZone(timeZone);
-        DateTimeOffset localNow = TimeZoneInfo.ConvertTime(nowUtc, zone);
-
-        return new EffectiveRuntimeGrounding(
-            nowUtc.ToString("O", CultureInfo.InvariantCulture),
-            localNow.ToString("F", culture),
-            culture.Name,
-            zone.Id);
-    }
-
-    internal static string SerializeModelVisibleContext(EffectiveModelVisibleContext context)
-    {
-        JsonObject payload = new()
-        {
-            ["persona"] = new JsonObject
-            {
-                ["style"] = context.Persona.Style,
-                ["tone"] = context.Persona.Tone,
-                ["verbosity"] = context.Persona.Verbosity,
-            },
-            ["runtimeGrounding"] = new JsonObject
-            {
-                ["currentUtc"] = context.RuntimeGrounding.CurrentUtc,
-                ["currentLocal"] = context.RuntimeGrounding.CurrentLocal,
-                ["locale"] = context.RuntimeGrounding.Locale,
-                ["timeZone"] = context.RuntimeGrounding.TimeZone,
-            },
-        };
-
-        return payload.ToJsonString();
-    }
-
-    internal static string CombineSystemContext(
-        string? systemPrompt,
-        string memoryContext,
-        string? modelVisibleContext = null,
-        string? skillAdvertisingContext = null,
-        string? scopeContractContext = null)
-    {
-        var parts = new List<string>(capacity: 6);
-        if (!string.IsNullOrWhiteSpace(systemPrompt)) parts.Add(systemPrompt!);
-        if (!string.IsNullOrWhiteSpace(skillAdvertisingContext)) parts.Add(skillAdvertisingContext!);
-        if (!string.IsNullOrWhiteSpace(modelVisibleContext)) parts.Add(modelVisibleContext!);
-        if (!string.IsNullOrWhiteSpace(scopeContractContext)) parts.Add(scopeContractContext!);
-        if (!string.IsNullOrWhiteSpace(memoryContext)) parts.Add(memoryContext);
-        return parts.Count == 0 ? string.Empty : string.Join("\n\n", parts);
-    }
-
-    private static CultureInfo ResolveCulture(string locale)
-    {
-        if (string.IsNullOrWhiteSpace(locale))
-        {
-            return CultureInfo.GetCultureInfo("en-US");
-        }
-
-        try
-        {
-            return CultureInfo.GetCultureInfo(locale.Trim());
-        }
-        catch (CultureNotFoundException)
-        {
-            return CultureInfo.GetCultureInfo("en-US");
-        }
-    }
-
-    private static TimeZoneInfo ResolveTimeZone(string timeZone)
-    {
-        if (string.IsNullOrWhiteSpace(timeZone))
-        {
-            return TimeZoneInfo.Utc;
-        }
-
-        try
-        {
-            return TimeZoneInfo.FindSystemTimeZoneById(timeZone.Trim());
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            return TimeZoneInfo.Utc;
-        }
-        catch (InvalidTimeZoneException)
-        {
-            return TimeZoneInfo.Utc;
-        }
     }
 
     private static (string TextOut, string ThinkOut, string Pending, bool InThought) FlushRemainingChunk(

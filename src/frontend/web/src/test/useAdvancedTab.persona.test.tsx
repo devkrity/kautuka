@@ -23,6 +23,7 @@ describe('useAdvancedTab persona definitions behavior', () => {
 
     getAdvancedSettingsMock.mockResolvedValue({
       data: {
+        helperSetup: { version: 1, sections: { identity: 'You are {helper_name}.', approval: 'Ask before acting.' }, defaults: { identity: 'You are {helper_name}.', approval: 'Ask before acting.' } },
         system: {
           logLevel: 'DEBUG',
           observability: {
@@ -58,6 +59,7 @@ describe('useAdvancedTab persona definitions behavior', () => {
           },
         },
         personaDefinitions: {
+          categories: ['general'],
           styles: ['professional'],
           tones: ['neutral'],
           verbosity_levels: ['concise'],
@@ -75,14 +77,13 @@ describe('useAdvancedTab persona definitions behavior', () => {
           },
         ],
         providerPathPolicy: {
-          toolNativePromotionThreshold: 0.8,
           toolMinObservations: 5,
           toolNativeDemotionThreshold: 0.4,
           structuredJsonStrictPromotionThreshold: 0.9,
           structuredJsonMinObservations: 5,
           visionEnableThreshold: 0.8,
           observationDecayWindowDays: 30,
-          providerPathFallbackModeEnabled: true,
+          responseCompatibilityEnabled: true,
         },
         memory: {
           embeddingsEnabled: false,
@@ -95,6 +96,26 @@ describe('useAdvancedTab persona definitions behavior', () => {
     });
 
     saveAdvancedSettingsMock.mockImplementation(async (body) => ({ data: body }));
+  });
+
+  it('tracks shared wording and note formatting in the same save and discard flow', async () => {
+    const { result } = renderHook(() => useAdvancedTab());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const original = result.current.helperSetup!;
+    act(() => {
+      result.current.setHelperSetup({ ...original, sections: { ...original.sections, approval: 'Ask the person first.' } });
+      result.current.setNoteLength('180');
+      result.current.setNoteCategories('general, preferences');
+    });
+    expect(result.current.dirtyTabs['helper-instructions']).toBe(true);
+    expect(result.current.dirtyTabs.memory).toBe(true);
+    act(() => result.current.resetChanges());
+    expect(result.current.helperSetup).toEqual(original);
+    expect(result.current.hasUnsavedChanges).toBe(false);
+    act(() => result.current.setHelperSetup({ ...original, sections: { ...original.sections, approval: 'Ask the person first.' } }));
+    await act(async () => result.current.save());
+    expect(saveAdvancedSettingsMock).toHaveBeenCalledWith(expect.objectContaining({ helperSetup: expect.objectContaining({ sections: expect.objectContaining({ approval: 'Ask the person first.' }) }) }));
+    expect(result.current.hasUnsavedChanges).toBe(false);
   });
 
   it('loads persona definitions into editable form state', async () => {
@@ -127,6 +148,7 @@ describe('useAdvancedTab persona definitions behavior', () => {
     expect(saveAdvancedSettingsMock).toHaveBeenCalledWith(
       expect.objectContaining({
         personaDefinitions: {
+          categories: ['general'],
           styles: ['professional', 'analytical'],
           tones: ['neutral'],
           verbosity_levels: ['concise'],

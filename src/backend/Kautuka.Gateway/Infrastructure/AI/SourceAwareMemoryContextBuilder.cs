@@ -1,79 +1,27 @@
-using System.Globalization;
-using System.Text;
+using Kautuka.Gateway.Domain.Sessions;
+using Kautuka.Gateway.Domain.Stores;
 
 namespace Kautuka.Gateway.Infrastructure.AI;
 
-internal sealed class SourceAwareMemoryContextBuilder(IMemoryFactFormatter formatter) : IInjectedMemoryContextBuilder
+internal sealed class SourceAwareMemoryContextBuilder(IMemoryFactFormatter formatter,
+    IPlatformConfigurationProvider? configuration = null, IGatewaySettingsStore? settings = null) : IInjectedMemoryContextBuilder
 {
-    private const int maxFacts = 40;
-
     public string Build(IReadOnlyList<InjectedMemoryFact> facts)
     {
-        if (facts.Count == 0)
+        MemorySettings limits = configuration?.GetCurrent().Memory ?? new MemorySettings();
+        string introduction = HelperSetupTemplates.Load(settings).Render("notes");
+        int remaining = limits.InjectionTokenBudget - SessionContextEstimator.EstimateTextTokens(introduction + "\n");
+        var lines = new List<string>();
+        foreach (InjectedMemoryFact fact in facts.Where(fact => fact.SourceScope == "agent" && !string.IsNullOrWhiteSpace(fact.Content))
+            .OrderByDescending(fact => DateTimeOffset.TryParse(fact.UpdatedAt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out DateTimeOffset date) ? date : DateTimeOffset.MinValue))
         {
-            return string.Empty;
+            if (lines.Count >= limits.MaxInjectedFacts || remaining <= 0) break;
+            string line = formatter.Format(fact, limits);
+            int cost = SessionContextEstimator.EstimateTextTokens(line + "\n");
+            if (line.Length == 0 || cost > remaining) continue;
+            lines.Add(line);
+            remaining -= cost;
         }
-
-        var normalized = facts
-            .Where(static fact => !string.IsNullOrWhiteSpace(fact.SourceScope)
-                && !string.IsNullOrWhiteSpace(fact.SourceId)
-                && !string.IsNullOrWhiteSpace(fact.Content))
-            .Take(maxFacts)
-            .ToList();
-
-        if (normalized.Count == 0)
-        {
-            return string.Empty;
-        }
-
-        var sb = new StringBuilder();
-        sb.AppendLine("## Remembered context");
-
-        AppendScopeSection(sb, normalized, "agent", "Agent Memory", groupBySource: true);
-
-        return sb.ToString().TrimEnd();
+        return lines.Count == 0 ? string.Empty : introduction + "\n" + string.Join("\n", lines);
     }
-
-    private void AppendScopeSection(StringBuilder sb, IReadOnlyList<InjectedMemoryFact> facts, string scope, string sectionTitle, bool groupBySource)
-    {
-        List<InjectedMemoryFact> scoped = facts
-            .Where(fact => string.Equals(fact.SourceScope, scope, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(fact => fact.SourceId, StringComparer.OrdinalIgnoreCase)
-            .ThenByDescending(GetSortTimestamp)
-            .ToList();
-
-        if (scoped.Count == 0)
-        {
-            return;
-        }
-
-        if (!groupBySource)
-        {
-            string sourceId = scoped[0].SourceId;
-            sb.AppendLine();
-            sb.Append(CultureInfo.InvariantCulture, $"## {sectionTitle} ({sourceId})");
-            sb.AppendLine();
-            foreach (InjectedMemoryFact fact in scoped)
-            {
-                sb.AppendLine(formatter.Format(fact));
-            }
-            return;
-        }
-
-        foreach (IGrouping<string, InjectedMemoryFact> group in scoped.GroupBy(fact => fact.SourceId, StringComparer.OrdinalIgnoreCase))
-        {
-            sb.AppendLine();
-            sb.Append(CultureInfo.InvariantCulture, $"## {sectionTitle} ({group.Key})");
-            sb.AppendLine();
-            foreach (InjectedMemoryFact fact in group)
-            {
-                sb.AppendLine(formatter.Format(fact));
-            }
-        }
-    }
-
-    private static DateTimeOffset GetSortTimestamp(InjectedMemoryFact fact)
-        => DateTimeOffset.TryParse(fact.UpdatedAt, out DateTimeOffset parsed)
-            ? parsed
-            : DateTimeOffset.MinValue;
 }

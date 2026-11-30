@@ -9,6 +9,7 @@ import {
 } from '../schemas/autopilotSchema';
 
 export interface SaveAutopilotScheduleRequest {
+  timeZoneId?: string;
   targetType: 'agent' | 'workflow';
   targetId: string;
   cronExpression: string;

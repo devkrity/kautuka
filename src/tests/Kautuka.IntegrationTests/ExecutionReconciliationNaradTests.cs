@@ -409,7 +409,7 @@ public sealed class ExecutionReconciliationNaradTests
         public IReadOnlyList<string> ListNaradEventOutboxStorageLocatorKeys() => [];
         public void UpsertMemoryEmbeddings(string storageLocatorKey, IReadOnlyList<AgentMemoryEmbeddingRecord> embeddings) { }
         public void DeleteMemoryEmbedding(string storageLocatorKey, string factId) { }
-        public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit) => [];
+        public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit, string? ownerUserId = null) => [];
         public bool DeleteStore(string storageLocatorKey) => false;
     }
 }

@@ -512,7 +512,7 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
         return result;
     }
 
-    public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit)
+    public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit, string? ownerUserId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(storageLocatorKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(modelKey);
@@ -545,12 +545,16 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
             INNER JOIN runtime_memory_embeddings AS metadata
                 ON metadata.embedding_id = vectors.rowid
             WHERE vectors.model_key = $modelKey
+              AND vectors.rowid IN (SELECT e.embedding_id FROM runtime_memory_embeddings e
+                  JOIN runtime_memory_facts f ON f.id = e.fact_id WHERE $owner IS NULL OR f.owner_user_id = $owner)
               AND vectors.embedding MATCH $queryVector
+              AND vectors.k = $limit
             ORDER BY vectors.distance ASC, metadata.updated_at DESC
             LIMIT $limit;
             """;
 #pragma warning restore CA2100
         command.Parameters.AddWithValue("$modelKey", modelKey);
+        command.Parameters.AddWithValue("$owner", (object?)ownerUserId ?? DBNull.Value);
         command.Parameters.AddWithValue("$queryVector", queryVectorJson);
         command.Parameters.AddWithValue("$limit", limit);
 

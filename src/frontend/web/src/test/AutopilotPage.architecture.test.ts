@@ -15,7 +15,7 @@ describe('Autopilot page responsibility ownership', () => {
     expect(pageSource).not.toContain('runs.map');
     expect(pageSource).not.toContain('inbox.map');
     expect(activitySource).toContain('runs.map');
-    expect(activitySource).toContain('inbox.map');
+    expect(activitySource).toContain('visibleInbox.map');
     expect(activitySource).toContain('setShowRunHistory');
 
     expect(pageSource.split('\n').length).toBeLessThanOrEqual(820);

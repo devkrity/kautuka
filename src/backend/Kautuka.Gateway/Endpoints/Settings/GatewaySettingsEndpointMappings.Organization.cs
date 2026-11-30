@@ -26,7 +26,8 @@ internal static partial class GatewaySettingsEndpointMappings
                 return unauthorized;
             }
 
-            settings.SaveOrganization(body);
+            try { settings.SaveOrganization(body); }
+            catch (InvalidOperationException ex) { return Results.Json(new GatewayErrorResponse(ex.Message), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: 400); }
             return Results.Json(settings.GetOrganizationPayload(), KautukaJsonContext.Default.GatewayOrganizationSettingsResponse);
         });
     }

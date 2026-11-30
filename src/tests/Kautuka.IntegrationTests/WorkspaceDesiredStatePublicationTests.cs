@@ -3890,8 +3890,8 @@ public sealed class WorkspaceDesiredStatePublicationTests
         public IReadOnlyDictionary<string, AgentMemoryEmbeddingState> ListMemoryEmbeddingStates(string storageLocatorKey)
             => innerStore.ListMemoryEmbeddingStates(storageLocatorKey);
 
-        public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit)
-            => innerStore.SearchMemoryEmbeddings(storageLocatorKey, modelKey, queryVector, limit);
+        public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit, string? ownerUserId = null)
+            => innerStore.SearchMemoryEmbeddings(storageLocatorKey, modelKey, queryVector, limit, ownerUserId);
 
         public bool DeleteStore(string storageLocatorKey) => innerStore.DeleteStore(storageLocatorKey);
 

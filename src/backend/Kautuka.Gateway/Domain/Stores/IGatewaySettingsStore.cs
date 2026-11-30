@@ -17,7 +17,6 @@ internal interface IGatewaySettingsStore
     Task<GatewayAdvancedSettingsResponse> GetEffectiveAdvancedSettingsAsync(CancellationToken cancellationToken = default) => Task.FromResult(GetAdvancedSettingsPayload());
     Task SaveAdvancedSettingsAsync(JsonElement body, CancellationToken cancellationToken = default);
     void SaveProviderPathPolicySettings(JsonElement body);
-    void SaveMemorySettings(JsonElement body);
     GatewayProviderPathPolicySettingsResponse GetProviderPathPolicyPayload();
     GatewayMemorySettingsResponse GetMemorySettingsPayload();
     GatewayPersonaDefinitionsResponse GetPersonaDefinitionsPayload();

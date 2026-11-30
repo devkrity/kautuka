@@ -1,5 +1,4 @@
 using Kautuka.Gateway.Domain.Connectors;
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -322,8 +321,8 @@ internal sealed partial class GatewayState
     {
         string logLevel = ReadSetting(connection, "system.log_level") ?? "DEBUG";
         string releaseChannel = NormalizeReleaseChannel(ReadSetting(connection, "updates.release_channel"), "stable");
-        string locale = NormalizeLocale(ReadSetting(connection, "system.locale"), "en-US");
-        string timeZone = NormalizeTimeZone(ReadSetting(connection, "system.time_zone"), "UTC");
+        string locale = ReadSetting(connection, "system.locale") ?? RegionalSettings.DefaultLocale;
+        string timeZone = ReadSetting(connection, "system.time_zone") ?? string.Empty;
         bool includeBinaryContent = !string.Equals(ReadSetting(connection, "system.observability.include_binary_content"), "false", StringComparison.OrdinalIgnoreCase);
         bool captureMessageContent = string.Equals(ReadSetting(connection, "system.observability.capture_message_content"), "true", StringComparison.OrdinalIgnoreCase);
         string workspaceBaseRoot = WorkspaceHostRootPolicy.ResolveWorkspaceBaseRoot(configuration, configuredBaseRoot: null);
@@ -400,36 +399,6 @@ internal sealed partial class GatewayState
             : string.Equals(candidate?.Trim(), "preview", StringComparison.OrdinalIgnoreCase)
                 ? "preview"
                 : fallback;
-
-    private static string NormalizeLocale(string? candidate, string fallback)
-    {
-        string value = string.IsNullOrWhiteSpace(candidate) ? fallback : candidate.Trim();
-        try
-        {
-            return CultureInfo.GetCultureInfo(value).Name;
-        }
-        catch (CultureNotFoundException)
-        {
-            return fallback;
-        }
-    }
-
-    private static string NormalizeTimeZone(string? candidate, string fallback)
-    {
-        string value = string.IsNullOrWhiteSpace(candidate) ? fallback : candidate.Trim();
-        try
-        {
-            return TimeZoneInfo.FindSystemTimeZoneById(value).Id;
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            return fallback;
-        }
-        catch (InvalidTimeZoneException)
-        {
-            return fallback;
-        }
-    }
 
     private static void LoadUsers(SqliteConnection connection, GatewayState state)
     {

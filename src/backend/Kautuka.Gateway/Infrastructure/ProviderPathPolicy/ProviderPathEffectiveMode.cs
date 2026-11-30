@@ -8,7 +8,8 @@ internal sealed record ProviderPathEffectiveMode
 {
     public required ProviderPathKey Key { get; init; }
 
-    public ToolCompatibilityMode ToolMode { get; init; } = ToolCompatibilityMode.Native;
+
+    public bool ToolCallingUnreliable { get; init; }
 
     public JsonCompatibilityMode JsonMode { get; init; } = JsonCompatibilityMode.Relaxed;
 

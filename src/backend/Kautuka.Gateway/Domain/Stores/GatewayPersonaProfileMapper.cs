@@ -10,6 +10,7 @@ internal static class GatewayPersonaProfileMapper
     public static JsonObject CreateDefaultDefinitions()
         => new()
         {
+            ["categories"] = CreateStringArray("general"),
             ["styles"] = CreateStringArray("professional", "helper", "analytical"),
             ["tones"] = CreateStringArray("neutral", "friendly", "formal", "assertive", "empathetic"),
             ["verbosity_levels"] = CreateStringArray("concise", "normal", "detailed"),
@@ -23,6 +24,7 @@ internal static class GatewayPersonaProfileMapper
 
         return new JsonObject
         {
+            ["category"] = FirstOrFallback(definitions["categories"] as JsonArray, "general"),
             ["temperature"] = defaultTemperature,
             ["style"] = style,
             ["tone"] = tone,
@@ -40,6 +42,7 @@ internal static class GatewayPersonaProfileMapper
 
         return new JsonObject
         {
+            ["categories"] = definitions["categories"] is JsonArray ? ReadRequiredStringArray(definitions, "categories") : CreateStringArray("general"),
             ["styles"] = styles,
             ["tones"] = tones,
             ["verbosity_levels"] = verbosityLevels,
@@ -55,6 +58,9 @@ internal static class GatewayPersonaProfileMapper
 
         JsonObject normalized = new()
         {
+            ["category"] = ReadOptionalString(profile["category"]) ?? "general",
+            ["companyName"] = ReadOptionalString(profile["companyName"]),
+            ["industry"] = ReadOptionalString(profile["industry"]),
             ["temperature"] = temperature,
             ["style"] = style,
             ["tone"] = tone,

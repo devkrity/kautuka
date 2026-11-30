@@ -398,7 +398,7 @@ public sealed class AgentExecutionReadinessTests
             bool requireApprovalForAllTools,
             string? sessionStateOverrideJson,
             string? effectiveBehaviorOverrideJson,
-            CancellationToken ct)
+            CancellationToken ct, string? executionSource = null)
         {
             BuildCount++;
             return ValueTask.FromResult(AgentRuntimeResult.Failure(
@@ -423,7 +423,7 @@ public sealed class AgentExecutionReadinessTests
             bool requireApprovalForAllTools,
             string? sessionStateOverrideJson,
             string? effectiveBehaviorOverrideJson,
-            CancellationToken ct)
+            CancellationToken ct, string? executionSource = null)
         {
             BuildNetworkScope = NetworkAccessContext.Current;
             var chatClient = new DeniedProviderChatClient(denial);

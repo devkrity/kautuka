@@ -118,6 +118,7 @@ export function useAutopilotData() {
         targetType: schedule.targetType === 'workflow' ? 'workflow' : 'agent',
         targetId: schedule.targetId,
         cronExpression: schedule.cronExpression,
+        timeZoneId: schedule.timeZoneId,
         mode: schedule.mode as 'off' | 'on' | 'needs_approval',
         schedulePromptContext: schedule.schedulePromptContext,
         workspaceFilePaths: schedule.workspaceFilePaths ?? [],

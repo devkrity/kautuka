@@ -567,7 +567,8 @@ public sealed class WorkflowStepExecutorTests
         private readonly RuntimeEventStreamHub inner = new();
         private int sessionSubscribes;
 
-        public int LiveSubscribes { get; private set; }
+        private int liveSubscribes;
+        public int LiveSubscribes => Volatile.Read(ref liveSubscribes);
 
         public void Publish(NaradPersistedEvent persistedEvent) => inner.Publish(persistedEvent);
 
@@ -583,8 +584,9 @@ public sealed class WorkflowStepExecutorTests
                 return new RuntimeEventStreamSubscription(channel.Reader, static () => { });
             }
 
-            LiveSubscribes++;
-            return inner.SubscribeForSession(sessionId);
+            RuntimeEventStreamSubscription subscription = inner.SubscribeForSession(sessionId);
+            Interlocked.Increment(ref liveSubscribes);
+            return subscription;
         }
 
         public ApprovalInvalidationSubscription SubscribeForUserApprovals(string userId)

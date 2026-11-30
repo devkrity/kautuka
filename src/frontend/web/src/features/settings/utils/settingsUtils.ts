@@ -136,6 +136,7 @@ export function normalizePersonaDefinitions(input: unknown): PersonaDefinitions 
   const source = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
 
   return {
+    categories: normalizeStringArray(source.categories, ['general']),
     styles: normalizeStringArray(source.styles, ['professional']),
     tones: normalizeStringArray(source.tones, ['neutral']),
     verbosity_levels: normalizeStringArray(source.verbosity_levels, ['concise']),
@@ -156,6 +157,9 @@ export function normalizePersonaProfile(
   const color = typeof source.color === 'string' && colors.includes(source.color) ? source.color : '#0F766E';
 
   return {
+    category: readString(source.category, 'general'),
+    companyName: typeof source.companyName === 'string' ? source.companyName : null,
+    industry: typeof source.industry === 'string' ? source.industry : null,
     temperature: readTemperature(source.temperature),
     style: readString(source.style, fallbackStyle),
     tone: readString(source.tone, fallbackTone),

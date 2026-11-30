@@ -19,6 +19,19 @@ internal sealed class AutopilotRunLaunchService(
         GatewayScheduledRun run,
         CancellationToken cancellationToken)
     {
+        if (RegionalSettings.Zone(schedule.TimeZoneId) is null)
+        {
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            autopilotStore.SetScheduleZoneWarning(schedule, true, now);
+            GatewayScheduledRun blocked = autopilotStore.GetRunById(run.Id) ?? run;
+            if (!AutopilotRunStatuses.IsTerminal(blocked.Status))
+                autopilotStore.TransitionRunState(blocked.Id, blocked.Status, AutopilotRunStatuses.Failed,
+                    "The schedule cannot run because its time zone is unrecognised. Edit the schedule and choose a time zone.",
+                    null, blocked.SessionId, blocked.RuntimeRunId, blocked.PreRunApprovalRequestId, now, false, true);
+            if (blocked.PreRunApprovalRequestId is { Length: > 0 } requestId)
+                approvalStore.Expire(requestId, now, "The schedule cannot run because its time zone is unrecognised.");
+            return;
+        }
         GatewayScheduledRun current = autopilotStore.GetRunById(run.Id) ?? run;
         if (AutopilotRunStatuses.IsTerminal(current.Status))
         {
@@ -228,25 +241,8 @@ internal sealed class AutopilotRunLaunchService(
         };
 
     private static TimeZoneInfo ResolveTimeZone(string timeZoneId)
-    {
-        if (string.IsNullOrWhiteSpace(timeZoneId))
-        {
-            return TimeZoneInfo.Utc;
-        }
+        => RegionalSettings.Zone(timeZoneId) ?? throw new InvalidOperationException("The schedule time zone is unrecognised.");
 
-        try
-        {
-            return TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            return TimeZoneInfo.Utc;
-        }
-        catch (InvalidTimeZoneException)
-        {
-            return TimeZoneInfo.Utc;
-        }
-    }
 }
 
 internal static partial class AutopilotRunLaunchLog

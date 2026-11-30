@@ -10,7 +10,6 @@ import type {
     AgentSettingsEntry,
     KautukaInfrastructureSettingsEntry,
     DiscoveredModelEntry,
-    MemorySettingsEntry,
     ModelEntry,
     OrganizationSettingsEntry,
     PersonaDefinitions,
@@ -126,7 +125,7 @@ export const settingsAdmin = {
   saveSystemSettings: (body: Record<string, unknown>) =>
     apiClient.put<SystemSettingsResponse>('/settings/system', body),
   getAdvancedSettings: () => apiClient.get<AdvancedSettingsEntry>('/settings/advanced'),
-  saveAdvancedSettings: (body: AdvancedSettingsEntry) =>
+  saveAdvancedSettings: (body: Omit<AdvancedSettingsEntry, 'system'> & { system: Omit<SystemSettingsEntry, 'runtimeGrounding'> & Partial<Pick<SystemSettingsEntry, 'runtimeGrounding'>> }) =>
     apiClient.put<AdvancedSettingsEntry>('/settings/advanced', body),
   // Providers
   listProviderTypes: () =>
@@ -201,9 +200,7 @@ export const settingsAdmin = {
   saveProviderPathPolicySettings: (body: Record<string, unknown>) =>
     apiClient.put<ProviderPathPolicySettingsEntry>('/settings/provider-path-policy', body),
   // Memory
-  getMemorySettings: () => apiClient.get<MemorySettingsEntry>('/settings/memory'),
-  saveMemorySettings: (body: Record<string, unknown>) =>
-    apiClient.put<MemorySettingsEntry>('/settings/memory', body),
+  getMemoryNoteDefaults: () => apiClient.get<{ defaults: { maxInjectedFacts: number; injectionTokenBudget: number; noteLength: number; noteCategories: string } }>('/settings/memory/notes'),
   // Organization
   getOrganization: () =>
     apiClient.get<{ organization: OrganizationSettingsEntry }>('/settings/organization'),

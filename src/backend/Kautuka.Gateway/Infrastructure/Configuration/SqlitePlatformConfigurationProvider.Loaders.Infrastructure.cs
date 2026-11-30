@@ -225,8 +225,8 @@ internal partial class SqlitePlatformConfigurationProvider
         new()
         {
             LogLevel = LoadSetting(connection, "system.log_level") ?? "DEBUG",
-            Locale = NormalizeLocale(LoadSetting(connection, "system.locale"), "en-US"),
-            TimeZone = NormalizeTimeZone(LoadSetting(connection, "system.time_zone"), "UTC"),
+            Locale = LoadSetting(connection, "system.locale") ?? RegionalSettings.DefaultLocale,
+            TimeZone = LoadSetting(connection, "system.time_zone") ?? string.Empty,
             Observability = new ObservabilityDefinition
             {
                 IncludeBinaryContent = !string.Equals(
@@ -238,45 +238,11 @@ internal partial class SqlitePlatformConfigurationProvider
             },
         };
 
-    private static string NormalizeLocale(string? candidate, string fallback)
-    {
-        string value = string.IsNullOrWhiteSpace(candidate) ? fallback : candidate.Trim();
-        try
-        {
-            return CultureInfo.GetCultureInfo(value).Name;
-        }
-        catch (CultureNotFoundException)
-        {
-            return fallback;
-        }
-    }
-
-    private static string NormalizeTimeZone(string? candidate, string fallback)
-    {
-        string value = string.IsNullOrWhiteSpace(candidate) ? fallback : candidate.Trim();
-        try
-        {
-            return TimeZoneInfo.FindSystemTimeZoneById(value).Id;
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            return fallback;
-        }
-        catch (InvalidTimeZoneException)
-        {
-            return fallback;
-        }
-    }
-
     private static ProviderPathPolicySettings LoadProviderPathPolicySettings(SqliteConnection connection)
     {
         var defaults = new ProviderPathPolicySettings();
         return new ProviderPathPolicySettings
         {
-            ToolNativePromotionThreshold = LoadDouble(
-                connection,
-                "provider_path.tool_native_promotion_threshold",
-                defaults.ToolNativePromotionThreshold),
             ToolMinObservations = LoadInt(
                 connection,
                 "provider_path.tool_min_observations",
@@ -301,7 +267,7 @@ internal partial class SqlitePlatformConfigurationProvider
                 connection,
                 "provider_path.observation_decay_window_days",
                 defaults.ObservationDecayWindowDays),
-            ProviderPathFallbackModeEnabled = !string.Equals(
+            ResponseCompatibilityEnabled = !string.Equals(
                 LoadSetting(connection, "provider_path.fallback_mode_enabled"),
                 "false",
                 StringComparison.OrdinalIgnoreCase),
@@ -329,6 +295,8 @@ internal partial class SqlitePlatformConfigurationProvider
             InjectionTokenBudget = LoadInt(connection,
                 "memory.injection_token_budget",
                 defaults.InjectionTokenBudget),
+            NoteLength = LoadInt(connection, "memory.note_length", defaults.NoteLength),
+            NoteCategories = LoadSetting(connection, "memory.note_categories") ?? defaults.NoteCategories,
             SessionCompactionModelId = NormalizeOptionalSetting(
                 LoadSetting(connection, "memory.session_compaction_model_id")),
         };

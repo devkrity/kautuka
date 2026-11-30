@@ -115,12 +115,17 @@ internal sealed class GatewayAutopilotStore(KautukaDatabase database) : IGateway
     public bool DeleteSchedule(string scheduleId, string ownerUserId)
     {
         using var connection = OpenConnection();
-        return connection.Execute(
-            """
-            DELETE FROM autopilot_schedules
-            WHERE id = @id AND owner_user_id = @ownerUserId
-            """,
-            new { id = scheduleId, ownerUserId }) > 0;
+        using var transaction = connection.BeginTransaction();
+        int deleted = connection.Execute("DELETE FROM autopilot_schedules WHERE id = @scheduleId AND owner_user_id = @ownerUserId",
+            new { scheduleId, ownerUserId }, transaction);
+        if (deleted > 0)
+            connection.Execute("""
+                UPDATE autopilot_notifications SET status = 'resolved', is_read = 1
+                WHERE owner_user_id = @ownerUserId AND status = 'invalid_time_zone'
+                  AND json_extract(payload_json, '$.scheduleId') = @scheduleId
+                """, new { scheduleId, ownerUserId }, transaction);
+        transaction.Commit();
+        return deleted > 0;
     }
 
     public GatewayAutopilotSchedule? GetSchedule(string scheduleId)
@@ -515,6 +520,42 @@ internal sealed class GatewayAutopilotStore(KautukaDatabase database) : IGateway
             });
     }
 
+    public bool SetScheduleZoneWarning(GatewayAutopilotSchedule schedule, bool invalid, DateTimeOffset nowUtc)
+    {
+        using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction();
+        var args = new
+        {
+            scheduleId = schedule.Id,
+            owner = schedule.OwnerUserId,
+            now = nowUtc.ToString("O"),
+            id = $"azone-{Guid.NewGuid():N}",
+            payload = new System.Text.Json.Nodes.JsonObject
+            {
+                ["scheduleId"] = schedule.Id,
+                ["kind"] = "schedule_problem",
+                ["message"] = "This schedule cannot run because its time zone is unrecognised. Edit the schedule and choose a time zone.",
+            }.ToJsonString()
+        };
+        bool wasInvalid = connection.ExecuteScalar<int>("""
+            SELECT COUNT(*) FROM autopilot_notifications WHERE owner_user_id = @owner
+              AND status = 'invalid_time_zone' AND json_extract(payload_json, '$.scheduleId') = @scheduleId
+            """, args, transaction) > 0;
+        if (invalid && !wasInvalid)
+            connection.Execute("""
+                INSERT INTO autopilot_notifications (id, scheduled_run_id, owner_user_id, channel_type, destination, status, payload_json, created_at, sent_at)
+                SELECT @id, '', @owner, 'ui_inbox', @owner, 'invalid_time_zone', @payload, @now, @now
+                WHERE EXISTS (SELECT 1 FROM autopilot_schedules WHERE id = @scheduleId AND owner_user_id = @owner)
+                  AND NOT EXISTS (SELECT 1 FROM autopilot_notifications WHERE owner_user_id = @owner AND status = 'invalid_time_zone' AND json_extract(payload_json, '$.scheduleId') = @scheduleId)
+                """, args, transaction);
+        else if (!invalid && wasInvalid)
+            connection.Execute("""
+                UPDATE autopilot_notifications SET status = 'resolved', is_read = 1, read_at = COALESCE(read_at, @now) WHERE owner_user_id = @owner AND status = 'invalid_time_zone' AND json_extract(payload_json, '$.scheduleId') = @scheduleId
+                """, args, transaction);
+        transaction.Commit();
+        return wasInvalid;
+    }
+
     public void RecordNotification(GatewayAutopilotNotification notification)
     {
         using var connection = OpenConnection();
@@ -553,12 +594,12 @@ internal sealed class GatewayAutopilotStore(KautukaDatabase database) : IGateway
         if (unreadOnly)
         {
             return connection.Query<GatewayAutopilotNotification>(
-                selectNotificationsSql + " WHERE owner_user_id = @ownerUserId AND is_read = 0 ORDER BY created_at DESC LIMIT @boundedLimit OFFSET @boundedOffset",
+                selectNotificationsSql + " WHERE status != 'resolved' AND (status != 'invalid_time_zone' OR EXISTS (SELECT 1 FROM autopilot_schedules s WHERE s.id = json_extract(autopilot_notifications.payload_json, '$.scheduleId') AND s.owner_user_id = @ownerUserId)) AND owner_user_id = @ownerUserId AND is_read = 0 ORDER BY created_at DESC LIMIT @boundedLimit OFFSET @boundedOffset",
                 new { ownerUserId, boundedLimit, boundedOffset }).AsList();
         }
 
         return connection.Query<GatewayAutopilotNotification>(
-            selectNotificationsSql + " WHERE owner_user_id = @ownerUserId ORDER BY created_at DESC LIMIT @boundedLimit OFFSET @boundedOffset",
+            selectNotificationsSql + " WHERE status != 'resolved' AND (status != 'invalid_time_zone' OR EXISTS (SELECT 1 FROM autopilot_schedules s WHERE s.id = json_extract(autopilot_notifications.payload_json, '$.scheduleId') AND s.owner_user_id = @ownerUserId)) AND owner_user_id = @ownerUserId ORDER BY created_at DESC LIMIT @boundedLimit OFFSET @boundedOffset",
             new { ownerUserId, boundedLimit, boundedOffset }).AsList();
     }
 
