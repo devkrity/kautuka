@@ -7,7 +7,6 @@ import {
   fetchSession,
   fetchSessionContextUsage,
   deleteSession,
-  compactSession,
   listConversationAssets,
   listRecentSessions,
   listSessionsForAgent,
@@ -37,17 +36,6 @@ export function useDeleteSession() {
   return useMutation({
     mutationFn: (sessionId: string) => deleteSession(sessionId),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: chatQueryKeys.sessions() });
-    },
-  });
-}
-
-export function useCompactSession() {
-  return useMutation({
-    mutationFn: (sessionId: string) => compactSession(sessionId),
-    onSuccess: (session, sessionId) => {
-      queryClient.setQueryData(chatQueryKeys.session(sessionId), session);
-      void queryClient.invalidateQueries({ queryKey: chatQueryKeys.session(sessionId) });
       void queryClient.invalidateQueries({ queryKey: chatQueryKeys.sessions() });
     },
   });

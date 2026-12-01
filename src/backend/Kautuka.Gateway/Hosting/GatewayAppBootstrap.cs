@@ -390,7 +390,7 @@ internal static partial class GatewayAppBootstrap
         app.GrantSocketGroupAccessWhenStarted(
             KautukaHostNetworkPolicy.Resolve(app.Configuration).Gateway);
 
-        database.EnsureReady();
+        database.EnsureReady(app.Logger);
         LogDatabaseEnsureReadyCompleted(app.Logger);
         if (app.Services.GetRequiredService<Domain.Stores.IGatewayUserStore>().CanSetup)
         {

@@ -35,58 +35,83 @@ internal sealed class MafSessionStore(KautukaDatabase db)
     }
 
     // Only startup upgrade scans old history. Online reads use the saved counters.
-    internal static void BackfillContext(SqliteConnection connection)
+    internal static void TryBackfillContext(SqliteConnection connection, ILogger logger)
     {
-        using var read = connection.CreateCommand();
-        read.CommandText = """
-            SELECT session_id, stateJson FROM maf_sessions
+        try
+        {
+            BackfillContext(connection, logger);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            MafContextBackfillLog.BackfillUnavailable(logger, ex.GetType().Name);
+        }
+    }
+
+    private static void BackfillContext(SqliteConnection connection, ILogger logger)
+    {
+        using var next = connection.CreateCommand();
+        next.CommandTimeout = 1;
+        next.CommandText = """
+            SELECT session_id FROM maf_sessions
             WHERE session_id > $after AND NOT EXISTS (
                 SELECT 1 FROM maf_session_context WHERE maf_session_context.session_id = maf_sessions.session_id)
             ORDER BY session_id LIMIT 1
             """;
-        var after = read.Parameters.AddWithValue("$after", string.Empty);
+        var after = next.Parameters.AddWithValue("$after", string.Empty);
+
+        using var read = connection.CreateCommand();
+        read.CommandTimeout = 1;
+        read.CommandText = "SELECT stateJson FROM maf_sessions WHERE session_id = $sid";
+        var readId = read.Parameters.AddWithValue("$sid", string.Empty);
 
         using var write = connection.CreateCommand();
+        write.CommandTimeout = 1;
         write.CommandText = """
             INSERT INTO maf_session_context (session_id, text_tokens, image_count, pdf_pages, prompt_tokens)
             SELECT session_id, $text, $images, $pages, $prompt FROM maf_sessions
             WHERE session_id = $sid AND stateJson = $snapshot
             ON CONFLICT(session_id) DO NOTHING
             """;
-        var id = write.Parameters.AddWithValue("$sid", string.Empty);
+        var writeId = write.Parameters.AddWithValue("$sid", string.Empty);
         var original = write.Parameters.AddWithValue("$snapshot", string.Empty);
         var prompt = write.Parameters.AddWithValue("$prompt", DBNull.Value);
         BindSize(write, null);
 
-        while (true)
+        while (next.ExecuteScalar() is string sessionId)
         {
-            string snapshot;
-            using (var reader = read.ExecuteReader())
-            {
-                if (!reader.Read()) break;
-                id.Value = after.Value = reader.GetString(0);
-                snapshot = reader.GetString(1);
-            }
-
-            SessionContextSize? size = null;
-            long? promptTokens = null;
+            // Advance before touching the history so an unreadable row cannot stall later sessions.
+            after.Value = readId.Value = writeId.Value = sessionId;
             try
             {
-                using var json = JsonDocument.Parse(snapshot);
-                size = MeasureSavedHistory(json.RootElement);
-                promptTokens = ReadPromptTokens(json.RootElement);
-            }
-            catch (JsonException)
-            {
-                // Unreadable payloads have an unknown estimate and must not prevent startup.
-            }
+                object? stored = read.ExecuteScalar();
+                if (stored is null) continue;
+                if (stored is not string snapshot)
+                    throw new InvalidDataException("Expected the saved session to contain JSON text.");
 
-            original.Value = snapshot;
-            prompt.Value = promptTokens is long value ? value : DBNull.Value;
-            write.Parameters["$text"].Value = size is { } measured ? measured.TextTokens : DBNull.Value;
-            write.Parameters["$images"].Value = size is { } images ? images.ImageCount : DBNull.Value;
-            write.Parameters["$pages"].Value = size is { } pages ? pages.PdfPages : DBNull.Value;
-            write.ExecuteNonQuery();
+                SessionContextSize? size = null;
+                long? promptTokens = null;
+                try
+                {
+                    using var json = JsonDocument.Parse(snapshot);
+                    size = MeasureSavedHistory(json.RootElement);
+                    promptTokens = ReadPromptTokens(json.RootElement);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    MafContextBackfillLog.HistoryUnreadable(logger, sessionId, ex.GetType().Name);
+                }
+
+                original.Value = snapshot;
+                prompt.Value = promptTokens is long value ? value : DBNull.Value;
+                write.Parameters["$text"].Value = size is { } measured ? measured.TextTokens : DBNull.Value;
+                write.Parameters["$images"].Value = size is { } images ? images.ImageCount : DBNull.Value;
+                write.Parameters["$pages"].Value = size is { } pages ? pages.PdfPages : DBNull.Value;
+                write.ExecuteNonQuery();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                MafContextBackfillLog.HistoryUnreadable(logger, sessionId, ex.GetType().Name);
+            }
         }
     }
 
@@ -439,4 +464,13 @@ internal sealed class MafSessionStore(KautukaDatabase db)
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
     }
+}
+
+internal static partial class MafContextBackfillLog
+{
+    [LoggerMessage(EventId = 7016, Level = LogLevel.Warning, Message = "Context estimate unavailable for saved session {SessionId} during startup ({ErrorType}).")]
+    internal static partial void HistoryUnreadable(ILogger logger, string sessionId, string errorType);
+
+    [LoggerMessage(EventId = 7017, Level = LogLevel.Warning, Message = "Saved session context backfill could not finish during startup ({ErrorType}).")]
+    internal static partial void BackfillUnavailable(ILogger logger, string errorType);
 }

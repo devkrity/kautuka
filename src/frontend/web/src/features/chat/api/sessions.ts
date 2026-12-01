@@ -102,11 +102,6 @@ export async function deleteSession(sessionId: string): Promise<void> {
   await apiClient.delete(`/sessions/${sessionId}`);
 }
 
-export async function compactSession(sessionId: string): Promise<Session> {
-  const response = await apiClient.post(`/sessions/${sessionId}/compact`, {});
-  return sessionSchema.parse(response.data);
-}
-
 export async function listRecentSessions(limit = 20): Promise<Session[]> {
   const response = await apiClient.get('/sessions/recent', { params: { limit } });
   const sessions = readApiArray(response.data, 'sessions');

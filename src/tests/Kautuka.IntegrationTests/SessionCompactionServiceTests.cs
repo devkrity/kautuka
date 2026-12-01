@@ -9,6 +9,7 @@ using Kautuka.Gateway.Domain.Stores;
 
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Kautuka.IntegrationTests;
 
@@ -96,11 +97,12 @@ public sealed partial class NativeToolApprovalTests
     }
 
     private static async Task<(PersonaSettingsEndpointsTests.PersonaApiFixture Fixture, GatewaySession Session, string Token)> StartChatAsync(
-        CompactionConfiguration config, CompactionModel model, AIFunction tool, string workspacePath = "/workspace")
+        CompactionConfiguration config, CompactionModel model, AIFunction tool, string workspacePath = "/workspace", ILoggerProvider? logs = null)
     {
         var fixture = await PersonaSettingsEndpointsTests.PersonaApiFixture.CreateAsync(services =>
         {
             services.AddSingleton<IPlatformConfigurationProvider>(config);
+            if (logs is not null) services.AddLogging(builder => builder.AddProvider(logs));
             services.AddSingleton(new KautukaAiClientFactory([new FakeProvider(model, config.ProviderType)], null!));
             services.AddSingleton<IAgentToolCatalog>(new Catalogue(tool));
             services.AddSingleton<IWorkspaceRuntimeTool>(new Workspace(workspacePath));
@@ -356,6 +358,73 @@ public sealed partial class NativeToolApprovalTests
         await SendTurnAsync(fixture.Services, session, "Continue right after the upgrade.");
         Assert.Single(model.SummaryInputs);
         Assert.Contains(model.LastRequest, IsMarkedSummary);
+    }
+
+    [Fact]
+    public async Task UpgradeStartsAndMeasuresLaterSessionsWhenOneSavedHistoryCannotBeRead()
+    {
+        using var logs = new ContextBackfillLoggerProvider();
+        var (host, session, token) = await StartChatAsync(new CompactionConfiguration(), new CompactionModel(),
+            AIFunctionFactory.Create(() => "done", "example"), logs: logs);
+        await using var fixture = host;
+        var store = fixture.Services.GetRequiredService<IGatewaySessionStore>();
+        var earlier = store.EnsureSession("agent", "helper", "test-backfill-1", session.OwnerUserId);
+        var unreadable = store.EnsureSession("agent", "helper", "test-backfill-2", session.OwnerUserId);
+        var later = store.EnsureSession("agent", "helper", "test-backfill-3", session.OwnerUserId);
+        foreach (var saved in new[] { earlier, unreadable, later })
+            await SendTurnAsync(fixture.Services, saved, "Save an exchange before the upgrade.");
+
+        var ct = TestContext.Current.CancellationToken;
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(fixture.Services.GetRequiredService<KautukaDatabase>().ConnectionString))
+        {
+            await connection.OpenAsync(ct);
+            using var command = connection.CreateCommand();
+            // Valid JSON that cannot be measured as typed chat history.
+            command.CommandText = """
+                UPDATE maf_sessions
+                SET stateJson = '{"stateBag":{"InMemoryChatHistoryProvider":{"messages":[null]}}}'
+                WHERE session_id = $sid
+                """;
+            command.Parameters.AddWithValue("$sid", unreadable.Id);
+            Assert.Equal(1, await command.ExecuteNonQueryAsync(ct));
+
+            command.Parameters.Clear();
+            command.CommandText = "DROP TABLE maf_session_context";
+            await command.ExecuteNonQueryAsync(ct);
+        }
+
+        await fixture.RestartAsync();
+
+        foreach (var saved in new[] { earlier, later })
+        {
+            using var usage = await fixture.SendJsonAsync(HttpMethod.Get, $"/api/sessions/{saved.Id}/context-usage", null, token);
+            Assert.True(usage.RootElement.GetProperty("estimatedTokens").GetInt32() > 0);
+        }
+        using var unknown = await fixture.SendJsonAsync(HttpMethod.Get, $"/api/sessions/{unreadable.Id}/context-usage", null, token);
+        Assert.Equal(JsonValueKind.Null, unknown.RootElement.GetProperty("estimatedTokens").ValueKind);
+        Assert.Contains(unreadable.Id, Assert.Single(logs.Warnings), StringComparison.Ordinal);
+    }
+
+    private sealed class ContextBackfillLoggerProvider : ILoggerProvider
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Warnings { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => new Capture(Warnings);
+
+        public void Dispose() { }
+
+        private sealed class Capture(System.Collections.Concurrent.ConcurrentQueue<string> warnings) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                if (IsEnabled(logLevel) && eventId.Name == "HistoryUnreadable")
+                    warnings.Enqueue(formatter(state, exception));
+            }
+        }
     }
 
     [Fact]
