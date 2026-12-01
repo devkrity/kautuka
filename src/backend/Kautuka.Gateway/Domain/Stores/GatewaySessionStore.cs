@@ -573,7 +573,7 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
     {
         string estimatedAt = Timestamp();
         int rawTranscriptEstimatedTokens = SessionContextEstimator.EstimateTokens(session.Messages, GetInjectionTokenBudget());
-        int effectiveEstimatedTokens = mafSessions?.EstimateContextTokens(session, GetInjectionTokenBudget()) ?? rawTranscriptEstimatedTokens;
+        int effectiveEstimatedTokens = mafSessions?.EstimateContextTokens(session, configProvider?.GetCurrent().Memory ?? new MemorySettings { InjectionTokenBudget = 0 }) ?? rawTranscriptEstimatedTokens;
 
         return session with
         {

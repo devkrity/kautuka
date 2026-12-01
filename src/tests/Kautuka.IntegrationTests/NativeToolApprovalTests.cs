@@ -458,9 +458,9 @@ public sealed partial class NativeToolApprovalTests
             => ValueTask.FromResult(ModelCapabilityProfile.CreateNew(key, new(), new()));
         public ValueTask RecordObservationAsync(ModelCapabilityKey key, RuntimeObservation observation, CancellationToken ct = default) => ValueTask.CompletedTask;
     }
-    private sealed class Workspace : IWorkspaceRuntimeTool
+    private sealed class Workspace(string hostPath = "/workspace") : IWorkspaceRuntimeTool
     {
-        public WorkspaceRuntimeContext DescribeAgentWorkspace(string agentId, string? userId = null) => new("agent", agentId, userId, "/workspace", "/workspace", "/workspace", "test", 120, [], new Dictionary<string, string>());
+        public WorkspaceRuntimeContext DescribeAgentWorkspace(string agentId, string? userId = null) => new("agent", agentId, userId, hostPath, "/workspace", "/workspace", "test", 120, [], new Dictionary<string, string>());
         public WorkspaceRuntimeContext RebuildAgentWorkspace(string agentId, string? userId = null) => DescribeAgentWorkspace(agentId, userId);
         public bool DeleteAgentWorkspace(string agentId) => throw new NotSupportedException();
         public Task<WorkspaceSandboxSession> SpawnAgentSandboxAsync(string agentId, string? userId = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();

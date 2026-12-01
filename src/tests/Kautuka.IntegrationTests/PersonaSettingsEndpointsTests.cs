@@ -673,7 +673,7 @@ public sealed class PersonaSettingsEndpointsTests
         Assert.Equal("Australia/Brisbane", unchangedOrg.RootElement.GetProperty("organization").GetProperty("timeZone").GetString());
         using JsonDocument copy = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/advanced", new { helperSetup = new { version = 1, sections = new { identity = "You are {helper_name}." } } }, token);
         Assert.Equal("You are {helper_name}.", copy.RootElement.GetProperty("helperSetup").GetProperty("sections").GetProperty("identity").GetString());
-        using JsonDocument notes = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/advanced", new { memory = new { noteLength = 200, noteCategories = "general, personal", compactionRecentExchanges = 7, compactionSummaryTokens = 160 } }, token);
+        using JsonDocument notes = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/advanced", new { memory = new { noteLength = 200, noteCategories = "general, personal", compactionRecentExchanges = 7, compactionSummaryTokens = 160, compactionImageTokens = 350, compactionPdfPageTokens = 600, compactionDefaultWindowTokens = 5000 } }, token);
         await fixture.RestartAsync();
         using JsonDocument login = await fixture.SendJsonAsync(HttpMethod.Post, "/api/auth/login", new { username = "admin", password = "Testing1" }, authenticated: false);
         token = login.RootElement.GetProperty("accessToken").GetString()!;
@@ -682,6 +682,9 @@ public sealed class PersonaSettingsEndpointsTests
         using JsonDocument reloadedNotes = await fixture.SendJsonAsync(HttpMethod.Get, "/api/settings/advanced", null, token);
         Assert.Equal(7, reloadedNotes.RootElement.GetProperty("memory").GetProperty("compactionRecentExchanges").GetInt32());
         Assert.Equal(160, reloadedNotes.RootElement.GetProperty("memory").GetProperty("compactionSummaryTokens").GetInt32());
+        Assert.Equal(350, reloadedNotes.RootElement.GetProperty("memory").GetProperty("compactionImageTokens").GetInt32());
+        Assert.Equal(600, reloadedNotes.RootElement.GetProperty("memory").GetProperty("compactionPdfPageTokens").GetInt32());
+        Assert.Equal(5000, reloadedNotes.RootElement.GetProperty("memory").GetProperty("compactionDefaultWindowTokens").GetInt32());
         Assert.Equal(200, reloadedNotes.RootElement.GetProperty("memory").GetProperty("noteLength").GetInt32());
     }
 

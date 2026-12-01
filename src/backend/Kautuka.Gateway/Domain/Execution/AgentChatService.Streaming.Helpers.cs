@@ -209,7 +209,7 @@ internal sealed partial class AgentChatService
         return approvalTurnMessages;
     }
 
-    private async Task<ChatMessage> BuildUserTurnMessageAsync(
+    public async Task<ChatMessage> BuildUserTurnMessageAsync(
         string sessionId,
         string? userId,
         string message,
@@ -428,7 +428,7 @@ internal sealed partial class AgentChatService
         }
     }
 
-    internal static string BuildUserTurnText(
+    private static string BuildUserTurnText(
         string message,
         IReadOnlyList<GatewayConversationAsset> inputAssets,
         IReadOnlyList<AgentWorkspaceFileReference> workspaceFiles)

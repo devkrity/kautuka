@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Kautuka.Gateway.Domain.Sessions;
 
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.AI;
 
 namespace Kautuka.Gateway.Infrastructure.Agents;
 
@@ -36,23 +37,27 @@ internal sealed class MafSessionStore(KautukaDatabase db)
 
     internal const string PromptTokensKey = "KautukaPromptTokens";
 
-    internal int EstimateContextTokens(GatewaySession session, int injectionBudget)
+    internal int EstimateContextTokens(GatewaySession session, MemorySettings settings)
     {
         // Read only the fields restored into model context. Other state-bag entries do not consume context.
         using var connection = new SqliteConnection(db.ConnectionString);
         connection.Open();
         using var cmd = connection.CreateCommand();
         cmd.CommandText = $"""
-            SELECT length(CAST(json_extract(stateJson, '$.stateBag.InMemoryChatHistoryProvider.messages') AS BLOB)),
+            SELECT json_extract(stateJson, '$.stateBag.InMemoryChatHistoryProvider.messages'),
                    CAST(json_extract(stateJson, '$.stateBag.{PromptTokensKey}') AS INTEGER)
             FROM maf_sessions WHERE session_id = $sid
             """;
         cmd.Parameters.AddWithValue("$sid", session.Id);
         using var reader = cmd.ExecuteReader();
         bool found = reader.Read();
-        long historyBytes = found && !reader.IsDBNull(0) ? reader.GetInt64(0) : 0;
-        long history = historyBytes > 2 ? (historyBytes + 3) / 4 : SessionContextEstimator.EstimateTextTokens(session.CompactSummary);
-        long prompt = found && !reader.IsDBNull(1) ? reader.GetInt64(1) : SessionContextEstimator.EstimateTokens([], injectionBudget);
+        ChatMessage[] messages = found && !reader.IsDBNull(0)
+            ? JsonSerializer.Deserialize(reader.GetString(0), KautukaJsonContext.Default.ChatMessageArray) ?? []
+            : [];
+        long history = messages.Length > 0
+            ? messages.Sum(message => (long)SessionContextEstimator.EstimateMessageTokens(message, settings))
+            : SessionContextEstimator.EstimateTextTokens(session.CompactSummary);
+        long prompt = found && !reader.IsDBNull(1) ? reader.GetInt64(1) : SessionContextEstimator.EstimateTokens([], settings.InjectionTokenBudget);
         return (int)Math.Min(int.MaxValue, history + prompt);
     }
 

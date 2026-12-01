@@ -299,6 +299,9 @@ internal partial class SqlitePlatformConfigurationProvider
             NoteCategories = LoadSetting(connection, "memory.note_categories") ?? defaults.NoteCategories,
             CompactionRecentExchanges = Math.Max(1, LoadInt(connection, "memory.compaction_recent_exchanges", defaults.CompactionRecentExchanges)),
             CompactionSummaryTokens = Math.Max(1, LoadInt(connection, "memory.compaction_summary_tokens", defaults.CompactionSummaryTokens)),
+            CompactionImageTokens = Math.Max(1, LoadInt(connection, "memory.compaction_image_tokens", defaults.CompactionImageTokens)),
+            CompactionPdfPageTokens = Math.Max(1, LoadInt(connection, "memory.compaction_pdf_page_tokens", defaults.CompactionPdfPageTokens)),
+            CompactionDefaultWindowTokens = Math.Max(1, LoadInt(connection, "memory.compaction_default_window_tokens", defaults.CompactionDefaultWindowTokens)),
             SessionCompactionModelId = NormalizeOptionalSetting(
                 LoadSetting(connection, "memory.session_compaction_model_id")),
         };

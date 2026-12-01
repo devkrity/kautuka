@@ -502,6 +502,9 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             settings.FactInjectThreshold,
             settings.MaxInjectedFacts,
             settings.InjectionTokenBudget,
+            settings.CompactionImageTokens,
+            settings.CompactionPdfPageTokens,
+            settings.CompactionDefaultWindowTokens,
             settings.CompactionRecentExchanges,
             settings.CompactionSummaryTokens,
             settings.SessionCompactionModelId, settings.NoteLength, settings.NoteCategories);
@@ -744,6 +747,24 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ["memory.injection_token_budget"] = injectionTokenBudget.ToString(CultureInfo.InvariantCulture),
             ["memory.session_compaction_model_id"] = sessionCompactionModelId.Trim(),
         };
+        if (body.TryGetProperty("compactionImageTokens", out JsonElement compactionImageTokens))
+        {
+            if (compactionImageTokens.ValueKind != JsonValueKind.Number || !compactionImageTokens.TryGetInt32(out int value) || value <= 0)
+                throw new ArgumentException("compactionImageTokens must be a positive whole number.");
+            result["memory.compaction_image_tokens"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionPdfPageTokens", out JsonElement compactionPdfPageTokens))
+        {
+            if (compactionPdfPageTokens.ValueKind != JsonValueKind.Number || !compactionPdfPageTokens.TryGetInt32(out int value) || value <= 0)
+                throw new ArgumentException("compactionPdfPageTokens must be a positive whole number.");
+            result["memory.compaction_pdf_page_tokens"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionDefaultWindowTokens", out JsonElement compactionDefaultWindowTokens))
+        {
+            if (compactionDefaultWindowTokens.ValueKind != JsonValueKind.Number || !compactionDefaultWindowTokens.TryGetInt32(out int value) || value <= 0)
+                throw new ArgumentException("compactionDefaultWindowTokens must be a positive whole number.");
+            result["memory.compaction_default_window_tokens"] = value.ToString(CultureInfo.InvariantCulture);
+        }
         if (body.TryGetProperty("compactionRecentExchanges", out JsonElement compactionRecentExchanges))
         {
             if (compactionRecentExchanges.ValueKind != JsonValueKind.Number || !compactionRecentExchanges.TryGetInt32(out int value) || value <= 0) throw new ArgumentException("Recent exchanges to keep must be a positive whole number.");

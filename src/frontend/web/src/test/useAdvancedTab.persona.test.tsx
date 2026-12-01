@@ -101,16 +101,15 @@ describe('useAdvancedTab persona definitions behavior', () => {
   it('loads compaction defaults and saves an edited exchange window and summary budget', async () => {
     const { result } = renderHook(() => useAdvancedTab());
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.compactionRecentExchanges).toBe('4');
-    expect(result.current.compactionSummaryTokens).toBe('512');
+    expect(result.current.compaction.compactionRecentExchanges).toBe('4');
+    expect(result.current.compaction.compactionSummaryTokens).toBe('512');
     act(() => {
-      result.current.setCompactionRecentExchanges('6');
-      result.current.setCompactionSummaryTokens('128');
+      result.current.setCompaction(current => ({ ...current, compactionRecentExchanges: '6', compactionSummaryTokens: '128', compactionImageTokens: '350' }));
     });
     expect(result.current.dirtyTabs.memory).toBe(true);
     await act(async () => result.current.save());
     expect(saveAdvancedSettingsMock).toHaveBeenCalledWith(expect.objectContaining({
-      memory: expect.objectContaining({ compactionRecentExchanges: 6, compactionSummaryTokens: 128 }),
+      memory: expect.objectContaining({ compactionRecentExchanges: 6, compactionSummaryTokens: 128, compactionImageTokens: 350 }),
     }));
   });
 

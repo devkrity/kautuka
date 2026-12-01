@@ -27,6 +27,7 @@ using Kautuka.Protos;
 using Mediator;
 
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -697,6 +698,56 @@ public sealed class ChannelIngressServiceHardeningTests
         Assert.Equal(2, pickerEntries.Length);
         Assert.Contains(pickerEntries, entry => entry.RegistrationId == fixture.RegistrationId);
         Assert.Contains(pickerEntries, entry => entry.RegistrationId == slackRegistrationId);
+    }
+
+    [Fact]
+    public async Task ChannelCompactRepliesImmediatelyForBusyPendingAndApplied()
+    {
+        using var fixture = new ChannelIngressFixture(useSqliteApprovalStore: true, useCompaction: true);
+        fixture.SeedRegistration(new JsonObject { ["target_threads"] = new JsonObject { ["agent:agent-1"] = "101" } });
+        var session = fixture.SessionStore.CreateSession("agent", "agent-1", "user-1");
+        fixture.ConversationMapStore.GetOrCreatePermanentTopic("telegram", fixture.RegistrationId,
+            "agent", "agent-1", "chat-1", "target:AGENT:agent-1", session.Id);
+        var ct = TestContext.Current.CancellationToken;
+        async Task CompactAsync(string id, string expected)
+        {
+            var inbound = new ChannelInboundEvent(id, "telegram", fixture.RegistrationId, "user-1", "tg-user-1",
+                "chat-1", null, "message", "/compact", null, null, null, JsonSerializer.SerializeToElement(new { }, jsonOptions));
+            await fixture.Ingress.AdmitInboundEventAsync(inbound, ct);
+            Assert.Contains(expected, fixture.OutboxStore.Entries.Last().PayloadJson, StringComparison.Ordinal);
+        }
+
+        using (await SessionExecutionGate.EnterAsync($"agent-1:{session.Id}", ct))
+            await CompactAsync("compact-busy", "Wait for the current reply").WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        fixture.SqliteApprovalStore.CreateRequest(new GatewayToolApprovalRequest(
+            "compact-approval", session.Id, "tool-run", null, "agent-1", "user-1", "tool-call", "lookup", "native", null,
+            "{}", DateTimeOffset.UtcNow.ToString("O"), null, null, null, null, null));
+        await CompactAsync("compact-approval", "Answer the pending approval");
+        Assert.True(fixture.SqliteApprovalStore.Resolve("compact-approval", true, null, "user-1", "test"));
+
+        using var persisted = JsonDocument.Parse("""
+            {"stateBag":{"InMemoryChatHistoryProvider":{"messages":[
+                {"role":"user","contents":[{"$type":"text","text":"Older exchange"}]},
+                {"role":"assistant","contents":[{"$type":"text","text":"Older reply"}]},
+                {"role":"user","contents":[{"$type":"text","text":"Recent exchange"}]}
+            ]}}}
+            """);
+        await fixture.MafSessions.SaveAsync(session.Id, "agent-1", "agent", persisted.RootElement, ct);
+        await CompactAsync("compact-done", "Session compacted");
+        await CompactAsync("compact-noop", "Only recent exchanges remain");
+    }
+
+    private sealed class ChannelSummaryProvider : IAiClientProvider
+    {
+        public string ProviderType => "ollama";
+        public IChatClient TryCreate(JsonObject settings, string modelName, string? apiKey) => new ChannelSummaryClient();
+
+        private sealed class ChannelSummaryClient() : DelegatingChatClient(new ScriptedOllamaChatClient())
+        {
+            public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+                => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Completed the older work.")));
+        }
     }
 
     [Fact]
@@ -4325,7 +4376,7 @@ public sealed class ChannelIngressServiceHardeningTests
         private readonly InMemoryConversationMapStore conversationMapStore;
         private readonly Kautuka.Gateway.Infrastructure.Database.KautukaDatabase database;
 
-        public ChannelIngressFixture(IHttpClientFactory? httpClientFactory = null, bool useSqliteApprovalStore = false)
+        public ChannelIngressFixture(IHttpClientFactory? httpClientFactory = null, bool useSqliteApprovalStore = false, bool useCompaction = false)
         {
             this.httpClientFactory = httpClientFactory ?? new FakeHttpClientFactory();
             State = CreateState(temp.SqlitePath);
@@ -4352,13 +4403,22 @@ public sealed class ChannelIngressServiceHardeningTests
                     new AgentDefinition
                     {
                         Id = "agent-1",
+                        ModelId = "summary",
                         Session = new AgentSessionDefinition
                         {
                             MaxHistoryRuns = 5,
                         },
                     },
                 ],
+                Models = [new ModelDefinition { Id = "summary", ModelName = "summary", ProviderId = "ollama" }],
+                Providers = [new ProviderDefinition { Id = "ollama", Type = "ollama" }],
+                Memory = new MemorySettings { CompactionRecentExchanges = 1 },
             });
+            MafSessions = new MafSessionStore(database);
+            ISessionCompactionService compaction = useCompaction
+                ? new SessionCompactionService(SessionStore, configProvider, new KautukaAiClientFactory([new ChannelSummaryProvider()], null!),
+                    MafSessions, ActiveApprovalStore, State, NullLogger<SessionCompactionService>.Instance)
+                : new NoOpSessionCompactionService();
             var sessionLifecycleService = new SessionLifecycleService(SessionStore, configProvider, Publisher);
             OutboxStore = new CapturingChannelOutboxStore();
             AttachmentRegistry = new FakeChannelAttachmentRegistry(State);
@@ -4391,7 +4451,7 @@ public sealed class ChannelIngressServiceHardeningTests
                     OwnerTargetSyncNotifier),
                 new ChannelIngressRoutingInfrastructure(
                     SessionStore,
-                    new NoOpSessionCompactionService(),
+                    compaction,
                     sessionLifecycleService,
                     conversationMapStore,
                     AttachmentRegistry,
@@ -4416,6 +4476,7 @@ public sealed class ChannelIngressServiceHardeningTests
 
         public string SqlitePath => temp.SqlitePath;
 
+        public MafSessionStore MafSessions { get; }
         public string DatabaseConnectionString => database.ConnectionString;
 
         public GatewaySessionStore SessionStore { get; }

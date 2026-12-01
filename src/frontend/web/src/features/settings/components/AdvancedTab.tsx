@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useAdvancedTab } from '../hooks/useAdvancedTab';
+import { compactionFields, useAdvancedTab } from '../hooks/useAdvancedTab';
 import { ObservabilitySection } from './ObservabilitySection';
 import { PersonaDefinitionsSection } from './PersonaDefinitionsSection';
 import { Banner } from './SettingsShared';
@@ -79,8 +79,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     factInjectThreshold,
     maxInjectedFacts,
     injectionTokenBudget: memoryInjectionBudget,
-    compactionRecentExchanges,
-    compactionSummaryTokens,
+    compaction,
     sessionCompactionModelId,
     systemSettings,
     kautukaSettings,
@@ -125,8 +124,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     setFactInjectThreshold,
     setMaxInjectedFacts,
     setInjectionTokenBudget: setMemoryInjectionBudget,
-    setCompactionRecentExchanges,
-    setCompactionSummaryTokens,
+    setCompaction,
     setSessionCompactionModelId,
     save,
     noteLength,
@@ -624,12 +622,14 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                       onChange={(e) => setFactInjectThreshold(e.target.value)}
                     />
                   </Field>
-                  <Field label="Recent exchanges to keep" id="compaction_recent_exchanges">
-                    <Input id="compaction_recent_exchanges" type="number" min={1} value={compactionRecentExchanges} onChange={(e) => setCompactionRecentExchanges(e.target.value)} />
-                  </Field>
-                  <Field label="Maximum summary tokens" id="compaction_summary_tokens">
-                    <Input id="compaction_summary_tokens" type="number" min={1} value={compactionSummaryTokens} onChange={(e) => setCompactionSummaryTokens(e.target.value)} />
-                  </Field>
+                  {compactionFields.map(([key, label]) => (
+                    <Field key={key} label={label} id={key}>
+                      <Input id={key} type="number" min={1} value={compaction[key] ?? ''} onChange={(event) => {
+                        const value = event.target.value;
+                        setCompaction(current => ({ ...current, [key]: value }));
+                      }} />
+                    </Field>
+                  ))}
                   <Field label="Session compaction model" id="session-compaction-model-id">
                     <Input
                       id="session-compaction-model-id"

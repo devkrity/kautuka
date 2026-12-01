@@ -50,14 +50,16 @@ internal readonly record struct SessionContextLimits(int WindowTokens, int Thres
             ?? ReadPositiveInt(modelDef.Settings, "auto_compact_threshold_percent")
             ?? defaultAutoCompactThresholdPercent;
 
-        int contextWindowTokens = ReadPositiveInt(modelDef.Settings, "contextWindowTokens")
-            ?? ReadPositiveInt(modelDef.Settings, "context_window_tokens")
+        int contextWindowTokens = ReadConfiguredWindow(modelDef)
             ?? GetDefaultContextWindowTokens(providerDef.Type);
 
         int boundedThresholdPercent = Math.Clamp(thresholdPercent, 1, 100);
         limits = new(contextWindowTokens, boundedThresholdPercent);
         return true;
     }
+
+    internal static int? ReadConfiguredWindow(ModelDefinition model)
+        => ReadPositiveInt(model.Settings, "contextWindowTokens") ?? ReadPositiveInt(model.Settings, "context_window_tokens");
 
     private static int GetDefaultContextWindowTokens(string providerType)
         => string.Equals(providerType, "ollama", StringComparison.OrdinalIgnoreCase)

@@ -2,6 +2,8 @@ namespace Kautuka.Gateway.Domain.Execution;
 
 using Kautuka.Gateway.Domain.AgentFiles;
 
+using Microsoft.Extensions.AI;
+
 using Narad.Contracts;
 
 /// <summary>
@@ -49,6 +51,10 @@ internal sealed record ToolApprovalResponseInfo(
 
 internal interface IAgentChatService
 {
+    Task<ChatMessage> BuildUserTurnMessageAsync(string sessionId, string? userId, string message,
+        IReadOnlyList<GatewayConversationAsset> inputAssets, IReadOnlyList<AgentWorkspaceFileReference> workspaceFiles, CancellationToken ct)
+        => Task.FromResult(new ChatMessage(ChatRole.User, message));
+
     IAsyncEnumerable<NaradPersistedEvent> StreamAsync(
         string agentId,
         string sessionId,

@@ -44,6 +44,12 @@ internal sealed class MemorySettings
     public const int DefaultCompactionSummaryTokens = 512;
     public int CompactionSummaryTokens { get; init; } = DefaultCompactionSummaryTokens;
 
+    public int CompactionImageTokens { get; init; } = 512;
+
+    public int CompactionPdfPageTokens { get; init; } = 768;
+
+    public int CompactionDefaultWindowTokens { get; init; } = 8192;
+
     /// <summary>Optional summarization model. Defaults to the assigned helper model.</summary>
     public string? SessionCompactionModelId { get; init; }
 }

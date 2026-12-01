@@ -120,6 +120,9 @@ export interface MemorySettingsEntry {
   maxInjectedFacts: number;
   injectionTokenBudget: number;
   compactionRecentExchanges?: number;
+  compactionImageTokens?: number;
+  compactionPdfPageTokens?: number;
+  compactionDefaultWindowTokens?: number;
   compactionSummaryTokens?: number;
   sessionCompactionModelId?: string | null;
 }

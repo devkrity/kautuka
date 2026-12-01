@@ -1620,13 +1620,13 @@ public sealed class ChatGatewayServiceUsageTests
 
         public ValueTask<SessionCompactionResult> CompactManualAsync(string sessionId, CancellationToken cancellationToken, string? commandText = null) => throw new NotSupportedException();
 
-        public ValueTask<GatewaySession> AutoCompactUnderLeaseAsync(GatewaySession session, int threshold, int upcomingTokens, CancellationToken cancellationToken)
+        public ValueTask<SessionCompactionResult?> AutoCompactUnderLeaseAsync(GatewaySession session, int threshold, int upcomingTokens, CancellationToken cancellationToken)
         {
             Assert.Equal(25_600, threshold);
             Assert.True(upcomingTokens > 0);
             CallCount++;
             LastSessionId = session.Id;
-            return ValueTask.FromResult(session);
+            return ValueTask.FromResult<SessionCompactionResult?>(null);
         }
     }
 

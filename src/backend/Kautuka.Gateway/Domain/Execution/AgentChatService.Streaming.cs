@@ -388,6 +388,16 @@ internal sealed partial class AgentChatService
             }
 
             AgentRuntime runtime = runtimeResult.Runtime;
+            if (!isContinuationResume && requestContext?.CompactionNotice is { } compactionNotice)
+            {
+                await foreach (NaradPersistedEvent delta in EmitDomainAsync(earlyEventWriter,
+                    new GatewayChatTokenDelta($"[{compactionNotice} This reply is using the existing history.]\n\n", false),
+                    runtimeEventContext, assistantMessageLifecycle, ct).ConfigureAwait(false))
+                {
+                    yield return delta;
+                    RestoreRunActivity();
+                }
+            }
             if (!isContinuationResume && runtime.EffectiveBehavior.Tooling.Definitions?.UnavailableConnectors is { Count: > 0 } unavailable)
             {
                 string notice = $"[These connectors are unavailable for this run: {string.Join(", ", unavailable)}. Run Test connection in Connectors, then start a new run.]\n\n";
@@ -434,7 +444,8 @@ internal sealed partial class AgentChatService
                 userId,
                 runtimeEventContext,
                 assistantMessageLifecycle,
-                runActivity);
+                runActivity,
+                isContinuationResume ? null : requestContext?.PreparedUserMessage);
 
             RestoreRunActivity();
             await foreach (NaradPersistedEvent evt in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
@@ -616,7 +627,8 @@ internal sealed partial class AgentChatService
         string? userId = null,
         NaradEventContext? runtimeEventContext = null,
         AssistantMessageLifecycle? messageLifecycle = null,
-        Activity? runActivity = null)
+        Activity? runActivity = null,
+        ChatMessage? preparedUserMessage = null)
     {
         AgentRunHostCallTracer.RestoreCurrent(runActivity);
         CancellationToken callerCt = ct;
@@ -757,7 +769,9 @@ internal sealed partial class AgentChatService
 
         bool resultCompletesExistingToolCall = approvalResponse is { ResultJson.Length: > 0, ToolCallId.Length: > 0 }
             && await HasExistingToolCallInSessionHistoryAsync(runtime, approvalResponse.ToolCallId, ct).ConfigureAwait(false);
-        IList<ChatMessage> turnMessages = await BuildTurnMessagesAsync(
+        IList<ChatMessage> turnMessages = preparedUserMessage is not null && approvalResponse is null
+            ? [preparedUserMessage]
+            : await BuildTurnMessagesAsync(
             sessionId,
             userId,
             message,

@@ -95,7 +95,7 @@ internal static partial class GatewayRuntimeEndpointMappings
 
             PlatformConfiguration configuration = config.GetCurrent();
             GatewaySessionContextUsage usage = SessionContextLimits.TryResolve(configuration, session.TargetType, session.TargetId, out var limits)
-                ? new(mafSessions.EstimateContextTokens(session, configuration.Memory.InjectionTokenBudget), limits.WindowTokens, limits.ThresholdPercent)
+                ? new(mafSessions.EstimateContextTokens(session, configuration.Memory), limits.WindowTokens, limits.ThresholdPercent)
                 : new(null, null, null);
             context.Response.Headers.CacheControl = "no-store";
             return Results.Json(usage, KautukaJsonContext.Default.GatewaySessionContextUsage);

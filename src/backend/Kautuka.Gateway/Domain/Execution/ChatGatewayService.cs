@@ -12,6 +12,8 @@ using Kautuka.Gateway.Domain.Usage;
 using Kautuka.Gateway.Endpoints.Runtime;
 using Kautuka.Gateway.Infrastructure.Observability;
 
+using Microsoft.Extensions.AI;
+
 using Narad.Contracts;
 namespace Kautuka.Gateway.Domain.Execution;
 
@@ -187,21 +189,22 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         AgentWorkspaceFileReference[] workspaceFiles = ResolveWorkspaceFiles(targetId, user, workspaceFilePaths);
 
         string? stageTransitionId = GatewayJsonExtensions.GetStringProperty(body, "stage_transition_id", "").Trim() is var sti2 && string.IsNullOrWhiteSpace(sti2) ? null : sti2;
-        session = await TryAutoCompactSessionAsync(session, targetType, targetId, message, inputAssets, workspaceFiles, cancellationToken).ConfigureAwait(false);
+        ChatMessage userMessage = await agentChatService.BuildUserTurnMessageAsync(session.Id, userId, message,
+            inputAssets, workspaceFiles, cancellationToken).ConfigureAwait(false);
+        SessionCompactionResult? automaticCompaction = await TryAutoCompactSessionAsync(session, targetType, targetId, userMessage, cancellationToken).ConfigureAwait(false);
+        session = automaticCompaction?.Session ?? session;
         IReadOnlyList<InjectedMemoryFact> memoryFacts = await memoryAssembler.AssembleAsync(targetType, targetId, message, userId, cancellationToken).ConfigureAwait(false);
 
         ChatGatewayServiceLog.ExecutingStreamChat(logger, memoryFacts.Count, targetType, targetId);
 
-        AgentRequestContext? effectiveRequestContext = requestedRunId is null
-            && requestedUserMessageId is null
-            && !earlyLifecyclePublished
-            ? requestContext
-            : (requestContext ?? new AgentRequestContext()) with
-            {
-                RunId = requestedRunId ?? requestContext?.RunId,
-                UserMessageId = requestedUserMessageId ?? requestContext?.UserMessageId,
-                EarlyLifecycleEventsPublished = earlyLifecyclePublished || requestContext?.EarlyLifecycleEventsPublished == true,
-            };
+        AgentRequestContext effectiveRequestContext = (requestContext ?? new AgentRequestContext()) with
+        {
+            RunId = requestedRunId ?? requestContext?.RunId,
+            UserMessageId = requestedUserMessageId ?? requestContext?.UserMessageId,
+            EarlyLifecycleEventsPublished = earlyLifecyclePublished || requestContext?.EarlyLifecycleEventsPublished == true,
+            PreparedUserMessage = userMessage,
+            CompactionNotice = automaticCompaction?.Status == CompactionStatus.Failed ? automaticCompaction.Message : null,
+        };
         IAsyncEnumerable<NaradPersistedEvent> stream = targetType == "agent"
             ? agentChatService.StreamAsync(targetId, session.Id, userId, string.IsNullOrWhiteSpace(source) ? "chat" : source, message, stageTransitionId, inputAssets, workspaceFiles, memoryFacts, null, null, effectiveRequestContext, cancellationToken)
             : agentChatService.StreamAsync(targetId, session.Id, userId, string.IsNullOrWhiteSpace(source) ? "chat" : source, message, stageTransitionId, inputAssets, workspaceFiles, memoryFacts, null, null, effectiveRequestContext, cancellationToken);
