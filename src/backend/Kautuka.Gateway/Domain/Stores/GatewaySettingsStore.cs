@@ -502,6 +502,8 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             settings.FactInjectThreshold,
             settings.MaxInjectedFacts,
             settings.InjectionTokenBudget,
+            settings.CompactionRecentExchanges,
+            settings.CompactionSummaryTokens,
             settings.SessionCompactionModelId, settings.NoteLength, settings.NoteCategories);
     }
 
@@ -742,6 +744,16 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ["memory.injection_token_budget"] = injectionTokenBudget.ToString(CultureInfo.InvariantCulture),
             ["memory.session_compaction_model_id"] = sessionCompactionModelId.Trim(),
         };
+        if (body.TryGetProperty("compactionRecentExchanges", out JsonElement compactionRecentExchanges))
+        {
+            if (compactionRecentExchanges.ValueKind != JsonValueKind.Number || !compactionRecentExchanges.TryGetInt32(out int value) || value <= 0) throw new ArgumentException("Recent exchanges to keep must be a positive whole number.");
+            result["memory.compaction_recent_exchanges"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionSummaryTokens", out JsonElement compactionSummaryTokens))
+        {
+            if (compactionSummaryTokens.ValueKind != JsonValueKind.Number || !compactionSummaryTokens.TryGetInt32(out int value) || value <= 0) throw new ArgumentException("Maximum summary tokens must be a positive whole number.");
+            result["memory.compaction_summary_tokens"] = value.ToString(CultureInfo.InvariantCulture);
+        }
         if (body.TryGetProperty("noteLength", out JsonElement noteLength))
         {
             if (noteLength.ValueKind != JsonValueKind.Number || !noteLength.TryGetInt32(out int length) || length <= 0) throw new ArgumentException("Enter a positive length for each note.");

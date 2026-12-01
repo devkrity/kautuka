@@ -21,7 +21,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Kautuka.IntegrationTests;
 
 [Collection(ProcessEnvironmentTestGroup.Name)]
-public sealed class NativeToolApprovalTests
+public sealed partial class NativeToolApprovalTests
 {
     [Theory]
     [InlineData(false)]

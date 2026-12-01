@@ -38,6 +38,8 @@ vi.mock('@/features/auth', () => ({
   useCurrentUser: () => useCurrentUserMock(),
 }));
 
+const refreshContextUsageMock = vi.fn();
+
 vi.mock('@/features/chat', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/features/chat')>();
   return {
@@ -80,6 +82,11 @@ vi.mock('@/features/chat', async (importOriginal) => {
     }),
     useKautukaTranscriptTurns: () => transcriptTurnsMock(),
     useKautukaPartialAssistantText: () => '',
+    useKautukaNaradSelector: () => '',
+    useSessionContextUsage: () => ({
+      data: { estimatedTokens: 12000, windowTokens: 32000, thresholdPercent: 80 },
+      refetch: refreshContextUsageMock,
+    }),
     useKautukaRunSummary: () => runSummaryMock(),
     useKautukaOpenInterrupts: () => [],
     useKautukaMergedOpenInterrupts: () => [],
@@ -154,6 +161,26 @@ describe('AgentPageV2 deep-link and navigation', () => {
       );
     }
   );
+
+  it('compacts from the button without sending the draft', async () => {
+    sendUserMessageMock.mockResolvedValueOnce({ status: 'accepted', detail: 'Recent exchanges were kept in full.' });
+    const { AgentPageV2 } = await import('@/pages/AgentPageV2');
+    const router = createMemoryRouter(
+      [{ path: '/workspace/:agentId', element: <AgentPageV2 /> }],
+      { initialEntries: ['/workspace/agent-1?sessionId=session-1'] }
+    );
+    render(<RouterProvider router={router} />);
+    const composer = await screen.findByRole('textbox', { name: '' });
+    await userEvent.type(composer, 'keep this draft');
+    const compact = await screen.findByRole('button', { name: 'Compact conversation' });
+    expect(compact).toHaveAccessibleDescription(/38% of context used.*12,000 of 32,000 tokens.*80%/);
+    refreshContextUsageMock.mockClear();
+    await userEvent.click(compact);
+    expect(refreshContextUsageMock).toHaveBeenCalled();
+    expect(sendUserMessageMock).toHaveBeenCalledWith('/compact', []);
+    expect(composer).toHaveValue('keep this draft');
+    expect(await screen.findByText('Recent exchanges were kept in full.')).toBeVisible();
+  });
 
   it('keeps the draft pending and clears it only after queue acceptance', async () => {
     let accept!: (value: { status: 'accepted' }) => void;

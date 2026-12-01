@@ -2,321 +2,234 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Kautuka.Gateway.Domain.Execution;
+using Kautuka.Gateway.Domain.Sandbox;
 using Kautuka.Gateway.Domain.Sessions;
 using Kautuka.Gateway.Domain.Stores;
-using Kautuka.Gateway.Infrastructure.Credentials;
-using Kautuka.NetworkAccess.Client;
 
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Kautuka.IntegrationTests;
 
-public sealed class SessionCompactionServiceTests
+public sealed partial class NativeToolApprovalTests
 {
-    [Fact]
-    public async Task CompactAsyncBuildsStructuredPromptWhenCompactionModelIsConfigured()
+    private sealed class CompactionConfiguration : IPlatformConfigurationProvider
     {
-        using TemporaryDatabase temp = TemporaryDatabase.Create();
-        temp.EnsureReady();
-
-        var sessionStore = new FakeSessionStore(CreateSession(messageCount: 10));
-        var database = new KautukaDatabase(temp.Configuration);
-        var mafSessionStore = new MafSessionStore(database);
-        var chatClient = new RecordingChatClient();
-        var provider = new RecordingAiClientProvider("test", chatClient);
-        var service = new SessionCompactionService(
-            sessionStore,
-            new StaticPlatformConfigurationProvider(CreateConfigurationWithCompactionModel()),
-            new KautukaAiClientFactory([provider], BuildEmptyCredentialResolver()),
-            mafSessionStore,
-            NullLogger<SessionCompactionService>.Instance);
-
-        await service.CompactAsync("session-1", "manual", TestContext.Current.CancellationToken).ConfigureAwait(true);
-
-        Assert.NotNull(chatClient.LastPrompt);
-        Assert.Contains("You are compacting a chat transcript for future continuation.", chatClient.LastPrompt, StringComparison.Ordinal);
-        Assert.Contains("Summarize only the \"Earlier messages to summarize\" block.", chatClient.LastPrompt, StringComparison.Ordinal);
-        Assert.Contains("must not be summarized.", chatClient.LastPrompt, StringComparison.Ordinal);
-        Assert.Contains("- File paths, symbols, commands, and tool outputs", chatClient.LastPrompt, StringComparison.Ordinal);
-        Assert.Contains("Do not restate the transcript verbatim unless exact wording is needed for correctness.", chatClient.LastPrompt, StringComparison.Ordinal);
-        Assert.Contains("If assistant messages contain useful conclusions, decisions, or confirmed results", chatClient.LastPrompt, StringComparison.Ordinal);
-        Assert.Contains("Return plain text using exactly these headings:", chatClient.LastPrompt, StringComparison.Ordinal);
-        Assert.Contains("Session summary", chatClient.LastPrompt, StringComparison.Ordinal);
-        Assert.Contains("Durable facts", chatClient.LastPrompt, StringComparison.Ordinal);
-        Assert.Contains("Open threads", chatClient.LastPrompt, StringComparison.Ordinal);
-        Assert.Contains("Earlier messages to summarize:", chatClient.LastPrompt, StringComparison.Ordinal);
-        Assert.Contains("Recent messages already preserved separately:", chatClient.LastPrompt, StringComparison.Ordinal);
-        Assert.Equal(ChatResponseFormat.Text, chatClient.LastOptions?.ResponseFormat);
-        Assert.Equal(512, chatClient.LastOptions?.MaxOutputTokens);
-        Assert.Equal("user-1", chatClient.NetworkScope?.UserId);
-        Assert.Equal("agent-1", chatClient.NetworkScope?.AgentId);
-    }
-
-    [Fact]
-    public async Task CompactAsyncDeletesPersistedMafStateAndUsesDeterministicFallbackWithoutCompactionModel()
-    {
-        using TemporaryDatabase temp = TemporaryDatabase.Create();
-        temp.EnsureReady();
-
-        var sessionStore = new FakeSessionStore(CreateSession(messageCount: 10));
-        var database = new KautukaDatabase(temp.Configuration);
-        var mafSessionStore = new MafSessionStore(database);
-
-        using JsonDocument state = JsonDocument.Parse("""
-            {
-              "stateBag": {
-                "InMemoryChatHistoryProvider": {
-                  "messages": [
-                    { "role": "user", "contents": [{ "$type": "text", "text": "legacy session history" }] }
-                  ]
-                }
-              }
-            }
-            """);
-
-        await mafSessionStore.SaveAsync(
-            "session-1",
-            "agent-1",
-            "agent",
-            state.RootElement,
-            TestContext.Current.CancellationToken).ConfigureAwait(true);
-
-        var service = new SessionCompactionService(
-            sessionStore,
-            new StaticPlatformConfigurationProvider(new PlatformConfiguration()),
-            new KautukaAiClientFactory([], BuildEmptyCredentialResolver()),
-            mafSessionStore,
-            NullLogger<SessionCompactionService>.Instance);
-
-        GatewaySession? compacted = await service.CompactAsync("session-1", "manual", TestContext.Current.CancellationToken).ConfigureAwait(true);
-
-        Assert.NotNull(compacted);
-        Assert.True(compacted!.Compacted);
-        Assert.Equal("manual", compacted.LastCompactionReason);
-        Assert.Contains("Session summary", compacted.CompactSummary, StringComparison.Ordinal);
-        Assert.Contains("Deterministic fallback summary generated without a compaction model.", compacted.CompactSummary, StringComparison.Ordinal);
-        Assert.Contains("Durable facts", compacted.CompactSummary, StringComparison.Ordinal);
-        Assert.Contains("Open threads", compacted.CompactSummary, StringComparison.Ordinal);
-        Assert.Contains("Most recent transcript excerpts:", compacted.CompactSummary, StringComparison.Ordinal);
-        Assert.Null(await mafSessionStore.LoadAsync("session-1", TestContext.Current.CancellationToken).ConfigureAwait(true));
-    }
-
-    private static PlatformConfiguration CreateConfigurationWithCompactionModel()
-        => new()
+        public int Window { get; set; } = 100_000;
+        public PlatformConfiguration GetCurrent() => new()
         {
-            Providers =
-            [
-                new ProviderDefinition
-                {
-                    Id = "provider-1",
-                    Type = "test",
-                },
-            ],
-            Models =
-            [
-                new ModelDefinition
-                {
-                    Id = "model-compact",
-                    ProviderId = "provider-1",
-                    ModelName = "compact-model",
-                },
-            ],
-            Memory = new MemorySettings
-            {
-                SessionCompactionModelId = "model-compact",
-            },
+            Agents = [new AgentDefinition { Id = "helper", Name = "Helper", ModelId = "model" }],
+            Models = [new ModelDefinition { Id = "model", ProviderId = "provider", ModelName = "test",
+                Settings = new() { ["contextWindowTokens"] = Window, ["autoCompactThresholdPercent"] = 100 } }],
+            Providers = [new ProviderDefinition { Id = "provider", Type = "ollama", Settings = new() { ["base_url"] = "http://localhost:11434/" } }],
+            Memory = new MemorySettings { CompactionRecentExchanges = 2, CompactionSummaryTokens = 73, InjectionTokenBudget = 0 },
         };
+    }
 
-    private static GatewaySession CreateSession(int messageCount)
+    private sealed class CompactionModel : IChatClient
     {
-        List<GatewayMessage> messages = [];
-        DateTimeOffset timestamp = DateTimeOffset.UtcNow;
+        public int Summaries { get; private set; }
+        public List<string> SummaryInputs { get; } = [];
+        public bool FailSummary { get; set; }
+        public List<ChatMessage> LastRequest { get; private set; } = [];
+        public const string CallId = "retained-tool-call";
+        public string ExactValue { get; } = new string('z', 360) + Guid.NewGuid().ToString("N");
 
-        for (int index = 0; index < messageCount; index++)
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
-            bool isAssistant = index % 2 == 1;
-            messages.Add(new GatewayMessage(
-                Id: $"msg-{index + 1}",
-                Role: isAssistant ? "assistant" : "user",
-                Content: isAssistant
-                    ? $"Assistant response {index + 1} referencing /src/file{index + 1}.cs and prior tool output."
-                    : $"User request {index + 1} with constraint {index + 1} and unresolved follow-up.",
-                Timestamp: timestamp.AddMinutes(index).ToString("O"),
-                Compact: false,
-                Thinking: null,
-                Metrics: null,
-                Sequence: index + 1));
+            var request = messages.ToList();
+            if (options?.MaxOutputTokens == 73)
+            {
+                if (FailSummary) throw new HttpRequestException("Summary unavailable");
+                SummaryInputs.Add(string.Join("\n", request.Select(message => message.Text)));
+                Summaries++;
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, $"Earlier decisions {Summaries}")));
+            }
+            LastRequest = request;
+            ChatMessage reply = request.Last().Role == ChatRole.User && request.Last().Text.Contains("lookup value", StringComparison.Ordinal)
+                ? new(ChatRole.Assistant, [new FunctionCallContent(CallId, "lookup", new Dictionary<string, object?> { ["key"] = "release" })])
+                : new(ChatRole.Assistant, "Done.");
+            return Task.FromResult(new ChatResponse(reply));
         }
 
-        return new GatewaySession(
-            Id: "session-1",
-            TargetType: "agent",
-            TargetId: "agent-1",
-            OwnerUserId: "user-1",
-            Title: "Compaction session",
-            CreatedAt: timestamp.ToString("O"),
-            UpdatedAt: timestamp.AddMinutes(messageCount).ToString("O"),
-            Messages: messages,
-            Compacted: false,
-            CompactSummary: null);
-    }
-
-    private static CredentialResolverService BuildEmptyCredentialResolver()
-        => new(new Lazy<Kautuka.Protos.CredentialsService.CredentialsServiceClient>(
-            new FakeCredentialsServiceClient()));
-
-    private sealed class StaticPlatformConfigurationProvider(PlatformConfiguration configuration) : IPlatformConfigurationProvider
-    {
-        public PlatformConfiguration GetCurrent() => configuration;
-    }
-
-    private sealed class RecordingAiClientProvider(string providerType, RecordingChatClient chatClient) : IAiClientProvider
-    {
-        public string ProviderType => providerType;
-
-        public IChatClient? TryCreate(JsonObject settings, string modelName, string? apiKey) => chatClient;
-    }
-
-    private sealed class RecordingChatClient : IChatClient
-    {
-        public NetworkAccessScope? NetworkScope { get; private set; }
-        private readonly ChatClientMetadata metadata = new("recording", null, null);
-
-        public string LastPrompt { get; private set; } = string.Empty;
-
-        public ChatOptions? LastOptions { get; private set; }
-
-        public ChatClientMetadata Metadata => metadata;
-
-        public Task<ChatResponse> GetResponseAsync(
-            IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null,
-            CancellationToken cancellationToken = default)
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            NetworkScope = NetworkAccessContext.Current;
-            LastPrompt = string.Join(
-                "\n",
-                messages
-                    .SelectMany(static message => message.Contents)
-                    .OfType<TextContent>()
-                    .Select(static content => content.Text));
-            LastOptions = options;
-
-            return Task.FromResult(new ChatResponse([]));
+            foreach (var update in (await GetResponseAsync(messages, options, cancellationToken)).ToChatResponseUpdates()) yield return update;
         }
 
-        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
-            IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null,
-            CancellationToken cancellationToken = default) =>
-            AsyncEnumerable.Empty<ChatResponseUpdate>();
-
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
         public void Dispose() { }
-
-        public object? GetService(Type serviceType, object? key = null) => null;
     }
 
-    private sealed class FakeSessionStore(GatewaySession storedSession) : IGatewaySessionStore
+    private static async Task<(PersonaSettingsEndpointsTests.PersonaApiFixture Fixture, GatewaySession Session, string Token)> StartChatAsync(
+        CompactionConfiguration config, CompactionModel model, AIFunction tool)
     {
-        public GatewaySession StoredSession { get; private set; } = storedSession;
-
-        public bool TryGetSession(string sessionId, out GatewaySession? session)
+        var fixture = await PersonaSettingsEndpointsTests.PersonaApiFixture.CreateAsync(services =>
         {
-            if (!string.Equals(StoredSession.Id, sessionId, StringComparison.Ordinal))
-            {
-                session = null;
-                return false;
-            }
-
-            session = StoredSession;
-            return true;
-        }
-
-        public GatewaySession? CompactSession(string sessionId, string? reason = null, string? summary = null)
-        {
-            if (!string.Equals(StoredSession.Id, sessionId, StringComparison.Ordinal))
-            {
-                return null;
-            }
-
-            StoredSession = StoredSession with
-            {
-                Compacted = true,
-                CompactSummary = summary,
-                LastCompactionReason = reason,
-                LastCompactedAt = DateTimeOffset.UtcNow.ToString("O"),
-            };
-
-            return StoredSession;
-        }
-
-        public GatewaySession CreateSession(string targetType, string targetId, string ownerUserId, string? originator = null) => throw new NotSupportedException();
-        public GatewaySession EnsureSession(string targetType, string targetId, string sessionId, string ownerUserId, string? originator = null) => throw new NotSupportedException();
-        public IReadOnlyList<GatewaySession> ListSessions(string targetType, string targetId, string ownerUserId, bool includeArchived = false) => throw new NotSupportedException();
-        public GatewaySession? UpdateSessionTitle(string sessionId, string title) => throw new NotSupportedException();
-        public GatewaySession? ArchiveSession(string sessionId) => throw new NotSupportedException();
-        public IReadOnlyList<GatewaySession> ListRecentSessions(string ownerUserId, int limit) => throw new NotSupportedException();
-        public IReadOnlyList<string> PruneSessions(string targetType, string targetId, string ownerUserId, int retainCount, string preserveSessionId) => throw new NotSupportedException();
-        public bool DeleteSession(string sessionId) => throw new NotSupportedException();
-        public GatewaySession AppendUserMessage(string sessionId, GatewayMessage userMessage, IReadOnlyList<string>? userAssetIds = null, string? userId = null) => throw new NotSupportedException();
-        public GatewaySession AppendAssistantMessage(string sessionId, GatewayMessage assistantMessage, string? userId = null) => throw new NotSupportedException();
-        public GatewayMemoriesResponse GetMemories(string targetType, string targetId, string ownerUserId) => throw new NotSupportedException();
-        public bool DeleteMemoryFact(string factId) => throw new NotSupportedException();
-        public bool UpdateMemoryFact(string factId, string title, string content, string category) => throw new NotSupportedException();
-        public IReadOnlyList<GatewayRun> ListRuns() => throw new NotSupportedException();
-        public bool TryGetRun(string runId, out GatewayRun? run) => throw new NotSupportedException();
-        public GatewaySession AppendMessages(string sessionId, GatewayMessage userMessage, GatewayMessage assistantMessage, IReadOnlyList<string>? userAssetIds = null, string? userId = null) => throw new NotSupportedException();
-        public GatewayRun AppendRun(string targetType, string targetId, string userId, string? sessionId, string input, string output, GatewayMetrics? metrics = null, EffectiveRunBehavior? effectiveBehavior = null, string? runId = null, string? error = null, string? traceId = null) => throw new NotSupportedException();
-        public GatewayRun CreateInteractionRun(string targetType, string targetId, string userId, string? sessionId, string interactionId, string prompt, IReadOnlyList<string> options) => throw new NotSupportedException();
-        public GatewayRun? UpdateInteractionRun(string interactionId, string status, Dictionary<string, object?> output, string? error = null) => throw new NotSupportedException();
+            services.AddSingleton<IPlatformConfigurationProvider>(config);
+            services.AddSingleton(new KautukaAiClientFactory([new FakeProvider(model)], null!));
+            services.AddSingleton<IAgentToolCatalog>(new Catalogue(tool));
+            services.AddSingleton<IWorkspaceRuntimeTool>(new Workspace());
+            services.AddSingleton<IModelCapabilityService>(new Capabilities());
+            services.AddSingleton<IAgentExecutionReadinessService>(new Ready());
+        });
+        string token = await fixture.LoginAsBootstrapAdminAsync();
+        using var helper = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/agents/helper", new { name = "Helper", modelId = "model" }, token);
+        string owner = fixture.Services.GetRequiredService<GatewayState>().Users["admin"].Id;
+        return (fixture, fixture.Services.GetRequiredService<IGatewaySessionStore>().CreateSession("agent", "helper", owner), token);
     }
 
-    private sealed class TemporaryDatabase : IDisposable
+    private static async Task SendTurnAsync(IServiceProvider services, GatewaySession session, string message)
     {
-        private readonly string directoryPath;
+        var request = new JsonObject { ["target_id"] = session.TargetId, ["session_id"] = session.Id, ["user_id"] = session.OwnerUserId, ["message"] = message, ["source"] = "chat" };
+        var events = new List<Narad.Contracts.NaradPersistedEvent>();
+        await foreach (var item in services.GetRequiredService<IChatGatewayService>().StreamChatAsync(
+            JsonSerializer.SerializeToElement(request, KautukaJsonContext.Default.JsonObject), cancellationToken: TestContext.Current.CancellationToken)) events.Add(item);
+        Assert.DoesNotContain(events, item => item.EventType == Narad.Contracts.NaradEventTypes.RunError);
+    }
 
-        private TemporaryDatabase(string directoryPath, IConfiguration configuration)
+    [Fact]
+    public async Task CompactionSurvivesMetadataWriteFailureAndNextModelRequestGetsExactRecentToolHistory()
+    {
+        var config = new CompactionConfiguration();
+        var model = new CompactionModel();
+        var (host, session, token) = await StartChatAsync(config, model, AIFunctionFactory.Create((string key) => model.ExactValue, "lookup"));
+        await using var fixture = host;
+        var ct = TestContext.Current.CancellationToken;
+        var maf = fixture.Services.GetRequiredService<MafSessionStore>();
+        var compactor = fixture.Services.GetRequiredService<ISessionCompactionService>();
+        await SendTurnAsync(fixture.Services, session, "first exchange " + new string('x', 1600));
+        await SendTurnAsync(fixture.Services, session, "lookup value");
+        await SendTurnAsync(fixture.Services, session, "keep this exchange too");
+        string originalResult = Assert.Single(model.LastRequest.SelectMany(m => m.Contents).OfType<FunctionResultContent>()).Result!.ToString()!;
+        string usagePath = $"/api/sessions/{session.Id}/context-usage";
+        using var beforeUsage = await fixture.SendJsonAsync(HttpMethod.Get, usagePath, null, token);
+        Assert.Equal(config.Window, beforeUsage.RootElement.GetProperty("windowTokens").GetInt32());
+        Assert.Equal(100, beforeUsage.RootElement.GetProperty("thresholdPercent").GetInt32());
+        int beforeTokens = beforeUsage.RootElement.GetProperty("estimatedTokens").GetInt32();
+        JsonElement before = (await maf.LoadAsync(session.Id, ct))!.Value;
+        var store = fixture.Services.GetRequiredService<IGatewaySessionStore>();
+        Assert.True(store.TryGetSession(session.Id, out GatewaySession? original));
+        model.FailSummary = true;
+        Assert.Equal(CompactionStatus.Failed, (await compactor.CompactManualAsync(session.Id, ct)).Status);
+        Assert.Equal(before.GetRawText(), (await maf.LoadAsync(session.Id, ct))!.Value.GetRawText());
+        model.FailSummary = false;
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(fixture.Services.GetRequiredService<KautukaDatabase>().ConnectionString))
         {
-            this.directoryPath = directoryPath;
-            Configuration = configuration;
+            await connection.OpenAsync(ct);
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "CREATE TRIGGER interrupt_history BEFORE UPDATE OF stateJson ON maf_sessions BEGIN SELECT RAISE(ABORT, 'stop before save'); END";
+            await cmd.ExecuteNonQueryAsync(ct);
+            Assert.Equal(CompactionStatus.Failed, (await compactor.CompactManualAsync(session.Id, ct)).Status);
+            Assert.Equal(before.GetRawText(), (await maf.LoadAsync(session.Id, ct))!.Value.GetRawText());
+            cmd.CommandText = "DROP TRIGGER interrupt_history";
+            await cmd.ExecuteNonQueryAsync(ct);
         }
-
-        public IConfiguration Configuration { get; }
-
-        public static TemporaryDatabase Create()
+        using (var connection = new SqliteAgentStoreDatabase(fixture.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()).OpenCurrentConnection("helper"))
+        using (var cmd = connection.CreateCommand())
         {
-            string directoryPath = Path.Combine(Path.GetTempPath(), "kautuka-session-compaction-tests", Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(directoryPath);
-            IConfiguration configuration = new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["Kautuka:ContainerStateRoot"] = directoryPath,
-                })
-                .Build();
-
-            return new TemporaryDatabase(directoryPath, configuration);
+            cmd.CommandText = "CREATE TRIGGER stop_at_metadata BEFORE UPDATE OF compacted ON runtime_sessions BEGIN SELECT RAISE(ABORT, 'stop at metadata'); END";
+            await cmd.ExecuteNonQueryAsync(ct);
+            Assert.Equal(CompactionStatus.Applied, (await compactor.CompactManualAsync(session.Id, ct)).Status);
+            cmd.CommandText = "DROP TRIGGER stop_at_metadata";
+            await cmd.ExecuteNonQueryAsync(ct);
         }
+        using var afterUsage = await fixture.SendJsonAsync(HttpMethod.Get, usagePath, null, token);
+        Assert.True(afterUsage.RootElement.GetProperty("estimatedTokens").GetInt32() < beforeTokens);
+        JsonElement after = (await maf.LoadAsync(session.Id, ct))!.Value;
+        Assert.Equal(before.GetProperty("stateBag").GetProperty("workspace.id").GetRawText(), after.GetProperty("stateBag").GetProperty("workspace.id").GetRawText());
+        Assert.True(store.TryGetSession(session.Id, out GatewaySession? untouched));
+        Assert.Equal(original!.Messages.Select(m => m.Id), untouched!.Messages.Select(m => m.Id));
+        await fixture.RestartAsync();
+        await SendTurnAsync(fixture.Services, session, "What did lookup return?");
+        Assert.Single(model.LastRequest, IsMarkedSummary);
+        var call = Assert.Single(model.LastRequest.SelectMany(m => m.Contents).OfType<FunctionCallContent>());
+        Assert.Equal(CompactionModel.CallId, call.CallId);
+        Assert.Equal("release", call.Arguments!["key"]?.ToString());
+        var result = Assert.Single(model.LastRequest.SelectMany(m => m.Contents).OfType<FunctionResultContent>());
+        Assert.Equal(call.CallId, result.CallId);
+        Assert.Equal(originalResult, result.Result?.ToString());
+        Assert.Contains(model.ExactValue, originalResult, StringComparison.Ordinal);
+        Assert.Contains(model.LastRequest, m => m.Role == ChatRole.User && m.Text.Contains("lookup value", StringComparison.Ordinal));
+    }
 
-        public void EnsureReady()
+    private static bool IsMarkedSummary(ChatMessage message) => message.AdditionalProperties?.ContainsKey(HelperSessionHistory.SummaryKey) == true;
+
+    [Fact]
+    public async Task LongChatCrossesItsThresholdRepeatedlyAfterLoadingLegacySummary()
+    {
+        var config = new CompactionConfiguration { Window = 4200 };
+        var model = new CompactionModel();
+        var (host, session, _) = await StartChatAsync(config, model, AIFunctionFactory.Create(() => "done", "example"));
+        await using var fixture = host;
+        var sessions = fixture.Services.GetRequiredService<IGatewaySessionStore>();
+        sessions.CompactSession(session.Id, "manual", "legacy decision: green");
+        await fixture.RestartAsync();
+        await SendTurnAsync(fixture.Services, session, "continue");
+        Assert.Contains("legacy decision: green", Assert.Single(model.LastRequest, IsMarkedSummary).Text, StringComparison.Ordinal);
+        var maf = fixture.Services.GetRequiredService<MafSessionStore>();
+        int crossings = 0;
+        for (int turn = 0; turn < 32 && crossings < 2; turn++)
         {
-            var database = new KautukaDatabase(Configuration);
-            database.EnsureReady();
+            string message = $"turn {turn} " + new string('x', 1600);
+            int estimate = maf.EstimateContextTokens(session, 0) + SessionContextEstimator.EstimateUserMessageTokens(message);
+            int before = model.Summaries;
+            await SendTurnAsync(fixture.Services, session, message);
+            if (model.Summaries == before) continue;
+            Assert.True(estimate >= config.Window);
+            Assert.Single(model.LastRequest, IsMarkedSummary);
+            crossings++;
         }
+        Assert.Equal(2, crossings);
+        Assert.Contains("legacy decision: green", model.SummaryInputs[0], StringComparison.Ordinal);
+        Assert.Contains("Earlier decisions 1", model.SummaryInputs[1], StringComparison.Ordinal);
+        Assert.True(fixture.Services.GetRequiredService<IGatewaySessionStore>().TryGetSession(session.Id, out var compacted));
+        Assert.Equal("auto-threshold", compacted!.LastCompactionReason);
+        Assert.True(compacted.RawTranscriptEstimatedTokens > compacted.EstimatedContextTokens);
+    }
 
-        public void Dispose()
+    [Fact]
+    public async Task PendingApprovalProtectsOverThresholdHistoryAndApprovedToolStillExecutes()
+    {
+        var config = new CompactionConfiguration();
+        var model = new CompactionModel();
+        int invocations = 0;
+        var tool = new ApprovalRequiredAIFunction(AIFunctionFactory.Create((string key) => { invocations++; return model.ExactValue; }, "lookup"));
+        var (host, session, token) = await StartChatAsync(config, model, tool);
+        await using var fixture = host;
+        var ct = TestContext.Current.CancellationToken;
+        var compactor = fixture.Services.GetRequiredService<ISessionCompactionService>();
+        using (await SessionExecutionGate.EnterAsync($"helper:{session.Id}", ct))
         {
-            try
-            {
-                Directory.Delete(directoryPath, recursive: true);
-            }
-            catch (IOException)
-            {
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
+            using var response = await fixture.SendAsync(HttpMethod.Post,
+                $"/api/narad/v1/agents/helper/sessions/{session.Id}/messages", new { message = "/compact" }, token).WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Contains("Wait for the current reply", await response.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+            Assert.Empty(fixture.Services.GetRequiredService<IRuntimeEventHistoryReader>().ReadSessionHistory("helper", session.Id));
         }
+        for (int i = 0; i < 3; i++) await SendTurnAsync(fixture.Services, session, $"old exchange {i}");
+        await SendTurnAsync(fixture.Services, session, "lookup value");
+        // The previous version saved the same approval record and MAF history, without the prompt-size entry.
+        var maf = fixture.Services.GetRequiredService<MafSessionStore>();
+        JsonNode legacy = JsonNode.Parse((await maf.LoadAsync(session.Id, ct))!.Value.GetRawText())!;
+        Assert.True(legacy["stateBag"]!.AsObject().Remove(MafSessionStore.PromptTokensKey));
+        await maf.SaveAsync(session.Id, session.TargetId, "agent", JsonSerializer.SerializeToElement(legacy, KautukaJsonContext.Default.JsonNode), ct);
+        await fixture.RestartAsync();
+        compactor = fixture.Services.GetRequiredService<ISessionCompactionService>();
+        var approvals = fixture.Services.GetRequiredService<IGatewayApprovalStore>();
+        var pending = Assert.Single(approvals.ListBySession(session.Id));
+        Assert.Contains("approval", (await compactor.CompactManualAsync(session.Id, ct)).Message, StringComparison.Ordinal);
+        config.Window = 1;
+        await SendTurnAsync(fixture.Services, session, "another message while waiting");
+        Assert.Equal(0, model.Summaries);
+        Assert.Equal(0, invocations);
+        Assert.True(approvals.Resolve(pending.Id, true, null, session.OwnerUserId, "browser"));
+        var chat = fixture.Services.GetRequiredService<IChatGatewayService>();
+        var decision = new ToolApprovalResponseInfo(pending.Id, pending.ToolCallId, pending.ToolName, pending.ArgumentsJson, true, null, RunId: pending.RunId);
+        await foreach (var item in chat.StreamChatWithApprovalAsync("agent", "helper", session.Id, decision, session.OwnerUserId, cancellationToken: ct))
+            Assert.NotEqual(Narad.Contracts.NaradEventTypes.RunError, item.EventType);
+        Assert.Equal(1, invocations);
+        Assert.Equal(CompactionStatus.Applied, (await compactor.CompactManualAsync(session.Id, ct)).Status);
     }
 }

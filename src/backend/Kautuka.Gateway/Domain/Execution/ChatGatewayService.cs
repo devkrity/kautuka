@@ -136,24 +136,11 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         GatewaySession session = string.IsNullOrWhiteSpace(sessionId)
             ? await sessionLifecycleService.CreateSessionAsync(targetType, targetId, userId ?? string.Empty, cancellationToken, source).ConfigureAwait(false)
             : await sessionLifecycleService.EnsureSessionAsync(targetType, targetId, sessionId, userId ?? string.Empty, cancellationToken, source).ConfigureAwait(false);
-        using HelperRunScope helperRunLease = await HelperRunScope.AcquireAsync(cancellationToken).ConfigureAwait(false);
-        helperRunLease.Enter();
-        using IDisposable executionLease = await SessionExecutionGate.EnterAsync($"{targetId}:{session.Id}", cancellationToken).ConfigureAwait(false);
-        if (source?.Trim().ToUpperInvariant() is "TELEGRAM" or "SLACK" or "CHANNEL" or "NARAD" or "BROWSER"
-            && state.AgentDefinitionStore.HasActiveRunForSession(state.AgentDefinitionStore.GetStorageLocatorKey(targetId), session.Id))
-            throw new ChannelSessionBusyException();
-        GatewayConversationAsset[] inputAssets = assetStore.GetAssetsByIds(session.Id, assetIds, userId)
-            .Select(static asset => asset.Public)
-            .ToArray();
-        AgentWorkspaceFileReference[] workspaceFiles = ResolveWorkspaceFiles(targetId, user, workspaceFilePaths);
-
         // /compact shortcut: inline the response without entering the agent loop
-        if (message.StartsWith("/compact", StringComparison.OrdinalIgnoreCase))
+        if (SessionCompactionService.IsCommand(message))
         {
-            const string compactReply = "Session compacted. Future replies will use the compact summary context.";
-            session = await sessionCompactionService.CompactAsync(session.Id, "manual", cancellationToken).ConfigureAwait(false) ?? session;
-            GatewayChatResult compactResult = new GatewayChatResult(targetType, targetId, session.Id, compactReply, true, new GatewayMetrics(0, 0, 0), null, null, null, null, null);
-            PersistMessages(session.Id, message, compactResult);
+            SessionCompactionResult outcome = await sessionCompactionService.CompactManualAsync(session.Id, cancellationToken, message).ConfigureAwait(false);
+            GatewayChatResult compactResult = new GatewayChatResult(targetType, targetId, session.Id, outcome.Message, outcome.Status == CompactionStatus.Applied, new GatewayMetrics(0, 0, 0), null, null, null, null, null);
             string compactRunId = requestedRunId ?? Guid.NewGuid().ToString("N");
             NaradEventContext compactContext = new(
                 targetId,
@@ -162,12 +149,7 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
                 compactRunId,
                 compactRunId,
                 SourceChannel: string.IsNullOrWhiteSpace(source) ? "chat" : source);
-            yield return await PublishCompactAsync(NaradEventTypes.RunStarted, JsonSerializer.SerializeToElement(new JsonObject
-            {
-                ["trigger"] = "compact",
-            }, KautukaJsonContext.Default.JsonObject),
-                compactContext,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+            // A control command does not own a run. A disconnected stream must never leave an active root.
             yield return await PublishCompactAsync(NaradEventTypes.MessageUserRecorded, NaradEventBodies.MessageUserRecorded(NaradEventBodies.BuildUserMessageId(compactContext.RootRunId, compactContext.RunId), message),
                 compactContext,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -193,8 +175,19 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
             yield break;
         }
 
+        using HelperRunScope helperRunLease = await HelperRunScope.AcquireAsync(cancellationToken).ConfigureAwait(false);
+        helperRunLease.Enter();
+        using IDisposable executionLease = await SessionExecutionGate.EnterAsync($"{targetId}:{session.Id}", cancellationToken).ConfigureAwait(false);
+        if (source?.Trim().ToUpperInvariant() is "TELEGRAM" or "SLACK" or "CHANNEL" or "NARAD" or "BROWSER"
+            && state.AgentDefinitionStore.HasActiveRunForSession(state.AgentDefinitionStore.GetStorageLocatorKey(targetId), session.Id))
+            throw new ChannelSessionBusyException();
+        GatewayConversationAsset[] inputAssets = assetStore.GetAssetsByIds(session.Id, assetIds, userId)
+            .Select(static asset => asset.Public)
+            .ToArray();
+        AgentWorkspaceFileReference[] workspaceFiles = ResolveWorkspaceFiles(targetId, user, workspaceFilePaths);
+
         string? stageTransitionId = GatewayJsonExtensions.GetStringProperty(body, "stage_transition_id", "").Trim() is var sti2 && string.IsNullOrWhiteSpace(sti2) ? null : sti2;
-        session = await TryAutoCompactSessionAsync(session, targetType, targetId, message, cancellationToken).ConfigureAwait(false);
+        session = await TryAutoCompactSessionAsync(session, targetType, targetId, message, inputAssets, workspaceFiles, cancellationToken).ConfigureAwait(false);
         IReadOnlyList<InjectedMemoryFact> memoryFacts = await memoryAssembler.AssembleAsync(targetType, targetId, message, userId, cancellationToken).ConfigureAwait(false);
 
         ChatGatewayServiceLog.ExecutingStreamChat(logger, memoryFacts.Count, targetType, targetId);

@@ -1,5 +1,8 @@
 using System.Buffers;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+
+using Kautuka.Gateway.Domain.Sessions;
 
 using Microsoft.Data.Sqlite;
 
@@ -21,6 +24,37 @@ internal sealed class MafSessionStore(KautukaDatabase db)
     // Stripping them here, before deserialization, keeps the session clean.
     private static readonly HashSet<string> approvalContentTypeDiscriminators =
         ["toolApprovalRequest", "toolApprovalResponse"];
+
+    internal static bool TryGetHistory(JsonElement saved, out JsonElement messages)
+    {
+        messages = default;
+        return saved.ValueKind == JsonValueKind.Object
+            && saved.TryGetProperty("stateBag", out JsonElement bag)
+            && bag.TryGetProperty("InMemoryChatHistoryProvider", out JsonElement provider)
+            && provider.TryGetProperty("messages", out messages) && messages.ValueKind == JsonValueKind.Array;
+    }
+
+    internal const string PromptTokensKey = "KautukaPromptTokens";
+
+    internal int EstimateContextTokens(GatewaySession session, int injectionBudget)
+    {
+        // Read only the fields restored into model context. Other state-bag entries do not consume context.
+        using var connection = new SqliteConnection(db.ConnectionString);
+        connection.Open();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT length(CAST(json_extract(stateJson, '$.stateBag.InMemoryChatHistoryProvider.messages') AS BLOB)),
+                   CAST(json_extract(stateJson, '$.stateBag.{PromptTokensKey}') AS INTEGER)
+            FROM maf_sessions WHERE session_id = $sid
+            """;
+        cmd.Parameters.AddWithValue("$sid", session.Id);
+        using var reader = cmd.ExecuteReader();
+        bool found = reader.Read();
+        long historyBytes = found && !reader.IsDBNull(0) ? reader.GetInt64(0) : 0;
+        long history = historyBytes > 2 ? (historyBytes + 3) / 4 : SessionContextEstimator.EstimateTextTokens(session.CompactSummary);
+        long prompt = found && !reader.IsDBNull(1) ? reader.GetInt64(1) : SessionContextEstimator.EstimateTokens([], injectionBudget);
+        return (int)Math.Min(int.MaxValue, history + prompt);
+    }
 
     public async Task<JsonElement?> LoadAsync(string sessionId, CancellationToken ct)
     {
@@ -222,6 +256,22 @@ internal sealed class MafSessionStore(KautukaDatabase db)
         cmd.Parameters.AddWithValue("$state", StripApprovalContentItems(state).GetRawText());
         cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<bool> ReplaceHistoryAsync(string sessionId, JsonArray messages, CancellationToken ct)
+    {
+        using var connection = new SqliteConnection(db.ConnectionString);
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            UPDATE maf_sessions SET stateJson = json_set(stateJson, '$.stateBag.InMemoryChatHistoryProvider.messages', json($messages)),
+                                    updated_at = $now
+            WHERE session_id = $sid
+            """;
+        cmd.Parameters.AddWithValue("$messages", messages.ToJsonString());
+        cmd.Parameters.AddWithValue("$sid", sessionId);
+        cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
     }
 
     public async Task DeleteAsync(string sessionId, CancellationToken ct)

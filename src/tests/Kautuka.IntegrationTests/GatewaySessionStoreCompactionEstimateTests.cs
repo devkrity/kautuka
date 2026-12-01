@@ -11,75 +11,41 @@ namespace Kautuka.IntegrationTests;
 public sealed class GatewaySessionStoreCompactionEstimateTests
 {
     [Fact]
-    public void CompactSessionShrinksEffectiveEstimateButPreservesRawTranscriptEstimate()
+    public async Task EstimatesTrackSavedHistoryIndependentlyOfTheFullTranscript()
     {
         using var temp = new TemporaryGatewayStateDirectory();
         GatewayState state = CreateState(temp.SqlitePath);
-        var store = CreateStore(state);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Kautuka:ContainerStateRoot"] = Path.GetDirectoryName(temp.SqlitePath),
+        }).Build();
+        var maf = new MafSessionStore(new KautukaDatabase(config));
+        var store = CreateStore(state, maf);
+        var session = AppendTranscript(store, store.CreateSession("agent", "ops-agent", "user-123"), pairCount: 12);
+        int? raw = session.RawTranscriptEstimatedTokens;
+        var compacted = store.CompactSession(session.Id, "manual", "Legacy summary")!;
+        int baseline = compacted.EstimatedContextTokens!.Value;
+        Assert.Equal(raw, compacted.RawTranscriptEstimatedTokens);
+        Assert.True(raw > baseline);
 
-        GatewaySession session = store.CreateSession("agent", "ops-agent", "user-123");
-        session = AppendTranscript(store, session, pairCount: 12);
-
-        int beforeCompactionEffective = Assert.IsType<int>(session.EstimatedContextTokens);
-        int beforeCompactionRaw = Assert.IsType<int>(session.RawTranscriptEstimatedTokens);
-
-        GatewaySession compacted = Assert.IsType<GatewaySession>(store.CompactSession(
-            session.Id,
-            "manual",
-            "Session summary\nA compact summary of earlier work.\n\nDurable facts\n- Important detail.\n\nOpen threads\n- Pending follow-up."));
-
-        Assert.True(compacted.Compacted);
-        Assert.True(Assert.IsType<int>(compacted.EstimatedContextTokens) < beforeCompactionEffective);
-        Assert.Equal(beforeCompactionRaw, compacted.RawTranscriptEstimatedTokens);
-        Assert.True(Assert.IsType<int>(compacted.RawTranscriptEstimatedTokens) > Assert.IsType<int>(compacted.EstimatedContextTokens));
-    }
-
-    [Fact]
-    public void AppendingMessagesAfterCompactionGrowsReducedEffectiveBaselineInsteadOfRevertingToRawTranscriptEstimate()
-    {
-        using var temp = new TemporaryGatewayStateDirectory();
-        GatewayState state = CreateState(temp.SqlitePath);
-        var store = CreateStore(state);
-
-        GatewaySession session = store.CreateSession("agent", "ops-agent", "user-123");
-        session = AppendTranscript(store, session, pairCount: 12);
-        GatewaySession compacted = Assert.IsType<GatewaySession>(store.CompactSession(
-            session.Id,
-            "manual",
-            "Session summary\nCompressed earlier history.\n\nDurable facts\n- Keep key facts.\n\nOpen threads\n- One unresolved task."));
-
-        int compactedEffective = Assert.IsType<int>(compacted.EstimatedContextTokens);
-        int compactedRaw = Assert.IsType<int>(compacted.RawTranscriptEstimatedTokens);
-
-        GatewaySession grown = store.AppendMessages(
-            compacted.Id,
-            new GatewayMessage(
-                "msg-user-next",
-                "user",
-                "Continue with the next step and record the final command. Include the updated rollout checklist, the exact podman invocation, the file path /workspace/src/Deployment/ApplyUpdate.cs, the rollback note, and the pending verification steps that still need follow-up after compaction.",
-                DateTimeOffset.UtcNow.ToString("O"),
-                false,
-                null,
-                null,
-                null,
-                null,
-                null),
-            new GatewayMessage(
-                "msg-assistant-next",
-                "assistant",
-                "Next step recorded with the final command and outcome. The final command was podman exec manager apply-update --channel beta --confirm, the verification output was successful, and the unresolved follow-up is to inspect /workspace/logs/update-run.log plus confirm the retained runtime session metadata after compaction.",
-                DateTimeOffset.UtcNow.ToString("O"),
-                false,
-                null,
-                null,
-                null,
-                null,
-                null));
-
-        Assert.True(grown.Compacted);
-        Assert.True(Assert.IsType<int>(grown.EstimatedContextTokens) > compactedEffective);
-        Assert.True(Assert.IsType<int>(grown.EstimatedContextTokens) < Assert.IsType<int>(grown.RawTranscriptEstimatedTokens));
-        Assert.True(Assert.IsType<int>(grown.RawTranscriptEstimatedTokens) > compactedRaw);
+        var ct = TestContext.Current.CancellationToken;
+        string text = new string('x', 6000);
+        var history = new System.Text.Json.Nodes.JsonObject
+        {
+            ["stateBag"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["InMemoryChatHistoryProvider"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["messages"] = System.Text.Json.JsonSerializer.SerializeToNode(new Microsoft.Extensions.AI.ChatMessage[]
+                { new(Microsoft.Extensions.AI.ChatRole.User, text) }, KautukaJsonContext.Default.ChatMessageArray),
+                },
+            }
+        };
+        await maf.SaveAsync(session.Id, session.TargetId, "agent",
+            System.Text.Json.JsonSerializer.SerializeToElement(history, KautukaJsonContext.Default.JsonObject), ct);
+        var grew = store.CompactSession(session.Id, "manual", "Legacy summary")!;
+        Assert.True(grew.EstimatedContextTokens > baseline + 1400);
+        Assert.Equal(raw, grew.RawTranscriptEstimatedTokens);
     }
 
     private static GatewaySession AppendTranscript(GatewaySessionStore store, GatewaySession session, int pairCount)
@@ -111,7 +77,7 @@ public sealed class GatewaySessionStoreCompactionEstimateTests
         return current;
     }
 
-    private static GatewaySessionStore CreateStore(GatewayState state)
+    private static GatewaySessionStore CreateStore(GatewayState state, MafSessionStore maf)
         => new(
             state,
             new NoOpGatewayContinuationStore(),
@@ -125,7 +91,7 @@ public sealed class GatewaySessionStoreCompactionEstimateTests
                 {
                     InjectionTokenBudget = 1024,
                 },
-            }));
+            }), mafSessions: maf);
 
     private static GatewayState CreateState(string sqlitePath)
     {

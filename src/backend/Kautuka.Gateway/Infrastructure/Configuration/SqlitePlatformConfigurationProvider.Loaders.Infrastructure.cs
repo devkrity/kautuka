@@ -297,6 +297,8 @@ internal partial class SqlitePlatformConfigurationProvider
                 defaults.InjectionTokenBudget),
             NoteLength = LoadInt(connection, "memory.note_length", defaults.NoteLength),
             NoteCategories = LoadSetting(connection, "memory.note_categories") ?? defaults.NoteCategories,
+            CompactionRecentExchanges = Math.Max(1, LoadInt(connection, "memory.compaction_recent_exchanges", defaults.CompactionRecentExchanges)),
+            CompactionSummaryTokens = Math.Max(1, LoadInt(connection, "memory.compaction_summary_tokens", defaults.CompactionSummaryTokens)),
             SessionCompactionModelId = NormalizeOptionalSetting(
                 LoadSetting(connection, "memory.session_compaction_model_id")),
         };

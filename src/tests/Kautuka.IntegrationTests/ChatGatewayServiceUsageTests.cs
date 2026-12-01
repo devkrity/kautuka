@@ -282,7 +282,6 @@ public sealed class ChatGatewayServiceUsageTests
         }
 
         Assert.Equal(1, compactionService.CallCount);
-        Assert.Equal("auto-threshold", compactionService.LastReason);
         Assert.Equal("session-auto-compact", compactionService.LastSessionId);
     }
 
@@ -1614,40 +1613,20 @@ public sealed class ChatGatewayServiceUsageTests
         public void DeleteBySession(string sessionId) { }
     }
 
-    private sealed class NoOpSessionCompactionService : ISessionCompactionService
-    {
-        public ValueTask<GatewaySession?> CompactAsync(string sessionId, string reason, CancellationToken cancellationToken)
-            => ValueTask.FromResult<GatewaySession?>(null);
-    }
-
     private sealed class RecordingSessionCompactionService : ISessionCompactionService
     {
         public int CallCount { get; private set; }
         public string? LastSessionId { get; private set; }
-        public string? LastReason { get; private set; }
 
-        public ValueTask<GatewaySession?> CompactAsync(string sessionId, string reason, CancellationToken cancellationToken)
+        public ValueTask<SessionCompactionResult> CompactManualAsync(string sessionId, CancellationToken cancellationToken, string? commandText = null) => throw new NotSupportedException();
+
+        public ValueTask<GatewaySession> AutoCompactUnderLeaseAsync(GatewaySession session, int threshold, int upcomingTokens, CancellationToken cancellationToken)
         {
+            Assert.Equal(25_600, threshold);
+            Assert.True(upcomingTokens > 0);
             CallCount++;
-            LastSessionId = sessionId;
-            LastReason = reason;
-
-            GatewaySession compacted = new(
-                sessionId,
-                "agent",
-                "agent-a",
-                "user-1",
-                "Session",
-                DateTimeOffset.UtcNow.ToString("O"),
-                DateTimeOffset.UtcNow.ToString("O"),
-                [],
-                true,
-                "auto compaction summary",
-                EstimatedContextTokens: 10_000,
-                LastCompactedAt: DateTimeOffset.UtcNow.ToString("O"),
-                LastCompactionReason: reason);
-
-            return ValueTask.FromResult<GatewaySession?>(compacted);
+            LastSessionId = session.Id;
+            return ValueTask.FromResult(session);
         }
     }
 

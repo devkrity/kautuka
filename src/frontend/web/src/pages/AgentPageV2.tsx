@@ -10,6 +10,7 @@ import { AgentFilesPanel, downloadAgentFile, openDownloadedFile } from '@/featur
 import {
   ActivityLedger,
   ConversationAttachmentChips,
+  ContextUsageButton,
   CopyButton,
   ExecutionGraphPanel,
   KautukaNaradProvider,
@@ -33,6 +34,8 @@ import {
   useKautukaMergedOpenInterrupts,
   useKautukaPartialAssistantText,
   useKautukaRunSummary,
+  useKautukaNaradSelector,
+  useSessionContextUsage,
   useKautukaTranscriptTurns,
   useSessionAssets,
   type ActivityEntry,
@@ -445,6 +448,16 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
   const turns = useKautukaTranscriptTurns();
   const liveText = useKautukaPartialAssistantText();
   const runSummary = useKautukaRunSummary();
+  const contextLifecycle = useKautukaNaradSelector((snapshot) =>
+    [...snapshot.runs.values()]
+      .filter((run) => run.runId === run.rootRunId && run.state !== 'running')
+      .map((run) => `${run.runId}:${run.state}`)
+      .join('|'),
+  );
+  const { data: contextUsage, refetch: refreshContextUsage } = useSessionContextUsage(sessionId, connectionStatus === 'live');
+  React.useEffect(() => {
+    if (connectionStatus === 'live') void refreshContextUsage();
+  }, [connectionStatus, contextLifecycle, refreshContextUsage, sessionId]);
   const openInterrupts = useKautukaMergedOpenInterrupts(sessionId);
   const graphView = useKautukaActiveRootGraph();
   const composerLocked = useKautukaComposerLocked(localDeliveryPending);
@@ -527,8 +540,28 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
   );
 
   const sendInFlightRef = React.useRef(false);
+  const [compactNotice, setCompactNotice] = React.useState<string | null>(null);
+  const [compacting, setCompacting] = React.useState(false);
+  const handleCompact = async () => {
+    setCompacting(true);
+    setError(null);
+    setCompactNotice(null);
+    try {
+      const result = await intents.sendUserMessage('/compact', []);
+      if (!isNaradIntentAccepted(result.status)) setError(formatNaradIntentFailure(result));
+      else {
+        setCompactNotice(result.detail ?? null);
+        void refreshContextUsage();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to compact the session');
+    } finally {
+      setCompacting(false);
+    }
+  };
   const handleSend = async () => {
     if (sendInFlightRef.current || composerLocked || composerAttachments.hasUploading) return;
+    setCompactNotice(null);
     const submittedDraft = draft;
     const prompt = draft.trim();
     const readyAssets = composerAttachments.readyAssets;
@@ -542,6 +575,10 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
       if (!isNaradIntentAccepted(result.status)) {
         setError(formatNaradIntentFailure(result));
       } else {
+        if (result.detail) {
+          setCompactNotice(result.detail);
+          void refreshContextUsage();
+        }
         setDraft(current => current === submittedDraft ? '' : current);
         for (const id of submittedAttachmentIds) composerAttachments.remove(id);
       }
@@ -723,6 +760,7 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
                 />
               </div>
             ) : null}
+            {compactNotice && <p className="text-sm text-muted-foreground" role="status">{compactNotice}</p>}
             <SessionQueue agentId={selectedAgent.id} sessionId={sessionId} />
             <MessageAttachmentComposer
               items={composerAttachments.items}
@@ -757,6 +795,12 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
                   )}
                 </Button>
               ) : null}
+                <ContextUsageButton
+                  usage={contextUsage}
+                  compacting={compacting}
+                  disabled={initialHistoryLoading}
+                  onCompact={() => void handleCompact()}
+                />
                 <Button
                   size="icon"
                   disabled={

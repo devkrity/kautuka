@@ -65,6 +65,8 @@ type AdvancedSettingsDraft = {
   injectionTokenBudget: string;
   noteLength: string;
   noteCategories: string;
+  compactionRecentExchanges: string;
+  compactionSummaryTokens: string;
   sessionCompactionModelId: string;
 };
 
@@ -171,6 +173,8 @@ function buildDraft(settings: AdvancedSettingsEntry): AdvancedSettingsDraft {
     injectionTokenBudget: String(settings.memory.injectionTokenBudget),
     noteLength: String(settings.memory.noteLength ?? ''),
     noteCategories: settings.memory.noteCategories ?? '',
+    compactionRecentExchanges: String(settings.memory.compactionRecentExchanges ?? 4),
+    compactionSummaryTokens: String(settings.memory.compactionSummaryTokens ?? 512),
     sessionCompactionModelId: settings.memory.sessionCompactionModelId ?? '',
   };
 }
@@ -241,6 +245,8 @@ export function useAdvancedTab() {
   const [injectionTokenBudget, setInjectionTokenBudget] = useState('1024');
   const [noteLength, setNoteLength] = useState('');
   const [noteCategories, setNoteCategories] = useState('');
+  const [compactionRecentExchanges, setCompactionRecentExchanges] = useState('');
+  const [compactionSummaryTokens, setCompactionSummaryTokens] = useState('');
   const [sessionCompactionModelId, setSessionCompactionModelId] = useState('');
   const [baselineDraft, setBaselineDraft] = useState<AdvancedSettingsDraft | null>(null);
 
@@ -287,6 +293,8 @@ export function useAdvancedTab() {
     setInjectionTokenBudget(draft.injectionTokenBudget);
     setNoteLength(draft.noteLength);
     setNoteCategories(draft.noteCategories);
+    setCompactionRecentExchanges(draft.compactionRecentExchanges);
+    setCompactionSummaryTokens(draft.compactionSummaryTokens);
     setSessionCompactionModelId(draft.sessionCompactionModelId);
   };
 
@@ -346,6 +354,8 @@ export function useAdvancedTab() {
       injectionTokenBudget,
       noteLength,
       noteCategories,
+      compactionRecentExchanges,
+      compactionSummaryTokens,
       sessionCompactionModelId,
     }),
     [
@@ -385,6 +395,8 @@ export function useAdvancedTab() {
       sandboxEnvironment,
       noteLength,
       noteCategories,
+      compactionRecentExchanges,
+      compactionSummaryTokens,
       sessionCompactionModelId,
       structuredJsonMinObservations,
       structuredJsonStrictPromotionThreshold,
@@ -457,6 +469,8 @@ export function useAdvancedTab() {
         'injectionTokenBudget',
         'noteLength',
         'noteCategories',
+        'compactionRecentExchanges',
+        'compactionSummaryTokens',
         'sessionCompactionModelId',
       ]),
     }),
@@ -540,6 +554,8 @@ export function useAdvancedTab() {
       injectionTokenBudget: Number.parseInt(injectionTokenBudget, 10) || 1024,
       ...((noteLength || baselineDraft?.noteLength) ? { noteLength: Number.parseInt(noteLength, 10) } : {}),
       ...((noteCategories || baselineDraft?.noteCategories) ? { noteCategories } : {}),
+      compactionRecentExchanges: Number(compactionRecentExchanges),
+      compactionSummaryTokens: Number(compactionSummaryTokens),
       sessionCompactionModelId: sessionCompactionModelId.trim() || null,
     },
   });
@@ -639,7 +655,7 @@ export function useAdvancedTab() {
       },
       {
         title: 'Compaction Model',
-        value: sessionCompactionModelId.trim() || 'Not configured',
+        value: sessionCompactionModelId.trim() || 'Helper’s assigned model',
       },
     ],
     [
@@ -701,6 +717,8 @@ export function useAdvancedTab() {
     factInjectThreshold,
     maxInjectedFacts,
     injectionTokenBudget,
+    compactionRecentExchanges,
+    compactionSummaryTokens,
     sessionCompactionModelId,
     systemSettings,
     kautukaSettings,
@@ -749,6 +767,8 @@ export function useAdvancedTab() {
     setFactInjectThreshold,
     setMaxInjectedFacts,
     setInjectionTokenBudget,
+    setCompactionRecentExchanges,
+    setCompactionSummaryTokens,
     setSessionCompactionModelId,
     save,
     noteLength,

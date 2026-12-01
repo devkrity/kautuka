@@ -748,6 +748,8 @@ internal sealed record GatewayMemorySettingsResponse(
     double FactInjectThreshold,
     int MaxInjectedFacts,
     int InjectionTokenBudget,
+    int CompactionRecentExchanges,
+    int CompactionSummaryTokens,
     string? SessionCompactionModelId,
     int? NoteLength = null, string? NoteCategories = null);
 

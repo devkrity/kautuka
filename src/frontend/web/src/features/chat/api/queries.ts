@@ -5,6 +5,7 @@ import { useQuery, useMutation } from '@tanstack/react-query';
 import { queryClient } from '@/lib/queryClient';
 import {
   fetchSession,
+  fetchSessionContextUsage,
   deleteSession,
   compactSession,
   listConversationAssets,
@@ -19,6 +20,15 @@ export function useSession(sessionId: string | null) {
     queryFn: () =>
       sessionId ? fetchSession(sessionId) : Promise.reject(new Error('No session ID')),
     enabled: !!sessionId,
+  });
+}
+
+export function useSessionContextUsage(sessionId: string, live: boolean) {
+  return useQuery({
+    queryKey: [...chatQueryKeys.session(sessionId), 'context-usage'],
+    queryFn: ({ signal }) => fetchSessionContextUsage(sessionId, signal),
+    retry: false,
+    enabled: live,
   });
 }
 

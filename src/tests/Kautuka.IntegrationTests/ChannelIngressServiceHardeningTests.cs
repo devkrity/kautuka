@@ -4450,12 +4450,6 @@ public sealed class ChannelIngressServiceHardeningTests
 
         public InMemoryConversationMapStore ConversationMapStore => conversationMapStore;
 
-        private sealed class NoOpSessionCompactionService : ISessionCompactionService
-        {
-            public ValueTask<GatewaySession?> CompactAsync(string sessionId, string reason, CancellationToken cancellationToken)
-                => ValueTask.FromResult<GatewaySession?>(null);
-        }
-
         public string RegistrationId => registrationId;
 
         private sealed class FakePlatformConfigurationProvider(PlatformConfiguration config) : IPlatformConfigurationProvider

@@ -206,14 +206,11 @@ internal sealed partial class ChannelIngressService
                     : new ChannelIngressResult(false, "delivery_failed", "Failed to deliver no-session response.");
             }
 
-            _ = await sessionCompactionService.CompactAsync(compactMap.SessionId, "manual", cancellationToken).ConfigureAwait(false);
+            var result = await sessionCompactionService.CompactManualAsync(compactMap.SessionId, cancellationToken).ConfigureAwait(false);
             await outboundMessagePublisher.PublishTextMessageAsync(
-                new ChannelOutboundTextMessage(registration.ChannelType, registration.Id, envelope.ChatId, envelope.MessageThreadId, "ðŸ“¦ Session compacted. Context will be trimmed in future runs."),
+                new ChannelOutboundTextMessage(registration.ChannelType, registration.Id, envelope.ChatId, envelope.MessageThreadId, result.Message),
                 cancellationToken).ConfigureAwait(false);
-            bool compactSent = true;
-            return compactSent
-                ? new ChannelIngressResult(true, "ok", "Session compacted.", compactMap.SessionId)
-                : new ChannelIngressResult(false, "delivery_failed", "Session compacted but failed to deliver confirmation.");
+            return new ChannelIngressResult(true, "ok", result.Message, compactMap.SessionId);
         }
 
         return null;

@@ -6,6 +6,8 @@ namespace Kautuka.Gateway.Infrastructure.Agents;
 
 internal static class HelperSessionHistory
 {
+    internal static readonly string SummaryKey = CompactionMessageGroup.SummaryPropertyKey;
+
     internal static void SeedSummary(InMemoryChatHistoryProvider history, AgentSession session, GatewaySession stored)
     {
         // A restored MAF session already owns its history, including approval state.
@@ -14,7 +16,7 @@ internal static class HelperSessionHistory
         [
             new ChatMessage(ChatRole.Assistant, "[Summary]\n" + stored.CompactSummary)
             {
-                AdditionalProperties = new AdditionalPropertiesDictionary { [CompactionMessageGroup.SummaryPropertyKey] = true },
+                AdditionalProperties = new AdditionalPropertiesDictionary { [SummaryKey] = true },
             },
         ]);
     }

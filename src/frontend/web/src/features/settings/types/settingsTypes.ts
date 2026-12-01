@@ -119,6 +119,8 @@ export interface MemorySettingsEntry {
   factInjectThreshold: number;
   maxInjectedFacts: number;
   injectionTokenBudget: number;
+  compactionRecentExchanges?: number;
+  compactionSummaryTokens?: number;
   sessionCompactionModelId?: string | null;
 }
 

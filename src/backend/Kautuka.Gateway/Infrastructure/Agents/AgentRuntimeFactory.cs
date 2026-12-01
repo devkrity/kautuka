@@ -5,6 +5,7 @@ using Kautuka.Gateway.Domain.Assets;
 using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Sandbox;
+using Kautuka.Gateway.Domain.Sessions;
 using Kautuka.Gateway.Domain.Skills;
 using Kautuka.Gateway.Domain.Stores;
 
@@ -320,6 +321,16 @@ internal sealed class AgentRuntimeFactory(
                 toolContext.WorkspaceBinding.ScopeId,
                 toolContext.WorkspaceBinding.UserId,
                 toolContext.WorkspaceBinding.StageTransitionId);
+
+            // Save only a size estimate for the prompt and advertised tool definitions.
+            // The next admission check runs before it constructs the new runtime.
+            int promptTokens = SessionContextEstimator.EstimateTextTokens(baseInstructions)
+                + SessionContextEstimator.EstimateTextTokens(suffix);
+            foreach (AIFunction tool in tools)
+                promptTokens += SessionContextEstimator.EstimateTextTokens(tool.Name)
+                    + SessionContextEstimator.EstimateTextTokens(tool.Description)
+                    + SessionContextEstimator.EstimateTextTokens(tool.JsonSchema.GetRawText());
+            agentSession.StateBag.SetValue(MafSessionStore.PromptTokensKey, promptTokens.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
             return AgentRuntimeResult.Success(
                 new AgentRuntime(

@@ -428,7 +428,7 @@ internal sealed partial class AgentChatService
         }
     }
 
-    private static string BuildUserTurnText(
+    internal static string BuildUserTurnText(
         string message,
         IReadOnlyList<GatewayConversationAsset> inputAssets,
         IReadOnlyList<AgentWorkspaceFileReference> workspaceFiles)

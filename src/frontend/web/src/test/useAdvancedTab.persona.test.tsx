@@ -98,6 +98,22 @@ describe('useAdvancedTab persona definitions behavior', () => {
     saveAdvancedSettingsMock.mockImplementation(async (body) => ({ data: body }));
   });
 
+  it('loads compaction defaults and saves an edited exchange window and summary budget', async () => {
+    const { result } = renderHook(() => useAdvancedTab());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.compactionRecentExchanges).toBe('4');
+    expect(result.current.compactionSummaryTokens).toBe('512');
+    act(() => {
+      result.current.setCompactionRecentExchanges('6');
+      result.current.setCompactionSummaryTokens('128');
+    });
+    expect(result.current.dirtyTabs.memory).toBe(true);
+    await act(async () => result.current.save());
+    expect(saveAdvancedSettingsMock).toHaveBeenCalledWith(expect.objectContaining({
+      memory: expect.objectContaining({ compactionRecentExchanges: 6, compactionSummaryTokens: 128 }),
+    }));
+  });
+
   it('tracks shared wording and note formatting in the same save and discard flow', async () => {
     const { result } = renderHook(() => useAdvancedTab());
     await waitFor(() => expect(result.current.loading).toBe(false));

@@ -844,6 +844,19 @@ internal sealed class GatewayApprovalStore(KautukaDatabase database) : IGatewayA
             new { id = requestId });
     }
 
+    public bool HasPendingToolApproval(string sessionId)
+    {
+        using var connection = new SqliteConnection(database.ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT 1 FROM tool_approval_requests WHERE decision IS NULL AND kind = 'tool'
+              AND (session_id = $session OR outer_session_id = $session) LIMIT 1
+            """;
+        command.Parameters.AddWithValue("$session", sessionId);
+        return command.ExecuteScalar() is not null;
+    }
+
     public IReadOnlyList<GatewayToolApprovalRequest> ListBySession(string sessionId)
     {
         using var connection = new SqliteConnection(database.ConnectionString);

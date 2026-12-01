@@ -57,6 +57,7 @@ export * from './utils/sessionTimestamp';
 export * from './types/chatTypes';
 
 // Components
+export { ContextUsageButton } from './components/ContextUsageButton';
 export { CopyButton } from './components/CopyButton';
 export { ApprovalCard } from './components/ApprovalCard';
 export { ThinkingDisclosure } from './components/ThinkingDisclosure';

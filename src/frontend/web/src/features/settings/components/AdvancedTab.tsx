@@ -79,6 +79,8 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     factInjectThreshold,
     maxInjectedFacts,
     injectionTokenBudget: memoryInjectionBudget,
+    compactionRecentExchanges,
+    compactionSummaryTokens,
     sessionCompactionModelId,
     systemSettings,
     kautukaSettings,
@@ -123,6 +125,8 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     setFactInjectThreshold,
     setMaxInjectedFacts,
     setInjectionTokenBudget: setMemoryInjectionBudget,
+    setCompactionRecentExchanges,
+    setCompactionSummaryTokens,
     setSessionCompactionModelId,
     save,
     noteLength,
@@ -620,12 +624,18 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                       onChange={(e) => setFactInjectThreshold(e.target.value)}
                     />
                   </Field>
+                  <Field label="Recent exchanges to keep" id="compaction_recent_exchanges">
+                    <Input id="compaction_recent_exchanges" type="number" min={1} value={compactionRecentExchanges} onChange={(e) => setCompactionRecentExchanges(e.target.value)} />
+                  </Field>
+                  <Field label="Maximum summary tokens" id="compaction_summary_tokens">
+                    <Input id="compaction_summary_tokens" type="number" min={1} value={compactionSummaryTokens} onChange={(e) => setCompactionSummaryTokens(e.target.value)} />
+                  </Field>
                   <Field label="Session compaction model" id="session-compaction-model-id">
                     <Input
                       id="session-compaction-model-id"
                       value={sessionCompactionModelId}
                       onChange={(e) => setSessionCompactionModelId(e.target.value)}
-                      placeholder="Optional model id for summarization compaction"
+                      placeholder="Use the helper’s assigned model"
                     />
                   </Field>
                 </div>

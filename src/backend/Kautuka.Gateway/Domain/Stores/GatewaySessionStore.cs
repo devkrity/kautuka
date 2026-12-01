@@ -11,6 +11,7 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
 {
     private const int sessionMutationStripeCount = 257;
 
+    private readonly MafSessionStore? mafSessions;
     private readonly GatewayState state;
     private readonly IGatewayContinuationStore continuationStore;
     private readonly IConversationAssetStore assetStore;
@@ -29,8 +30,10 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
         ISessionTitleService sessionTitleService,
         ILogger<GatewaySessionStore> logger,
         IPlatformConfigurationProvider? configProvider = null,
-        IAgentToolInvocationLinkStore? invocationLinkStore = null)
+        IAgentToolInvocationLinkStore? invocationLinkStore = null,
+        MafSessionStore? mafSessions = null)
     {
+        this.mafSessions = mafSessions;
         this.state = state;
         this.continuationStore = continuationStore;
         this.assetStore = assetStore;
@@ -570,9 +573,7 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
     {
         string estimatedAt = Timestamp();
         int rawTranscriptEstimatedTokens = SessionContextEstimator.EstimateTokens(session.Messages, GetInjectionTokenBudget());
-        int effectiveEstimatedTokens = session.Compacted
-            ? SessionContextEstimator.EstimateCompactedTokens(session.CompactSummary, session.Messages, GetInjectionTokenBudget())
-            : rawTranscriptEstimatedTokens;
+        int effectiveEstimatedTokens = mafSessions?.EstimateContextTokens(session, GetInjectionTokenBudget()) ?? rawTranscriptEstimatedTokens;
 
         return session with
         {
