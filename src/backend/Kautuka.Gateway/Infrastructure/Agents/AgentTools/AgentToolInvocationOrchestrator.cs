@@ -266,9 +266,24 @@ internal sealed class AgentToolInvocationOrchestrator(
                     }
                 }
 
-                if (nestedApproval is null)
+                if (nestedApproval is null
+                    || terminalEventType is NaradEventTypes.RunError or NaradEventTypes.RunFinished)
                 {
                     break;
+                }
+
+                // The interrupt can be observed before the saved wait and requests are ready.
+                // The pause has now arrived, so take the exact call and arguments from the row.
+                if (approvalStore.GetById(nestedApproval.RequestId) is { } saved)
+                {
+                    nestedApproval = nestedApproval with
+                    {
+                        ToolCallId = saved.ToolCallId,
+                        ToolName = saved.ToolName,
+                        ArgumentsJson = saved.ArgumentsJson,
+                        RunId = saved.RunId ?? nestedApproval.RunId,
+                        CheckpointId = saved.CheckpointId,
+                    };
                 }
 
                 EnsureNestedInvocationLink(
@@ -283,9 +298,13 @@ internal sealed class AgentToolInvocationOrchestrator(
                 TimeSpan capturedElapsed = runBudget.CaptureElapsed(accumulatedElapsed);
                 parkedOnNestedHitl = true;
                 runBudget.Pause();
-                HitlApprovalResolved resolved = await approvalWaiter
-                    .WaitAsync(nestedApproval.RequestId, ct)
-                    .ConfigureAwait(false);
+                RunWaitState? approvalWait = PackedToolApproval.FindActiveWait(
+                    waitStateStore, nestedApproval.RequestId, nestedApproval.ContinuationRunId);
+                IReadOnlyList<string> memberIds = PackedToolApproval.ReadPackedRequestIds(approvalWait, nestedApproval.RequestId);
+                string[] humanIds = [.. memberIds.Where(id => approvalStore.GetById(id)?.Decision != "auto_approved")];
+                HitlApprovalResolved resolved = humanIds.Length > 1
+                    ? await approvalWaiter.WaitForPackAsync(nestedApproval.RequestId, humanIds, ct).ConfigureAwait(false)
+                    : await approvalWaiter.WaitAsync(nestedApproval.RequestId, ct).ConfigureAwait(false);
                 parkedOnNestedHitl = false;
 
                 if (resolved.StopRun)
@@ -311,7 +330,7 @@ internal sealed class AgentToolInvocationOrchestrator(
                     return new AgentToolRunOutcome(negativePayload);
                 }
 
-                if (!resolved.Approved && resolved.Source != HitlResolutionSource.SystemTimeout)
+                if (humanIds.Length <= 1 && !resolved.Approved && resolved.Source != HitlResolutionSource.SystemTimeout)
                 {
                     const string outcome = "denied";
                     string text = $"Child tool '{nestedApproval.ToolName}' was denied.";

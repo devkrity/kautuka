@@ -107,9 +107,14 @@ internal sealed class ApprovalContinuationEnqueueHandler(
             return;
         }
 
+        RunWaitState? packedWait = PackedToolApproval.FindActiveWait(
+            runWaitStateStore, notification.RequestId, continuationRunId: null);
+        string packHead = PackedToolApproval.ResolveJournalInterruptId(packedWait, notification.RequestId);
+
         // In-process AAAT await owns nested HITL when a link exists without a durable parent
         // waiting_on_child pause. Do not rely only on IsWaiting — approve can race registration.
-        if (IsOwnedByInProcessAgentToolAwait(notification.RequestId))
+        if (IsOwnedByInProcessAgentToolAwait(notification.RequestId)
+            || IsOwnedByInProcessAgentToolAwait(packHead))
         {
             return;
         }
@@ -124,10 +129,6 @@ internal sealed class ApprovalContinuationEnqueueHandler(
             return;
         }
 
-        RunWaitState? packedWait = PackedToolApproval.FindActiveWait(
-            runWaitStateStore,
-            notification.RequestId,
-            continuationRunId: null);
         IReadOnlyList<string> packedIds = PackedToolApproval.ReadPackedRequestIds(
             packedWait,
             notification.RequestId);

@@ -476,6 +476,53 @@ public sealed class AgentToolInvocationOrchestratorTests
         Assert.Equal("timed_out", invocationStore.Get("invocation-test-1")?.FailureCode);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DelegatedHelperWaitsForBothApprovalsBeforeResuming(bool approveHead)
+    {
+        var head = ThreadCommandTestSupport.CreateRequest("approval-head") with
+        {
+            ToolCallId = "call-head",
+            SessionId = "session-agent-tool-1",
+            AgentId = "agent-t",
+        };
+        var sibling = head with { Id = "approval-sibling", ToolCallId = "call-sibling" };
+        IGatewayApprovalStore store = new ThreadCommandTestSupport.ThreadCommandApprovalStore(head, sibling);
+        var waiter = new AgentToolApprovalWaiter(store);
+        var wait = new RunWaitState("wait-child", "continuation-child", head.RunId, "agent", head.AgentId, head.SessionId,
+            head.AgentId, head.UserId, RunWaitReasons.Approval, head.Id, "{}",
+            RunClockEnvelope.Wrap("{}", TimeSpan.Zero, [head.Id, sibling.Id]), "[]", head.ToolCallId, head.ToolName,
+            head.Id, null, null, null, null, null, "now", null, "event-child");
+        var chat = new FakeChatGatewayService(
+            AgentToolEvents(new GatewayChatApprovalRequest(head.Id, head.ToolCallId, head.ToolName, head.ArgumentsJson,
+                head.RunId, ContinuationRunId: wait.ContinuationRunId)),
+            approvalEvents: AgentToolResultEvents("The child finished."));
+        var orchestrator = CreateOrchestrator(chat, waiter, approvalStore: store,
+            waitStateStore: new CheckpointRunWaitStateStore(wait));
+        using IDisposable callerScope = PushTestCallerContext();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        Task<object?> run = orchestrator.InvokeAsync("agent-a", "agent-t", "hello", "user-1", "session-caller-1",
+            AgentToolCallerContext.Current!, timeout.Token).AsTask();
+
+        while (!waiter.IsWaiting(head.Id) || !waiter.IsWaiting(sibling.Id))
+        {
+            await Task.Delay(10, timeout.Token);
+        }
+
+        Assert.True(store.Resolve(head.Id, approveHead, null, "user-1", "browser"));
+        await waiter.Handle(new HitlApprovalResolved(head.Id, approveHead, null, "user-1", HitlResolutionSource.Browser), timeout.Token);
+        Assert.False(run.IsCompleted);
+        Assert.Null(chat.LastApprovalResponse);
+
+        Assert.True(store.Resolve(sibling.Id, !approveHead, null, "user-1", "browser"));
+        await waiter.Handle(new HitlApprovalResolved(sibling.Id, !approveHead, null, "user-1", HitlResolutionSource.Browser), timeout.Token);
+        await run;
+        Assert.Equal(head.Id, chat.LastApprovalResponse?.RequestId);
+        Assert.Equal(approveHead, chat.LastApprovalResponse?.Approved);
+    }
+
     [Fact]
     public async Task InvokeAsyncDoesNotApplyMaxRunDurationToNestedHitlWait()
     {
@@ -816,7 +863,7 @@ public sealed class AgentToolInvocationOrchestratorTests
 
     private static AgentToolInvocationOrchestrator CreateOrchestrator(
         IChatGatewayService chatGateway,
-        FakeAgentToolApprovalWaiter approvalWaiter,
+        IAgentToolApprovalWaiter approvalWaiter,
         FakeSessionLifecycleService? lifecycle = null,
         IAgentToolInvocationLinkStore? invocationLinkStore = null,
         IAgentToolInvocationStore? invocationStore = null,

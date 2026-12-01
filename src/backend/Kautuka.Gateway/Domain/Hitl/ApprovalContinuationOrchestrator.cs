@@ -38,19 +38,22 @@ internal sealed class ApprovalContinuationOrchestrator(
         ApprovalContinuationStreamRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        AgentToolInvocationLink? linkedInvocation = invocationLinkStore.GetByApprovalRequestId(request.ApprovalResponse.RequestId);
+        RunWaitState? approvalWaitState = GetApprovalWaitState(request.ApprovalResponse);
+        string requestId = request.ApprovalResponse.RequestId;
+        string packHead = PackedToolApproval.ResolveJournalInterruptId(approvalWaitState, requestId);
+        AgentToolInvocationLink? linkedInvocation = invocationLinkStore.GetByApprovalRequestId(requestId)
+            ?? (packHead == requestId ? null : invocationLinkStore.GetByApprovalRequestId(packHead));
         AgentToolInvocation? durableInvocation = linkedInvocation?.InvocationId is { Length: > 0 } linkedInvocationId
             ? invocationStore.Get(linkedInvocationId)
             : null;
-        RunWaitState? approvalWaitState = GetApprovalWaitState(request.ApprovalResponse);
         bool hasDurableChildCompletion = durableInvocation is not null
             && !string.IsNullOrWhiteSpace(durableInvocation.ChildResultJson)
             && !string.IsNullOrWhiteSpace(durableInvocation.ChildOutcome);
         ToolApprovalResponseInfo approvalResponse = approvalWaitState is null
             ? request.ApprovalResponse
             : request.ApprovalResponse with { ContinuationRunId = approvalWaitState.ContinuationRunId };
-        if (TryResolveCallerContinuation(approvalResponse.RequestId, out AgentToolInvocationLink? invocationLink, out GatewaySession? callerSession, out RunWaitState? parentWaitState)
-            && invocationLink is not null
+        if (TryResolveCallerContinuation(approvalResponse.RequestId, linkedInvocation, out GatewaySession? callerSession, out RunWaitState? parentWaitState)
+            && linkedInvocation is { } invocationLink
             && callerSession is not null
             && parentWaitState is not null
             && (approvalWaitState is not null || hasDurableChildCompletion
@@ -303,11 +306,10 @@ internal sealed class ApprovalContinuationOrchestrator(
 
     private bool TryResolveCallerContinuation(
         string requestId,
-        out AgentToolInvocationLink? invocationLink,
+        AgentToolInvocationLink? invocationLink,
         out GatewaySession? callerSession,
         out RunWaitState? parentWaitState)
     {
-        invocationLink = invocationLinkStore.GetByApprovalRequestId(requestId);
         callerSession = null;
         parentWaitState = ResolveActiveParentWaitState(invocationLink);
 
