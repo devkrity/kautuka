@@ -751,6 +751,8 @@ internal sealed record GatewayMemorySettingsResponse(
     int CompactionImageTokens,
     int CompactionPdfPageTokens,
     int CompactionDefaultWindowTokens,
+    int CompactionAutoTimeoutSeconds,
+    int CompactionAutoRequestLimit,
     int CompactionRecentExchanges,
     int CompactionSummaryTokens,
     string? SessionCompactionModelId,

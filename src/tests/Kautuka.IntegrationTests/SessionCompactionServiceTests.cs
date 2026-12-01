@@ -19,6 +19,9 @@ public sealed partial class NativeToolApprovalTests
         public int Window { get; set; } = 100_000;
         public bool SeparateSummaryModel { get; init; }
         public bool UseDefaultWindow { get; init; }
+        public string ProviderType { get; init; } = "ollama";
+        public int TimeoutSeconds { get; init; } = 60;
+        public int RequestLimit { get; init; } = 6;
         public const int SummaryFallbackWindow = 1800;
         public PlatformConfiguration GetCurrent() => new()
         {
@@ -28,13 +31,15 @@ public sealed partial class NativeToolApprovalTests
                     Settings = UseDefaultWindow ? new() : new() { ["contextWindowTokens"] = Window, ["autoCompactThresholdPercent"] = 100 } },
                 new ModelDefinition { Id = "summary", ProviderId = "provider", ModelName = "summary" },
             ],
-            Providers = [new ProviderDefinition { Id = "provider", Type = "ollama", Settings = new() { ["base_url"] = "http://localhost:11434/" } }],
+            Providers = [new ProviderDefinition { Id = "provider", Type = ProviderType, Settings = new() { ["base_url"] = "http://localhost:11434/", ["api_key"] = "synthetic-in-process-test" } }],
             Memory = new MemorySettings
             {
                 CompactionRecentExchanges = 2,
                 CompactionSummaryTokens = 73,
                 InjectionTokenBudget = 0,
                 CompactionDefaultWindowTokens = SummaryFallbackWindow,
+                CompactionAutoTimeoutSeconds = TimeoutSeconds,
+                CompactionAutoRequestLimit = RequestLimit,
                 SessionCompactionModelId = SeparateSummaryModel ? "summary" : null,
             },
         };
@@ -48,6 +53,7 @@ public sealed partial class NativeToolApprovalTests
         public TaskCompletionSource<ChatResponse>? PendingSummary { get; set; }
         public int? FailAfterSummaries { get; set; }
         public int MaxSummaryBytes { get; init; } = int.MaxValue;
+        public TimeSpan SummaryDelay { get; init; }
         public List<ChatMessage> LastRequest { get; private set; } = [];
         public const string CallId = "retained-tool-call";
         public string ExactValue { get; } = new string('z', 360) + Guid.NewGuid().ToString("N");
@@ -64,13 +70,19 @@ public sealed partial class NativeToolApprovalTests
                 if (PendingSummary is { } pending) return pending.Task;
                 if (FailSummary || Summaries == FailAfterSummaries) throw new HttpRequestException("Summary unavailable");
                 Summaries++;
-                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, $"Earlier decisions {Summaries}")));
+                return CompleteSummaryAsync(cancellationToken);
             }
             LastRequest = request;
             ChatMessage reply = request.Last().Role == ChatRole.User && request.Last().Text.Contains("lookup value", StringComparison.Ordinal)
                 ? new(ChatRole.Assistant, [new FunctionCallContent(CallId, "lookup", new Dictionary<string, object?> { ["key"] = "release" })])
                 : new(ChatRole.Assistant, "Done.");
             return Task.FromResult(new ChatResponse(reply));
+        }
+
+        private async Task<ChatResponse> CompleteSummaryAsync(CancellationToken ct)
+        {
+            if (SummaryDelay > TimeSpan.Zero) await Task.Delay(SummaryDelay, ct);
+            return new(new ChatMessage(ChatRole.Assistant, $"Earlier decisions {Summaries}"));
         }
 
         public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
@@ -89,7 +101,7 @@ public sealed partial class NativeToolApprovalTests
         var fixture = await PersonaSettingsEndpointsTests.PersonaApiFixture.CreateAsync(services =>
         {
             services.AddSingleton<IPlatformConfigurationProvider>(config);
-            services.AddSingleton(new KautukaAiClientFactory([new FakeProvider(model)], null!));
+            services.AddSingleton(new KautukaAiClientFactory([new FakeProvider(model, config.ProviderType)], null!));
             services.AddSingleton<IAgentToolCatalog>(new Catalogue(tool));
             services.AddSingleton<IWorkspaceRuntimeTool>(new Workspace(workspacePath));
             services.AddSingleton<IModelCapabilityService>(new Capabilities());
@@ -200,7 +212,7 @@ public sealed partial class NativeToolApprovalTests
         for (int turn = 0; turn < 32 && crossings < 2; turn++)
         {
             string message = $"turn {turn} " + new string('x', 1600);
-            int estimate = maf.EstimateContextTokens(session, config.GetCurrent().Memory).GetValueOrDefault() + SessionContextEstimator.EstimateUserMessageTokens(message);
+            int estimate = maf.EstimateContextTokens(session, config.GetCurrent().Memory).GetValueOrDefault() + SessionContextEstimator.EstimateMessageTokens(new ChatMessage(ChatRole.User, message), config.GetCurrent().Memory);
             int before = model.Summaries;
             await SendTurnAsync(fixture.Services, session, message);
             if (model.Summaries == before) continue;
@@ -219,7 +231,7 @@ public sealed partial class NativeToolApprovalTests
     [Fact]
     public async Task AutomaticCompactionDeadlineLetsTheOriginalTurnProceed()
     {
-        var config = new CompactionConfiguration { SeparateSummaryModel = true };
+        var config = new CompactionConfiguration { SeparateSummaryModel = true, TimeoutSeconds = 1 };
         var model = new CompactionModel();
         var (host, session, _) = await StartChatAsync(config, model, AIFunctionFactory.Create(() => "done", "example"));
         await using var fixture = host;
@@ -250,7 +262,9 @@ public sealed partial class NativeToolApprovalTests
             var events = await SendTurnAsync(fixture.Services, session, "Reply even when compaction is stuck.", onRunStarted: DropRefusalAsync)
                 .WaitAsync(TimeSpan.FromSeconds(25), TestContext.Current.CancellationToken);
             Assert.Single(model.SummaryInputs);
-            Assert.Contains(events, evt => evt.EventJson.Contains("paused in this Gateway instance", StringComparison.Ordinal));
+            Assert.Contains(events, evt => evt.EventJson.Contains("ran out of time", StringComparison.Ordinal)
+                && evt.EventJson.Contains("paused in this Gateway instance", StringComparison.Ordinal));
+            Assert.DoesNotContain(events, evt => evt.EventJson.Contains("Try a different compaction model", StringComparison.Ordinal));
             Assert.Contains(events, evt => evt.EventType == NaradEventTypes.RunFinished);
             Assert.Contains(model.LastRequest, message => message.Text == "Older exchange 0.");
 
@@ -267,6 +281,81 @@ public sealed partial class NativeToolApprovalTests
         {
             pending.TrySetResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Too late.")));
         }
+    }
+
+    [Theory]
+    [InlineData("ollama", 32_000, 13, 6)]
+    [InlineData("ollama", 32_000, 0, 1)]
+    [InlineData("openai", 256_000, 0, 6)]
+    public async Task AutomaticCompactionSucceedsWithLocalAndLargeCloudWindows(string providerType, int window, int delaySeconds, int requestLimit)
+    {
+        var config = new CompactionConfiguration { Window = window, ProviderType = providerType, RequestLimit = requestLimit };
+        var model = new CompactionModel { MaxSummaryBytes = 3 * window, SummaryDelay = TimeSpan.FromSeconds(delaySeconds) };
+        var (host, session, token) = await StartChatAsync(config, model, AIFunctionFactory.Create(() => "done", "example"));
+        await using var fixture = host;
+        var ct = TestContext.Current.CancellationToken;
+        var older = new string('x', window * 2 + 1000);
+        ChatMessage[] messages = [
+            new(ChatRole.User, older), new(ChatRole.Assistant, "Earlier reply."),
+            new(ChatRole.User, older), new(ChatRole.Assistant, "Second earlier reply."),
+            new(ChatRole.User, "Retained user exchange."), new(ChatRole.Assistant, "Retained reply."),
+            new(ChatRole.User, "Newest user exchange."), new(ChatRole.Assistant, "Newest reply."),
+        ];
+        var snapshot = new JsonObject
+        {
+            ["stateBag"] = new JsonObject
+            {
+                ["InMemoryChatHistoryProvider"] = new JsonObject
+                {
+                    ["messages"] = JsonSerializer.SerializeToNode(messages, KautukaJsonContext.Default.ChatMessageArray),
+                },
+            }
+        };
+        var maf = fixture.Services.GetRequiredService<MafSessionStore>();
+        await maf.SaveAsync(session.Id, session.TargetId, "agent", JsonSerializer.SerializeToElement(snapshot, KautukaJsonContext.Default.JsonObject), ct);
+        var events = await SendTurnAsync(fixture.Services, session, "Continue with the retained context.");
+        using var usage = await fixture.SendJsonAsync(HttpMethod.Get, $"/api/sessions/{session.Id}/context-usage", null, token);
+        Assert.Equal(window, usage.RootElement.GetProperty("windowTokens").GetInt32());
+        if (requestLimit == 1)
+        {
+            Assert.Single(model.SummaryInputs);
+            Assert.DoesNotContain(model.LastRequest, IsMarkedSummary);
+            Assert.Contains(events, evt => evt.EventJson.Contains("reached its summary request limit", StringComparison.Ordinal));
+            Assert.True(usage.RootElement.GetProperty("autoSuspended").GetBoolean());
+        }
+        else
+        {
+            Assert.Contains(model.LastRequest, IsMarkedSummary);
+            Assert.InRange(model.SummaryInputs.Count, 1, 3);
+            Assert.DoesNotContain(events, evt => evt.EventJson.Contains("Automatic compaction is paused", StringComparison.Ordinal));
+            Assert.False(usage.RootElement.GetProperty("autoSuspended").GetBoolean());
+        }
+    }
+
+    [Fact]
+    public async Task PreCounterConversationCompactsOnItsFirstTurnAfterRestart()
+    {
+        var config = new CompactionConfiguration { SeparateSummaryModel = true };
+        var model = new CompactionModel();
+        var (host, session, token) = await StartChatAsync(config, model, AIFunctionFactory.Create(() => "done", "example"));
+        await using var fixture = host;
+        for (int i = 0; i < 4; i++)
+            await SendTurnAsync(fixture.Services, session, $"Saved exchange {i}.");
+        var ct = TestContext.Current.CancellationToken;
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(fixture.Services.GetRequiredService<KautukaDatabase>().ConnectionString))
+        {
+            await connection.OpenAsync(ct);
+            using var command = connection.CreateCommand();
+            command.CommandText = "DROP TABLE maf_session_context";
+            await command.ExecuteNonQueryAsync(ct);
+        }
+        await fixture.RestartAsync();
+        config.Window = 250;
+        using var usage = await fixture.SendJsonAsync(HttpMethod.Get, $"/api/sessions/{session.Id}/context-usage", null, token);
+        Assert.True(usage.RootElement.GetProperty("estimatedTokens").GetInt32() > config.Window);
+        await SendTurnAsync(fixture.Services, session, "Continue right after the upgrade.");
+        Assert.Single(model.SummaryInputs);
+        Assert.Contains(model.LastRequest, IsMarkedSummary);
     }
 
     [Fact]
@@ -384,6 +473,62 @@ public sealed partial class NativeToolApprovalTests
     }
 
     [Fact]
+    public async Task StableReleaseSummaryAndPendingApprovalResumeAfterUpgrade()
+    {
+        var config = new CompactionConfiguration { SeparateSummaryModel = true };
+        var model = new CompactionModel();
+        int calls = 0;
+        AIFunction tool = new ApprovalRequiredAIFunction(AIFunctionFactory.Create((string key) =>
+        {
+            Assert.Equal("invoice", key);
+            calls++;
+            return "Synthetic result approved.";
+        }, "lookup"));
+        string path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "compaction-v0.1.27.zip");
+        await using var fixture = await PersonaSettingsEndpointsTests.PersonaApiFixture.CreateAsync(services =>
+        {
+            services.AddSingleton<IPlatformConfigurationProvider>(config);
+            services.AddSingleton(new KautukaAiClientFactory([new FakeProvider(model, config.ProviderType)], null!));
+            services.AddSingleton<IAgentToolCatalog>(new Catalogue(tool));
+            services.AddSingleton<IWorkspaceRuntimeTool>(new Workspace());
+            services.AddSingleton<IModelCapabilityService>(new Capabilities());
+            services.AddSingleton<IAgentExecutionReadinessService>(new Ready());
+        }, databaseFixture: path);
+        var ct = TestContext.Current.CancellationToken;
+        var state = fixture.Services.GetRequiredService<GatewayState>();
+        var session = Assert.Single(state.Sessions.Values);
+        Assert.True(session.Compacted);
+        Assert.NotEmpty(session.CompactSummary!);
+        var maf = fixture.Services.GetRequiredService<MafSessionStore>();
+        Assert.True(maf.ReadContext(session, config.GetCurrent().Memory).EstimatedTokens > 100);
+
+        var approvals = fixture.Services.GetRequiredService<IGatewayApprovalStore>();
+        var approval = Assert.Single(approvals.ListBySession(session.Id));
+        Assert.Equal("stable-fixture-call", approval.ToolCallId);
+        Assert.Null(approval.Decision);
+        var compactor = fixture.Services.GetRequiredService<ISessionCompactionService>();
+        var refusal = await compactor.CompactManualAsync(session.Id, ct);
+        Assert.Equal(CompactionStatus.Busy, refusal.Status);
+        Assert.Contains("Answer the pending approval", refusal.Message, StringComparison.Ordinal);
+
+        config.Window = 100;
+        await SendTurnAsync(fixture.Services, session, "A new message while the previous approval waits.");
+        Assert.Empty(model.SummaryInputs);
+        Assert.Contains(model.LastRequest, message => IsMarkedSummary(message)
+            && message.Text.Contains("invoice decision", StringComparison.Ordinal));
+        Assert.Equal(0, calls);
+        Assert.True(approvals.Resolve(approval.Id, true, null, session.OwnerUserId, "browser"));
+        var chat = fixture.Services.GetRequiredService<IChatGatewayService>();
+        var decision = new ToolApprovalResponseInfo(approval.Id, approval.ToolCallId, approval.ToolName,
+            approval.ArgumentsJson, true, null, RunId: approval.RunId);
+        await foreach (var evt in chat.StreamChatWithApprovalAsync("agent", session.TargetId, session.Id, decision,
+            session.OwnerUserId, cancellationToken: ct))
+            Assert.NotEqual(NaradEventTypes.RunError, evt.EventType);
+        Assert.Equal(1, calls);
+        Assert.Equal(CompactionStatus.Applied, (await compactor.CompactManualAsync(session.Id, ct)).Status);
+    }
+
+    [Fact]
     public async Task PendingApprovalProtectsOverThresholdHistoryAndApprovedToolStillExecutes()
     {
         var config = new CompactionConfiguration();
@@ -420,6 +565,8 @@ public sealed partial class NativeToolApprovalTests
         var pending = Assert.Single(approvals.ListBySession(session.Id));
         Assert.Contains("approval", (await compactor.CompactManualAsync(session.Id, ct)).Message, StringComparison.Ordinal);
         config.Window = 1;
+        using var usage = await fixture.SendJsonAsync(HttpMethod.Get, $"/api/sessions/{session.Id}/context-usage", null, token);
+        Assert.True(usage.RootElement.GetProperty("estimatedTokens").GetInt32() > config.Window);
         await SendTurnAsync(fixture.Services, session, "another message while waiting");
         Assert.Equal(summariesBeforeApproval, model.Summaries);
         Assert.Equal(0, invocations);

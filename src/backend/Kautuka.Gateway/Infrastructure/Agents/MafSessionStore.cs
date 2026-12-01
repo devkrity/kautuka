@@ -29,10 +29,77 @@ internal sealed class MafSessionStore(KautukaDatabase db)
     {
         messages = default;
         return saved.ValueKind == JsonValueKind.Object
-            && saved.TryGetProperty("stateBag", out JsonElement bag)
-            && bag.TryGetProperty("InMemoryChatHistoryProvider", out JsonElement provider)
+            && saved.TryGetProperty("stateBag", out JsonElement bag) && bag.ValueKind == JsonValueKind.Object
+            && bag.TryGetProperty("InMemoryChatHistoryProvider", out JsonElement provider) && provider.ValueKind == JsonValueKind.Object
             && provider.TryGetProperty("messages", out messages) && messages.ValueKind == JsonValueKind.Array;
     }
+
+    // Only startup upgrade scans old history. Online reads use the saved counters.
+    internal static void BackfillContext(SqliteConnection connection)
+    {
+        using var read = connection.CreateCommand();
+        read.CommandText = """
+            SELECT session_id, stateJson FROM maf_sessions
+            WHERE session_id > $after AND NOT EXISTS (
+                SELECT 1 FROM maf_session_context WHERE maf_session_context.session_id = maf_sessions.session_id)
+            ORDER BY session_id LIMIT 1
+            """;
+        var after = read.Parameters.AddWithValue("$after", string.Empty);
+
+        using var write = connection.CreateCommand();
+        write.CommandText = """
+            INSERT INTO maf_session_context (session_id, text_tokens, image_count, pdf_pages, prompt_tokens)
+            SELECT session_id, $text, $images, $pages, $prompt FROM maf_sessions
+            WHERE session_id = $sid AND stateJson = $snapshot
+            ON CONFLICT(session_id) DO NOTHING
+            """;
+        var id = write.Parameters.AddWithValue("$sid", string.Empty);
+        var original = write.Parameters.AddWithValue("$snapshot", string.Empty);
+        var prompt = write.Parameters.AddWithValue("$prompt", DBNull.Value);
+        BindSize(write, null);
+
+        while (true)
+        {
+            string snapshot;
+            using (var reader = read.ExecuteReader())
+            {
+                if (!reader.Read()) break;
+                id.Value = after.Value = reader.GetString(0);
+                snapshot = reader.GetString(1);
+            }
+
+            SessionContextSize? size = null;
+            long? promptTokens = null;
+            try
+            {
+                using var json = JsonDocument.Parse(snapshot);
+                size = MeasureSavedHistory(json.RootElement);
+                promptTokens = ReadPromptTokens(json.RootElement);
+            }
+            catch (JsonException)
+            {
+                // Unreadable payloads have an unknown estimate and must not prevent startup.
+            }
+
+            original.Value = snapshot;
+            prompt.Value = promptTokens is long value ? value : DBNull.Value;
+            write.Parameters["$text"].Value = size is { } measured ? measured.TextTokens : DBNull.Value;
+            write.Parameters["$images"].Value = size is { } images ? images.ImageCount : DBNull.Value;
+            write.Parameters["$pages"].Value = size is { } pages ? pages.PdfPages : DBNull.Value;
+            write.ExecuteNonQuery();
+        }
+    }
+
+    private static long? ReadPromptTokens(JsonElement state)
+        => state.ValueKind == JsonValueKind.Object && state.TryGetProperty("stateBag", out var bag)
+            && bag.ValueKind == JsonValueKind.Object && bag.TryGetProperty(PromptTokensKey, out var value)
+            && value.ValueKind == JsonValueKind.String
+            && long.TryParse(value.GetString(), System.Globalization.CultureInfo.InvariantCulture, out long tokens) ? tokens : null;
+
+    private static SessionContextSize? MeasureSavedHistory(JsonElement state)
+        => TryGetHistory(state, out var history)
+            ? SessionContextEstimator.Measure(history.Deserialize(KautukaJsonContext.Default.ChatMessageArray) ?? [])
+            : null;
 
     internal const string PromptTokensKey = "KautukaPromptTokens";
 
@@ -259,20 +326,16 @@ internal sealed class MafSessionStore(KautukaDatabase db)
         SessionContextSize? measured = null)
     {
         JsonElement cleaned = StripApprovalContentItems(state);
-        long? prompt = null;
-        if (cleaned.TryGetProperty("stateBag", out var bag) && bag.TryGetProperty(PromptTokensKey, out var promptValue)
-            && promptValue.ValueKind == JsonValueKind.String
-            && long.TryParse(promptValue.GetString(), System.Globalization.CultureInfo.InvariantCulture, out long tokens))
-            prompt = tokens;
-        if (measured is null && TryGetHistory(cleaned, out var history))
+        long? prompt = ReadPromptTokens(cleaned);
+        if (measured is null)
         {
             try
             {
-                measured = SessionContextEstimator.Measure(history.Deserialize(KautukaJsonContext.Default.ChatMessageArray) ?? []);
+                measured = MeasureSavedHistory(cleaned);
             }
             catch (JsonException)
             {
-                // A legacy payload without a readable estimate remains usable by its original reader.
+                // Keep the estimate unknown for unreadable legacy history.
             }
         }
 

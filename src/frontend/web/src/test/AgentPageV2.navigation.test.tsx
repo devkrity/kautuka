@@ -39,6 +39,7 @@ vi.mock('@/features/auth', () => ({
 }));
 
 const refreshContextUsageMock = vi.fn();
+const automaticPauseMock = vi.fn(() => false);
 
 vi.mock('@/features/chat', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/features/chat')>();
@@ -84,7 +85,7 @@ vi.mock('@/features/chat', async (importOriginal) => {
     useKautukaPartialAssistantText: () => '',
     useKautukaNaradSelector: () => '',
     useSessionContextUsage: () => ({
-      data: { estimatedTokens: 12000, windowTokens: 32000, thresholdPercent: 80 },
+      data: { estimatedTokens: 12000, windowTokens: 32000, thresholdPercent: 80, autoSuspended: automaticPauseMock() },
       refetch: refreshContextUsageMock,
     }),
     useKautukaRunSummary: () => runSummaryMock(),
@@ -163,6 +164,7 @@ describe('AgentPageV2 deep-link and navigation', () => {
   );
 
   it('compacts from the button without sending the draft', async () => {
+    automaticPauseMock.mockReturnValue(true);
     sendUserMessageMock.mockResolvedValueOnce({ status: 'accepted', detail: 'Recent exchanges were kept in full.' });
     const { AgentPageV2 } = await import('@/pages/AgentPageV2');
     const router = createMemoryRouter(
@@ -174,9 +176,11 @@ describe('AgentPageV2 deep-link and navigation', () => {
     await userEvent.type(composer, 'keep this draft');
     const compact = await screen.findByRole('button', { name: 'Compact conversation' });
     expect(compact).toHaveAccessibleDescription(/38% of context used.*12,000 of 32,000 tokens.*80%/);
+    expect(compact).toHaveAccessibleDescription(/Automatic compaction paused.*compact and resume/);
     refreshContextUsageMock.mockClear();
     await userEvent.click(compact);
     expect(refreshContextUsageMock).toHaveBeenCalled();
+    automaticPauseMock.mockReturnValue(false);
     expect(sendUserMessageMock).toHaveBeenCalledWith('/compact', []);
     expect(composer).toHaveValue('keep this draft');
     expect(await screen.findByText('Recent exchanges were kept in full.')).toBeVisible();

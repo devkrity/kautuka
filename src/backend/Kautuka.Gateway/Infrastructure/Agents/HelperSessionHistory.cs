@@ -8,16 +8,25 @@ internal static class HelperSessionHistory
 {
     internal static readonly string SummaryKey = CompactionMessageGroup.SummaryPropertyKey;
 
+    internal static bool IsSummary(ChatMessage message)
+        => message.AdditionalProperties?.ContainsKey(SummaryKey) == true;
+
+    internal static ChatMessage? CreateMissingSummary(IReadOnlyList<ChatMessage> messages, GatewaySession stored)
+    {
+        if (!stored.Compacted || string.IsNullOrWhiteSpace(stored.CompactSummary) || messages.Any(IsSummary))
+            return null;
+
+        return new ChatMessage(ChatRole.Assistant, "[Summary]\n" + stored.CompactSummary)
+        {
+            AdditionalProperties = new AdditionalPropertiesDictionary { [SummaryKey] = true },
+        };
+    }
+
     internal static void SeedSummary(InMemoryChatHistoryProvider history, AgentSession session, GatewaySession stored)
     {
-        // A restored MAF session already owns its history, including approval state.
-        if (!stored.Compacted || string.IsNullOrWhiteSpace(stored.CompactSummary) || history.GetMessages(session).Count > 0) return;
-        history.SetMessages(session,
-        [
-            new ChatMessage(ChatRole.Assistant, "[Summary]\n" + stored.CompactSummary)
-            {
-                AdditionalProperties = new AdditionalPropertiesDictionary { [SummaryKey] = true },
-            },
-        ]);
+        // Stable releases kept the summary in the Gateway record even after MAF gained more turns.
+        var messages = history.GetMessages(session);
+        if (CreateMissingSummary(messages, stored) is { } summary)
+            history.SetMessages(session, [summary, .. messages]);
     }
 }

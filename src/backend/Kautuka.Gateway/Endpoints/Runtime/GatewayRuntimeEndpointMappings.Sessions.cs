@@ -5,7 +5,7 @@ using Kautuka.Gateway.Domain.Stores;
 
 namespace Kautuka.Gateway.Endpoints.Runtime;
 
-internal sealed record GatewaySessionContextUsage(int? EstimatedTokens, int? WindowTokens, int? ThresholdPercent);
+internal sealed record GatewaySessionContextUsage(int? EstimatedTokens, int? WindowTokens, int? ThresholdPercent, bool AutoSuspended);
 
 internal static partial class GatewayRuntimeEndpointMappings
 {
@@ -82,7 +82,7 @@ internal static partial class GatewayRuntimeEndpointMappings
                 : Results.Json(new GatewayErrorResponse("Forbidden."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status403Forbidden);
         });
 
-        app.MapGet("/api/sessions/{sessionId}/context-usage", (string sessionId, IGatewaySessionStore sessions, IPlatformConfigurationProvider config, MafSessionStore mafSessions, IGatewayAuthGuard auth, HttpContext context) =>
+        app.MapGet("/api/sessions/{sessionId}/context-usage", (string sessionId, IGatewaySessionStore sessions, IPlatformConfigurationProvider config, MafSessionStore mafSessions, ISessionCompactionService compaction, IGatewayAuthGuard auth, HttpContext context) =>
         {
             if (!auth.TryAuthorize(context, out GatewayUser? user) || user is null)
                 return Results.Unauthorized();
@@ -94,9 +94,11 @@ internal static partial class GatewayRuntimeEndpointMappings
                 return Results.Json(new GatewayErrorResponse("Forbidden."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status403Forbidden);
 
             PlatformConfiguration configuration = config.GetCurrent();
+            var (estimated, suspended) = mafSessions.ReadContext(session, configuration.Memory);
+            bool paused = suspended || compaction.HasInMemoryPause(session.Id);
             GatewaySessionContextUsage usage = SessionContextLimits.TryResolve(configuration, session.TargetType, session.TargetId, out var limits)
-                ? new(mafSessions.EstimateContextTokens(session, configuration.Memory), limits.WindowTokens, limits.ThresholdPercent)
-                : new(null, null, null);
+                ? new(estimated, limits.WindowTokens, limits.ThresholdPercent, paused)
+                : new(estimated, null, null, paused);
             context.Response.Headers.CacheControl = "no-store";
             return Results.Json(usage, KautukaJsonContext.Default.GatewaySessionContextUsage);
         });

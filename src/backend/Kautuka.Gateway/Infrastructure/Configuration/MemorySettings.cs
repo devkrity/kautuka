@@ -50,6 +50,10 @@ internal sealed class MemorySettings
 
     public int CompactionDefaultWindowTokens { get; init; } = 32_000;
 
+    public int CompactionAutoTimeoutSeconds { get; init; } = 60;
+
+    public int CompactionAutoRequestLimit { get; init; } = 6;
+
     /// <summary>Optional summarization model. Defaults to the assigned helper model.</summary>
     public string? SessionCompactionModelId { get; init; }
 }

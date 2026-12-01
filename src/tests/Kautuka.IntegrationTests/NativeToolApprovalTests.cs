@@ -413,9 +413,9 @@ public sealed partial class NativeToolApprovalTests
         public void Dispose() { }
     }
 
-    private sealed class FakeProvider(IChatClient client) : IAiClientProvider
+    private sealed class FakeProvider(IChatClient client, string providerType = "ollama") : IAiClientProvider
     {
-        public string ProviderType => "ollama";
+        public string ProviderType => providerType;
         public IChatClient TryCreate(JsonObject settings, string modelName, string? apiKey) => client;
     }
     private sealed class FixedConfiguration : IPlatformConfigurationProvider

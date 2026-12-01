@@ -123,6 +123,8 @@ export interface MemorySettingsEntry {
   compactionImageTokens?: number;
   compactionPdfPageTokens?: number;
   compactionDefaultWindowTokens?: number;
+  compactionAutoTimeoutSeconds?: number;
+  compactionAutoRequestLimit?: number;
   compactionSummaryTokens?: number;
   sessionCompactionModelId?: string | null;
 }

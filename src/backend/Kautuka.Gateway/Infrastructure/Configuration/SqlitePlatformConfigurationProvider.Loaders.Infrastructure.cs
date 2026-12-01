@@ -302,6 +302,8 @@ internal partial class SqlitePlatformConfigurationProvider
             CompactionImageTokens = Math.Max(1, LoadInt(connection, "memory.compaction_image_tokens", defaults.CompactionImageTokens)),
             CompactionPdfPageTokens = Math.Max(1, LoadInt(connection, "memory.compaction_pdf_page_tokens", defaults.CompactionPdfPageTokens)),
             CompactionDefaultWindowTokens = Math.Max(1, LoadInt(connection, "memory.compaction_default_window_tokens", defaults.CompactionDefaultWindowTokens)),
+            CompactionAutoTimeoutSeconds = Math.Clamp(LoadInt(connection, "memory.compaction_auto_timeout_seconds", defaults.CompactionAutoTimeoutSeconds), 1, 600),
+            CompactionAutoRequestLimit = Math.Clamp(LoadInt(connection, "memory.compaction_auto_request_limit", defaults.CompactionAutoRequestLimit), 1, 32),
             SessionCompactionModelId = NormalizeOptionalSetting(
                 LoadSetting(connection, "memory.session_compaction_model_id")),
         };

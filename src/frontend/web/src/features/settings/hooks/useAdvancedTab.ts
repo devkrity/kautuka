@@ -26,6 +26,8 @@ export const compactionFields = [
   ['compactionSummaryTokens', 'Summary output tokens', 512],
   ['compactionImageTokens', 'Estimated tokens per image', 512],
   ['compactionPdfPageTokens', 'Estimated tokens per PDF page', 768],
+  ['compactionAutoTimeoutSeconds', 'Automatic compaction timeout (seconds)', 60],
+  ['compactionAutoRequestLimit', 'Maximum automatic summary requests', 6],
   ['compactionDefaultWindowTokens', 'Default model context window', 32000],
 ] as const;
 

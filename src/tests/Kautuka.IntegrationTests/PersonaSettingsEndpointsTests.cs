@@ -673,7 +673,7 @@ public sealed class PersonaSettingsEndpointsTests
         Assert.Equal("Australia/Brisbane", unchangedOrg.RootElement.GetProperty("organization").GetProperty("timeZone").GetString());
         using JsonDocument copy = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/advanced", new { helperSetup = new { version = 1, sections = new { identity = "You are {helper_name}." } } }, token);
         Assert.Equal("You are {helper_name}.", copy.RootElement.GetProperty("helperSetup").GetProperty("sections").GetProperty("identity").GetString());
-        using JsonDocument notes = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/advanced", new { memory = new { noteLength = 200, noteCategories = "general, personal", compactionRecentExchanges = 7, compactionSummaryTokens = 160, compactionImageTokens = 350, compactionPdfPageTokens = 600, compactionDefaultWindowTokens = 5000 } }, token);
+        using JsonDocument notes = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/advanced", new { memory = new { noteLength = 200, noteCategories = "general, personal", compactionRecentExchanges = 7, compactionSummaryTokens = 160, compactionImageTokens = 350, compactionPdfPageTokens = 600, compactionDefaultWindowTokens = 5000, compactionAutoTimeoutSeconds = 90, compactionAutoRequestLimit = 8 } }, token);
         await fixture.RestartAsync();
         using JsonDocument login = await fixture.SendJsonAsync(HttpMethod.Post, "/api/auth/login", new { username = "admin", password = "Testing1" }, authenticated: false);
         token = login.RootElement.GetProperty("accessToken").GetString()!;
@@ -685,6 +685,8 @@ public sealed class PersonaSettingsEndpointsTests
         Assert.Equal(350, reloadedNotes.RootElement.GetProperty("memory").GetProperty("compactionImageTokens").GetInt32());
         Assert.Equal(600, reloadedNotes.RootElement.GetProperty("memory").GetProperty("compactionPdfPageTokens").GetInt32());
         Assert.Equal(5000, reloadedNotes.RootElement.GetProperty("memory").GetProperty("compactionDefaultWindowTokens").GetInt32());
+        Assert.Equal(90, reloadedNotes.RootElement.GetProperty("memory").GetProperty("compactionAutoTimeoutSeconds").GetInt32());
+        Assert.Equal(8, reloadedNotes.RootElement.GetProperty("memory").GetProperty("compactionAutoRequestLimit").GetInt32());
         Assert.Equal(200, reloadedNotes.RootElement.GetProperty("memory").GetProperty("noteLength").GetInt32());
     }
 
@@ -759,10 +761,11 @@ public sealed class PersonaSettingsEndpointsTests
 
         public IServiceProvider Services { get; private set; }
 
-        public static async Task<PersonaApiFixture> CreateAsync(Action<IServiceCollection>? configureServices = null)
+        public static async Task<PersonaApiFixture> CreateAsync(Action<IServiceCollection>? configureServices = null, string? databaseFixture = null)
         {
             string root = Path.Combine(Path.GetTempPath(), "kautuka-persona-api-tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
+            if (databaseFixture is not null) await System.IO.Compression.ZipFile.ExtractToDirectoryAsync(databaseFixture, root, cancellationToken: TestContext.Current.CancellationToken);
 
             string? previousEnvironment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
             Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", Environments.Development);

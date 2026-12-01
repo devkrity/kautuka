@@ -44,6 +44,7 @@ internal sealed class KautukaDatabase
 
         SqliteGatewaySchemaBootstrapper.EnsureCurrent(connection);
         RegionalSettingsUpgrade.Apply(connection);
+        MafSessionStore.BackfillContext(connection);
         RestrictDatabaseFiles();
     }
 

@@ -104,9 +104,6 @@ internal static partial class SessionContextEstimator
     [GeneratedRegex(@"/Type\s*/Page\b", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
     private static partial Regex PdfPageMarkers();
 
-    public static int EstimateUserMessageTokens(string? messageContent)
-        => perMessageOverheadTokens + EstimateTextTokens(messageContent);
-
     public static int EstimateTextTokens(string? value)
         => string.IsNullOrWhiteSpace(value)
             ? 0

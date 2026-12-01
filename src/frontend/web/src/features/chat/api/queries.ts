@@ -27,6 +27,7 @@ export function useSessionContextUsage(sessionId: string, live: boolean) {
   return useQuery({
     queryKey: [...chatQueryKeys.session(sessionId), 'context-usage'],
     queryFn: ({ signal }) => fetchSessionContextUsage(sessionId, signal),
+    refetchInterval: ({ state }) => state.data?.autoSuspended ? 15_000 : false,
     retry: false,
     enabled: live,
   });

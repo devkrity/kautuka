@@ -505,6 +505,8 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             settings.CompactionImageTokens,
             settings.CompactionPdfPageTokens,
             settings.CompactionDefaultWindowTokens,
+            settings.CompactionAutoTimeoutSeconds,
+            settings.CompactionAutoRequestLimit,
             settings.CompactionRecentExchanges,
             settings.CompactionSummaryTokens,
             settings.SessionCompactionModelId, settings.NoteLength, settings.NoteCategories);
@@ -764,6 +766,18 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             if (compactionDefaultWindowTokens.ValueKind != JsonValueKind.Number || !compactionDefaultWindowTokens.TryGetInt32(out int value) || value <= 0)
                 throw new ArgumentException("compactionDefaultWindowTokens must be a positive whole number.");
             result["memory.compaction_default_window_tokens"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionAutoTimeoutSeconds", out JsonElement compactionAutoTimeoutSeconds))
+        {
+            if (compactionAutoTimeoutSeconds.ValueKind != JsonValueKind.Number || !compactionAutoTimeoutSeconds.TryGetInt32(out int value) || value is < 1 or > 600)
+                throw new ArgumentException("Automatic compaction timeout (seconds) must be between 1 and 600.");
+            result["memory.compaction_auto_timeout_seconds"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionAutoRequestLimit", out JsonElement compactionAutoRequestLimit))
+        {
+            if (compactionAutoRequestLimit.ValueKind != JsonValueKind.Number || !compactionAutoRequestLimit.TryGetInt32(out int value) || value is < 1 or > 32)
+                throw new ArgumentException("Maximum automatic summary requests must be between 1 and 32.");
+            result["memory.compaction_auto_request_limit"] = value.ToString(CultureInfo.InvariantCulture);
         }
         if (body.TryGetProperty("compactionRecentExchanges", out JsonElement compactionRecentExchanges))
         {

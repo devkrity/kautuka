@@ -88,6 +88,7 @@ const sessionContextUsageSchema = z.object({
   estimatedTokens: z.number().int().nonnegative().nullable(),
   windowTokens: z.number().int().positive().nullable(),
   thresholdPercent: z.number().int().min(1).max(100).nullable(),
+  autoSuspended: z.boolean().default(false),
 });
 
 export type SessionContextUsage = z.infer<typeof sessionContextUsageSchema>;
