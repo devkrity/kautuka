@@ -581,12 +581,22 @@ internal sealed class ApprovalContinuationDispatcherService(
             packedIds,
             triggering.RequestId);
         var independentInvokes = new List<(GatewayToolApprovalRequest Row, ApprovalContinuationWork Work)>();
+        GatewayToolApprovalRequest? triggerRow = approvalStore.GetById(triggering.RequestId);
+        if (triggerRow is null)
+        {
+            return;
+        }
         foreach (string requestId in packedIds)
         {
             GatewayToolApprovalRequest? row = approvalStore.GetById(requestId);
             if (row is null || string.IsNullOrWhiteSpace(row.Decision))
             {
                 continue;
+            }
+
+            if (row.RunId != triggerRow.RunId || row.SessionId != triggerRow.SessionId || row.AgentId != triggerRow.AgentId)
+            {
+                throw new InvalidOperationException("The saved approval pack contains an unrelated tool call.");
             }
 
             ApprovalContinuationWork memberWork = ContinuationWorkForStoredDecision(triggering, row);
@@ -633,7 +643,7 @@ internal sealed class ApprovalContinuationDispatcherService(
             .MaxParallelTools ?? 0;
         string[] executed = await PackedToolApproval.InvokeThrottledAsync(
             independentInvokes.Select(item => (Func<CancellationToken, Task<string>>)(ct =>
-                InvokeJournaledToolAsync(item.Row, journalContext, () => ApprovedToolExecution.RunAsync(approvalStore, item.Row.Id, item.Row.AgentId!, item.Row.SessionId!, item.Row.UserId, item.Row.ToolName, item.Row.ArgumentsJson, () => InvokeWithNetworkScopeAsync(item.Row, () => invoker.InvokePinnedAsync(
+                InvokeJournaledToolAsync(item.Row, journalContext, () => ApprovedToolExecution.RunAsync(approvalStore, item.Row.Id, item.Row.AgentId!, item.Row.SessionId!, item.Row.UserId, item.Row.ToolCallId, item.Row.ToolName, item.Row.ArgumentsJson, () => InvokeWithNetworkScopeAsync(item.Row, () => invoker.InvokePinnedAsync(
                     item.Row.AgentId!,
                     item.Row.SessionId!,
                     item.Row.UserId,
@@ -777,7 +787,7 @@ internal sealed class ApprovalContinuationDispatcherService(
             return;
         }
 
-        string executedJson = await ApprovedToolExecution.RunAsync(approvalStore, approval.Id, approval.AgentId, approval.SessionId, approval.UserId, approval.ToolName, approval.ArgumentsJson, () => InvokeWithNetworkScopeAsync(approval, () => packedApprovedToolInvoker.InvokePinnedAsync(
+        string executedJson = await ApprovedToolExecution.RunAsync(approvalStore, approval.Id, approval.AgentId, approval.SessionId, approval.UserId, approval.ToolCallId, approval.ToolName, approval.ArgumentsJson, () => InvokeWithNetworkScopeAsync(approval, () => packedApprovedToolInvoker.InvokePinnedAsync(
             approval.AgentId,
             approval.SessionId,
             approval.UserId,

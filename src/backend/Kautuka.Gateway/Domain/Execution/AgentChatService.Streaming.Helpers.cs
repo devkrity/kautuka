@@ -90,7 +90,7 @@ internal sealed partial class AgentChatService
         IReadOnlyList<AgentWorkspaceFileReference> workspaceFiles,
         ToolApprovalResponseInfo? approvalResponse,
         bool hasExistingSessionHistory,
-        bool resultCompletesExistingToolCall,
+        IReadOnlySet<string>? openToolCallIds,
         CancellationToken ct)
     {
         if (approvalResponse is null)
@@ -99,7 +99,7 @@ internal sealed partial class AgentChatService
         }
 
         string resumeMessage = hasExistingSessionHistory ? string.Empty : message;
-        return BuildApprovalTurnMessages(sessionId, userId, resumeMessage, approvalResponse, logger, resultCompletesExistingToolCall);
+        return BuildApprovalTurnMessages(sessionId, userId, resumeMessage, approvalResponse, logger, openToolCallIds);
     }
 
     internal static IList<ChatMessage> BuildApprovalTurnMessages(
@@ -108,9 +108,8 @@ internal sealed partial class AgentChatService
         string message,
         ToolApprovalResponseInfo approvalResponse,
         ILogger logger,
-        bool resultCompletesExistingToolCall = false)
+        IReadOnlySet<string>? openToolCallIds = null)
     {
-
         AgentToolInvocationContextState? invocationContext = AgentToolInvocationContext.Current;
         AgentChatServiceLog.ReplayingApprovalResponse(
             logger,
@@ -128,39 +127,26 @@ internal sealed partial class AgentChatService
             approvalTurnMessages.Add(new ChatMessage(ChatRole.User, message));
         }
 
-        IDictionary<string, object?>? args = null;
-        if (!string.IsNullOrEmpty(approvalResponse.ArgumentsJson))
-        {
-            try
-            {
-                args = JsonSerializer.Deserialize(approvalResponse.ArgumentsJson, KautukaJsonContext.Default.DictionaryStringObject);
-            }
-            catch (JsonException ex)
-            {
-                AgentChatServiceLog.ToolApprovalArgumentsParseFailed(logger, ex, approvalResponse.ToolName, approvalResponse.ToolCallId);
-            }
-        }
-
-        IReadOnlyList<ToolApprovalResponseInfo> pack = approvalResponse.EnumeratePack();
         List<AIContent> functionCalls = [];
         List<AIContent> functionResults = [];
         List<AIContent> approvalContents = [];
-        foreach (ToolApprovalResponseInfo packResponse in pack)
+        foreach (ToolApprovalResponseInfo item in approvalResponse.EnumeratePack())
         {
-            IDictionary<string, object?>? packArgs = args;
-            if (!string.Equals(packResponse.RequestId, approvalResponse.RequestId, StringComparison.Ordinal))
+            ToolApprovalResponseInfo packResponse = item;
+            IDictionary<string, object?>? packArgs = null;
+            try
             {
-                packArgs = null;
-                if (!string.IsNullOrEmpty(packResponse.ArgumentsJson))
+                packArgs = PackedToolApproval.ReadSavedArguments(packResponse.ArgumentsJson);
+            }
+            catch (JsonException)
+            {
+                if (string.IsNullOrWhiteSpace(packResponse.ResultJson))
                 {
-                    try
+                    packResponse = packResponse with
                     {
-                        packArgs = JsonSerializer.Deserialize(packResponse.ArgumentsJson, KautukaJsonContext.Default.DictionaryStringObject);
-                    }
-                    catch (JsonException ex)
-                    {
-                        AgentChatServiceLog.ToolApprovalArgumentsParseFailed(logger, ex, packResponse.ToolName, packResponse.ToolCallId);
-                    }
+                        ResultJson = PackedToolApproval.CreateOutcomeResultJson(packResponse.ToolName, "malformed",
+                            PackedToolApproval.MalformedArgumentsMessage),
+                    };
                 }
             }
 
@@ -183,7 +169,7 @@ internal sealed partial class AgentChatService
             {
             }
 
-            if (!resultCompletesExistingToolCall)
+            if (openToolCallIds?.Contains(packResponse.ToolCallId) != true)
             {
                 functionCalls.Add(packCall);
             }
@@ -481,8 +467,6 @@ internal static partial class AgentChatServiceLog
     [LoggerMessage(EventId = 5, Level = LogLevel.Information, Message = "Agent {AgentId} stream: {TokenIn} in / {TokenOut} out / {ElapsedMs}ms")]
     public static partial void AgentStreamCompleted(ILogger logger, string agentId, long tokenIn, long tokenOut, long elapsedMs);
 
-    [LoggerMessage(EventId = 6, Level = LogLevel.Warning, Message = "Failed to parse tool approval arguments JSON for tool {ToolName} (call {ToolCallId})")]
-    public static partial void ToolApprovalArgumentsParseFailed(ILogger logger, Exception exception, string toolName, string toolCallId);
 
     [LoggerMessage(EventId = 7, Level = LogLevel.Warning, Message = "Failed to persist generated assistant asset {FileName} for session {SessionId}")]
     public static partial void AgentOutputAssetPersistFailed(ILogger logger, Exception exception, string sessionId, string fileName);

@@ -420,7 +420,7 @@ function mapInterruptToApproval(interrupt: InterruptSnapshot): ChatSessionViewAp
 
 function normalizeInterruptDecision(decision: string | null | undefined): string {
   const normalized = (decision ?? '').toLowerCase();
-  if (!normalized) {
+  if (!normalized || normalized === 'pending') {
     return 'pending';
   }
   if (normalized === 'approve' || normalized === 'approved' || normalized === 'auto_approved') {
@@ -442,51 +442,44 @@ function normalizeInterruptDecision(decision: string | null | undefined): string
 
 function expandInterruptToApprovals(interrupt: InterruptSnapshot): ChatSessionViewApproval[] {
   const input = readInterruptInput(interrupt.input);
-  const members = Array.isArray(input.members) ? input.members : [];
-  if (members.length <= 1) {
+  if (input.members === undefined) {
     return [mapInterruptToApproval(interrupt)];
   }
-  return members.flatMap((raw) => {
-    if (typeof raw !== 'object' || raw === null) {
-      return [];
-    }
-    const member = raw as Record<string, unknown>;
-    const requestId = typeof member.requestId === 'string' ? member.requestId : interrupt.interruptId;
-    const toolCallId =
-      typeof member.toolCallId === 'string' ? member.toolCallId : requestId;
+  const members = Array.isArray(input.members) && input.members.length ? input.members : [null];
+  return members.map((raw, position) => {
+    const member = readInterruptInput(raw);
+    const requestId = typeof member.requestId === 'string' && member.requestId.trim() ? member.requestId : '';
+    const toolCallId = typeof member.toolCallId === 'string' ? member.toolCallId : '';
     const toolName =
       typeof member.toolName === 'string'
         ? member.toolName
         : interrupt.title?.trim() || interrupt.kind;
-    return [
-      {
-        id: requestId,
-        toolCallId,
-        toolName,
-        toolType: typeof member.toolType === 'string' ? member.toolType : interrupt.kind,
-        argumentsJson:
-          typeof member.argumentsJson === 'string'
-            ? member.argumentsJson
-            : member.args !== undefined
-              ? JSON.stringify(member.args)
-              : null,
-        requestedAt: interrupt.requestedAt ?? '',
-        decision: interrupt.open
-          ? 'pending'
-          : normalizeInterruptDecision(memberProtocolDecision(interrupt, requestId) ?? interrupt.decision),
-        runId: interrupt.rootRunId,
-        agentId: typeof input.agentId === 'string' ? input.agentId : null,
-        outerAgentName: typeof input.outerAgentName === 'string' ? input.outerAgentName : null,
-        actions: interrupt.actions.map((action) => ({ label: action, value: action })),
-        checkpointResumable: false,
-      } satisfies ChatSessionViewApproval,
-    ];
+    return {
+      pack: { interruptId: interrupt.interruptId, position, size: members.length },
+      id: requestId,
+      toolCallId,
+      toolName,
+      toolType: typeof member.toolType === 'string' ? member.toolType : interrupt.kind,
+      argumentsJson:
+        typeof member.argumentsJson === 'string'
+          ? member.argumentsJson
+          : member.args !== undefined
+            ? JSON.stringify(member.args)
+            : null,
+      requestedAt: interrupt.requestedAt ?? '',
+      decision: normalizeInterruptDecision(memberProtocolDecision(interrupt, requestId) ?? (interrupt.open ? null : interrupt.decision)),
+      runId: interrupt.rootRunId,
+      agentId: typeof input.agentId === 'string' ? input.agentId : null,
+      outerAgentName: typeof input.outerAgentName === 'string' ? input.outerAgentName : null,
+      actions: requestId ? interrupt.actions.map((action) => ({ label: action, value: action })) : [],
+      checkpointResumable: false,
+    } satisfies ChatSessionViewApproval;
   });
 }
 
 function interruptDeclaresPackedMembers(interrupt: InterruptSnapshot): boolean {
   const input = readInterruptInput(interrupt.input);
-  return Array.isArray(input.members) && input.members.length > 1;
+  return input.members !== undefined;
 }
 
 function reasoningForMessage(

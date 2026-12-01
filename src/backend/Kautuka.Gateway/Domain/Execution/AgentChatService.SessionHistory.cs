@@ -1,9 +1,43 @@
 using System.Text.Json;
 
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
+
 namespace Kautuka.Gateway.Domain.Execution;
 
 internal sealed partial class AgentChatService
 {
+    private static void RemoveMalformedToolRequestsFromHistory(AgentRuntime runtime, IReadOnlyList<ToolApprovalRequestContent> requests)
+    {
+        var malformedIds = requests.Where(static request => request.ToolCall is FunctionCallContent { Exception: not null })
+            .Select(static request => request.RequestId).ToHashSet(StringComparer.Ordinal);
+        if (malformedIds.Count == 0)
+        {
+            return;
+        }
+
+        InMemoryChatHistoryProvider history = runtime.Agent is ChatClientAgent { ChatHistoryProvider: InMemoryChatHistoryProvider provider }
+            ? provider
+            : new(new InMemoryChatHistoryProviderOptions());
+        var messages = new List<ChatMessage>();
+        foreach (ChatMessage message in history.GetMessages(runtime.Session))
+        {
+            var remaining = message.Contents.Where(content =>
+                content is not ToolApprovalRequestContent request || !malformedIds.Contains(request.RequestId)).ToList();
+            if (remaining.Count == message.Contents.Count)
+            {
+                messages.Add(message);
+            }
+            else if (remaining.Count > 0)
+            {
+                ChatMessage clean = message.Clone();
+                clean.Contents = remaining;
+                messages.Add(clean);
+            }
+        }
+        history.SetMessages(runtime.Session, messages);
+    }
+
     private static async ValueTask<bool> HasExistingSessionHistoryAsync(
         AgentRuntime runtime,
         CancellationToken cancellationToken)
@@ -14,14 +48,27 @@ internal sealed partial class AgentChatService
             && messages.GetArrayLength() > 0;
     }
 
-    private static async ValueTask<bool> HasExistingToolCallInSessionHistoryAsync(
-        AgentRuntime runtime,
-        string toolCallId,
-        CancellationToken cancellationToken)
+    private static HashSet<string> ReadOpenToolCallIds(AgentRuntime runtime)
+        => ReadOpenToolCallIds(MafSessionJson.GetHistory(runtime.Agent, runtime.Session));
+
+    internal static HashSet<string> ReadOpenToolCallIds(IEnumerable<ChatMessage> history)
     {
-        JsonElement state = JsonDocument.Parse(
-            await SerializeSessionStateJsonAsync(runtime, cancellationToken).ConfigureAwait(false)).RootElement;
-        return SessionHistoryContainsToolCallId(state, toolCallId);
+        var open = new HashSet<string>(StringComparer.Ordinal);
+        foreach (ChatMessage message in history)
+        {
+            foreach (AIContent item in message.Contents)
+            {
+                if (message.Role == ChatRole.Assistant && item is FunctionCallContent call)
+                {
+                    open.Add(call.CallId);
+                }
+                else if (message.Role == ChatRole.Tool && item is FunctionResultContent result)
+                {
+                    open.Remove(result.CallId);
+                }
+            }
+        }
+        return open;
     }
 
     private static async ValueTask<string> SerializeSessionStateJsonAsync(
@@ -33,23 +80,6 @@ internal sealed partial class AgentChatService
             runtime.Session,
             cancellationToken: cancellationToken).ConfigureAwait(false);
         return state.GetRawText();
-    }
-
-    internal static bool SessionHistoryContainsToolCallId(JsonElement state, string toolCallId)
-    {
-        if (string.IsNullOrWhiteSpace(toolCallId)
-            || !TryGetSessionHistoryMessages(state, out JsonElement messages))
-        {
-            return false;
-        }
-
-        foreach (JsonElement message in messages.EnumerateArray())
-        {
-            if (JsonElementContainsStringValue(message, toolCallId))
-                return true;
-        }
-
-        return false;
     }
 
     private static bool TryGetSessionHistoryMessages(JsonElement state, out JsonElement messages)
@@ -64,35 +94,5 @@ internal sealed partial class AgentChatService
 
         messages = default;
         return false;
-    }
-
-    private static bool JsonElementContainsStringValue(JsonElement element, string value)
-    {
-        switch (element.ValueKind)
-        {
-            case JsonValueKind.Object:
-                foreach (JsonProperty property in element.EnumerateObject())
-                {
-                    if (JsonElementContainsStringValue(property.Value, value))
-                        return true;
-                }
-
-                return false;
-
-            case JsonValueKind.Array:
-                foreach (JsonElement item in element.EnumerateArray())
-                {
-                    if (JsonElementContainsStringValue(item, value))
-                        return true;
-                }
-
-                return false;
-
-            case JsonValueKind.String:
-                return string.Equals(element.GetString(), value, StringComparison.Ordinal);
-
-            default:
-                return false;
-        }
     }
 }

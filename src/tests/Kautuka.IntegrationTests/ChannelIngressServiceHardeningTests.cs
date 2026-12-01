@@ -16,6 +16,7 @@ using Kautuka.Gateway.Domain.Channels;
 using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Hitl;
 using Kautuka.Gateway.Domain.Memory;
+using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Sandbox;
 using Kautuka.Gateway.Domain.Sessions;
 using Kautuka.Gateway.Domain.Stores;
@@ -2734,6 +2735,42 @@ public sealed class ChannelIngressServiceHardeningTests
         Assert.Equal("ignored_duplicate", second.Status);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChannelAcknowledgesThatTheOtherPackMemberIsStillWaiting(bool approveFirst)
+    {
+        using var fixture = new ChannelIngressFixture(usePackedApprovalCommands: true);
+        fixture.SeedRegistration(new JsonObject { ["bot_token"] = "bot-token" });
+        SeedApprovalCallbackInteraction(fixture, "pack-one", "request-one", 381);
+        SeedApprovalCallbackInteraction(fixture, "pack-two", "request-two", 382);
+        var head = fixture.ApprovalStore.GetById("request-one")!;
+        var sibling = fixture.ApprovalStore.GetById("request-two")! with { RunId = head.RunId, SessionId = head.SessionId };
+        fixture.ApprovalStore.CreateRequest(sibling);
+        fixture.State.ChannelInteractions["pack-two"] = fixture.State.ChannelInteractions["pack-two"] with { SessionId = head.SessionId };
+        fixture.RunWaits.PauseRunForApproval(new RunWaitStateCreateRequest(
+            "continuation-pack", head.RunId, "agent", head.AgentId, head.SessionId, head.AgentId, head.UserId,
+            head.Id, "{}", RunClockEnvelope.Wrap("{}", TimeSpan.Zero, [head.Id, sibling.Id]), "[]", "event-pack",
+            ToolCallId: head.ToolCallId, ToolName: head.ToolName, ApprovalRequestId: head.Id));
+
+        var first = await ProcessTelegramUpdateAsync(fixture, CreateApprovalCallbackUpdate(3311, "callback-first",
+            approveFirst ? "pack-one" : "pack-two", approveFirst ? "approve" : "deny", approveFirst ? 381 : 382));
+        var other = approveFirst ? sibling : head;
+        Assert.True(first.Success);
+        Assert.Contains("Another approval is still waiting.", first.Detail, StringComparison.Ordinal);
+        Assert.Null(fixture.ApprovalStore.GetById(other.Id)!.Decision);
+        Assert.Equal("pending", fixture.State.ChannelInteractions[approveFirst ? "pack-two" : "pack-one"].Status);
+        Assert.Contains(fixture.OutboxStore.Entries, entry => entry.ActionType == "acknowledge_callback"
+            && entry.PayloadJson.Contains("Another approval is still waiting.", StringComparison.Ordinal));
+
+        var second = await ProcessTelegramUpdateAsync(fixture, CreateApprovalCallbackUpdate(3312, "callback-second",
+            approveFirst ? "pack-two" : "pack-one", approveFirst ? "deny" : "approve", approveFirst ? 382 : 381));
+        Assert.True(second.Success);
+        Assert.DoesNotContain("still waiting", second.Detail, StringComparison.Ordinal);
+        Assert.Equal("approved", fixture.ApprovalStore.GetById(head.Id)!.Decision);
+        Assert.Equal("denied", fixture.ApprovalStore.GetById(sibling.Id)!.Decision);
+    }
+
     [Fact]
     public async Task ProcessInboundEventAsyncCallbackResolutionUpdatesRunAndSession()
     {
@@ -4381,7 +4418,8 @@ public sealed class ChannelIngressServiceHardeningTests
         private readonly InMemoryConversationMapStore conversationMapStore;
         private readonly Kautuka.Gateway.Infrastructure.Database.KautukaDatabase database;
 
-        public ChannelIngressFixture(IHttpClientFactory? httpClientFactory = null, bool useSqliteApprovalStore = false, bool useCompaction = false)
+        public ChannelIngressFixture(IHttpClientFactory? httpClientFactory = null, bool useSqliteApprovalStore = false, bool useCompaction = false,
+            bool usePackedApprovalCommands = false)
         {
             this.httpClientFactory = httpClientFactory ?? new FakeHttpClientFactory();
             State = CreateState(temp.SqlitePath);
@@ -4390,6 +4428,7 @@ public sealed class ChannelIngressServiceHardeningTests
             conversationMapStore = new InMemoryConversationMapStore();
             database = CreateDatabase(temp.SqlitePath);
             SqliteApprovalStore = new GatewayApprovalStore(database);
+            RunWaits = new SqliteRunWaitStateStore(database);
             ActiveApprovalStore = useSqliteApprovalStore ? SqliteApprovalStore : ApprovalStore;
             WorkflowStore = new GatewayWorkflowStore(database);
             AssetStore = new ConversationAssetStore(database, State, new NoOpWorkspaceRuntimeTool(), NullLogger<ConversationAssetStore>.Instance);
@@ -4450,7 +4489,9 @@ public sealed class ChannelIngressServiceHardeningTests
                     ChannelHostGrpc,
                     ActiveApprovalStore,
                     ApprovalResolution,
-                    new ChannelThreadCommandAdapter(ApprovalResolution),
+                    usePackedApprovalCommands
+                        ? ThreadCommandTestSupport.CreateService(ActiveApprovalStore, runWaitStateStore: RunWaits)
+                        : new ChannelThreadCommandAdapter(ApprovalResolution),
                     Publisher,
                     runtimeEventProjector,
                     OwnerTargetSyncNotifier),
@@ -4498,6 +4539,8 @@ public sealed class ChannelIngressServiceHardeningTests
         public FakeGatewayApprovalStore ApprovalStore { get; }
 
         public GatewayApprovalStore SqliteApprovalStore { get; }
+
+        public SqliteRunWaitStateStore RunWaits { get; }
 
         public IGatewayApprovalStore ActiveApprovalStore { get; }
 

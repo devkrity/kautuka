@@ -46,18 +46,18 @@ internal sealed class ApprovalContinuationOrchestrator(
         bool hasDurableChildCompletion = durableInvocation is not null
             && !string.IsNullOrWhiteSpace(durableInvocation.ChildResultJson)
             && !string.IsNullOrWhiteSpace(durableInvocation.ChildOutcome);
-        if (approvalWaitState is null && !hasDurableChildCompletion)
-        {
-            throw new InvalidOperationException($"Approval '{request.ApprovalResponse.RequestId}' has no active wait state.");
-        }
-
         ToolApprovalResponseInfo approvalResponse = approvalWaitState is null
             ? request.ApprovalResponse
             : request.ApprovalResponse with { ContinuationRunId = approvalWaitState.ContinuationRunId };
         if (TryResolveCallerContinuation(approvalResponse.RequestId, out AgentToolInvocationLink? invocationLink, out GatewaySession? callerSession, out RunWaitState? parentWaitState)
             && invocationLink is not null
             && callerSession is not null
-            && parentWaitState is not null)
+            && parentWaitState is not null
+            && (approvalWaitState is not null || hasDurableChildCompletion
+                || ((parentWaitState.ApprovalRequestId ?? parentWaitState.CorrelationId) == approvalResponse.RequestId
+                    && parentWaitState.ChildSessionId == invocationLink.ChildSessionId
+                    && invocationLink.ChildSessionId == request.SessionId
+                    && invocationLink.ChildRunId == approvalResponse.RunId)))
         {
             approvalResponse = approvalResponse with { RootRunId = invocationLink.RootRunId };
             ApprovalContinuationOrchestratorLog.CallerContinuationStarting(
@@ -174,6 +174,7 @@ internal sealed class ApprovalContinuationOrchestrator(
                 Approved = true,
                 Reason = childTerminalOutcome,
                 ResultJson = childResultJson,
+                PackedSiblingResponses = null,
                 StopRun = false,
                 ContinuationRunId = parentWaitState.ContinuationRunId,
                 TerminalOutcomeScope = null,
@@ -203,6 +204,11 @@ internal sealed class ApprovalContinuationOrchestrator(
             }
 
             yield break;
+        }
+
+        if (approvalWaitState is null && !hasDurableChildCompletion)
+        {
+            throw new InvalidOperationException($"Approval '{request.ApprovalResponse.RequestId}' has no active wait state.");
         }
 
         // Nested AAAT with a link but no durable parent waiting_on_child pause is owned by the
@@ -343,8 +349,9 @@ internal sealed class ApprovalContinuationOrchestrator(
         if (invocationLink.CallerContinuationRunId is { Length: > 0 } callerContinuationRunId)
         {
             RunWaitState? byContinuation = runWaitStateStore.GetActiveByContinuationRunId(callerContinuationRunId);
-            if (byContinuation is not null
-                && string.Equals(byContinuation.WaitReason, RunWaitReasons.Child, StringComparison.Ordinal))
+            if (byContinuation is not null && byContinuation.WaitReason == RunWaitReasons.Child
+                && byContinuation.SessionId == invocationLink.CallerSessionId
+                && byContinuation.ToolCallId == invocationLink.CallerToolCallId)
             {
                 parentWaitState = byContinuation;
             }

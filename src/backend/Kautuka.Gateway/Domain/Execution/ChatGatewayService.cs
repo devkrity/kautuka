@@ -299,7 +299,7 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         AgentContinuationRequest? continuationRequest = null;
         RunWaitState? waitState = null;
         AgentRequestContext? requestContext = null;
-        continuationApprovalResponse = ResolveApprovalContinuationResponse(continuationApprovalResponse, out waitState);
+        continuationApprovalResponse = ResolveApprovalContinuationResponse(sessionId, continuationApprovalResponse, out waitState);
         if (state.AgentDefinitionStore.HasActiveRunForSession(state.AgentDefinitionStore.GetStorageLocatorKey(targetId), sessionId,
                 waitState?.RootRunId ?? continuationApprovalResponse.RootRunId ?? continuationApprovalResponse.RunId))
             throw new InvalidOperationException("Approval continuation is blocked because another run is active in this session. Stop the overlapping runs before resuming.");

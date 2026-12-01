@@ -114,7 +114,7 @@ internal interface IRunWaitStateStore
     /// Persists one packed-tool result on the wait envelope so a sibling decision can
     /// execute immediately without resuming the model. Default is a no-op for test fakes.
     /// </summary>
-    void PutPackedToolResult(string waitId, string requestId, string resultJson, bool journaledStart)
+    void PutPackedToolResult(string waitId, string requestId, string resultJson, bool journaledStart, TimeSpan? activeElapsed = null)
     {
     }
 }

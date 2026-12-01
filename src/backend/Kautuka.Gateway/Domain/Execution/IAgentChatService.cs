@@ -26,7 +26,8 @@ internal sealed record ToolApprovalResponseInfo(
     bool TrustThisRun = false,
     bool Expired = false,
     bool ToolLifecycleAlreadyJournaled = false,
-    IReadOnlyList<ToolApprovalResponseInfo>? PackedSiblingResponses = null)
+    IReadOnlyList<ToolApprovalResponseInfo>? PackedSiblingResponses = null,
+    bool MalformedCall = false)
 {
     public IReadOnlyList<ToolApprovalResponseInfo> EnumeratePack()
     {

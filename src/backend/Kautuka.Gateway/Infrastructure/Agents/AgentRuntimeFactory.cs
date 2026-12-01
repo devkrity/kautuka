@@ -254,7 +254,7 @@ internal sealed class AgentRuntimeFactory(
                 chatClient = new MailImageChatClient(chatClient, mailImages);
             }
 
-            chatClient = new ModelTurnProgressChatClient(chatClient);
+            chatClient = new MalformedToolCallChatClient(new ModelTurnProgressChatClient(chatClient));
 #pragma warning restore CA2000
 
             AIAgent agent = chatClient

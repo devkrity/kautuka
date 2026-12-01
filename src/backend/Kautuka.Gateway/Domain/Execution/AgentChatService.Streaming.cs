@@ -175,7 +175,7 @@ internal sealed partial class AgentChatService
             }
 
             // Single run.resumed site (domain map) — open journal pause only.
-            if (TryResolveNaradWaitId(approvalResponse, continuationRequest?.ContinuationRunId) is string resumeWaitId
+            if (TryResolveNaradWaitId(approvalResponse, continuationRequest?.ContinuationRunId, sessionId) is string resumeWaitId
                 && HasOpenRunPauseForWait(runtimeEventContext.RootRunId, runtimeEventContext.RunId, resumeWaitId))
             {
                 await foreach (NaradPersistedEvent resumed in EmitDomainAsync(
@@ -509,11 +509,13 @@ internal sealed partial class AgentChatService
 
     private string? TryResolveNaradWaitId(
         ToolApprovalResponseInfo? approvalResponse,
-        string? continuationRunId)
+        string? continuationRunId,
+        string sessionId)
     {
         if (approvalResponse is not null)
         {
-            RunWaitState? packedWait = PackedToolApproval.FindActiveWait(
+            RunWaitState? packedWait = PackedToolApproval.FindActiveParentWaitForToolResult(
+                GetRunWaitStateStore(), sessionId, approvalResponse) ?? PackedToolApproval.FindActiveWait(
                 GetRunWaitStateStore(),
                 approvalResponse.RequestId,
                 approvalResponse.ContinuationRunId ?? continuationRunId);
@@ -628,7 +630,8 @@ internal sealed partial class AgentChatService
         NaradEventContext? runtimeEventContext = null,
         AssistantMessageLifecycle? messageLifecycle = null,
         Activity? runActivity = null,
-        ChatMessage? preparedUserMessage = null)
+        ChatMessage? preparedUserMessage = null,
+        int malformedRetries = 0)
     {
         AgentRunHostCallTracer.RestoreCurrent(runActivity);
         CancellationToken callerCt = ct;
@@ -754,7 +757,8 @@ internal sealed partial class AgentChatService
             SuppressToolFailureAssistantOutput = suppressToolFailureAssistantOutput,
         };
 
-        if (approvalResponse is not null)
+        HashSet<string>? openToolCallIds = approvalResponse is null ? null : ReadOpenToolCallIds(runtime);
+        if (approvalResponse is not null && continuationRequest?.BoundaryType != RunWaitReasons.Child)
         {
             approvalResponse = PackedToolApproval.AttachPackResponses(
                 approvalStore,
@@ -763,12 +767,10 @@ internal sealed partial class AgentChatService
                     approvalResponse.RequestId,
                     approvalResponse.ContinuationRunId),
                 approvalResponse);
-            approvalResponse = await JournalPackedToolLifecycleAsync(packedIo, approvalResponse).ConfigureAwait(false);
+            approvalResponse = await JournalPackedToolLifecycleAsync(packedIo, approvalResponse, openToolCallIds!).ConfigureAwait(false);
             suppressToolFailureAssistantOutput = packedIo.SuppressToolFailureAssistantOutput;
         }
 
-        bool resultCompletesExistingToolCall = approvalResponse is { ResultJson.Length: > 0, ToolCallId.Length: > 0 }
-            && await HasExistingToolCallInSessionHistoryAsync(runtime, approvalResponse.ToolCallId, ct).ConfigureAwait(false);
         IList<ChatMessage> turnMessages = preparedUserMessage is not null && approvalResponse is null
             ? [preparedUserMessage]
             : await BuildTurnMessagesAsync(
@@ -779,7 +781,7 @@ internal sealed partial class AgentChatService
             workspaceFiles,
             approvalResponse,
             hasExistingSessionHistory,
-            resultCompletesExistingToolCall,
+            openToolCallIds,
             ct).ConfigureAwait(false);
 
         try
@@ -1116,6 +1118,7 @@ internal sealed partial class AgentChatService
                 }
             }
 
+            RemoveMalformedToolRequestsFromHistory(runtime, packedApprovalRequests);
             await runtimeFactory.SaveSessionAsync(runtime, ct).ConfigureAwait(false);
 
             if (packedApprovalRequests.Count > 0
@@ -1133,7 +1136,8 @@ internal sealed partial class AgentChatService
                     workspaceFiles,
                     checkpointGeneratedAssets,
                     runStartTicks,
-                    runStartedAt).ConfigureAwait(false);
+                    runStartedAt,
+                    malformedRetries).ConfigureAwait(false);
                 approvalRequestCount += packedOutcome.HitlRequestCount;
                 suppressToolFailureAssistantOutput = packedIo.SuppressToolFailureAssistantOutput;
                 if (packedOutcome.PauseForHitl)

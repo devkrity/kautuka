@@ -63,7 +63,12 @@ internal sealed class PackedApprovedToolInvoker(
             }
 
             executable = ConcurrencyLimitedAIFunction.UnwrapApprovalRequired(match);
-            arguments = ParseArguments(argumentsJson);
+            var savedArguments = PackedToolApproval.ReadSavedArguments(argumentsJson);
+            arguments = savedArguments is null ? new AIFunctionArguments() : new AIFunctionArguments(savedArguments);
+        }
+        catch (JsonException)
+        {
+            return PackedToolApproval.CreateOutcomeResultJson(toolName, "malformed", PackedToolApproval.MalformedArgumentsMessage);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not NetworkAccessDeniedException)
         {
@@ -79,26 +84,6 @@ internal sealed class PackedApprovedToolInvoker(
         {
             PackedApprovedToolInvokerLog.ToolFailed(logger, ex, agentId, sessionId, toolName);
             return PackedToolApproval.CreateOutcomeResultJson(toolName, "error", ex.Message);
-        }
-    }
-
-    private static AIFunctionArguments ParseArguments(string? argumentsJson)
-    {
-        if (string.IsNullOrWhiteSpace(argumentsJson))
-        {
-            return new AIFunctionArguments();
-        }
-
-        try
-        {
-            Dictionary<string, object?>? parsed = JsonSerializer.Deserialize(
-                argumentsJson,
-                KautukaJsonContext.Default.DictionaryStringObject);
-            return parsed is null ? new AIFunctionArguments() : new AIFunctionArguments(parsed);
-        }
-        catch (JsonException)
-        {
-            return new AIFunctionArguments();
         }
     }
 

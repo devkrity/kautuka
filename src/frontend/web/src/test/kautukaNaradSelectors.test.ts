@@ -287,6 +287,20 @@ describe('kautuka Narad selectors', () => {
       'invoke_agent_roller',
       'kautuka_web_fetch',
     ]);
+    const interrupt = snapshot.interrupts.get('ficc_1')!;
+    const selectInput = (input: Record<string, unknown>) =>
+      mergeOpenInterruptsWithPendingApprovals({
+        ...snapshot,
+        interrupts: new Map([[interrupt.interruptId, { ...interrupt, input }]]),
+      }, []);
+    const paired = selectInput({ members: [
+      { requestId: 'ficc_2', toolCallId: 'call-2', toolName: 'lookup' },
+      { toolCallId: 'call-3', toolName: 'lookup' },
+    ] });
+    expect(paired.map(({ id }) => id)).toEqual(['ficc_2', '']);
+    expect(paired[1].actions).toEqual([]);
+    expect(selectInput({ members: [{ toolName: 'lookup' }] })[0].id).toBe('');
+    expect(selectInput({ toolName: 'legacy-singleton' })[0].id).toBe('ficc_1');
   });
 
   it('drops REST-decided packed members from the journal dock before pack close', () => {

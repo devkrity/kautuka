@@ -10,11 +10,11 @@ internal static class ApprovedToolExecution
 
     public static async Task<string> RunAsync(
         IGatewayApprovalStore store, string requestId, string agentId, string sessionId, string? userId,
-        string toolName, string? argumentsJson, Func<Task<string>> invoke, CancellationToken cancellationToken)
+        string toolCallId, string toolName, string? argumentsJson, Func<Task<string>> invoke, CancellationToken cancellationToken)
     {
         GatewayToolApprovalRequest? request = store.GetById(requestId);
         if (request is null || request.AgentId != agentId || request.SessionId != sessionId || request.UserId != userId
-            || request.ToolName != toolName || request.ArgumentsJson != argumentsJson
+            || request.ToolCallId != toolCallId || request.ToolName != toolName || request.ArgumentsJson != argumentsJson
             || (request.Decision != "approved" && request.Decision != "auto_approved"))
             throw new InvalidOperationException("The saved approval does not match this tool call. Start a new run.");
 

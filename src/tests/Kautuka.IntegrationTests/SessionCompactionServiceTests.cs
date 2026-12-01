@@ -97,7 +97,7 @@ public sealed partial class NativeToolApprovalTests
     }
 
     private static async Task<(PersonaSettingsEndpointsTests.PersonaApiFixture Fixture, GatewaySession Session, string Token)> StartChatAsync(
-        CompactionConfiguration config, CompactionModel model, AIFunction tool, string workspacePath = "/workspace", ILoggerProvider? logs = null)
+        CompactionConfiguration config, IChatClient model, AIFunction tool, string workspacePath = "/workspace", ILoggerProvider? logs = null)
     {
         var fixture = await PersonaSettingsEndpointsTests.PersonaApiFixture.CreateAsync(services =>
         {
@@ -586,13 +586,13 @@ public sealed partial class NativeToolApprovalTests
         Assert.Contains(model.LastRequest, message => IsMarkedSummary(message)
             && message.Text.Contains("invoice decision", StringComparison.Ordinal));
         Assert.Equal(0, calls);
-        Assert.True(approvals.Resolve(approval.Id, true, null, session.OwnerUserId, "browser"));
-        var chat = fixture.Services.GetRequiredService<IChatGatewayService>();
-        var decision = new ToolApprovalResponseInfo(approval.Id, approval.ToolCallId, approval.ToolName,
-            approval.ArgumentsJson, true, null, RunId: approval.RunId);
-        await foreach (var evt in chat.StreamChatWithApprovalAsync("agent", session.TargetId, session.Id, decision,
-            session.OwnerUserId, cancellationToken: ct))
-            Assert.NotEqual(NaradEventTypes.RunError, evt.EventType);
+        ThreadCommandResult answered = await ResolveExactApprovalAsync(fixture.Services, session, approval.Id, true);
+        Assert.Equal(ThreadCommandStatus.Accepted, answered.Status);
+        await WaitForExactApprovalRunAsync(fixture.Services, approval.Id);
+        Assert.Equal(1, calls);
+        Assert.NotNull(approvals.GetToolExecutionResult(approval.Id));
+        Assert.Equal(ThreadCommandStatus.AlreadyApplied,
+            (await ResolveExactApprovalAsync(fixture.Services, session, approval.Id, true)).Status);
         Assert.Equal(1, calls);
         Assert.Equal(CompactionStatus.Applied, (await compactor.CompactManualAsync(session.Id, ct)).Status);
     }

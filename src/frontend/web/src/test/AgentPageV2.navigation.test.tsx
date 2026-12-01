@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { createMemoryRouter, RouterProvider, useSearchParams } from 'react-router-dom';
@@ -18,9 +18,12 @@ const connectionStatusMock = vi.fn();
 const attachSnapshotMock = vi.fn();
 const runSummaryMock = vi.fn();
 const transcriptTurnsMock = vi.fn();
+const openApprovalsMock = vi.fn();
+const resolveInterruptMock = vi.fn();
 
 vi.mock('@/features/approvals', () => ({
   HitlWorkspaceSummary: () => null,
+  approvalsQueryKeys: { bySession: (id: string) => ['approvals', id] },
 }));
 
 vi.mock('@/features/settings', () => ({
@@ -75,7 +78,7 @@ vi.mock('@/features/chat', async (importOriginal) => {
     useKautukaNaradConnectionStatus: () => connectionStatusMock(),
     useKautukaNaradIntents: () => ({
       sendUserMessage: sendUserMessageMock,
-      resolveInterrupt: vi.fn(),
+      resolveInterrupt: resolveInterruptMock,
       stopActiveRoot: vi.fn(),
       retryTarget: vi.fn(),
       cancelGraphNode: vi.fn(),
@@ -90,14 +93,13 @@ vi.mock('@/features/chat', async (importOriginal) => {
     }),
     useKautukaRunSummary: () => runSummaryMock(),
     useKautukaOpenInterrupts: () => [],
-    useKautukaMergedOpenInterrupts: () => [],
+    useKautukaMergedOpenInterrupts: () => openApprovalsMock() ?? [],
     useKautukaActiveRootGraph: () => ({ graph: null, resyncRequired: false }),
     useKautukaConnectionView: () => ({ lastError: null, resyncRequired: false, sessionGap: false }),
     useKautukaComposerLocked: () => false,
     useSessionAssets: () => ({ data: [] }),
     ExecutionGraphPanel: () => null,
     ActivityLedger: () => null,
-    ApprovalCard: () => null,
     RunTraceInspector: () => null,
     SessionQueue: () => null,
   };
@@ -137,6 +139,28 @@ function createAgentsTabMock() {
 }
 
 describe('AgentPageV2 deep-link and navigation', () => {
+  it('shows remaining decisions and offers no actions for a member missing its approval ID', async () => {
+    const pack = { interruptId: 'group', size: 3 };
+    const member = { toolName: 'lookup', toolType: 'mcp', decision: 'pending', requestedAt: '',
+      actions: [{ label: 'Approve', value: 'approve' }] };
+    openApprovalsMock.mockReturnValue([
+      { ...member, id: '', toolCallId: 'call-2', pack: { ...pack, position: 1 } },
+      { ...member, id: 'request-3', toolCallId: 'call-3', pack: { ...pack, position: 2 } },
+    ]);
+    resolveInterruptMock.mockResolvedValue({ status: 'accepted' });
+    const { AgentPageV2 } = await import('@/pages/AgentPageV2');
+    const router = createMemoryRouter(
+      [{ path: '/workspace/:agentId', element: <AgentPageV2 /> }],
+      { initialEntries: ['/workspace/agent-1?sessionId=session-1'] },
+    );
+    render(<RouterProvider router={router} />);
+    expect(await screen.findByText('Waiting for 2 more decisions before the helper can continue.')).toBeVisible();
+    const unavailable = screen.getByRole('region', { name: 'Unavailable approval for lookup' });
+    expect(unavailable).toHaveTextContent('This request cannot be answered because its approval ID is missing. Retry your message.');
+    expect(within(unavailable).queryByRole('button')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(resolveInterruptMock).toHaveBeenCalledWith({ interruptId: 'request-3', decision: 'approve' });
+  });
   it.each(['rejected', 'network'])(
     'preserves the draft on %s admission failure',
     async (failure) => {
@@ -209,6 +233,8 @@ describe('AgentPageV2 deep-link and navigation', () => {
   });
 
   beforeEach(() => {
+    openApprovalsMock.mockReset();
+    resolveInterruptMock.mockReset();
     listSessionsForAgentMock.mockReset();
     naradProviderPropsMock.mockReset();
     sendUserMessageMock.mockReset();

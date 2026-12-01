@@ -27,14 +27,14 @@ internal static class PackedToolApproval
         if (!string.IsNullOrWhiteSpace(continuationRunId))
         {
             RunWaitState? byContinuation = store.GetActiveByContinuationRunId(continuationRunId);
-            if (byContinuation is not null)
+            if (byContinuation is not null && WaitCoversRequest(byContinuation, requestId))
             {
                 return byContinuation;
             }
         }
 
         RunWaitState? byCorrelation = store.GetActiveByCorrelationId(requestId);
-        if (byCorrelation is not null)
+        if (byCorrelation is not null && WaitCoversRequest(byCorrelation, requestId))
         {
             return byCorrelation;
         }
@@ -55,16 +55,33 @@ internal static class PackedToolApproval
         return null;
     }
 
-    public static bool WaitCoversRequest(RunWaitState wait, string requestId)
+    public static RunWaitState? FindActiveParentWaitForToolResult(
+        IRunWaitStateStore store, string sessionId, ToolApprovalResponseInfo response)
     {
-        if (string.Equals(wait.CorrelationId, requestId, StringComparison.Ordinal)
-            || string.Equals(wait.ApprovalRequestId, requestId, StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(response.ResultJson)
+            || string.IsNullOrWhiteSpace(response.ContinuationRunId))
         {
-            return true;
+            return null;
         }
 
-        return RunClockEnvelope.TryReadPackedApprovalRequestIds(wait.BehaviorJson, out IReadOnlyList<string> packedIds)
-            && packedIds.Contains(requestId, StringComparer.Ordinal);
+        RunWaitState? wait = store.GetActiveByContinuationRunId(response.ContinuationRunId);
+        return wait is not null && wait.WaitReason == RunWaitReasons.Child
+            && wait.SessionId == sessionId && wait.RunId == response.RunId && wait.ToolCallId == response.ToolCallId
+            ? wait
+            : null;
+    }
+
+    public static bool WaitCoversRequest(RunWaitState wait, string requestId)
+    {
+        if (!string.Equals(wait.WaitReason, RunWaitReasons.Approval, StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(requestId))
+        {
+            return false;
+        }
+
+        return RunClockEnvelope.TryReadPackedApprovalRequestIds(wait.BehaviorJson, out IReadOnlyList<string> packedIds, out bool declared)
+            ? packedIds.Contains(requestId, StringComparer.Ordinal)
+            : !declared && string.Equals(wait.ApprovalRequestId ?? wait.CorrelationId, requestId, StringComparison.Ordinal);
     }
 
     public static bool HasUndecidedHumanSiblings(
@@ -80,12 +97,7 @@ internal static class PackedToolApproval
             }
 
             GatewayToolApprovalRequest? row = store.GetById(requestId);
-            if (row is null)
-            {
-                continue;
-            }
-
-            if (string.IsNullOrWhiteSpace(row.Decision))
+            if (string.IsNullOrWhiteSpace(row?.Decision))
             {
                 return true;
             }
@@ -162,6 +174,19 @@ internal static class PackedToolApproval
     private static JsonElement SerializeInput(JsonObject input)
         => JsonSerializer.SerializeToElement(input, KautukaJsonContext.Default.JsonObject);
 
+    internal const string MalformedArgumentsMessage = "The tool call arguments were malformed. Retry with a valid arguments object.";
+
+    internal static Dictionary<string, object?>? ReadSavedArguments(string? json)
+    {
+        if (string.IsNullOrEmpty(json))
+        {
+            return null; // Historical zero-argument requests could omit the object.
+        }
+
+        return JsonSerializer.Deserialize(json, KautukaJsonContext.Default.DictionaryStringObject)
+            ?? throw new JsonException(MalformedArgumentsMessage);
+    }
+
     public static bool CanExecuteIndependently(string? toolName)
         => !ActionIdentity.IsAgentToolInvoke(toolName);
 
@@ -206,12 +231,19 @@ internal static class PackedToolApproval
     {
         ToolApprovalResponseInfo withStored = ApplyStoredResult(wait, triggering);
         IReadOnlyList<string> packedIds = ReadPackedRequestIds(wait, withStored.RequestId);
-        if (packedIds.Count <= 1)
+        if (wait is null)
         {
             return withStored;
         }
 
-        IReadOnlyList<ToolApprovalResponseInfo> pack = ToPackResponses(store, packedIds, withStored);
+        if (!WaitCoversRequest(wait, withStored.RequestId))
+        {
+            throw new InvalidOperationException("The saved wait does not cover this approval.");
+        }
+
+        IReadOnlyList<ToolApprovalResponseInfo> pack = packedIds.Count > 1
+            ? ToPackResponses(store, packedIds, withStored)
+            : [withStored];
         List<ToolApprovalResponseInfo> siblings = [];
         foreach (ToolApprovalResponseInfo item in pack)
         {
@@ -226,12 +258,19 @@ internal static class PackedToolApproval
             }
         }
 
-        if (siblings.Count == 0)
+        if (RunClockEnvelope.TryReadPackedToolResults(wait.BehaviorJson, out var results))
         {
-            return withStored;
+            foreach ((string id, PackedToolResult result) in results)
+            {
+                if (result.MalformedCallId is { } callId && result.MalformedToolName is { } toolName)
+                {
+                    siblings.Add(new ToolApprovalResponseInfo(id, callId, toolName, null, false, null,
+                        ResultJson: result.ResultJson, MalformedCall: true));
+                }
+            }
         }
 
-        return withStored with { PackedSiblingResponses = siblings };
+        return withStored with { PackedSiblingResponses = siblings.Count > 0 ? siblings : null };
     }
 
     public static IReadOnlyList<ToolApprovalResponseInfo> ToPackResponses(
@@ -239,6 +278,7 @@ internal static class PackedToolApproval
         IReadOnlyList<string> packedRequestIds,
         ToolApprovalResponseInfo triggering)
     {
+        GatewayToolApprovalRequest? head = store.GetById(triggering.RequestId);
         var responses = new List<ToolApprovalResponseInfo>(packedRequestIds.Count);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (string requestId in packedRequestIds)
@@ -255,9 +295,10 @@ internal static class PackedToolApproval
             }
 
             GatewayToolApprovalRequest? row = store.GetById(requestId);
-            if (row is null)
+            if (row is null || string.IsNullOrWhiteSpace(row.Decision)
+                || head is null || row.RunId != head.RunId || row.SessionId != head.SessionId || row.AgentId != head.AgentId)
             {
-                continue;
+                throw new InvalidOperationException("The saved approval pack has an unresolved or mismatched member.");
             }
 
             bool approved = string.Equals(row.Decision, "approved", StringComparison.OrdinalIgnoreCase)
@@ -274,9 +315,9 @@ internal static class PackedToolApproval
                 Expired: string.Equals(row.Decision, "expired", StringComparison.OrdinalIgnoreCase)));
         }
 
-        if (seen.Add(triggering.RequestId))
+        if (!seen.Contains(triggering.RequestId))
         {
-            responses.Insert(0, triggering);
+            throw new InvalidOperationException("The saved approval pack does not contain this request.");
         }
 
         return responses;

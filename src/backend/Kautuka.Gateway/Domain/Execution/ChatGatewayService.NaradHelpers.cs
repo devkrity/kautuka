@@ -80,9 +80,16 @@ internal sealed partial class ChatGatewayService
             && value.ValueKind == JsonValueKind.True;
 
     private ToolApprovalResponseInfo ResolveApprovalContinuationResponse(
+        string sessionId,
         ToolApprovalResponseInfo approvalResponse,
         out RunWaitState? waitState)
     {
+        waitState = PackedToolApproval.FindActiveParentWaitForToolResult(runWaitStateStore, sessionId, approvalResponse);
+        if (waitState is not null)
+        {
+            return approvalResponse;
+        }
+
         waitState = PackedToolApproval.FindActiveWait(
             runWaitStateStore,
             approvalResponse.RequestId,
@@ -92,9 +99,17 @@ internal sealed partial class ChatGatewayService
             return approvalResponse;
         }
 
-        ToolApprovalResponseInfo withContinuation = string.IsNullOrWhiteSpace(approvalResponse.ContinuationRunId)
-            ? approvalResponse with { ContinuationRunId = waitState.ContinuationRunId }
-            : approvalResponse;
+        GatewayToolApprovalRequest? saved = approvalStore.GetById(approvalResponse.RequestId);
+        if (saved is null || saved.Decision is null || waitState.SessionId != sessionId || saved.SessionId != sessionId
+            || saved.AgentId != waitState.AgentId || saved.RunId != waitState.RunId
+            || saved.ToolCallId != approvalResponse.ToolCallId || saved.ToolName != approvalResponse.ToolName
+            || saved.ArgumentsJson != approvalResponse.ArgumentsJson
+            || (saved.Decision is "approved" or "auto_approved") != approvalResponse.Approved)
+        {
+            throw new InvalidOperationException("The approval does not match the saved tool call.");
+        }
+
+        ToolApprovalResponseInfo withContinuation = approvalResponse with { ContinuationRunId = waitState.ContinuationRunId };
         return PackedToolApproval.AttachPackResponses(approvalStore, waitState, withContinuation);
     }
 }

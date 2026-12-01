@@ -7,6 +7,23 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class PackedToolApprovalTests
 {
+    [Theory]
+    [InlineData("{}", true)]
+    [InlineData("""{"kautukaPackedApprovalRequestIds":["head","sibling"]}""", true)]
+    [InlineData("""{"kautukaPackedApprovalRequestIds":[]}""", false)]
+    [InlineData("""{"kautukaPackedApprovalRequestIds":["head",null]}""", false)]
+    [InlineData("""{"kautukaPackedApprovalRequestIds":["head","head"]}""", false)]
+    public void AContinuationHintCanOnlyFindItsOwnApproval(string behavior, bool coversHead)
+    {
+        var wait = new RunWaitState(
+            "wait", "continuation", "run", "agent", "helper", "session", "helper", "owner",
+            RunWaitReasons.Approval, "head", "{}", behavior, "[]", "head-call", "lookup",
+            "head", null, null, null, null, null, "now", null, "event");
+        var store = new SingleWaitStore(wait);
+        Assert.Null(PackedToolApproval.FindActiveWait(store, "unrelated", "continuation"));
+        Assert.Equal(coversHead ? wait : null, PackedToolApproval.FindActiveWait(store, "head", "continuation"));
+    }
+
     [Fact]
     public void TwoSameNameHitlCallsStayIndependentUntilEachIsDecided()
     {

@@ -34,10 +34,10 @@ public sealed class ApprovalResolutionEventRecoveryTests
         }
 
         string first = await ApprovedToolExecution.RunAsync(store, request.Id, request.AgentId!, request.SessionId!, request.UserId,
-            request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
+            request.ToolCallId, request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
         IGatewayApprovalStore reopened = CreateGatewayApprovalStore(CreateDatabase(temp.SqlitePath));
         string afterRestart = await ApprovedToolExecution.RunAsync(reopened, request.Id, request.AgentId!, request.SessionId!, request.UserId,
-            request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
+            request.ToolCallId, request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
 
         Assert.Equal(1, calls);
         Assert.Equal(first, afterRestart);
@@ -71,10 +71,10 @@ public sealed class ApprovalResolutionEventRecoveryTests
         }
 
         string first = await ApprovedToolExecution.RunAsync(store, request.Id, request.AgentId!, request.SessionId!, request.UserId,
-            request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
+            request.ToolCallId, request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
         IGatewayApprovalStore reopened = CreateGatewayApprovalStore(CreateDatabase(temp.SqlitePath));
         string afterRestart = await ApprovedToolExecution.RunAsync(reopened, request.Id, request.AgentId!, request.SessionId!, request.UserId,
-            request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
+            request.ToolCallId, request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
 
         Assert.Equal(1, calls);
         Assert.Equal(first, afterRestart);
@@ -101,10 +101,10 @@ public sealed class ApprovalResolutionEventRecoveryTests
         }
 
         string first = await ApprovedToolExecution.RunAsync(store, request.Id, request.AgentId!, request.SessionId!, request.UserId,
-            request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
+            request.ToolCallId, request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
         IGatewayApprovalStore reopened = CreateGatewayApprovalStore(CreateDatabase(temp.SqlitePath));
         string afterRestart = await ApprovedToolExecution.RunAsync(reopened, request.Id, request.AgentId!, request.SessionId!, request.UserId,
-            request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
+            request.ToolCallId, request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
 
         Assert.Equal(1, calls);
         Assert.Equal(first, afterRestart);
@@ -154,9 +154,9 @@ public sealed class ApprovalResolutionEventRecoveryTests
         Assert.True(store.Resolve(request.Id, true, null, "user-1", "chat"));
         int calls = 0;
         Task<string> Invoke() { calls++; throw new InvalidOperationException("simulated crash"); }
-        await Assert.ThrowsAsync<InvalidOperationException>(() => ApprovedToolExecution.RunAsync(store, request.Id, request.AgentId!, request.SessionId!, request.UserId, request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ApprovedToolExecution.RunAsync(store, request.Id, request.AgentId!, request.SessionId!, request.UserId, request.ToolCallId, request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None));
         IGatewayApprovalStore reopened = CreateGatewayApprovalStore(CreateDatabase(temp.SqlitePath));
-        string result = await ApprovedToolExecution.RunAsync(reopened, request.Id, request.AgentId!, request.SessionId!, request.UserId, request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
+        string result = await ApprovedToolExecution.RunAsync(reopened, request.Id, request.AgentId!, request.SessionId!, request.UserId, request.ToolCallId, request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
         Assert.Equal(1, calls);
         Assert.Contains("outcome is unknown", result, StringComparison.OrdinalIgnoreCase);
     }
@@ -173,9 +173,9 @@ public sealed class ApprovalResolutionEventRecoveryTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int calls = 0;
         async Task<string> Invoke() { Interlocked.Increment(ref calls); started.SetResult(); await release.Task; return "{\"ok\":true}"; }
-        Task<string> first = ApprovedToolExecution.RunAsync(store, request.Id, request.AgentId!, request.SessionId!, request.UserId, request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
+        Task<string> first = ApprovedToolExecution.RunAsync(store, request.Id, request.AgentId!, request.SessionId!, request.UserId, request.ToolCallId, request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
         await started.Task;
-        Task<string> second = ApprovedToolExecution.RunAsync(store, request.Id, request.AgentId!, request.SessionId!, request.UserId, request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
+        Task<string> second = ApprovedToolExecution.RunAsync(store, request.Id, request.AgentId!, request.SessionId!, request.UserId, request.ToolCallId, request.ToolName, request.ArgumentsJson, Invoke, CancellationToken.None);
         release.SetResult();
         Assert.Equal(await first, await second);
         Assert.Equal(1, calls);
@@ -191,7 +191,7 @@ public sealed class ApprovalResolutionEventRecoveryTests
         Assert.True(store.Resolve(request.Id, true, null, "user-1", "chat"));
         bool invoked = false;
         Task<string> Invoke() { invoked = true; return Task.FromResult("{}"); }
-        await Assert.ThrowsAsync<InvalidOperationException>(() => ApprovedToolExecution.RunAsync(store, request.Id, request.AgentId!, request.SessionId!, request.UserId, request.ToolName, "{\"changed\":true}", Invoke, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ApprovedToolExecution.RunAsync(store, request.Id, request.AgentId!, request.SessionId!, request.UserId, request.ToolCallId, request.ToolName, "{\"changed\":true}", Invoke, CancellationToken.None));
         Assert.False(invoked);
         Assert.True(store.TryClaimToolExecution(request.Id));
     }

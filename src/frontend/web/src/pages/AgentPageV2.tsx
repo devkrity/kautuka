@@ -56,7 +56,8 @@ import {
   useAgents,
 } from '@/features/settings';
 import type { AgentSummary } from '@/features/settings';
-import { HitlWorkspaceSummary } from '@/features/approvals';
+import { approvalsQueryKeys, HitlWorkspaceSummary } from '@/features/approvals';
+import { queryClient } from '@/lib/queryClient';
 import { cn } from '@/lib/utils';
 import {
   ArrowUp,
@@ -398,13 +399,32 @@ const ApprovalDock: React.FC<{
 }> = ({ approvals, resolvingRequestIds, onDecision, onStopRun }) => {
   if (approvals.length === 0) return null;
   const anyResolving = resolvingRequestIds.size > 0;
+  const pendingByPack = new Map<string, { remaining: number; size: number }>();
+  for (const { pack } of approvals) {
+    if (pack) {
+      const counts = pendingByPack.get(pack.interruptId);
+      if (counts) counts.remaining++;
+      else pendingByPack.set(pack.interruptId, { remaining: 1, size: pack.size });
+    }
+  }
   return (
     <div className="rounded-2xl border border-attention/30 bg-attention/10 p-3 shadow-xl">
       <div className="section-label mb-2 text-attention">
         Approval required
       </div>
       <div className="space-y-3">
-        {approvals.map((approval) => (
+        {Array.from(pendingByPack, ([id, { remaining, size }]) =>
+          remaining < size ? (
+            <p key={id} role="status" className="text-sm">
+              Waiting for {remaining} more {remaining === 1 ? 'decision' : 'decisions'} before the helper can continue.
+            </p>
+          ) : null)}
+        {approvals.map((approval) => !approval.id ? (
+          <div key={JSON.stringify([approval.pack?.interruptId, approval.pack?.position])} role="region" aria-label={`Unavailable approval for ${approval.toolName}`} className="text-sm">
+            <strong>{approval.toolName}</strong>
+            <p>This request cannot be answered because its approval ID is missing. Retry your message.</p>
+          </div>
+        ) : (
           <ApprovalCard
             key={approval.id}
             approval={mapApproval(approval)}
@@ -600,6 +620,8 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
         .then((result) => {
           if (!isNaradIntentAccepted(result.status)) {
             setError(formatNaradIntentFailure(result));
+          } else {
+            void queryClient.invalidateQueries({ queryKey: approvalsQueryKeys.bySession(sessionId) });
           }
         })
         .catch((err: unknown) =>
