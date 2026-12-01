@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
@@ -7,6 +8,23 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class MafSessionJsonTests
 {
+    [Fact]
+    public void MafHistorySerializerOnlyResolvesAttributionThroughReflection()
+    {
+        JsonSerializerOptions options = AgentAbstractionsJsonUtilities.DefaultOptions;
+
+        Assert.True(options.IsReadOnly);
+        if (JsonSerializer.IsReflectionEnabledByDefault)
+        {
+            JsonTypeInfo attribution = options.GetTypeInfo(typeof(AgentRequestMessageSourceAttribution));
+            Assert.IsType<DefaultJsonTypeInfoResolver>(attribution.OriginatingResolver);
+        }
+        else
+        {
+            Assert.False(options.TryGetTypeInfo(typeof(AgentRequestMessageSourceAttribution), out _));
+        }
+    }
+
     [Fact]
     public async Task StripAgentRequestMessageAttributionsRemovesAttributionBeforeSerialize()
     {

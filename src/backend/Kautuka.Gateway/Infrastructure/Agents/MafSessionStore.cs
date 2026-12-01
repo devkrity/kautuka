@@ -22,8 +22,14 @@ internal sealed class MafSessionStore(KautukaDatabase db)
     // saved session JSON and trigger a validation error on the next resume:
     //   "ToolApprovalRequestContent found with ... that have no matching ToolApprovalResponseContent."
     // Stripping them here, before deserialization, keeps the session clean.
-    private static readonly HashSet<string> approvalContentTypeDiscriminators =
-        ["toolApprovalRequest", "toolApprovalResponse"];
+    private static bool IsApprovalContent(JsonElement item)
+        => item.ValueKind == JsonValueKind.Object
+            && item.TryGetProperty("$type", out JsonElement type)
+            && type.ValueKind == JsonValueKind.String
+            && type.GetString() is "toolApprovalRequest" or "toolApprovalResponse";
+
+    private static bool IsMessageContentArray(JsonProperty property)
+        => property.Name is "contents" or "content" && property.Value.ValueKind == JsonValueKind.Array;
 
     internal static bool TryGetHistory(JsonElement saved, out JsonElement messages)
     {
@@ -207,11 +213,17 @@ internal sealed class MafSessionStore(KautukaDatabase db)
     /// </summary>
     internal static JsonElement StripApprovalContentItems(JsonElement element)
     {
+        if (!TryGetHistory(element, out JsonElement messages) || !messages.EnumerateArray().Any(HasApprovalContent))
+        {
+            return element;
+        }
+
         var buffer = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer);
         WriteSessionPreservingNonHistoryApprovals(writer, element);
         writer.Flush();
-        return JsonDocument.Parse(buffer.WrittenMemory).RootElement.Clone();
+        using JsonDocument cleaned = JsonDocument.Parse(buffer.WrittenMemory);
+        return cleaned.RootElement.Clone();
     }
 
     private static void WriteSessionPreservingNonHistoryApprovals(Utf8JsonWriter writer, JsonElement element)
@@ -296,11 +308,23 @@ internal sealed class MafSessionStore(KautukaDatabase db)
         writer.WriteEndObject();
     }
 
+    private static bool HasApprovalContent(JsonElement message)
+        => message.ValueKind == JsonValueKind.Object &&
+            message.EnumerateObject().Any(static property =>
+                IsMessageContentArray(property) && property.Value.EnumerateArray().Any(IsApprovalContent));
+
     private static void WriteHistoryMessage(Utf8JsonWriter writer, JsonElement message)
     {
-        if (message.ValueKind != JsonValueKind.Object)
+        if (!HasApprovalContent(message))
         {
             message.WriteTo(writer);
+            return;
+        }
+
+        // Once the typed approval items are removed, a pure approval message has no payload.
+        if (!message.EnumerateObject().Where(IsMessageContentArray)
+            .Any(static property => property.Value.EnumerateArray().Any(static item => !IsApprovalContent(item))))
+        {
             return;
         }
 
@@ -308,9 +332,7 @@ internal sealed class MafSessionStore(KautukaDatabase db)
         foreach (JsonProperty property in message.EnumerateObject())
         {
             writer.WritePropertyName(property.Name);
-            if ((string.Equals(property.Name, "contents", StringComparison.Ordinal)
-                    || string.Equals(property.Name, "content", StringComparison.Ordinal))
-                && property.Value.ValueKind == JsonValueKind.Array)
+            if (IsMessageContentArray(property))
             {
                 WriteStrippedContentArray(writer, property.Value);
             }
@@ -328,10 +350,7 @@ internal sealed class MafSessionStore(KautukaDatabase db)
         writer.WriteStartArray();
         foreach (JsonElement item in contents.EnumerateArray())
         {
-            if (item.ValueKind == JsonValueKind.Object
-                && item.TryGetProperty("$type", out JsonElement typeEl)
-                && typeEl.ValueKind == JsonValueKind.String
-                && approvalContentTypeDiscriminators.Contains(typeEl.GetString()!))
+            if (IsApprovalContent(item))
             {
                 continue;
             }

@@ -704,7 +704,7 @@ public sealed class WorkflowStepExecutorTests
 
         public string? GetMafCheckpointJson(string instanceId) => null;
 
-        public bool TrySaveMafCheckpointJson(string instanceId, string checkpointJson, DateTimeOffset nowUtc) => false;
+        public bool TryAppendMafCheckpoint(string instanceId, string sessionId, string checkpointId, string? parentCheckpointId, string checkpointJson, DateTimeOffset nowUtc) => false;
 
         public NaradPersistedEvent AppendNaradEvent(NaradPersistedEvent persistedEvent) => persistedEvent;
 

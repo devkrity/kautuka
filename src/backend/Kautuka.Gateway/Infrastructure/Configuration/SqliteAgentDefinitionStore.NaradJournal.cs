@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+using Kautuka.Gateway.Domain.Execution;
+
 using Microsoft.Data.Sqlite;
 
 using Narad.Contracts;
@@ -18,6 +20,14 @@ internal sealed partial class SqliteAgentDefinitionStore
         string rootStorageLocatorKey,
         string sourceStorageLocatorKey,
         NaradAuthorityEventDraft draft)
+        => AppendNaradAuthorityEvent(rootStorageLocatorKey, sourceStorageLocatorKey, draft, modelTurnStart: false);
+
+    public NaradPersistedEvent AppendNaradModelTurnStart(
+        string rootStorageLocatorKey, string sourceStorageLocatorKey, NaradAuthorityEventDraft draft)
+        => AppendNaradAuthorityEvent(rootStorageLocatorKey, sourceStorageLocatorKey, draft, modelTurnStart: true);
+
+    private NaradPersistedEvent AppendNaradAuthorityEvent(
+        string rootStorageLocatorKey, string sourceStorageLocatorKey, NaradAuthorityEventDraft draft, bool modelTurnStart)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootStorageLocatorKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceStorageLocatorKey);
@@ -30,10 +40,21 @@ internal sealed partial class SqliteAgentDefinitionStore
         NaradPersistedEvent? existing = ReadNaradEventById(connection, transaction, draft.EventId);
         if (existing is not null)
         {
+            if (modelTurnStart)
+            {
+                string progressId = NaradPersistedEventReader.ParseBody(existing).GetProperty("progressId").GetString()!;
+                draft = NumberModelTurnStart(draft, long.Parse(progressId.AsSpan(progressId.LastIndexOf(':') + 1), CultureInfo.InvariantCulture));
+            }
+
             ValidateNaradDraftMatchesPersisted(existing, draft);
             EnsureNaradEventOutbox(connection, transaction, existing, sourceStorageLocatorKey, rootStorageLocatorKey);
             transaction.Commit();
             return existing;
+        }
+
+        if (modelTurnStart)
+        {
+            draft = NumberModelTurnStart(draft, AllocateModelTurnOrdinal(connection, transaction, draft.SessionId));
         }
 
         long sessionSequence = AllocateNaradSequence(connection, transaction, naradSessionSequenceScope, draft.SessionId);
@@ -64,6 +85,45 @@ internal sealed partial class SqliteAgentDefinitionStore
         EnsureNaradEventOutbox(connection, transaction, persisted, sourceStorageLocatorKey, rootStorageLocatorKey);
         transaction.Commit();
         return persisted;
+    }
+
+    private static NaradAuthorityEventDraft NumberModelTurnStart(NaradAuthorityEventDraft draft, long ordinal)
+    {
+        var body = JsonObject.Create(draft.Body)!;
+        string progressId = body["progressId"]!.GetValue<string>();
+        body["progressId"] = string.Concat(progressId.AsSpan(0, progressId.LastIndexOf(':') + 1), ordinal.ToString(CultureInfo.InvariantCulture));
+        body["label"] = ModelTurnProgressContext.BuildLabel(draft.ParentRunId, ordinal);
+        using JsonDocument document = JsonDocument.Parse(body.ToJsonString());
+        return draft with { Body = document.RootElement.Clone() };
+    }
+
+    private static long AllocateModelTurnOrdinal(SqliteConnection connection, SqliteTransaction transaction, string sessionId)
+    {
+        using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // Seed once from the session's pre-upgrade starts. Old runs numbered independently.
+        command.CommandText = """
+            INSERT INTO runtime_event_sequences (sequence_scope, sequence_key, next_sequence)
+            VALUES ('model-turn', $sessionId, COALESCE(
+                (SELECT next_sequence + 1 FROM runtime_event_sequences
+                    WHERE sequence_scope = 'model-turn' AND sequence_key = $sessionId),
+                (SELECT 2 + MAX(
+                    COUNT(*),
+                    COALESCE(MAX(CAST(substr(json_extract(event_json, '$.label'),
+                        length(CASE WHEN json_extract(event_json, '$.label') GLOB 'Nested agent turn *'
+                            THEN 'Nested agent turn ' ELSE 'Agent turn ' END) + 1) AS INTEGER)), 0))
+                FROM narad_runtime_journal
+                WHERE session_id = $sessionId AND event_type = $eventType
+                    AND json_extract(event_json, '$.category') = $category
+                    AND json_extract(event_json, '$.status') = 'active'
+                    AND json_extract(event_json, '$.sourceEventId') IS NULL)))
+            ON CONFLICT(sequence_scope, sequence_key) DO UPDATE SET next_sequence = excluded.next_sequence
+            RETURNING next_sequence - 1;
+            """;
+        command.Parameters.AddWithValue("$sessionId", sessionId);
+        command.Parameters.AddWithValue("$eventType", NaradEventTypes.ProgressRecorded);
+        command.Parameters.AddWithValue("$category", NaradProgressCategories.AgentTurn);
+        return Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
 
     public NaradPersistedEvent AppendNaradParentSessionProjection(

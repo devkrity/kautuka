@@ -24,6 +24,10 @@ internal interface IRuntimeEventPublisher
         NaradEventContext context,
         CancellationToken cancellationToken = default);
 
+    ValueTask<NaradPersistedEvent> PublishModelTurnStartAsync(
+        NaradAuthorityEventDraft draft, NaradEventContext context, CancellationToken cancellationToken)
+        => PublishAsync(draft, context, cancellationToken);
+
     ValueTask<NaradPersistedEvent> PublishWithIdAsync(
         string eventId,
         string eventType,

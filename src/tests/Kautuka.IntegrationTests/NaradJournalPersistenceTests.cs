@@ -1,3 +1,5 @@
+using Kautuka.Gateway.Domain.Execution;
+
 using System.Globalization;
 using System.Text.Json;
 
@@ -8,6 +10,43 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class NaradJournalPersistenceTests
 {
+    [Fact]
+    public async Task ModelTurnOrdinalsFollowJournalOrderAcrossStoresAndRestart()
+    {
+        using NaradJournalTestDatabase temp = NaradJournalTestDatabase.Create();
+        temp.EnsureReady();
+        temp.InsertAgent("agent-1", "agent-1");
+        var old = CreateStore(temp);
+        old.AppendNaradAuthorityEvent("agent-1", "agent-1", Turn("old-one", "old-run-a", 1));
+        old.AppendNaradAuthorityEvent("agent-1", "agent-1", Turn("old-one-finished", "old-run-a", 1, "completed"));
+        old.AppendNaradAuthorityEvent("agent-1", "agent-1", Turn("old-two", "old-run-b", 1));
+        // The previous process-local counter could reuse a progress ID after restart.
+        old.AppendNaradAuthorityEvent("agent-1", "agent-1", Turn("old-restarted", "old-run-b", 1));
+
+        var firstProcess = CreateStore(temp);
+        var secondProcess = CreateStore(temp);
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        await Task.WhenAll(
+            Task.Run(() => firstProcess.AppendNaradModelTurnStart("agent-1", "agent-1", Turn("new-a", "new-run-a", 1)), cancellationToken),
+            Task.Run(() => secondProcess.AppendNaradModelTurnStart("agent-1", "agent-1", Turn("new-b", "new-run-b", 1)), cancellationToken));
+
+        var restarted = CreateStore(temp);
+        NaradPersistedEvent continued = restarted.AppendNaradModelTurnStart("agent-1", "agent-1", Turn("resumed", "old-run-b", 1));
+        NaradPersistedEvent replayed = restarted.AppendNaradModelTurnStart("agent-1", "agent-1", Turn("resumed", "old-run-b", 1));
+        Assert.Equal(continued.EventJson, replayed.EventJson);
+        Assert.Equal("agent-turn:old-run-b:6", NaradPersistedEventReader.ParseBody(continued).GetProperty("progressId").GetString());
+        Assert.Equal(["Agent turn 4", "Agent turn 5", "Agent turn 6"],
+            restarted.ListNaradSessionHistory("agent-1", "turn-session").Skip(4)
+                .Select(static entry => NaradPersistedEventReader.ParseBody(entry).GetProperty("label").GetString()));
+
+        static NaradAuthorityEventDraft Turn(string id, string run, long ordinal, string status = "active")
+            => NaradAuthorityEventDraftFactory.Create(id, NaradEventTypes.ProgressRecorded,
+                NaradEventBodies.ProgressRecorded(ModelTurnProgressContext.BuildProgressId(run, ordinal),
+                    NaradProgressCategories.AgentTurn, ModelTurnProgressContext.BuildLabel(null, ordinal),
+                    status, "public", null, null),
+                new NaradEventContext("agent-1", "turn-session", "owner", run, run));
+    }
+
     [Fact]
     public void FreshAgentStoreUsesNaradSchemaMarker()
     {

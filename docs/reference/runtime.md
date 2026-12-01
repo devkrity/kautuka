@@ -68,6 +68,12 @@ Linux update recovery snapshots only the supported SQLite databases and matching
 
 Accepting connector desired state does not build connector images. Manager materializes the required runtime and sandbox images when a connector is used, reusing content-addressed local images and serializing concurrent builds. A failed first-use build is reported to that operation; it does not prevent Gateway from starting.
 
+## Conversation and workflow persistence
+
+Gateway allocates a conversation’s model turn number in the same SQLite transaction that records the turn start. On upgrade, the first allocation uses the saved start events to continue numbering across restarts. Saved conversation cleanup removes MAF approval content by type and preserves ordinary text and tool results.
+
+Workflow checkpoints append an index entry and its value in one update. Gateway logs a warning and fails the checkpoint save if the workflow instance is missing. Memory recall orders scored facts by similarity and uses recency to break ties.
+
 ## Provider types
 
 Gateway registrations currently expose Ollama, Gemini, OpenAI, OpenAI Compatible (Responses), Azure OpenAI, Foundry, Anthropic, Groq, Mistral, and OpenRouter. The provider type catalog controls default URLs and credential requirements. Provider credentials are resolved separately from catalog configuration.

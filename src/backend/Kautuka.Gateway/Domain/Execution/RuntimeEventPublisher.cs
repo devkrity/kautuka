@@ -65,10 +65,19 @@ internal sealed class RuntimeEventPublisher : IRuntimeEventPublisher, IRuntimeEv
         retryTask = Task.Run(RetryPendingOutboxAsync);
     }
 
-    public async ValueTask<NaradPersistedEvent> PublishAsync(
+    public ValueTask<NaradPersistedEvent> PublishAsync(
         NaradAuthorityEventDraft draft,
         NaradEventContext context,
         CancellationToken cancellationToken = default)
+        => PublishCoreAsync(draft, context, cancellationToken);
+
+    public ValueTask<NaradPersistedEvent> PublishModelTurnStartAsync(
+        NaradAuthorityEventDraft draft, NaradEventContext context, CancellationToken cancellationToken)
+        => PublishCoreAsync(draft, context, cancellationToken, modelTurnStart: true);
+
+    private async ValueTask<NaradPersistedEvent> PublishCoreAsync(
+        NaradAuthorityEventDraft draft, NaradEventContext context, CancellationToken cancellationToken,
+        bool modelTurnStart = false)
     {
         ArgumentNullException.ThrowIfNull(draft);
         ArgumentNullException.ThrowIfNull(context);
@@ -79,10 +88,9 @@ internal sealed class RuntimeEventPublisher : IRuntimeEventPublisher, IRuntimeEv
         ThrowIfQuiesced(sourceStorageLocatorKey);
         ThrowIfQuiesced(rootStorageLocatorKey);
 
-        NaradPersistedEvent persistedEvent = agentDefinitionStore.AppendNaradAuthorityEvent(
-            rootStorageLocatorKey,
-            sourceStorageLocatorKey,
-            draft);
+        NaradPersistedEvent persistedEvent = modelTurnStart
+            ? agentDefinitionStore.AppendNaradModelTurnStart(rootStorageLocatorKey, sourceStorageLocatorKey, draft)
+            : agentDefinitionStore.AppendNaradAuthorityEvent(rootStorageLocatorKey, sourceStorageLocatorKey, draft);
         await DispatchOutboxAsync(rootStorageLocatorKey, cancellationToken).ConfigureAwait(false);
 
         if (!string.IsNullOrWhiteSpace(context.ParentSessionId)

@@ -794,8 +794,7 @@ internal sealed partial class AgentChatService
                 ? ModelTurnProgressContext.Begin(
                     GetRuntimeEventPublisher(),
                     turnContext,
-                    writer,
-                    modelTurnOrdinalCounter)
+                    writer)
                 : null;
             AgentRunHostCallTracer.RestoreCurrent(runActivity);
             await foreach (AgentResponseUpdate update in NativeApprovalBoundaryStreamDrainer.DrainAfterBoundaryAsync(

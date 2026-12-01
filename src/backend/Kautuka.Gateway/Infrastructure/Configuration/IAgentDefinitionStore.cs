@@ -47,6 +47,10 @@ internal interface IAgentDefinitionStore
         string sourceStorageLocatorKey,
         NaradAuthorityEventDraft draft);
 
+    NaradPersistedEvent AppendNaradModelTurnStart(
+        string rootStorageLocatorKey, string sourceStorageLocatorKey, NaradAuthorityEventDraft draft)
+        => AppendNaradAuthorityEvent(rootStorageLocatorKey, sourceStorageLocatorKey, draft);
+
     /// <summary>
     /// Projects a child-session AAAT event onto the parent conversation as a session-lane row:
     /// new parent <c>sessionSequence</c>/<c>eventId</c>, lineage in JSON (<c>runId</c>/<c>rootRunId</c>/

@@ -256,7 +256,6 @@ public sealed class AgentExecutionReadinessTests
             platformConfigurationProvider: null!,
             toolExecutionPolicyService: null!,
             runtimeEventPublisher: new TestRuntimeEventPublisher(),
-            modelTurnOrdinalCounter: new ModelTurnOrdinalCounter(),
             runtimeEventHistoryReader: new EmptyRuntimeEventHistoryReader(),
             executionReadinessService: new FixedReadinessService(new AgentExecutionReadiness(true, "READY", "ready", [])),
             configuration: new ConfigurationBuilder().Build());
@@ -371,7 +370,6 @@ public sealed class AgentExecutionReadinessTests
             platformConfigurationProvider: null!,
             toolExecutionPolicyService: null!,
             runtimeEventPublisher: new TestRuntimeEventPublisher(),
-            modelTurnOrdinalCounter: new ModelTurnOrdinalCounter(),
             runtimeEventHistoryReader: new EmptyRuntimeEventHistoryReader(),
             executionReadinessService: readinessService,
             configuration: new ConfigurationBuilder().Build());
