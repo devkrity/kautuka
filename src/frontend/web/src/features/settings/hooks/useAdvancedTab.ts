@@ -7,7 +7,7 @@ import type {
   ProviderCatalogEntry,
   SystemSettingsEntry,
 } from '../types/settingsTypes';
-import { apiError, normalizePersonaDefinitions, normalizeSystemRuntimeLimits } from '../utils/settingsUtils';
+import { apiError, DEFAULT_MALFORMED_TOOL_CALL_RETRIES, normalizePersonaDefinitions, normalizeSystemRuntimeLimits } from '../utils/settingsUtils';
 
 type AdvancedSettingsTabKey =
   | 'workspace'
@@ -46,6 +46,7 @@ type AdvancedSettingsDraft = {
   allowMultipleToolCalls: boolean;
   allowConcurrentInvocation: boolean;
   maxParallelTools: string;
+  malformedToolCallRetries: string;
   sandboxImage: string;
   sandboxCpus: string;
   sandboxMemory: string;
@@ -144,6 +145,7 @@ function buildDraft(settings: AdvancedSettingsEntry): AdvancedSettingsDraft {
     allowMultipleToolCalls: settings.system.runtimeLimits?.allowMultipleToolCalls !== false,
     allowConcurrentInvocation: Boolean(settings.system.runtimeLimits?.allowConcurrentInvocation),
     maxParallelTools: String(settings.system.runtimeLimits?.maxParallelTools ?? 0),
+    malformedToolCallRetries: String(settings.system.runtimeLimits?.malformedToolCallRetries ?? DEFAULT_MALFORMED_TOOL_CALL_RETRIES),
     sandboxImage: settings.kautuka.sandbox.image ?? 'kautuka-base:latest',
     sandboxCpus: String(settings.kautuka.sandbox.defaultCpus ?? 2),
     sandboxMemory: settings.kautuka.sandbox.defaultMemory ?? '4g',
@@ -223,6 +225,7 @@ export function useAdvancedTab() {
   const [allowMultipleToolCalls, setAllowMultipleToolCalls] = useState(true);
   const [allowConcurrentInvocation, setAllowConcurrentInvocation] = useState(false);
   const [maxParallelTools, setMaxParallelTools] = useState('0');
+  const [malformedToolCallRetries, setMalformedToolCallRetries] = useState(String(DEFAULT_MALFORMED_TOOL_CALL_RETRIES));
   const [sandboxImage, setSandboxImage] = useState('kautuka-base:latest');
   const [sandboxCpus, setSandboxCpus] = useState('2');
   const [sandboxMemory, setSandboxMemory] = useState('4g');
@@ -272,6 +275,7 @@ export function useAdvancedTab() {
     setAllowMultipleToolCalls(draft.allowMultipleToolCalls);
     setAllowConcurrentInvocation(draft.allowConcurrentInvocation);
     setMaxParallelTools(draft.maxParallelTools);
+    setMalformedToolCallRetries(draft.malformedToolCallRetries);
     setSandboxImage(draft.sandboxImage);
     setSandboxCpus(draft.sandboxCpus);
     setSandboxMemory(draft.sandboxMemory);
@@ -331,6 +335,7 @@ export function useAdvancedTab() {
       allowMultipleToolCalls,
       allowConcurrentInvocation,
       maxParallelTools,
+      malformedToolCallRetries,
       sandboxImage,
       sandboxCpus,
       sandboxMemory,
@@ -384,6 +389,7 @@ export function useAdvancedTab() {
       allowMultipleToolCalls,
       allowConcurrentInvocation,
       maxParallelTools,
+      malformedToolCallRetries,
       observationDecayWindowDays,
       parseRequiredExtensions,
       parserTimeoutSeconds,
@@ -444,6 +450,7 @@ export function useAdvancedTab() {
         'allowMultipleToolCalls',
         'allowConcurrentInvocation',
         'maxParallelTools',
+        'malformedToolCallRetries',
       ]),
       observability: haveFieldsChanged(baselineDraft, currentDraft, [
         'captureMessageContent',
@@ -508,6 +515,7 @@ export function useAdvancedTab() {
         allowMultipleToolCalls,
         allowConcurrentInvocation,
         maxParallelTools: Number.parseInt(maxParallelTools, 10),
+        malformedToolCallRetries: Number.parseInt(malformedToolCallRetries, 10),
       }),
     },
     kautuka: {
@@ -691,6 +699,7 @@ export function useAdvancedTab() {
     allowMultipleToolCalls,
     allowConcurrentInvocation,
     maxParallelTools,
+    malformedToolCallRetries,
     sandboxImage,
     sandboxCpus,
     sandboxMemory,
@@ -740,6 +749,7 @@ export function useAdvancedTab() {
     setAllowMultipleToolCalls,
     setAllowConcurrentInvocation,
     setMaxParallelTools,
+    setMalformedToolCallRetries,
     setSandboxImage,
     setSandboxCpus,
     setSandboxMemory,

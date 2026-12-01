@@ -66,6 +66,7 @@ internal static class RuntimeSettingKeys
     public const string AllowMultipleToolCalls = "runtime.allow_multiple_tool_calls";
     public const string AllowConcurrentInvocation = "runtime.allow_concurrent_invocation";
     public const string MaxParallelTools = "runtime.max_parallel_tools";
+    public const string MalformedToolCallRetries = "runtime.malformed_tool_call_retries";
 
     public const int DefaultModelTimeoutSeconds = 300;
     public const int DefaultMaxRunDurationSeconds = 0;
@@ -74,6 +75,10 @@ internal static class RuntimeSettingKeys
     public const bool DefaultAllowConcurrentInvocation = false;
     public const int DefaultMaxParallelTools = 0;
     public const int MaxParallelToolsCap = 64;
+    public const int DefaultMalformedToolCallRetries = 3;
+    public const int MalformedToolCallRetriesCap = 32;
+
+    public static int ClampMalformedToolCallRetries(int value) => Math.Clamp(value, 0, MalformedToolCallRetriesCap);
 
     public static int ClampMaxParallelTools(int value) => Math.Clamp(value, 0, MaxParallelToolsCap);
 

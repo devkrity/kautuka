@@ -20,6 +20,8 @@ const runSummaryMock = vi.fn();
 const transcriptTurnsMock = vi.fn();
 const openApprovalsMock = vi.fn();
 const resolveInterruptMock = vi.fn();
+const stopActiveRootMock = vi.fn();
+const abortLocalDeliveryMock = vi.fn();
 
 vi.mock('@/features/approvals', () => ({
   HitlWorkspaceSummary: () => null,
@@ -79,10 +81,10 @@ vi.mock('@/features/chat', async (importOriginal) => {
     useKautukaNaradIntents: () => ({
       sendUserMessage: sendUserMessageMock,
       resolveInterrupt: resolveInterruptMock,
-      stopActiveRoot: vi.fn(),
+      stopActiveRoot: stopActiveRootMock,
       retryTarget: vi.fn(),
       cancelGraphNode: vi.fn(),
-      abortLocalDelivery: vi.fn(),
+      abortLocalDelivery: abortLocalDeliveryMock,
     }),
     useKautukaTranscriptTurns: () => transcriptTurnsMock(),
     useKautukaPartialAssistantText: () => '',
@@ -156,10 +158,44 @@ describe('AgentPageV2 deep-link and navigation', () => {
     render(<RouterProvider router={router} />);
     expect(await screen.findByText('Waiting for 2 more decisions before the helper can continue.')).toBeVisible();
     const unavailable = screen.getByRole('region', { name: 'Unavailable approval for lookup' });
-    expect(unavailable).toHaveTextContent('This request cannot be answered because its approval ID is missing. Retry your message.');
+    expect(unavailable).toHaveTextContent('This request cannot be answered because its approval ID is missing.');
     expect(within(unavailable).queryByRole('button')).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
     expect(resolveInterruptMock).toHaveBeenCalledWith({ interruptId: 'request-3', decision: 'approve' });
+  });
+  it('stops the paused reply from its unavailable approval card without resolving an approval or sending the draft', async () => {
+    openApprovalsMock.mockReturnValue([{ id: '', runId: 'paused-root', toolName: 'lookup', decision: 'pending' }]);
+    runSummaryMock.mockReturnValue({ activeRootRunId: 'paused-root', isRunning: true, nestedRuns: [] });
+    stopActiveRootMock.mockResolvedValue({ status: 'accepted' });
+    const { AgentPageV2 } = await import('@/pages/AgentPageV2');
+    const router = createMemoryRouter(
+      [{ path: '/workspace/:agentId', element: <AgentPageV2 /> }],
+      { initialEntries: ['/workspace/agent-1?sessionId=session-1'] },
+    );
+    render(<RouterProvider router={router} />);
+    const unavailable = await screen.findByRole('region', { name: 'Unavailable approval for lookup' });
+    const composer = screen.getByRole('textbox', { name: '' });
+    await userEvent.type(composer, 'retry this later');
+    expect(unavailable).toHaveTextContent('Stop this reply, then retry your message.');
+    await userEvent.click(within(unavailable).getByRole('button', { name: 'Stop reply' }));
+    expect(stopActiveRootMock).toHaveBeenCalledExactlyOnceWith({ runId: 'paused-root' });
+    await waitFor(() => expect(abortLocalDeliveryMock).toHaveBeenCalledTimes(1));
+    expect(resolveInterruptMock).not.toHaveBeenCalled();
+    expect(sendUserMessageMock).not.toHaveBeenCalled();
+    expect(composer).toHaveValue('retry this later');
+  });
+  it.each([undefined, 'earlier-root'])('does not offer to stop a different active reply for card run %s', async (runId) => {
+    openApprovalsMock.mockReturnValue([{ id: '', runId, toolName: 'lookup', decision: 'pending' }]);
+    runSummaryMock.mockReturnValue({ activeRootRunId: 'new-root', isRunning: true, nestedRuns: [] });
+    const { AgentPageV2 } = await import('@/pages/AgentPageV2');
+    const router = createMemoryRouter(
+      [{ path: '/workspace/:agentId', element: <AgentPageV2 /> }],
+      { initialEntries: ['/workspace/agent-1?sessionId=session-1'] },
+    );
+    render(<RouterProvider router={router} />);
+    const unavailable = await screen.findByRole('region', { name: 'Unavailable approval for lookup' });
+    expect(within(unavailable).queryByRole('button')).toBeNull();
+    expect(stopActiveRootMock).not.toHaveBeenCalled();
   });
   it.each(['rejected', 'network'])(
     'preserves the draft on %s admission failure',
@@ -233,6 +269,8 @@ describe('AgentPageV2 deep-link and navigation', () => {
   });
 
   beforeEach(() => {
+    stopActiveRootMock.mockReset();
+    abortLocalDeliveryMock.mockReset();
     openApprovalsMock.mockReset();
     resolveInterruptMock.mockReset();
     listSessionsForAgentMock.mockReset();

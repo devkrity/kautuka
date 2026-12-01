@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
+using Kautuka.Gateway.Domain.Runtime;
+
 namespace Kautuka.Gateway.Serialization;
 
 internal sealed record GatewaySlackPairingStatusResponse(bool Paired, string? Reason);
@@ -681,7 +683,8 @@ internal sealed record GatewayRuntimeLimitsSettingsPayload(
     string HitlExpiryAction,
     bool AllowMultipleToolCalls = true,
     bool AllowConcurrentInvocation = false,
-    int MaxParallelTools = 0);
+    int MaxParallelTools = 0,
+    int MalformedToolCallRetries = RuntimeSettingKeys.DefaultMalformedToolCallRetries);
 
 internal sealed record GatewaySystemSettingsPayload(
     string LogLevel,

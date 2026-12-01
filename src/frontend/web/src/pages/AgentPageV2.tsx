@@ -394,9 +394,12 @@ const PendingAssistantTurn: React.FC<{ liveText: string; runStatusLabel: string;
 const ApprovalDock: React.FC<{
   approvals: ChatSessionViewApproval[];
   resolvingRequestIds: ReadonlySet<string>;
+  activeRootRunId: string | null;
+  stoppingRunId: string | null;
+  onStopReply(runId: ChatSessionViewApproval['runId']): void;
   onDecision(approval: ChatSessionViewApproval, approved: boolean): void;
   onStopRun(approval: ChatSessionViewApproval): void;
-}> = ({ approvals, resolvingRequestIds, onDecision, onStopRun }) => {
+}> = ({ approvals, resolvingRequestIds, activeRootRunId, stoppingRunId, onStopReply, onDecision, onStopRun }) => {
   if (approvals.length === 0) return null;
   const anyResolving = resolvingRequestIds.size > 0;
   const pendingByPack = new Map<string, { remaining: number; size: number }>();
@@ -422,7 +425,16 @@ const ApprovalDock: React.FC<{
         {approvals.map((approval) => !approval.id ? (
           <div key={JSON.stringify([approval.pack?.interruptId, approval.pack?.position])} role="region" aria-label={`Unavailable approval for ${approval.toolName}`} className="text-sm">
             <strong>{approval.toolName}</strong>
-            <p>This request cannot be answered because its approval ID is missing. Retry your message.</p>
+            <p>This request cannot be answered because its approval ID is missing.</p>
+            {approval.runId && approval.runId === activeRootRunId ? (
+              <>
+                <p>Stop this reply, then retry your message.</p>
+                <Button type="button" size="xs" variant="destructive" disabled={stoppingRunId !== null}
+                  onClick={() => onStopReply(approval.runId)}>
+                  {stoppingRunId === approval.runId ? 'Stopping…' : 'Stop reply'}
+                </Button>
+              </>
+            ) : <p>Refresh the conversation to check the reply’s status.</p>}
           </div>
         ) : (
           <ApprovalCard
@@ -650,9 +662,8 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
     );
   };
 
-  const handleStopActiveRun = async () => {
-    const activeRunId = runSummary.activeRootRunId;
-    if (!activeRunId || stoppingRunId !== null) {
+  const handleStopActiveRun = async (activeRunId: string | null | undefined) => {
+    if (!activeRunId || activeRunId !== runSummary.activeRootRunId || stoppingRunId !== null) {
       return;
     }
 
@@ -661,6 +672,7 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
       const result = await intents.stopActiveRoot({ runId: activeRunId });
       if (result.status === 'accepted' || result.status === 'already_applied') {
         intents.abortLocalDelivery();
+        void queryClient.invalidateQueries({ queryKey: approvalsQueryKeys.bySession(sessionId) });
       } else {
         setError(result.detail ?? 'Failed to stop run');
       }
@@ -776,6 +788,9 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
               <div className="mb-3">
                 <ApprovalDock
                   approvals={dockApprovals}
+                  activeRootRunId={runSummary.activeRootRunId}
+                  stoppingRunId={stoppingRunId}
+                  onStopReply={handleStopActiveRun}
                   resolvingRequestIds={resolvingRequestIds}
                   onDecision={handleApprovalDecision}
                   onStopRun={(approval) => handleStopRun(approval)}
@@ -808,7 +823,7 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
                   variant="destructive"
                   size="icon"
                   disabled={stoppingRunId !== null}
-                  onClick={() => void handleStopActiveRun()}
+                  onClick={() => void handleStopActiveRun(runSummary.activeRootRunId)}
                 >
                   {stoppingRunId !== null ? (
                     <LoaderCircle className="h-4 w-4 animate-spin" />

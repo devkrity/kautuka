@@ -115,7 +115,7 @@ public sealed partial class NativeToolApprovalTests
         return (fixture, fixture.Services.GetRequiredService<IGatewaySessionStore>().CreateSession("agent", "helper", owner), token);
     }
 
-    private static async Task<List<Narad.Contracts.NaradPersistedEvent>> SendTurnAsync(IServiceProvider services, GatewaySession session, string message, string? assetId = null, Func<Task>? onRunStarted = null)
+    private static async Task<List<Narad.Contracts.NaradPersistedEvent>> SendTurnAsync(IServiceProvider services, GatewaySession session, string message, string? assetId = null, Func<Task>? onRunStarted = null, bool expectFailure = false)
     {
         var request = new JsonObject { ["target_id"] = session.TargetId, ["session_id"] = session.Id, ["user_id"] = session.OwnerUserId, ["message"] = message, ["source"] = "chat" };
         if (assetId is not null) request["assetIds"] = new JsonArray(JsonValue.Create(assetId));
@@ -126,7 +126,10 @@ public sealed partial class NativeToolApprovalTests
             events.Add(item);
             if (item.EventType == NaradEventTypes.RunStarted && onRunStarted is not null) await onRunStarted();
         }
-        Assert.DoesNotContain(events, item => item.EventType == Narad.Contracts.NaradEventTypes.RunError);
+        if (!expectFailure)
+        {
+            Assert.DoesNotContain(events, item => item.EventType == Narad.Contracts.NaradEventTypes.RunError);
+        }
         return events;
     }
 

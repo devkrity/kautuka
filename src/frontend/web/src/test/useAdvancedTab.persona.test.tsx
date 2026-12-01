@@ -98,6 +98,23 @@ describe('useAdvancedTab persona definitions behavior', () => {
     saveAdvancedSettingsMock.mockImplementation(async (body) => ({ data: body }));
   });
 
+  it('defaults to three unreadable tool retries and saves zero', async () => {
+    const { result } = renderHook(() => useAdvancedTab());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.malformedToolCallRetries).toBe('3');
+
+    act(() => result.current.setMalformedToolCallRetries('0'));
+    expect(result.current.dirtyTabs.runtime).toBe(true);
+    await act(async () => result.current.save());
+
+    expect(saveAdvancedSettingsMock).toHaveBeenCalledWith(expect.objectContaining({
+      system: expect.objectContaining({
+        runtimeLimits: expect.objectContaining({ malformedToolCallRetries: 0 }),
+      }),
+    }));
+    expect(result.current.malformedToolCallRetries).toBe('0');
+  });
+
   it('loads compaction defaults and saves an edited exchange window and summary budget', async () => {
     const { result } = renderHook(() => useAdvancedTab());
     await waitFor(() => expect(result.current.loading).toBe(false));

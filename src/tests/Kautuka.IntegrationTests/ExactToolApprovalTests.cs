@@ -105,6 +105,108 @@ public sealed partial class NativeToolApprovalTests
         Assert.Equal(hasSibling ? new[] { "valid", "corrected" } : ["corrected"], invoked.ToArray());
     }
 
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("  ", false)]
+    [InlineData("", true)]
+    public async Task ABlankToolCallIdGetsItsOwnSavedApproval(string blank, bool hasIdentifiedSibling)
+    {
+        var model = new ExactApprovalModel([
+            new(ChatRole.Assistant, hasIdentifiedSibling
+                ? [ExactCall(blank, "expected"), ExactCall("identified", "denied")]
+                : [ExactCall(blank, "expected")]),
+        ]);
+        var invoked = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var tool = new ApprovalRequiredAIFunction(AIFunctionFactory.Create((string key) =>
+        {
+            invoked.Enqueue(key);
+            return key;
+        }, "lookup"));
+        var (host, session, _) = await StartChatAsync(new CompactionConfiguration(), model, tool);
+        await using var fixture = host;
+        var events = await SendTurnAsync(fixture.Services, session, "Make a call that needs approval.");
+        Assert.Contains(events, item => item.EventType == NaradEventTypes.RunPaused);
+
+        var approvals = fixture.Services.GetRequiredService<IGatewayApprovalStore>();
+        var rows = approvals.ListBySession(session.Id);
+        Assert.Equal(hasIdentifiedSibling ? 2 : 1, rows.Count);
+        var generated = Assert.Single(rows, row => row.ToolCallId != "identified");
+        Assert.False(string.IsNullOrWhiteSpace(generated.ToolCallId));
+        Assert.Null(generated.Decision);
+        Assert.Empty(invoked);
+
+        await fixture.RestartAsync();
+        approvals = fixture.Services.GetRequiredService<IGatewayApprovalStore>();
+        Assert.Equal(generated.ToolCallId, approvals.GetById(generated.Id)?.ToolCallId);
+        if (hasIdentifiedSibling)
+        {
+            var sibling = Assert.Single(rows, row => row.ToolCallId == "identified");
+            Assert.True((await ResolveExactApprovalAsync(fixture.Services, session, sibling.Id, false)).ApprovalPackStillWaiting);
+        }
+        Assert.Equal(ThreadCommandStatus.Accepted, (await ResolveExactApprovalAsync(fixture.Services, session, generated.Id, true)).Status);
+        var results = await model.ReceivedResults.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        await WaitForExactApprovalRunAsync(fixture.Services, generated.Id);
+        Assert.Equal("expected", Assert.Single(invoked));
+        Assert.Contains("expected", Assert.Single(results, result => result.CallId == generated.ToolCallId).Result?.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("", " ")]
+    [InlineData("same", "same")]
+    public async Task AmbiguousToolCallIdsAreRefusedWithModelServerAdvice(string firstId, string secondId)
+    {
+        var model = new ExactApprovalModel([
+            new(ChatRole.Assistant, [ExactCall(firstId, "first"), ExactCall(secondId, "second")]),
+        ]);
+        int calls = 0;
+        var tool = new ApprovalRequiredAIFunction(AIFunctionFactory.Create((string key) =>
+        {
+            calls++;
+            return key;
+        }, "lookup"));
+        var (host, session, _) = await StartChatAsync(new CompactionConfiguration(), model, tool);
+        await using var fixture = host;
+
+        var events = await SendTurnAsync(fixture.Services, session, "Use the tool twice.", expectFailure: true);
+        Assert.Contains("sending distinct tool-call IDs",
+            Assert.Single(events, item => item.EventType == NaradEventTypes.RunError).EventJson, StringComparison.Ordinal);
+        Assert.Empty(fixture.Services.GetRequiredService<IGatewayApprovalStore>().ListBySession(session.Id));
+        Assert.Equal(0, calls);
+    }
+
+    [Theory]
+    [InlineData(null, 3)]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
+    public async Task MalformedToolCallRetriesUseTheSavedRuntimeSetting(int? setting, int expectedRetries)
+    {
+        var model = new ExactApprovalModel(Enumerable.Range(0, 5)
+            .Select(index => new ChatMessage(ChatRole.Assistant, [
+                FunctionCallContent.CreateFromParsedArguments("{bad", $"malformed-{index}", "lookup",
+                    raw => JsonSerializer.Deserialize(raw, KautukaJsonContext.Default.DictionaryStringObject)!),
+            ])).ToArray());
+        int calls = 0;
+        var tool = new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => ++calls, "lookup"));
+        var (host, session, token) = await StartChatAsync(new CompactionConfiguration(), model, tool);
+        await using var fixture = host;
+        const string settingsPath = "/api/settings/system";
+        if (setting is { } retries)
+        {
+            using var saved = await fixture.SendJsonAsync(HttpMethod.Put, settingsPath,
+                new { system = new { runtimeLimits = new { malformedToolCallRetries = retries } } }, token);
+            await fixture.RestartAsync();
+        }
+        using var settings = await fixture.SendJsonAsync(HttpMethod.Get, settingsPath, null, token);
+        Assert.Equal(expectedRetries, settings.RootElement.GetProperty("system").GetProperty("runtimeLimits")
+            .GetProperty("malformedToolCallRetries").GetInt32());
+
+        var events = await SendTurnAsync(fixture.Services, session, "Keep sending unreadable calls.", expectFailure: true);
+        Assert.Contains("has no retries left", Assert.Single(events, item => item.EventType == NaradEventTypes.RunError).EventJson, StringComparison.Ordinal);
+        Assert.Empty(fixture.Services.GetRequiredService<IGatewayApprovalStore>().ListBySession(session.Id));
+        Assert.Equal(expectedRetries + 1, model.Requests);
+        Assert.Equal(0, calls);
+    }
+
     private static FunctionCallContent ExactCall(string callId, string key)
         => new(callId, "lookup", new Dictionary<string, object?> { ["key"] = key });
 
@@ -151,6 +253,7 @@ public sealed partial class NativeToolApprovalTests
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task<IReadOnlyList<FunctionResultContent>> ReceivedResults => receivedResults.Task;
+        public int Requests => next;
 
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
             ChatOptions? options = null, CancellationToken cancellationToken = default)

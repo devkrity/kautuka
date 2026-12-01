@@ -37,7 +37,7 @@ internal sealed class OpenAiCompatibleProvider(
             ? new NetworkAccessCheckHandler(checker ?? FailClosedNetworkAccessChecker.Instance, new SocketsHttpHandler { AllowAutoRedirect = false })
             : transportFactory(checker) ?? throw new InvalidOperationException("Configured model transport returned no handler.");
 
-        return new OpenAIClient(new ApiKeyCredential(apiKey), OpenAiCompatibleEndpoint.CreateClientOptions(baseUrl, transportHandler))
+        return new OpenAIClient(new ApiKeyCredential(apiKey), OpenAiCompatibleEndpoint.CreateClientOptions(baseUrl, new OpenAiToolIdResponseHandler(transportHandler)))
             .GetChatClient(modelName)
             .AsIChatClient();
 #pragma warning restore CA2000

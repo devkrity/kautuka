@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { compactionFields, useAdvancedTab } from '../hooks/useAdvancedTab';
+import { MALFORMED_TOOL_CALL_RETRIES_CAP } from '../utils/settingsUtils';
 import { ObservabilitySection } from './ObservabilitySection';
 import { PersonaDefinitionsSection } from './PersonaDefinitionsSection';
 import { Banner } from './SettingsShared';
@@ -49,6 +50,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     allowMultipleToolCalls,
     allowConcurrentInvocation,
     maxParallelTools,
+    malformedToolCallRetries,
     sandboxImage,
     sandboxCpus,
     sandboxMemory,
@@ -96,6 +98,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     setAllowMultipleToolCalls,
     setAllowConcurrentInvocation,
     setMaxParallelTools,
+    setMalformedToolCallRetries,
     setSandboxImage,
     setSandboxCpus,
     setSandboxMemory,
@@ -447,6 +450,21 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                   task and does not count time waiting for approval. A helper can use its own limit
                   in its Runtime settings. The highest supported limit is 64.
                 </p>
+                <div className="mt-3">
+                  <Field label="Retries for unreadable tool arguments" id="runtime-malformed-tool-call-retries">
+                    <Input
+                      id="runtime-malformed-tool-call-retries"
+                      type="number"
+                      min={0}
+                      max={MALFORMED_TOOL_CALL_RETRIES_CAP}
+                      value={malformedToolCallRetries}
+                      onChange={(event) => setMalformedToolCallRetries(event.target.value)}
+                    />
+                  </Field>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Use 0 to turn off automatic retries.
+                  </p>
+                </div>
               </div>
             </TabsContent>
 

@@ -244,6 +244,7 @@ export interface SystemRuntimeLimitsSettings {
   allowMultipleToolCalls: boolean;
   allowConcurrentInvocation: boolean;
   maxParallelTools: number;
+  malformedToolCallRetries?: number;
 }
 
 export interface SystemSettingsEntry {

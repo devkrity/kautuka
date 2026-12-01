@@ -356,6 +356,9 @@ internal sealed partial class GatewayState
         int maxParallelTools = int.TryParse(ReadSetting(connection, RuntimeSettingKeys.MaxParallelTools), out int maxParallel)
             ? RuntimeSettingKeys.ClampMaxParallelTools(maxParallel)
             : RuntimeSettingKeys.DefaultMaxParallelTools;
+        int malformedToolCallRetries = int.TryParse(ReadSetting(connection, RuntimeSettingKeys.MalformedToolCallRetries), out int retries)
+            ? RuntimeSettingKeys.ClampMalformedToolCallRetries(retries)
+            : RuntimeSettingKeys.DefaultMalformedToolCallRetries;
 
         return new GatewaySystemSettings
         {
@@ -387,6 +390,7 @@ internal sealed partial class GatewayState
             AllowMultipleToolCalls = allowMultipleToolCalls,
             AllowConcurrentInvocation = allowConcurrentInvocation,
             MaxParallelTools = maxParallelTools,
+            MalformedToolCallRetries = malformedToolCallRetries,
         };
     }
 

@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 using Kautuka.Gateway.Domain.Execution;
+using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Stores;
 using Kautuka.Gateway.Domain.Usage;
 
@@ -756,6 +757,7 @@ internal sealed class GatewaySystemSettings
     public bool AllowConcurrentInvocation { get; init; }
 
     public int MaxParallelTools { get; init; }
+    public int MalformedToolCallRetries { get; init; } = RuntimeSettingKeys.DefaultMalformedToolCallRetries;
 
     public static GatewaySystemSettings FromConfiguration(PlatformConfiguration configuration) => new()
     {

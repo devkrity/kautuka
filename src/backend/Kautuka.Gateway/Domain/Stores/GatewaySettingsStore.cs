@@ -78,6 +78,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         bool allowMultipleToolCalls = state.SystemSettings.AllowMultipleToolCalls;
         bool allowConcurrentInvocation = state.SystemSettings.AllowConcurrentInvocation;
         int maxParallelTools = state.SystemSettings.MaxParallelTools;
+        int malformedToolCallRetries = state.SystemSettings.MalformedToolCallRetries;
 
         if (body.TryGetProperty("system", out JsonElement system) && system.ValueKind == JsonValueKind.Object)
         {
@@ -118,6 +119,8 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
                     "allowConcurrentInvocation", allowConcurrentInvocation);
                 maxParallelTools = RuntimeSettingKeys.ClampMaxParallelTools(
                     runtimeLimits.GetIntProperty("maxParallelTools", maxParallelTools));
+                malformedToolCallRetries = RuntimeSettingKeys.ClampMalformedToolCallRetries(
+                    runtimeLimits.GetIntProperty("malformedToolCallRetries", malformedToolCallRetries));
             }
         }
 
@@ -218,6 +221,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             AllowMultipleToolCalls = allowMultipleToolCalls,
             AllowConcurrentInvocation = allowConcurrentInvocation,
             MaxParallelTools = maxParallelTools,
+            MalformedToolCallRetries = malformedToolCallRetries,
         };
 
         state.PersistRawSettingsAuthoritatively(new Dictionary<string, string>(StringComparer.Ordinal)
@@ -246,6 +250,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ["runtime.allow_multiple_tool_calls"] = allowMultipleToolCalls ? "true" : "false",
             ["runtime.allow_concurrent_invocation"] = allowConcurrentInvocation ? "true" : "false",
             ["runtime.max_parallel_tools"] = maxParallelTools.ToString(CultureInfo.InvariantCulture),
+            [RuntimeSettingKeys.MalformedToolCallRetries] = malformedToolCallRetries.ToString(CultureInfo.InvariantCulture),
         }, sandboxEnvironmentChanged ? new Dictionary<string, string>
         {
             ["infra.sandbox.container_env_json"] = JsonSerializer.Serialize(new Dictionary<string, string>(sandboxEnvironment), KautukaJsonContext.Default.DictionaryStringString),
@@ -285,7 +290,8 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
                 state.SystemSettings.HitlExpiryAction,
                 state.SystemSettings.AllowMultipleToolCalls,
                 state.SystemSettings.AllowConcurrentInvocation,
-                state.SystemSettings.MaxParallelTools)),
+                state.SystemSettings.MaxParallelTools,
+                state.SystemSettings.MalformedToolCallRetries)),
         new GatewayKautukaInfrastructureSettingsPayload(
             new GatewayWorkspaceSettingsPayload(state.SystemSettings.WorkspaceBaseRoot),
             new GatewaySandboxSettingsPayload(

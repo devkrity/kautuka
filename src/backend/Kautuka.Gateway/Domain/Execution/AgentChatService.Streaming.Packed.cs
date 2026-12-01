@@ -527,9 +527,10 @@ internal sealed partial class AgentChatService
             return new PackedApprovalFinalizeOutcome(null, hitlRequestCount, PauseForHitl: false);
         }
 
-        if (malformedResponses.Count > 0 && malformedRetries >= 3)
+        if (malformedResponses.Count > 0 && malformedRetries >= limits.MalformedToolCallRetries)
         {
-            throw new InvalidOperationException("The model repeatedly sent unreadable tool arguments. Retry the message.");
+            throw new ModelToolCallException("malformed_tool_call_retry_limit",
+                "The model sent unreadable tool arguments and has no retries left. Retry the message.");
         }
         foreach (ToolApprovalResponseInfo autoResponse in autoResponses)
         {

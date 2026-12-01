@@ -665,6 +665,7 @@ internal sealed partial class AgentChatService
         string tagPending = string.Empty;
         bool inTagThought = false;
         string? errorMsg = null;
+        string? modelToolErrorCode = null;
         bool continuedViaBypass = false; // retained for produce-boundary paths that still check policy auto-approve re-entry
         bool contentProgressSinceCheckpoint = false;
         int approvalRequestCount = 0;
@@ -1208,6 +1209,7 @@ internal sealed partial class AgentChatService
 
             result = "failed";
             errorMsg = ex.Message;
+            modelToolErrorCode = (ex as ModelToolCallException)?.Code;
             AgentChatServiceLog.AgentStreamFailed(logger, ex, agentId);
         }
         finally
@@ -1228,7 +1230,9 @@ internal sealed partial class AgentChatService
                                 Port: aiCallNacDenial.Port,
                                 RequestId: aiCallNacDenial.RequestId,
                                 ApprovalUrl: aiCallNacDenial.Kind == NetworkAccessDenialKind.Unavailable ? null : aiCallNacDenial.ApprovalUrl)
-                            : new GatewayRunState(GatewayRunPhases.Failed);
+                            : new GatewayRunState(GatewayRunPhases.Failed,
+                                ErrorCode: modelToolErrorCode,
+                                ErrorMessage: modelToolErrorCode is null ? null : errorMsg);
 
                         await eventWriter.WriteAsync(
                             writer,
