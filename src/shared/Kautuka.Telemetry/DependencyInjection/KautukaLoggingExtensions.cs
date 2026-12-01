@@ -57,7 +57,23 @@ public static class KautukaHostLoggingExtensions
         builder.AddFilter("System.Net.Http", LogLevel.Warning);
         builder.AddFilter("Microsoft.Extensions.Hosting", LogLevel.Warning);
         builder.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Information);
-        builder.AddFilter((_, level) => level >= logLevelSwitch.MinimumLevel);
+        Func<string?, string?, LogLevel, bool> runtimeMinimum = (_, _, level) => level >= logLevelSwitch.MinimumLevel;
+        builder.AddFilter(runtimeMinimum);
+        // Microsoft logging selects one rule per provider and category, so a default
+        // predicate alone cannot enforce the runtime minimum for more specific rules.
+        services.PostConfigure<LoggerFilterOptions>(options =>
+        {
+            for (int index = 0; index < options.Rules.Count; index++)
+            {
+                LoggerFilterRule rule = options.Rules[index];
+                if (rule.Filter != runtimeMinimum)
+                {
+                    options.Rules[index] = new LoggerFilterRule(rule.ProviderName, rule.CategoryName, rule.LogLevel,
+                        (provider, category, level) => runtimeMinimum(provider, category, level)
+                            && (rule.Filter?.Invoke(provider, category, level) ?? true));
+                }
+            }
+        });
 
         if (!string.IsNullOrWhiteSpace(otlpEndpoint))
         {

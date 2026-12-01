@@ -103,10 +103,8 @@ internal static partial class GatewayAppBootstrap
 
         KautukaHostNetworkLayout network = KautukaHostNetworkPolicy.Resolve(builder.Configuration);
 
-        // Ensure a KautukaHostLogLevelSwitch is registered so GatewaySettingsStore can be resolved
-        // in test harnesses that don't go through Program.cs. Production overrides this with a
-        // shared instance via AddSingleton after ConfigureServices returns; last registration wins.
-        builder.Services.TryAddSingleton(_ => new KautukaLogLevelSwitch(LogLevel.Warning));
+        // Test hosts can configure logging separately. Production already registers its live switch.
+        builder.Services.TryAddSingleton(_ => new KautukaLogLevelSwitch(LogLevel.Debug));
         builder.Services.TryAddSingleton(TimeProvider.System);
 
         builder.AddKautukaTelemetry(
@@ -391,6 +389,9 @@ internal static partial class GatewayAppBootstrap
             KautukaHostNetworkPolicy.Resolve(app.Configuration).Gateway);
 
         database.EnsureReady(app.Logger);
+        var settings = app.Services.GetRequiredService<GatewayState>().SystemSettings;
+        app.Services.GetRequiredService<KautukaLogLevelSwitch>().SetLevel(
+            KautukaLogLevelSwitch.Parse(settings.LogLevel, LogLevel.Debug));
         LogDatabaseEnsureReadyCompleted(app.Logger);
         if (app.Services.GetRequiredService<Domain.Stores.IGatewayUserStore>().CanSetup)
         {

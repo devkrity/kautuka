@@ -5,6 +5,8 @@ using System.Text.Json.Nodes;
 
 using Microsoft.Extensions.AI;
 
+using OpenAI.Responses;
+
 namespace Kautuka.IntegrationTests;
 
 public sealed class OpenAiResponsesCompatibleProviderTests
@@ -30,6 +32,30 @@ public sealed class OpenAiResponsesCompatibleProviderTests
             "reasoning.encrypted_content",
             body.RootElement.GetProperty("include").EnumerateArray().Select(static item => item.GetString()),
             StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public async Task TryCreatePreservesCallerOptionsAndAddsEncryptedReasoningOnlyOnce()
+    {
+        using var handler = new RecordingHandler();
+        var provider = new OpenAiResponsesCompatibleProvider(defaultBaseUrl: "http://127.0.0.1/v1", transportHandler: handler);
+        using IChatClient client = provider.TryCreate(new JsonObject(), "gpt-4.1-mini", "sk-test")!;
+#pragma warning disable OPENAI001
+        var raw = new CreateResponseOptions { StoredOutputEnabled = true };
+        raw.IncludedProperties.Add("reasoning.encrypted_content");
+        raw.IncludedProperties.Add("message.input_image.image_url");
+#pragma warning restore OPENAI001
+        Func<IChatClient, object?> factory = _ => raw;
+        var options = new ChatOptions { RawRepresentationFactory = factory, MaxOutputTokens = 12 };
+
+        await client.GetResponseAsync("hi", options, TestContext.Current.CancellationToken);
+
+        Assert.Same(factory, options.RawRepresentationFactory);
+        using JsonDocument body = JsonDocument.Parse(handler.LastRequestBody);
+        Assert.False(body.RootElement.GetProperty("store").GetBoolean());
+        Assert.Equal(12, body.RootElement.GetProperty("max_output_tokens").GetInt32());
+        Assert.Equal(["reasoning.encrypted_content", "message.input_image.image_url"],
+            body.RootElement.GetProperty("include").EnumerateArray().Select(item => item.GetString()));
     }
 
     private sealed class RecordingHandler : HttpMessageHandler

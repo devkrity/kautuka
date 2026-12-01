@@ -11,13 +11,12 @@ import type { ChatSessionViewApproval, ChatSessionViewTurn } from '../schemas/se
 import {
   assertUniqueActivityProjection,
 } from '../activity/activityProjection';
+import { buildReplyTurnLabels, NARAD_PROGRESS_CATEGORY_AGENT_TURN } from '../activity/replyTurnLabels';
 import {
   buildExecutionGraphSnapshot,
   type ExecutionGraphSnapshot,
 } from '../types/executionGraph';
 import type { KautukaNaradConnectionStatus } from './KautukaNaradProvider';
-
-export const NARAD_PROGRESS_CATEGORY_AGENT_TURN = 'agent.turn';
 
 export type KautukaViewField = Readonly<{
   label: string;
@@ -131,7 +130,7 @@ function toolStatusToActivityStatus(tool: ToolCallSnapshot): string {
   }
 }
 
-function mapProgressToActivity(progress: ProgressSnapshot, sequence: number): ActivityEntry {
+function mapProgressToActivity(progress: ProgressSnapshot, sequence: number, label: string): ActivityEntry {
   const isAgentTurn = progress.category === NARAD_PROGRESS_CATEGORY_AGENT_TURN;
   const startedAt = progress.recordedAt;
   const completedAt =
@@ -147,7 +146,7 @@ function mapProgressToActivity(progress: ProgressSnapshot, sequence: number): Ac
     kind: isAgentTurn ? 'turn' : 'action',
     status: progressStatusToActivityStatus(progress.status),
     actionKind: progress.category,
-    name: `${progress.label}${usageLabel}`,
+    name: `${label}${usageLabel}`,
     resultJson: progress.detail,
     startedAt,
     completedAt,
@@ -533,15 +532,18 @@ function activityEntriesForRootRun(
   if (!rootRunId) {
     return [];
   }
-  const progressEntries = [...snapshot.progressByRun.entries()]
+  const progress = [...snapshot.progressByRun.entries()]
     .filter(([runId]) => {
       if (runId === rootRunId) {
         return true;
       }
       return snapshot.runs.get(runId)?.rootRunId === rootRunId;
     })
-    .flatMap(([, map]) => [...map.values()])
-    .map((entry, index) => mapProgressToActivity(entry, index + 1));
+    .flatMap(([, map]) => [...map.values()]);
+  const turnLabels = buildReplyTurnLabels(progress, rootRunId);
+  const progressEntries = progress.map((entry, index) =>
+    mapProgressToActivity(entry, index + 1, turnLabels.get(entry.progressId) ?? entry.label),
+  );
   // Pure projection of applied tool.call.* authority — no synthesized steps.
   const toolEntries = [...snapshot.tools.values()]
     .filter((tool) => {

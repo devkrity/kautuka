@@ -250,12 +250,12 @@ internal sealed class ContainerMcpConnectorClient(
         }
         catch (RpcException ex)
         {
-            ContainerMcpConnectorClientLog.CallToolFailed(logger, ex, connectorId, toolName);
+            ContainerMcpConnectorClientLog.CallToolFailed(logger, ex.GetType().Name, connectorId, toolName);
             return new ContainerMcpToolCallResult(false, ex.Status.Detail, null, "rpc_error");
         }
         catch (InvalidOperationException ex)
         {
-            ContainerMcpConnectorClientLog.CallToolFailed(logger, ex, connectorId, toolName);
+            ContainerMcpConnectorClientLog.CallToolFailed(logger, ex.GetType().Name, connectorId, toolName);
             return new ContainerMcpToolCallResult(false, ex.Message, null, "unknown_error");
         }
     }
@@ -283,6 +283,6 @@ internal static partial class ContainerMcpConnectorClientLog
     [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Container MCP connector tool listing failed for connector '{ConnectorId}'.")]
     public static partial void ListToolsFailed(ILogger logger, Exception exception, string connectorId);
 
-    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Container MCP connector tool call failed for connector '{ConnectorId}' tool '{ToolName}'.")]
-    public static partial void CallToolFailed(ILogger logger, Exception exception, string connectorId, string toolName);
+    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Container MCP connector tool call failed for connector '{ConnectorId}' tool '{ToolName}' ({ExceptionType}).")]
+    public static partial void CallToolFailed(ILogger logger, string exceptionType, string connectorId, string toolName);
 }

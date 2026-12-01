@@ -497,7 +497,6 @@ export function useAdvancedTab() {
     system: {
       logLevel,
       observability: {
-        includeBinaryContent: Boolean(systemSettings?.observability.includeBinaryContent ?? false),
         captureMessageContent,
       },
       updates: {

@@ -11,6 +11,7 @@ using Kautuka.Gateway.Domain.Stores;
 
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Kautuka.Gateway.Infrastructure.Agents;
 
@@ -79,7 +80,7 @@ internal sealed class AgentRuntimeFactory(
         CancellationToken ct, string? executionSource = null)
     {
         PlatformConfiguration config = configProvider.GetCurrent();
-        GenAiTelemetryEnvironment.ApplyCaptureMessageContent(config.System.Observability.CaptureMessageContent);
+        bool captureMessageContent = config.System.Observability.CaptureMessageContent;
 
         AgentDefinition? agentDef = config.Agents.FirstOrDefault(a =>
             string.Equals(a.Id, agentId, StringComparison.Ordinal));
@@ -109,7 +110,8 @@ internal sealed class AgentRuntimeFactory(
                 $"Could not create chat client for provider '{providerDef.Id}'. Check API key and provider settings.");
 
         rawChatClient = rawChatClient.AsBuilder()
-            .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Extensions.AI")
+            .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Extensions.AI",
+                configure: telemetry => telemetry.EnableSensitiveData = captureMessageContent)
             .Build();
 
         if (logger.IsEnabled(LogLevel.Information))
@@ -257,10 +259,12 @@ internal sealed class AgentRuntimeFactory(
             chatClient = new MalformedToolCallChatClient(new ModelTurnProgressChatClient(chatClient));
 #pragma warning restore CA2000
 
+            // MEAI's Trace logger can write tool arguments independently of the span opt-in.
             AIAgent agent = chatClient
-                .AsAIAgent(agentOptions)
+                .AsAIAgent(agentOptions, loggerFactory: NullLoggerFactory.Instance)
                 .AsBuilder()
-                .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Agents.AI")
+                .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Agents.AI",
+                    configure: telemetry => telemetry.EnableSensitiveData = captureMessageContent)
                 .Build(serviceProvider);
 
             AgentSession agentSession;

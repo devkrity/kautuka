@@ -133,7 +133,7 @@ internal sealed partial class AgentMemoryEmbeddingDispatcherService(
                 catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
                     // Provider timeouts arrive as TaskCanceledException; do not stop the host.
-                    LogEmbeddingWorkFailed(logger, ex, work.Operation, work.Fact.Id, work.Fact.TargetId);
+                    LogEmbeddingWorkFailed(logger, ex.GetType().Name, work.Operation, work.Fact.Id, work.Fact.TargetId);
                 }
             }
         }
@@ -142,8 +142,8 @@ internal sealed partial class AgentMemoryEmbeddingDispatcherService(
         }
     }
 
-    [LoggerMessage(EventId = 170, Level = LogLevel.Warning, Message = "Embedding reconciliation failed for {Operation} on fact {FactId} for agent {AgentId}")]
-    private static partial void LogEmbeddingWorkFailed(ILogger logger, Exception exception, AgentMemoryEmbeddingOperation operation, string factId, string agentId);
+    [LoggerMessage(EventId = 170, Level = LogLevel.Warning, Message = "Embedding reconciliation failed for {Operation} on fact {FactId} for agent {AgentId} ({ExceptionType}).")]
+    private static partial void LogEmbeddingWorkFailed(ILogger logger, string exceptionType, AgentMemoryEmbeddingOperation operation, string factId, string agentId);
 
     [LoggerMessage(EventId = 171, Level = LogLevel.Warning, Message = "Embedding reconciliation skipped unknown operation {Operation} for fact {FactId} on agent {AgentId}")]
     private static partial void LogUnknownOperation(ILogger logger, AgentMemoryEmbeddingOperation operation, string factId, string agentId);

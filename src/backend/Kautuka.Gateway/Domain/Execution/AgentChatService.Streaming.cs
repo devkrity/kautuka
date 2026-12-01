@@ -1209,7 +1209,7 @@ internal sealed partial class AgentChatService
             result = "failed";
             errorMsg = ex.Message;
             modelToolErrorCode = (ex as ModelToolCallException)?.Code;
-            AgentChatServiceLog.AgentStreamFailed(logger, ex, agentId);
+            AgentChatServiceLog.AgentStreamFailed(logger, agentId, ex.GetType().Name);
         }
         finally
         {

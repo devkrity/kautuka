@@ -135,22 +135,22 @@ User: {0}
         }
         catch (HttpRequestException ex)
         {
-            ModelMemoryFactExtractorLog.ModelCallFailed(logger, ex, targetType, targetId);
+            ModelMemoryFactExtractorLog.ModelCallFailed(logger, ex.GetType().Name, targetType, targetId);
             return [];
         }
         catch (InvalidOperationException ex)
         {
-            ModelMemoryFactExtractorLog.ModelCallFailed(logger, ex, targetType, targetId);
+            ModelMemoryFactExtractorLog.ModelCallFailed(logger, ex.GetType().Name, targetType, targetId);
             return [];
         }
         catch (JsonException ex)
         {
-            ModelMemoryFactExtractorLog.ModelCallFailed(logger, ex, targetType, targetId);
+            ModelMemoryFactExtractorLog.ModelCallFailed(logger, ex.GetType().Name, targetType, targetId);
             return [];
         }
         catch (IOException ex)
         {
-            ModelMemoryFactExtractorLog.ModelCallFailed(logger, ex, targetType, targetId);
+            ModelMemoryFactExtractorLog.ModelCallFailed(logger, ex.GetType().Name, targetType, targetId);
             return [];
         }
     }
@@ -247,6 +247,6 @@ internal static partial class ModelMemoryFactExtractorLog
     [LoggerMessage(EventId = 1, Level = LogLevel.Debug, Message = "FactExtract model response length={Length}")]
     public static partial void ModelResponseLength(ILogger logger, int length);
 
-    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "FactExtract model call failed for {TargetType}:{TargetId}")]
-    public static partial void ModelCallFailed(ILogger logger, Exception exception, string targetType, string targetId);
+    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "FactExtract model call failed for {TargetType}:{TargetId} ({ExceptionType}).")]
+    public static partial void ModelCallFailed(ILogger logger, string exceptionType, string targetType, string targetId);
 }

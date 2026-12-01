@@ -229,9 +229,6 @@ internal partial class SqlitePlatformConfigurationProvider
             TimeZone = LoadSetting(connection, "system.time_zone") ?? string.Empty,
             Observability = new ObservabilityDefinition
             {
-                IncludeBinaryContent = !string.Equals(
-                    LoadSetting(connection, "system.observability.include_binary_content"), "false",
-                    StringComparison.OrdinalIgnoreCase),
                 CaptureMessageContent = string.Equals(
                     LoadSetting(connection, "system.observability.capture_message_content"), "true",
                     StringComparison.OrdinalIgnoreCase),

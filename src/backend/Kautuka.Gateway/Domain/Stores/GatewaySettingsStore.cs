@@ -56,7 +56,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         string releaseChannel = state.SystemSettings.ReleaseChannel;
         string locale = state.SystemSettings.Locale;
         string timeZone = state.SystemSettings.TimeZone;
-        bool includeBinaryContent = state.SystemSettings.IncludeBinaryContent;
         bool captureMessageContent = state.SystemSettings.CaptureMessageContent;
         string? sandboxImage = state.SystemSettings.SandboxImage;
         int sandboxCpus = state.SystemSettings.SandboxDefaultCpus;
@@ -92,7 +91,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
 
             if (system.TryGetProperty("observability", out JsonElement observability) && observability.ValueKind == JsonValueKind.Object)
             {
-                includeBinaryContent = observability.GetBoolProperty("includeBinaryContent", includeBinaryContent);
                 captureMessageContent = observability.GetBoolProperty("captureMessageContent", captureMessageContent);
             }
 
@@ -200,7 +198,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ReleaseChannel = releaseChannel,
             Locale = locale,
             TimeZone = timeZone,
-            IncludeBinaryContent = includeBinaryContent,
             CaptureMessageContent = captureMessageContent,
             WorkspaceBaseRoot = WorkspaceHostRootPolicy.ResolveWorkspaceBaseRoot(configuration, configuredBaseRoot: null),
             SandboxImage = sandboxImage,
@@ -230,7 +227,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ["system.locale"] = locale,
             ["system.time_zone"] = timeZone,
             ["updates.release_channel"] = releaseChannel,
-            ["system.observability.include_binary_content"] = includeBinaryContent ? "true" : "false",
             ["system.observability.capture_message_content"] = captureMessageContent ? "true" : "false",
             ["infra.sandbox.image"] = sandboxImage ?? string.Empty,
             ["infra.sandbox.default_cpus"] = sandboxCpus.ToString(CultureInfo.InvariantCulture),
@@ -262,8 +258,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             state.SandboxEnvironmentNotices.AddRange(sandboxEnvironment.Select(pair => ConnectorEnvironmentKeyPolicy.SandboxSettingError(pair.Key, pair.Value)).OfType<string>());
         }
         state.SystemSettings = newSettings;
-        GenAiTelemetryEnvironment.ApplyCaptureMessageContent(captureMessageContent);
-        logLevelSwitch.SetLevel(KautukaLogLevelSwitch.Parse(logLevel, LogLevel.Warning));
+        logLevelSwitch.SetLevel(KautukaLogLevelSwitch.Parse(logLevel, LogLevel.Debug));
         await desiredStatePublisher.TryPublishCurrentAsync("system-settings-save", cancellationToken).ConfigureAwait(false);
     }
 
@@ -276,7 +271,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         new GatewaySystemSettingsPayload(
             state.SystemSettings.LogLevel,
             new GatewayObservabilitySettingsPayload(
-                state.SystemSettings.IncludeBinaryContent,
                 state.SystemSettings.CaptureMessageContent),
             new GatewayUpdateSettingsPayload(
                 state.SystemSettings.ReleaseChannel),

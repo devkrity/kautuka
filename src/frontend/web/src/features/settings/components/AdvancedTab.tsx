@@ -472,10 +472,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
               <ObservabilitySection
                 captureMessageContent={captureMessageContent}
                 logLevel={logLevel}
-                observabilityIncludeBinaryContent={Boolean(
-                  systemSettings?.observability?.includeBinaryContent
-                )}
-                effectiveLogLevel={systemSettings?.logLevel ?? logLevel}
+                savedLogLevel={systemSettings?.logLevel ?? logLevel}
                 onCaptureMessageContentChange={setCaptureMessageContent}
                 onLogLevelChange={setLogLevel}
                 showSaveAction={false}

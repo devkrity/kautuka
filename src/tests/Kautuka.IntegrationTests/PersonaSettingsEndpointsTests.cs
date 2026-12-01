@@ -747,6 +747,7 @@ public sealed class PersonaSettingsEndpointsTests
         private readonly string? previousEnvironment;
         private WebApplication app;
         private Action<IServiceCollection>? configureServices;
+        private Action<WebApplicationBuilder>? configureBuilder;
 
         private PersonaApiFixture(string root, string? previousEnvironment, WebApplication app)
         {
@@ -761,7 +762,8 @@ public sealed class PersonaSettingsEndpointsTests
 
         public IServiceProvider Services { get; private set; }
 
-        public static async Task<PersonaApiFixture> CreateAsync(Action<IServiceCollection>? configureServices = null, string? databaseFixture = null)
+        public static async Task<PersonaApiFixture> CreateAsync(Action<IServiceCollection>? configureServices = null,
+            string? databaseFixture = null, Action<WebApplicationBuilder>? configureBuilder = null)
         {
             string root = Path.Combine(Path.GetTempPath(), "kautuka-persona-api-tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
@@ -770,20 +772,21 @@ public sealed class PersonaSettingsEndpointsTests
             string? previousEnvironment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
             Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", Environments.Development);
 
-            WebApplication app = await BuildAppAsync(root, configureServices);
-            return new PersonaApiFixture(root, previousEnvironment, app) { configureServices = configureServices };
+            WebApplication app = await BuildAppAsync(root, configureServices, configureBuilder);
+            return new PersonaApiFixture(root, previousEnvironment, app) { configureServices = configureServices, configureBuilder = configureBuilder };
         }
 
         public async Task RestartAsync()
         {
             Client.Dispose();
             await app.DisposeAsync();
-            app = await BuildAppAsync(root, configureServices);
+            app = await BuildAppAsync(root, configureServices, configureBuilder);
             Client = app.GetTestClient();
             Services = app.Services;
         }
 
-        private static async Task<WebApplication> BuildAppAsync(string root, Action<IServiceCollection>? configureServices = null)
+        private static async Task<WebApplication> BuildAppAsync(string root, Action<IServiceCollection>? configureServices,
+            Action<WebApplicationBuilder>? configureBuilder)
         {
             string sqlitePath = Path.Combine(root, "gateway.db");
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -797,6 +800,7 @@ public sealed class PersonaSettingsEndpointsTests
             });
 
             builder.WebHost.UseTestServer();
+            configureBuilder?.Invoke(builder);
             GatewayAppBootstrap.ConfigureServices(builder);
             RemoveHostedService<WorkspaceDesiredStateStartupService>(builder.Services);
             RemoveHostedService<ChannelHostOutboxWorker>(builder.Services);

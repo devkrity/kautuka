@@ -291,9 +291,9 @@ describe('projectAuthorityTrace', () => {
           timestamp: '2026-09-12T00:50:26.300Z',
           rootRunId: 'run-1',
           runId: 'run-1',
-          progressId: 'agent-turn:run-1:1',
+          progressId: 'agent-turn:run-1:41',
           category: 'agent.turn',
-          label: 'Agent turn 1',
+          label: 'Agent turn 41',
           status: 'completed',
           privacy: 'public',
           usage: { promptTokens: 1229, completionTokens: 65, totalTokens: 1294 },
@@ -304,9 +304,9 @@ describe('projectAuthorityTrace', () => {
           timestamp: '2026-09-12T00:50:52.000Z',
           rootRunId: 'run-1',
           runId: 'run-1',
-          progressId: 'agent-turn:run-1:2',
+          progressId: 'agent-turn:run-1:42',
           category: 'agent.turn',
-          label: 'Agent turn 2',
+          label: 'Agent turn 42',
           status: 'completed',
           privacy: 'public',
           usage: { promptTokens: 1375, completionTokens: 30, totalTokens: 1405 },
@@ -317,7 +317,10 @@ describe('projectAuthorityTrace', () => {
 
     expect(summary?.promptTokens).toBe(2604);
     expect(summary?.completionTokens).toBe(95);
-    expect(spans.filter((span) => span.id.startsWith('progress:agent-turn:run-1:'))).toHaveLength(2);
+    expect(spans.filter((span) => span.type === 'agent.turn').map(({ id, name }) => ({ id, name }))).toEqual([
+      { id: 'progress:agent-turn:run-1:41', name: 'Agent turn 1 · in 1229 / out 65' },
+      { id: 'progress:agent-turn:run-1:42', name: 'Agent turn 2 · in 1375 / out 30' },
+    ]);
   });
 });
 

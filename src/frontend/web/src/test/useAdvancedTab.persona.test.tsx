@@ -27,7 +27,6 @@ describe('useAdvancedTab persona definitions behavior', () => {
         system: {
           logLevel: 'DEBUG',
           observability: {
-            includeBinaryContent: false,
             captureMessageContent: false,
           },
           updates: {
@@ -210,7 +209,6 @@ describe('useAdvancedTab persona definitions behavior', () => {
       expect.objectContaining({
         system: expect.objectContaining({
           observability: expect.objectContaining({
-            includeBinaryContent: false,
             captureMessageContent: false,
           }),
           updates: {

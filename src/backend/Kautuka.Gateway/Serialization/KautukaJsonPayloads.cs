@@ -666,7 +666,6 @@ internal sealed record GatewayAgentToolPolicyProjectionResponse(
     GatewayToolPolicyCategoryProjection[] Categories);
 
 internal sealed record GatewayObservabilitySettingsPayload(
-    bool IncludeBinaryContent,
     bool CaptureMessageContent);
 
 internal sealed record GatewayUpdateSettingsPayload(

@@ -64,8 +64,8 @@ public sealed class ModelTurnProgressChatClientTests
         var inner = new ScriptedOllamaChatClient(
         [
             new ChatResponseUpdate { Contents = [new FunctionCallContent("a", "kautuka_web_fetch", arguments)] },
-            new ChatResponseUpdate { Contents = [new FunctionCallContent("b", "kautuka_web_fetch", arguments)] },
-            new ChatResponseUpdate { Contents = [new FunctionCallContent("c", "kautuka_web_fetch", arguments)] },
+            new ChatResponseUpdate { Contents = [new FunctionCallContent("a", "kautuka_web_fetch", arguments)] },
+            new ChatResponseUpdate { Contents = [new FunctionCallContent("a", "kautuka_web_fetch", arguments)] },
         ]);
         var client = new ModelTurnProgressChatClient(inner);
         var context = new NaradEventContext("agent-1", "session-1", "user-1", "run-1", "run-1");
@@ -81,7 +81,7 @@ public sealed class ModelTurnProgressChatClientTests
 
         JsonElement completed = NaradPersistedEventReader.ParseBody(publisher.Published[1]);
         Assert.Equal(
-            "1 tool call: kautuka_web_fetch url=https://www.bbc.com [streamed 3]",
+            "1 tool call: kautuka_web_fetch [streamed 3]",
             completed.GetProperty("detail").GetString());
     }
 

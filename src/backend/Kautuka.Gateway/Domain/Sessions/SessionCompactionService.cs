@@ -64,7 +64,7 @@ internal sealed class SessionCompactionService(
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            SessionCompactionServiceLog.SummarizationFailed(logger, ex, session.Id);
+            SessionCompactionServiceLog.SummarizationFailed(logger, ex.GetType().Name, session.Id);
             return new(CompactionStatus.Failed, CompactionFailure, session);
         }
         if (result.Status == CompactionStatus.Applied)
@@ -113,7 +113,7 @@ internal sealed class SessionCompactionService(
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            SessionCompactionServiceLog.SummarizationFailed(logger, ex, session.Id);
+            SessionCompactionServiceLog.SummarizationFailed(logger, ex.GetType().Name, session.Id);
             result = new(CompactionStatus.Failed, CompactionFailure, session);
         }
 
@@ -188,7 +188,7 @@ internal sealed class SessionCompactionService(
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            SessionCompactionServiceLog.SummarizationFailed(logger, ex, session.Id);
+            SessionCompactionServiceLog.SummarizationFailed(logger, ex.GetType().Name, session.Id);
             return new(CompactionStatus.Failed, CompactionFailure, session);
         }
 
@@ -351,6 +351,6 @@ internal static partial class SessionCompactionServiceLog
     [LoggerMessage(EventId = 7014, Level = LogLevel.Warning, Message = "Compacted MAF history for {SessionId}; display metadata could not be updated.")]
     public static partial void MetadataWriteFailed(ILogger logger, Exception exception, string sessionId);
 
-    [LoggerMessage(EventId = 7013, Level = LogLevel.Warning, Message = "Session summary generation failed for {SessionId}.")]
-    public static partial void SummarizationFailed(ILogger logger, Exception exception, string sessionId);
+    [LoggerMessage(EventId = 7013, Level = LogLevel.Warning, Message = "Session summary generation failed for {SessionId} ({ExceptionType}).")]
+    public static partial void SummarizationFailed(ILogger logger, string exceptionType, string sessionId);
 }

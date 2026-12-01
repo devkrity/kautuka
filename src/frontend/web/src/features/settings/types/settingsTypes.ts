@@ -221,7 +221,6 @@ export interface UserSettingsEntry {
 }
 
 export interface SystemObservabilitySettings {
-  includeBinaryContent: boolean;
   captureMessageContent: boolean;
 }
 

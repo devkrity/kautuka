@@ -1,4 +1,5 @@
 import { apiClient } from '@/lib/apiClient';
+import { buildReplyTurnLabels, NARAD_PROGRESS_CATEGORY_AGENT_TURN } from '../activity/replyTurnLabels';
 
 export interface RunTraceSpan {
   id: string;
@@ -109,6 +110,7 @@ export function projectAuthorityTrace(
   rootRunId: string,
 ): { spans: RunTraceSpan[]; summary: RunTraceView['summary'] } {
   const relevant = events.filter((event) => belongsToRoot(event, rootRunId));
+  const turnLabels = buildReplyTurnLabels(relevant.filter((event) => event.type === 'progress.recorded'), rootRunId);
   const spans: RunTraceSpan[] = [];
   let runStartedAt: number | null = null;
   let runEndedAt: number | null = null;
@@ -236,7 +238,7 @@ export function projectAuthorityTrace(
               ? 'running'
               : 'completed';
       const turnUsage = event.usage ? readUsageTokens(event.usage) : null;
-      const isAgentTurn = event.category === 'agent.turn';
+      const isAgentTurn = event.category === NARAD_PROGRESS_CATEGORY_AGENT_TURN;
       if (
         isAgentTurn &&
         status !== 'running' &&
@@ -250,7 +252,7 @@ export function projectAuthorityTrace(
         turnTotalTokens += turnUsage.total;
       }
       const existingIndex = progressSpanIndex.get(event.progressId);
-      const label = event.label?.trim() || event.progressId;
+      const label = turnLabels.get(event.progressId) ?? (event.label?.trim() || event.progressId);
       if (existingIndex != null) {
         const previous = spans[existingIndex]!;
         spans[existingIndex] = {

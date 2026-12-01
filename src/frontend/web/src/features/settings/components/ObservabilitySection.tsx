@@ -1,5 +1,4 @@
 import React from 'react';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -9,8 +8,7 @@ import { Select } from '@/components/ui/select';
 export const ObservabilitySection: React.FC<{
   captureMessageContent: boolean;
   logLevel: string;
-  observabilityIncludeBinaryContent: boolean;
-  effectiveLogLevel: string;
+  savedLogLevel: string;
   saving?: boolean;
   showSaveAction?: boolean;
   onCaptureMessageContentChange(value: boolean): void;
@@ -19,8 +17,7 @@ export const ObservabilitySection: React.FC<{
 }> = ({
   captureMessageContent,
   logLevel,
-  observabilityIncludeBinaryContent,
-  effectiveLogLevel,
+  savedLogLevel,
   saving = false,
   showSaveAction = true,
   onCaptureMessageContentChange,
@@ -38,22 +35,23 @@ export const ObservabilitySection: React.FC<{
       <div className="rounded-lg border border-border/80 p-3">
         <div className="flex items-start gap-3">
           <Checkbox
+            id="capture-raw-telemetry"
             checked={captureMessageContent}
             onChange={(e) => onCaptureMessageContentChange(e.target.checked)}
           />
           <div className="space-y-1">
-            <Label className="font-medium">Include all raw message in traces and logs</Label>
+            <Label htmlFor="capture-raw-telemetry" className="font-medium">Include raw messages, tool arguments, and tool results in traces</Label>
             <p className="text-xs font-semibold text-destructive">
-              Danger: this records full prompts and model outputs, including secrets, credentials,
-              personal data, and regulated content. Keep off by default and enable only for short,
-              controlled troubleshooting windows.
+              This records full prompts and model outputs, which can include images, file contents,
+              credentials, and personal data. Enable only for short troubleshooting windows.
             </p>
+            <p className="text-xs text-muted-foreground">Applies to the next reply after saving.</p>
           </div>
         </div>
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="system-log-level">System log level</Label>
+        <Label htmlFor="system-log-level">Gateway minimum log level</Label>
         <Select
           id="system-log-level"
           value={logLevel}
@@ -64,7 +62,7 @@ export const ObservabilitySection: React.FC<{
           <option value="WARNING">WARNING</option>
           <option value="ERROR">ERROR</option>
           <option value="CRITICAL">CRITICAL</option>
-          <option value="NOTSET">NOTSET</option>
+          <option value="NOTSET">Use default (DEBUG)</option>
         </Select>
         <p className="text-xs text-muted-foreground">
           Increase to DEBUG when diagnosing startup and runtime orchestration behavior.
@@ -73,16 +71,12 @@ export const ObservabilitySection: React.FC<{
 
       <div className="grid grid-cols-1 gap-3 text-sm text-muted-foreground md:grid-cols-2">
         <div>
-          <p className="font-medium text-foreground">Include Binary Content</p>
-          <p>{observabilityIncludeBinaryContent ? 'enabled' : 'disabled'}</p>
-        </div>
-        <div>
           <p className="font-medium text-foreground">Raw Message Capture</p>
           <p>{captureMessageContent ? 'enabled' : 'disabled'}</p>
         </div>
         <div>
-          <p className="font-medium text-foreground">System Log Level</p>
-          <p>{effectiveLogLevel}</p>
+          <p className="font-medium text-foreground">Saved Gateway Level</p>
+          <p>{savedLogLevel === 'NOTSET' ? 'DEBUG (default)' : savedLogLevel}</p>
         </div>
       </div>
 

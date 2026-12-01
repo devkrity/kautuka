@@ -285,18 +285,18 @@ internal sealed partial class AgentChatService
                                     }
                                     else
                                     {
-                                        AgentChatServiceLog.DocumentParseFailed(logger, asset.Id, result.FileName, parsedAsset.SummaryMessage);
+                                        AgentChatServiceLog.DocumentParseFailed(logger, asset.Id, result.FileName, "Parser reported failure");
                                         // Fall through to fallback logic
                                     }
                                 }
                                 catch (IOException ex)
                                 {
-                                    AgentChatServiceLog.DocumentParseFailed(logger, asset.Id, result.FileName, ex.Message);
+                                    AgentChatServiceLog.DocumentParseFailed(logger, asset.Id, result.FileName, ex.GetType().Name);
                                     // Fall through to fallback logic
                                 }
                                 catch (InvalidOperationException ex)
                                 {
-                                    AgentChatServiceLog.DocumentParseFailed(logger, asset.Id, result.FileName, ex.Message);
+                                    AgentChatServiceLog.DocumentParseFailed(logger, asset.Id, result.FileName, ex.GetType().Name);
                                     // Fall through to fallback logic
                                 }
                             }
@@ -461,8 +461,8 @@ internal static partial class AgentChatServiceLog
     [LoggerMessage(EventId = 3, Level = LogLevel.Error, Message = "Chat failed for agent {AgentId}")]
     public static partial void AgentChatFailed(ILogger logger, Exception exception, string agentId);
 
-    [LoggerMessage(EventId = 4, Level = LogLevel.Error, Message = "Stream failed for agent {AgentId}")]
-    public static partial void AgentStreamFailed(ILogger logger, Exception exception, string agentId);
+    [LoggerMessage(EventId = 4, Level = LogLevel.Error, Message = "Agent stream failed for {AgentId}. Error type: {ExceptionType}")]
+    public static partial void AgentStreamFailed(ILogger logger, string agentId, string exceptionType);
 
     [LoggerMessage(EventId = 5, Level = LogLevel.Information, Message = "Agent {AgentId} stream: {TokenIn} in / {TokenOut} out / {ElapsedMs}ms")]
     public static partial void AgentStreamCompleted(ILogger logger, string agentId, long tokenIn, long tokenOut, long elapsedMs);

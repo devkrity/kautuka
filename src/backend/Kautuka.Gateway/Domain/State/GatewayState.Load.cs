@@ -323,7 +323,6 @@ internal sealed partial class GatewayState
         string releaseChannel = NormalizeReleaseChannel(ReadSetting(connection, "updates.release_channel"), "stable");
         string locale = ReadSetting(connection, "system.locale") ?? RegionalSettings.DefaultLocale;
         string timeZone = ReadSetting(connection, "system.time_zone") ?? string.Empty;
-        bool includeBinaryContent = !string.Equals(ReadSetting(connection, "system.observability.include_binary_content"), "false", StringComparison.OrdinalIgnoreCase);
         bool captureMessageContent = string.Equals(ReadSetting(connection, "system.observability.capture_message_content"), "true", StringComparison.OrdinalIgnoreCase);
         string workspaceBaseRoot = WorkspaceHostRootPolicy.ResolveWorkspaceBaseRoot(configuration, configuredBaseRoot: null);
         string? sandboxImage = ReadSetting(connection, SandboxRuntimeKeys.RuntimeImageSettingKey);
@@ -369,7 +368,6 @@ internal sealed partial class GatewayState
             ReleaseChannel = releaseChannel,
             Locale = locale,
             TimeZone = timeZone,
-            IncludeBinaryContent = includeBinaryContent,
             CaptureMessageContent = captureMessageContent,
             WorkspaceBaseRoot = workspaceBaseRoot,
             SandboxImage = sandboxImage,

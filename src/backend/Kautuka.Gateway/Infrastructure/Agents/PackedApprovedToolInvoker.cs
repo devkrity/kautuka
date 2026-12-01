@@ -72,7 +72,7 @@ internal sealed class PackedApprovedToolInvoker(
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not NetworkAccessDeniedException)
         {
-            PackedApprovedToolInvokerLog.ToolFailed(logger, ex, agentId, sessionId, toolName);
+            PackedApprovedToolInvokerLog.ToolFailed(logger, ex.GetType().Name, agentId, sessionId, toolName);
             return PackedToolApproval.CreateOutcomeResultJson(toolName, "error", ex.Message);
         }
         try
@@ -82,7 +82,7 @@ internal sealed class PackedApprovedToolInvoker(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            PackedApprovedToolInvokerLog.ToolFailed(logger, ex, agentId, sessionId, toolName);
+            PackedApprovedToolInvokerLog.ToolFailed(logger, ex.GetType().Name, agentId, sessionId, toolName);
             return PackedToolApproval.CreateOutcomeResultJson(toolName, "error", ex.Message);
         }
     }
@@ -120,6 +120,6 @@ internal static partial class PackedApprovedToolInvokerLog
     [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Packed tool {ToolName} was not found for agent {AgentId} session {SessionId}")]
     public static partial void ToolNotFound(ILogger logger, string agentId, string sessionId, string toolName);
 
-    [LoggerMessage(EventId = 2, Level = LogLevel.Error, Message = "Packed tool {ToolName} failed for agent {AgentId} session {SessionId}")]
-    public static partial void ToolFailed(ILogger logger, Exception exception, string agentId, string sessionId, string toolName);
+    [LoggerMessage(EventId = 2, Level = LogLevel.Error, Message = "Packed tool {ToolName} failed for agent {AgentId} session {SessionId} ({ExceptionType}).")]
+    public static partial void ToolFailed(ILogger logger, string exceptionType, string agentId, string sessionId, string toolName);
 }

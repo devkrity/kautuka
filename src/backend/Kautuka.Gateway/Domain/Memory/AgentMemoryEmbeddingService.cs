@@ -109,15 +109,15 @@ internal sealed partial class AgentMemoryEmbeddingService(
         }
         catch (InvalidOperationException ex)
         {
-            LogEmbeddingPersistFailed(logger, ex, targetId);
+            LogEmbeddingPersistFailed(logger, ex.GetType().Name, targetId);
         }
         catch (IOException ex)
         {
-            LogEmbeddingPersistFailed(logger, ex, targetId);
+            LogEmbeddingPersistFailed(logger, ex.GetType().Name, targetId);
         }
         catch (System.ClientModel.ClientResultException ex)
         {
-            LogEmbeddingPersistFailed(logger, ex, targetId);
+            LogEmbeddingPersistFailed(logger, ex.GetType().Name, targetId);
         }
     }
 
@@ -180,6 +180,6 @@ internal sealed partial class AgentMemoryEmbeddingService(
     [LoggerMessage(EventId = 161, Level = LogLevel.Warning, Message = "Embedding generator unavailable for agent {AgentId} using model {ModelName}")]
     private static partial void LogEmbeddingGeneratorUnavailable(ILogger logger, string agentId, string modelName);
 
-    [LoggerMessage(EventId = 162, Level = LogLevel.Warning, Message = "Persisting memory embeddings failed for agent {AgentId}")]
-    private static partial void LogEmbeddingPersistFailed(ILogger logger, Exception exception, string agentId);
+    [LoggerMessage(EventId = 162, Level = LogLevel.Warning, Message = "Persisting memory embeddings failed for agent {AgentId} ({ExceptionType}).")]
+    private static partial void LogEmbeddingPersistFailed(ILogger logger, string exceptionType, string agentId);
 }

@@ -716,7 +716,6 @@ internal sealed class GatewaySystemSettings
 
     public string TimeZone { get; init; } = "UTC";
 
-    public bool IncludeBinaryContent { get; init; } = true;
 
     public bool CaptureMessageContent { get; init; }
 
@@ -765,7 +764,6 @@ internal sealed class GatewaySystemSettings
         ReleaseChannel = "stable",
         Locale = configuration.System.Locale,
         TimeZone = configuration.System.TimeZone,
-        IncludeBinaryContent = configuration.System.Observability.IncludeBinaryContent,
         CaptureMessageContent = configuration.System.Observability.CaptureMessageContent,
         WorkspaceBaseRoot = string.Empty,
         SandboxImage = configuration.Kautuka.Sandbox.Image,

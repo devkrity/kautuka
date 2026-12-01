@@ -70,13 +70,17 @@ Accepting connector desired state does not build connector images. Manager mater
 
 ## Conversation and workflow persistence
 
-Gateway allocates a conversation’s model turn number in the same SQLite transaction that records the turn start. On upgrade, the first allocation uses the saved start events to continue numbering across restarts. Saved conversation cleanup removes MAF approval content by type and preserves ordinary text and tool results.
+Gateway allocates a conversation’s model turn number in the same SQLite transaction that records the turn start. On upgrade, the first allocation uses the saved start events to continue numbering across restarts. The activity ledger and run trace use those saved numbers to label turns starting at one in each reply. Saved conversation cleanup removes MAF approval content by type and preserves ordinary text and tool results.
 
 Workflow checkpoints append an index entry and its value in one update. Gateway logs a warning and fails the checkpoint save if the workflow instance is missing. Memory recall orders scored facts by similarity and uses recency to break ties.
 
 ## Provider types
 
 Gateway registrations currently expose Ollama, Gemini, OpenAI, OpenAI Compatible (Responses), Azure OpenAI, Foundry, Anthropic, Groq, Mistral, and OpenRouter. The provider type catalog controls default URLs and credential requirements. Provider credentials are resolved separately from catalog configuration.
+
+Raw message capture is off by default. Saving the observability setting applies it to the next reply without restarting Gateway. When enabled, the agent and model traces can include prompts, model outputs, tool arguments, tool results, and attached content. Turn progress and diagnostic logs carry operational metadata. The former binary-content setting is ignored on upgrade.
+
+The Gateway minimum log level applies to console and exported logs as soon as the setting is saved. Gateway restores that level when the database is ready at startup. Provider and category rules can set stricter thresholds. The legacy `NOTSET` value uses Gateway’s `DEBUG` default.
 
 Ollama runs through OllamaSharp against the native `/api/chat` endpoint (not the OpenAI `/v1` shim) so thinking maps to MEAI `TextReasoningContent` and tool results serialize under OllamaSharp’s AOT JSON context. Gemini uses `Google.GenAI` against the Gemini Developer API (not `/v1beta/openai/`) so thought signatures stay on MEAI `IChatClient` for tool follow-up turns. Saved OpenAI-compat Gemini base URLs are ignored. Google.GenAI has no parallel-tool FunctionCallingConfig flag (only AUTO/ANY/NONE); when `AllowMultipleToolCalls` is on, Gateway appends one system-context sentence so Gemini will emit independent calls in one turn. The Developer API rejects blob `displayName`; Gateway strips MEAI `DataContent.Name` / `HostedFileContent.Name` on the Gemini chat client so image parts keep bytes and mime type. Before MAF session serialize, Gateway clears ephemeral `AgentRequestMessageSourceAttribution` tags that are missing from MAF’s source-gen context under Native AOT.
 
