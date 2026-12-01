@@ -48,7 +48,7 @@ internal sealed class MemorySettings
 
     public int CompactionPdfPageTokens { get; init; } = 768;
 
-    public int CompactionDefaultWindowTokens { get; init; } = 8192;
+    public int CompactionDefaultWindowTokens { get; init; } = 32_000;
 
     /// <summary>Optional summarization model. Defaults to the assigned helper model.</summary>
     public string? SessionCompactionModelId { get; init; }

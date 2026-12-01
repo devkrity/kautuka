@@ -1,5 +1,7 @@
 using System.Globalization;
 
+using Microsoft.Data.Sqlite;
+
 using Kautuka.Gateway.Domain.Assets;
 using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Memory;
@@ -573,7 +575,16 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
     {
         string estimatedAt = Timestamp();
         int rawTranscriptEstimatedTokens = SessionContextEstimator.EstimateTokens(session.Messages, GetInjectionTokenBudget());
-        int effectiveEstimatedTokens = mafSessions?.EstimateContextTokens(session, configProvider?.GetCurrent().Memory ?? new MemorySettings { InjectionTokenBudget = 0 }) ?? rawTranscriptEstimatedTokens;
+        int? effectiveEstimatedTokens = session.EstimatedContextTokens;
+        try
+        {
+            effectiveEstimatedTokens = mafSessions is null ? rawTranscriptEstimatedTokens :
+                mafSessions.EstimateContextTokens(session, configProvider?.GetCurrent().Memory ?? new MemorySettings { InjectionTokenBudget = 0 });
+        }
+        catch (SqliteException)
+        {
+            // The estimate is presentation metadata. A read failure cannot block the transcript write.
+        }
 
         return session with
         {

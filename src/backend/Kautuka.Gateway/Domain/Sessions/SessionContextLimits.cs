@@ -6,8 +6,6 @@ namespace Kautuka.Gateway.Domain.Sessions;
 
 internal readonly record struct SessionContextLimits(int WindowTokens, int ThresholdPercent)
 {
-    private const int localDefaultContextWindowTokens = 32_000;
-    private const int cloudDefaultContextWindowTokens = 256_000;
     private const int defaultAutoCompactThresholdPercent = 80;
 
     public int ThresholdTokens => Math.Max(1, (int)((long)WindowTokens * ThresholdPercent / 100));
@@ -50,22 +48,17 @@ internal readonly record struct SessionContextLimits(int WindowTokens, int Thres
             ?? ReadPositiveInt(modelDef.Settings, "auto_compact_threshold_percent")
             ?? defaultAutoCompactThresholdPercent;
 
-        int contextWindowTokens = ReadConfiguredWindow(modelDef)
-            ?? GetDefaultContextWindowTokens(providerDef.Type);
+        int contextWindowTokens = ResolveWindow(modelDef, config.Memory);
 
         int boundedThresholdPercent = Math.Clamp(thresholdPercent, 1, 100);
         limits = new(contextWindowTokens, boundedThresholdPercent);
         return true;
     }
 
-    internal static int? ReadConfiguredWindow(ModelDefinition model)
-        => ReadPositiveInt(model.Settings, "contextWindowTokens") ?? ReadPositiveInt(model.Settings, "context_window_tokens");
-
-    private static int GetDefaultContextWindowTokens(string providerType)
-        => string.Equals(providerType, "ollama", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(providerType, "test", StringComparison.OrdinalIgnoreCase)
-            ? localDefaultContextWindowTokens
-            : cloudDefaultContextWindowTokens;
+    internal static int ResolveWindow(ModelDefinition model, MemorySettings settings)
+        => ReadPositiveInt(model.Settings, "contextWindowTokens")
+            ?? ReadPositiveInt(model.Settings, "context_window_tokens")
+            ?? settings.CompactionDefaultWindowTokens;
 
     private static int? ReadPositiveInt(Dictionary<string, object?> settings, string key)
     {

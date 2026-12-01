@@ -195,6 +195,14 @@ CREATE TABLE maf_sessions (
         );
 CREATE INDEX idx_maf_sessions_entity
             ON maf_sessions(entityId, entityType);
+CREATE TABLE maf_session_context (
+    session_id TEXT PRIMARY KEY REFERENCES maf_sessions(session_id) ON DELETE CASCADE,
+    text_tokens INTEGER NULL,
+    image_count INTEGER NULL,
+    pdf_pages INTEGER NULL,
+    prompt_tokens INTEGER NULL,
+    auto_suspended INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE model_capability_profiles (
             profileKey         TEXT    PRIMARY KEY,
             provider_id         TEXT    NOT NULL,

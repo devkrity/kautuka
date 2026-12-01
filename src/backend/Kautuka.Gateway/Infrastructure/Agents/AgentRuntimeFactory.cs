@@ -365,7 +365,8 @@ internal sealed class AgentRuntimeFactory(
         if (string.IsNullOrEmpty(runtime.SessionId)) return;
         MafSessionJson.StripAgentRequestMessageAttributions(runtime.Agent, runtime.Session);
         JsonElement serial = await runtime.Agent.SerializeSessionAsync(runtime.Session, cancellationToken: ct).ConfigureAwait(false);
-        await mafSessionStore.SaveAsync(runtime.SessionId, runtime.AgentId, "agent", serial, ct).ConfigureAwait(false);
+        var size = SessionContextEstimator.Measure(MafSessionJson.GetHistory(runtime.Agent, runtime.Session));
+        await mafSessionStore.SaveAsync(runtime.SessionId, runtime.AgentId, "agent", serial, ct, size).ConfigureAwait(false);
     }
 
     internal static JsonElement ParseSessionStateOverride(string sessionStateOverrideJson, bool isContinuationResume)

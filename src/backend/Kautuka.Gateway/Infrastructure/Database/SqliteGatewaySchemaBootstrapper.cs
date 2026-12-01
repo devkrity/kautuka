@@ -248,6 +248,16 @@ internal static class SqliteGatewaySchemaBootstrapper
         EnsureHitlStatsIndexes(connection);
         MovePreviousWorkflowJournalToCurrent(connection);
         EnsureWorkflowTables(connection);
+        EnsureObject(connection, "table", "maf_session_context", """
+            CREATE TABLE maf_session_context (
+                session_id TEXT PRIMARY KEY REFERENCES maf_sessions(session_id) ON DELETE CASCADE,
+                text_tokens INTEGER NULL,
+                image_count INTEGER NULL,
+                pdf_pages INTEGER NULL,
+                prompt_tokens INTEGER NULL,
+                auto_suspended INTEGER NOT NULL DEFAULT 0
+            )
+            """);
         Domain.Stores.ToolApprovalSchemaCompat.EnsureWorkflowReviewColumns(connection);
         Domain.Stores.ToolApprovalSchemaCompat.EnsureToolExecutionColumns(connection);
         Domain.Channels.ChannelInteractionSchemaCompat.EnsureInteractionGroupColumn(connection);

@@ -18,13 +18,14 @@ public sealed partial class NativeToolApprovalTests
     {
         public int Window { get; set; } = 100_000;
         public bool SeparateSummaryModel { get; init; }
+        public bool UseDefaultWindow { get; init; }
         public const int SummaryFallbackWindow = 1800;
         public PlatformConfiguration GetCurrent() => new()
         {
             Agents = [new AgentDefinition { Id = "helper", Name = "Helper", ModelId = "model" }],
             Models = [
                 new ModelDefinition { Id = "model", ProviderId = "provider", ModelName = "test",
-                    Settings = new() { ["contextWindowTokens"] = Window, ["autoCompactThresholdPercent"] = 100 } },
+                    Settings = UseDefaultWindow ? new() : new() { ["contextWindowTokens"] = Window, ["autoCompactThresholdPercent"] = 100 } },
                 new ModelDefinition { Id = "summary", ProviderId = "provider", ModelName = "summary" },
             ],
             Providers = [new ProviderDefinition { Id = "provider", Type = "ollama", Settings = new() { ["base_url"] = "http://localhost:11434/" } }],
@@ -44,6 +45,7 @@ public sealed partial class NativeToolApprovalTests
         public int Summaries { get; private set; }
         public List<string> SummaryInputs { get; } = [];
         public bool FailSummary { get; set; }
+        public TaskCompletionSource<ChatResponse>? PendingSummary { get; set; }
         public int? FailAfterSummaries { get; set; }
         public int MaxSummaryBytes { get; init; } = int.MaxValue;
         public List<ChatMessage> LastRequest { get; private set; } = [];
@@ -59,6 +61,7 @@ public sealed partial class NativeToolApprovalTests
                 string input = string.Join("\n", request.Select(message => message.Text));
                 Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(input) + 73, 1, MaxSummaryBytes);
                 SummaryInputs.Add(input);
+                if (PendingSummary is { } pending) return pending.Task;
                 if (FailSummary || Summaries == FailAfterSummaries) throw new HttpRequestException("Summary unavailable");
                 Summaries++;
                 return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, $"Earlier decisions {Summaries}")));
@@ -98,13 +101,17 @@ public sealed partial class NativeToolApprovalTests
         return (fixture, fixture.Services.GetRequiredService<IGatewaySessionStore>().CreateSession("agent", "helper", owner), token);
     }
 
-    private static async Task<List<Narad.Contracts.NaradPersistedEvent>> SendTurnAsync(IServiceProvider services, GatewaySession session, string message, string? assetId = null)
+    private static async Task<List<Narad.Contracts.NaradPersistedEvent>> SendTurnAsync(IServiceProvider services, GatewaySession session, string message, string? assetId = null, Func<Task>? onRunStarted = null)
     {
         var request = new JsonObject { ["target_id"] = session.TargetId, ["session_id"] = session.Id, ["user_id"] = session.OwnerUserId, ["message"] = message, ["source"] = "chat" };
         if (assetId is not null) request["assetIds"] = new JsonArray(JsonValue.Create(assetId));
         var events = new List<Narad.Contracts.NaradPersistedEvent>();
         await foreach (var item in services.GetRequiredService<IChatGatewayService>().StreamChatAsync(
-            JsonSerializer.SerializeToElement(request, KautukaJsonContext.Default.JsonObject), cancellationToken: TestContext.Current.CancellationToken)) events.Add(item);
+            JsonSerializer.SerializeToElement(request, KautukaJsonContext.Default.JsonObject), cancellationToken: TestContext.Current.CancellationToken))
+        {
+            events.Add(item);
+            if (item.EventType == NaradEventTypes.RunStarted && onRunStarted is not null) await onRunStarted();
+        }
         Assert.DoesNotContain(events, item => item.EventType == Narad.Contracts.NaradEventTypes.RunError);
         return events;
     }
@@ -193,7 +200,7 @@ public sealed partial class NativeToolApprovalTests
         for (int turn = 0; turn < 32 && crossings < 2; turn++)
         {
             string message = $"turn {turn} " + new string('x', 1600);
-            int estimate = maf.EstimateContextTokens(session, config.GetCurrent().Memory) + SessionContextEstimator.EstimateUserMessageTokens(message);
+            int estimate = maf.EstimateContextTokens(session, config.GetCurrent().Memory).GetValueOrDefault() + SessionContextEstimator.EstimateUserMessageTokens(message);
             int before = model.Summaries;
             await SendTurnAsync(fixture.Services, session, message);
             if (model.Summaries == before) continue;
@@ -210,12 +217,98 @@ public sealed partial class NativeToolApprovalTests
     }
 
     [Fact]
+    public async Task AutomaticCompactionDeadlineLetsTheOriginalTurnProceed()
+    {
+        var config = new CompactionConfiguration { SeparateSummaryModel = true };
+        var model = new CompactionModel();
+        var (host, session, _) = await StartChatAsync(config, model, AIFunctionFactory.Create(() => "done", "example"));
+        await using var fixture = host;
+        for (int i = 0; i < 4; i++)
+            await SendTurnAsync(fixture.Services, session, $"Older exchange {i}.");
+        var pending = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        model.PendingSummary = pending;
+        config.Window = 100;
+        var ct = TestContext.Current.CancellationToken;
+        var database = fixture.Services.GetRequiredService<KautukaDatabase>();
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(database.ConnectionString);
+        await connection.OpenAsync(ct);
+        using var command = connection.CreateCommand();
+        const string refusePause = """
+            CREATE TRIGGER refuse_pause BEFORE UPDATE OF auto_suspended ON maf_session_context
+            WHEN NEW.auto_suspended = 1 BEGIN SELECT RAISE(ABORT, 'pause write unavailable'); END
+            """;
+        async Task DropRefusalAsync()
+        {
+            // The normal runtime validates the SQLite schema after RunStarted.
+            command.CommandText = "DROP TRIGGER refuse_pause";
+            await command.ExecuteNonQueryAsync(ct);
+        }
+        try
+        {
+            command.CommandText = refusePause;
+            await command.ExecuteNonQueryAsync(ct);
+            var events = await SendTurnAsync(fixture.Services, session, "Reply even when compaction is stuck.", onRunStarted: DropRefusalAsync)
+                .WaitAsync(TimeSpan.FromSeconds(25), TestContext.Current.CancellationToken);
+            Assert.Single(model.SummaryInputs);
+            Assert.Contains(events, evt => evt.EventJson.Contains("paused in this Gateway instance", StringComparison.Ordinal));
+            Assert.Contains(events, evt => evt.EventType == NaradEventTypes.RunFinished);
+            Assert.Contains(model.LastRequest, message => message.Text == "Older exchange 0.");
+
+            command.CommandText = refusePause;
+            await command.ExecuteNonQueryAsync(ct);
+            var followUp = await SendTurnAsync(fixture.Services, session, "Continue while the pause write is unavailable.", onRunStarted: DropRefusalAsync);
+            Assert.DoesNotContain(followUp, evt => evt.EventJson.Contains("Automatic compaction is paused", StringComparison.Ordinal));
+            Assert.Single(model.SummaryInputs);
+            await SendTurnAsync(fixture.Services, session, "Continue after the pause write recovers.");
+            Assert.Single(model.SummaryInputs);
+            Assert.True(fixture.Services.GetRequiredService<MafSessionStore>().ReadContext(session, config.GetCurrent().Memory).AutoSuspended);
+        }
+        finally
+        {
+            pending.TrySetResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Too late.")));
+        }
+    }
+
+    [Fact]
+    public async Task UsageAndTranscriptWritesDoNotDeserializeSavedMafHistory()
+    {
+        var config = new CompactionConfiguration { UseDefaultWindow = true };
+        var model = new CompactionModel();
+        var (host, session, token) = await StartChatAsync(config, model, AIFunctionFactory.Create(() => "done", "example"));
+        await using var fixture = host;
+        await SendTurnAsync(fixture.Services, session, "Make a saved estimate.");
+        var ct = TestContext.Current.CancellationToken;
+        string url = $"/api/sessions/{session.Id}/context-usage";
+        using var measured = await fixture.SendJsonAsync(HttpMethod.Get, url, null, token);
+        Assert.Equal(CompactionConfiguration.SummaryFallbackWindow, measured.RootElement.GetProperty("windowTokens").GetInt32());
+        Assert.Equal(80, measured.RootElement.GetProperty("thresholdPercent").GetInt32());
+        var database = fixture.Services.GetRequiredService<KautukaDatabase>();
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(database.ConnectionString);
+        await connection.OpenAsync(ct);
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE maf_sessions SET stateJson = 'unreadable' WHERE session_id = $sid";
+        command.Parameters.AddWithValue("$sid", session.Id);
+        Assert.Equal(1, await command.ExecuteNonQueryAsync(ct));
+        using var cached = await fixture.SendJsonAsync(HttpMethod.Get, url, null, token);
+        Assert.Equal(measured.RootElement.GetProperty("estimatedTokens").GetInt32(), cached.RootElement.GetProperty("estimatedTokens").GetInt32());
+
+        command.CommandText = "DELETE FROM maf_session_context WHERE session_id = $sid";
+        Assert.Equal(1, await command.ExecuteNonQueryAsync(ct));
+        var stores = fixture.Services.GetRequiredService<IGatewaySessionStore>();
+        var recorded = stores.AppendUserMessage(session.Id, new GatewayMessage("recorded-after-corruption", "user",
+            "Keep this transcript message.", DateTimeOffset.UtcNow.ToString("O"), false, null, null));
+        Assert.Contains(recorded.Messages, message => message.Id == "recorded-after-corruption");
+        using var unknown = await fixture.SendJsonAsync(HttpMethod.Get, url, null, token);
+        Assert.Equal(JsonValueKind.Null, unknown.RootElement.GetProperty("estimatedTokens").ValueKind);
+    }
+
+    [Fact]
     public async Task AttachmentAwareCompactionUsesBoundedTextOnlyWorkingNotes()
     {
         using var directory = new ObservationDirectory();
-        var config = new CompactionConfiguration { Window = 6000, SeparateSummaryModel = true };
-        var model = new CompactionModel { MaxSummaryBytes = CompactionConfiguration.SummaryFallbackWindow };
-        string toolResult = "RESULT_START " + new string('x', 8500) + " RESULT_END";
+        var config = new CompactionConfiguration { Window = 8000, SeparateSummaryModel = true };
+        var model = new CompactionModel { MaxSummaryBytes = CompactionConfiguration.SummaryFallbackWindow * 3 };
+        string toolResult = "RESULT_START " + new string('x', 15500) + " RESULT_END";
         var (host, session, token) = await StartChatAsync(config, model, AIFunctionFactory.Create((string key) => toolResult, "lookup"), directory.Root);
         await using var fixture = host;
         var ct = TestContext.Current.CancellationToken;
@@ -245,12 +338,11 @@ public sealed partial class NativeToolApprovalTests
         await maf.SaveAsync(session.Id, session.TargetId, "agent", JsonSerializer.SerializeToElement(snapshot, KautukaJsonContext.Default.JsonNode), ct);
 
         using var usage = await fixture.SendJsonAsync(HttpMethod.Get, $"/api/sessions/{session.Id}/context-usage", null, token);
-        Assert.InRange(usage.RootElement.GetProperty("estimatedTokens").GetInt32(), 4300, 12000);
+        Assert.InRange(usage.RootElement.GetProperty("estimatedTokens").GetInt32(), 4300, 16000);
         var memory = config.GetCurrent().Memory;
         Assert.Equal(24 + SessionContextEstimator.EstimateTextTokens("Extracted worksheet text") + 3 * memory.CompactionPdfPageTokens,
             SessionContextEstimator.EstimateMessageTokens(pdf, memory));
 
-        var compactor = fixture.Services.GetRequiredService<ISessionCompactionService>();
         model.FailAfterSummaries = 1;
         config.Window = 4000;
         var events = await SendTurnAsync(fixture.Services, session, "Continue after the failed compact.");
@@ -259,12 +351,22 @@ public sealed partial class NativeToolApprovalTests
             && item.EventJson.Contains("Try a different compaction model", StringComparison.Ordinal));
         Assert.Contains(model.LastRequest, message => message.Text.StartsWith("I need the report by Friday.", StringComparison.Ordinal));
         Assert.DoesNotContain(model.LastRequest, IsMarkedSummary);
+        int summaryCallsAfterFailure = model.SummaryInputs.Count;
+        await fixture.RestartAsync();
+        events = await SendTurnAsync(fixture.Services, session, "Continue without retrying.", uploaded.Id);
+        Assert.Equal(summaryCallsAfterFailure, model.SummaryInputs.Count);
+        Assert.DoesNotContain(events, item => item.EventJson.Contains("Automatic compaction is paused", StringComparison.Ordinal));
 
         using var failed = await fixture.SendAsync(HttpMethod.Post, commandPath, new { message = "/compact" }, token);
         Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, failed.StatusCode);
         Assert.Contains("Advanced settings", await failed.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
         model.FailAfterSummaries = null;
+        var compactor = fixture.Services.GetRequiredService<ISessionCompactionService>();
+        int beforeManual = model.SummaryInputs.Count;
         Assert.Equal(CompactionStatus.Applied, (await compactor.CompactManualAsync(session.Id, ct)).Status);
+        Assert.InRange(model.SummaryInputs.Count - beforeManual, 2, 4);
+        var resumedStore = fixture.Services.GetRequiredService<MafSessionStore>();
+        Assert.False(resumedStore.ReadContext(session, config.GetCurrent().Memory).AutoSuspended);
         string notesInput = string.Join("\n", model.SummaryInputs);
         Assert.Contains("I need the report by Friday.", notesInput, StringComparison.Ordinal);
         Assert.Contains("what the helper already told them", notesInput, StringComparison.Ordinal);
@@ -304,11 +406,14 @@ public sealed partial class NativeToolApprovalTests
         Assert.Equal(CompactionStatus.Applied, (await compactor.CompactManualAsync(session.Id, ct)).Status);
         int summariesBeforeApproval = model.Summaries;
         await SendTurnAsync(fixture.Services, session, "lookup value");
-        // The previous version saved the same approval record and MAF history, without the prompt-size entry.
-        var maf = fixture.Services.GetRequiredService<MafSessionStore>();
-        JsonNode legacy = JsonNode.Parse((await maf.LoadAsync(session.Id, ct))!.Value.GetRawText())!;
-        Assert.True(legacy["stateBag"]!.AsObject().Remove(MafSessionStore.PromptTokensKey));
-        await maf.SaveAsync(session.Id, session.TargetId, "agent", JsonSerializer.SerializeToElement(legacy, KautukaJsonContext.Default.JsonNode), ct);
+        // Restore the previous registry layout. The MAF and approval serializers are unchanged.
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(fixture.Services.GetRequiredService<KautukaDatabase>().ConnectionString))
+        {
+            await connection.OpenAsync(ct);
+            using var command = connection.CreateCommand();
+            command.CommandText = "DROP TABLE maf_session_context";
+            await command.ExecuteNonQueryAsync(ct);
+        }
         await fixture.RestartAsync();
         compactor = fixture.Services.GetRequiredService<ISessionCompactionService>();
         var approvals = fixture.Services.GetRequiredService<IGatewayApprovalStore>();

@@ -26,7 +26,7 @@ export const compactionFields = [
   ['compactionSummaryTokens', 'Summary output tokens', 512],
   ['compactionImageTokens', 'Estimated tokens per image', 512],
   ['compactionPdfPageTokens', 'Estimated tokens per PDF page', 768],
-  ['compactionDefaultWindowTokens', 'Default compaction model window', 8192],
+  ['compactionDefaultWindowTokens', 'Default model context window', 32000],
 ] as const;
 
 type CompactionField = (typeof compactionFields)[number][0];

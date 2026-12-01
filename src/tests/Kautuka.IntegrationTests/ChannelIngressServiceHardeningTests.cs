@@ -734,19 +734,24 @@ public sealed class ChannelIngressServiceHardeningTests
             ]}}}
             """);
         await fixture.MafSessions.SaveAsync(session.Id, "agent-1", "agent", persisted.RootElement, ct);
+        fixture.CompactionProvider.Fail = true;
+        await CompactAsync("compact-failed", "Try a different compaction model");
+        fixture.CompactionProvider.Fail = false;
         await CompactAsync("compact-done", "Session compacted");
         await CompactAsync("compact-noop", "Only recent exchanges remain");
     }
 
     private sealed class ChannelSummaryProvider : IAiClientProvider
     {
+        public bool Fail { get; set; }
         public string ProviderType => "ollama";
-        public IChatClient TryCreate(JsonObject settings, string modelName, string? apiKey) => new ChannelSummaryClient();
+        public IChatClient TryCreate(JsonObject settings, string modelName, string? apiKey) => new ChannelSummaryClient(Fail);
 
-        private sealed class ChannelSummaryClient() : DelegatingChatClient(new ScriptedOllamaChatClient())
+        private sealed class ChannelSummaryClient(bool fail) : DelegatingChatClient(new ScriptedOllamaChatClient())
         {
             public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
-                => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Completed the older work.")));
+                => fail ? Task.FromException<ChatResponse>(new HttpRequestException("Summary unavailable"))
+                    : Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Completed the older work.")));
         }
     }
 
@@ -4416,7 +4421,7 @@ public sealed class ChannelIngressServiceHardeningTests
             });
             MafSessions = new MafSessionStore(database);
             ISessionCompactionService compaction = useCompaction
-                ? new SessionCompactionService(SessionStore, configProvider, new KautukaAiClientFactory([new ChannelSummaryProvider()], null!),
+                ? new SessionCompactionService(SessionStore, configProvider, new KautukaAiClientFactory([CompactionProvider], null!),
                     MafSessions, ActiveApprovalStore, State, NullLogger<SessionCompactionService>.Instance)
                 : new NoOpSessionCompactionService();
             var sessionLifecycleService = new SessionLifecycleService(SessionStore, configProvider, Publisher);
@@ -4477,6 +4482,7 @@ public sealed class ChannelIngressServiceHardeningTests
         public string SqlitePath => temp.SqlitePath;
 
         public MafSessionStore MafSessions { get; }
+        public ChannelSummaryProvider CompactionProvider { get; } = new();
         public string DatabaseConnectionString => database.ConnectionString;
 
         public GatewaySessionStore SessionStore { get; }

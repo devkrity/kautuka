@@ -48,32 +48,40 @@ internal static partial class SessionContextEstimator
     }
 
     public static int EstimateMessageTokens(ChatMessage message, MemorySettings settings)
-    {
-        long total = perMessageOverheadTokens;
-        foreach (AIContent content in message.Contents)
-        {
-            total += content switch
-            {
-                TextContent text => EstimateTextTokens(text.Text),
-                TextReasoningContent reasoning => EstimateTextTokens(reasoning.Text),
-                FunctionCallContent call => (long)perToolCallOverheadTokens + EstimateTextTokens(call.Name)
-                    + (call.Arguments?.Sum(argument => (long)EstimateTextTokens(argument.Key) + EstimateTextTokens(argument.Value?.ToString())) ?? 0),
-                FunctionResultContent result => EstimateTextTokens(result.Result?.ToString()),
-                DataContent data when data.MediaType.Equals("application/pdf", StringComparison.OrdinalIgnoreCase)
-                    => (long)settings.CompactionPdfPageTokens * EstimatePdfPages(data.Data.Span),
-                DataContent data => EstimateMediaTokens(data.MediaType, settings),
-                UriContent uri => EstimateMediaTokens(uri.MediaType, settings),
-                HostedFileContent file => EstimateMediaTokens(file.MediaType, settings),
-                _ => 0,
-            };
-        }
-        return (int)Math.Min(int.MaxValue, total);
-    }
+        => Measure([message]).Estimate(settings);
 
-    private static int EstimateMediaTokens(string? mediaType, MemorySettings settings)
-        => string.Equals(mediaType, "application/pdf", StringComparison.OrdinalIgnoreCase)
-            ? settings.CompactionPdfPageTokens
-            : settings.CompactionImageTokens;
+    public static SessionContextSize Measure(IEnumerable<ChatMessage> messages)
+    {
+        long text = 0, images = 0, pages = 0;
+        foreach (ChatMessage message in messages)
+        {
+            text += perMessageOverheadTokens;
+            foreach (AIContent content in message.Contents)
+            {
+                switch (content)
+                {
+                    case DataContent data when data.MediaType.Equals("application/pdf", StringComparison.OrdinalIgnoreCase):
+                        pages += EstimatePdfPages(data.Data.Span);
+                        break;
+                    case UriContent uri when string.Equals(uri.MediaType, "application/pdf", StringComparison.OrdinalIgnoreCase):
+                    case HostedFileContent file when string.Equals(file.MediaType, "application/pdf", StringComparison.OrdinalIgnoreCase):
+                        pages++;
+                        break;
+                    case DataContent or UriContent or HostedFileContent:
+                        images++;
+                        break;
+                    case TextContent value: text += EstimateTextTokens(value.Text); break;
+                    case TextReasoningContent reasoning: text += EstimateTextTokens(reasoning.Text); break;
+                    case FunctionCallContent call:
+                        text += perToolCallOverheadTokens + EstimateTextTokens(call.Name)
+                            + (call.Arguments?.Sum(argument => (long)EstimateTextTokens(argument.Key) + EstimateTextTokens(argument.Value?.ToString())) ?? 0);
+                        break;
+                    case FunctionResultContent result: text += EstimateTextTokens(result.Result?.ToString()); break;
+                }
+            }
+        }
+        return new(text, images, pages);
+    }
 
     // Common PDFs expose individual page dictionaries. Compressed or remote page trees
     // fall back to one page when the number is unavailable.
@@ -103,4 +111,10 @@ internal static partial class SessionContextEstimator
         => string.IsNullOrWhiteSpace(value)
             ? 0
             : Math.Max(1, (int)((Encoding.UTF8.GetByteCount(value) + 3L) / 4));
+}
+
+internal readonly record struct SessionContextSize(long TextTokens, long ImageCount, long PdfPages)
+{
+    public int Estimate(MemorySettings settings, long prompt = 0)
+        => (int)Math.Min(int.MaxValue, prompt + TextTokens + ImageCount * settings.CompactionImageTokens + PdfPages * settings.CompactionPdfPageTokens);
 }

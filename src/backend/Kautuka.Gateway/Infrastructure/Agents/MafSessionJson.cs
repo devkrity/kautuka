@@ -25,28 +25,17 @@ internal static class MafSessionJson
         ArgumentNullException.ThrowIfNull(agent);
         ArgumentNullException.ThrowIfNull(session);
 
-        if (agent is ChatClientAgent { ChatHistoryProvider: InMemoryChatHistoryProvider history })
-        {
-            StripFromMessages(history.GetMessages(session));
-            return;
-        }
-
-        StripFromStateBag(session);
+        StripFromMessages(GetHistory(agent, session));
     }
 
-    private static void StripFromStateBag(AgentSession session)
+    internal static IReadOnlyList<ChatMessage> GetHistory(AIAgent agent, AgentSession session)
     {
-        // Default InMemoryChatHistoryProvider state key (provider type name).
-        if (!session.StateBag.TryGetValue(
-                "InMemoryChatHistoryProvider",
-                out InMemoryChatHistoryProvider.State? state,
-                AgentAbstractionsJsonUtilities.DefaultOptions)
-            || state?.Messages is null)
-        {
-            return;
-        }
+        if (agent is ChatClientAgent { ChatHistoryProvider: InMemoryChatHistoryProvider history })
+            return history.GetMessages(session);
 
-        StripFromMessages(state.Messages);
+        // Default InMemoryChatHistoryProvider state key (provider type name).
+        return session.StateBag.TryGetValue("InMemoryChatHistoryProvider", out InMemoryChatHistoryProvider.State? state,
+            AgentAbstractionsJsonUtilities.DefaultOptions) && state?.Messages is { } messages ? messages : [];
     }
 
     private static void StripFromMessages(IEnumerable<ChatMessage> messages)

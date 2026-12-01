@@ -5,7 +5,6 @@ using System.Text.Json.Nodes;
 using Kautuka.Gateway.Domain.Sessions;
 
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.AI;
 
 namespace Kautuka.Gateway.Infrastructure.Agents;
 
@@ -37,28 +36,43 @@ internal sealed class MafSessionStore(KautukaDatabase db)
 
     internal const string PromptTokensKey = "KautukaPromptTokens";
 
-    internal int EstimateContextTokens(GatewaySession session, MemorySettings settings)
+    internal int? EstimateContextTokens(GatewaySession session, MemorySettings settings)
+        => ReadContext(session, settings).EstimatedTokens;
+
+    internal (int? EstimatedTokens, bool AutoSuspended) ReadContext(GatewaySession session, MemorySettings settings)
     {
-        // Read only the fields restored into model context. Other state-bag entries do not consume context.
         using var connection = new SqliteConnection(db.ConnectionString);
         connection.Open();
         using var cmd = connection.CreateCommand();
-        cmd.CommandText = $"""
-            SELECT json_extract(stateJson, '$.stateBag.InMemoryChatHistoryProvider.messages'),
-                   CAST(json_extract(stateJson, '$.stateBag.{PromptTokensKey}') AS INTEGER)
-            FROM maf_sessions WHERE session_id = $sid
+        cmd.CommandText = """
+            SELECT context.text_tokens, context.image_count, context.pdf_pages, context.prompt_tokens, context.auto_suspended
+            FROM maf_sessions AS session LEFT JOIN maf_session_context AS context USING (session_id)
+            WHERE session.session_id = $sid
             """;
         cmd.Parameters.AddWithValue("$sid", session.Id);
         using var reader = cmd.ExecuteReader();
-        bool found = reader.Read();
-        ChatMessage[] messages = found && !reader.IsDBNull(0)
-            ? JsonSerializer.Deserialize(reader.GetString(0), KautukaJsonContext.Default.ChatMessageArray) ?? []
-            : [];
-        long history = messages.Length > 0
-            ? messages.Sum(message => (long)SessionContextEstimator.EstimateMessageTokens(message, settings))
-            : SessionContextEstimator.EstimateTextTokens(session.CompactSummary);
-        long prompt = found && !reader.IsDBNull(1) ? reader.GetInt64(1) : SessionContextEstimator.EstimateTokens([], settings.InjectionTokenBudget);
-        return (int)Math.Min(int.MaxValue, history + prompt);
+        int fallbackPrompt = SessionContextEstimator.EstimateTokens([], settings.InjectionTokenBudget);
+        if (!reader.Read())
+            return (fallbackPrompt + SessionContextEstimator.EstimateTextTokens(session.CompactSummary), false);
+        bool suspended = !reader.IsDBNull(4) && reader.GetBoolean(4);
+        if (reader.IsDBNull(0)) return (null, suspended);
+        long prompt = reader.IsDBNull(3) ? fallbackPrompt : reader.GetInt64(3);
+        return (new SessionContextSize(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2)).Estimate(settings, prompt), suspended);
+    }
+
+    internal async Task<bool> SuspendAutomaticCompactionAsync(string sessionId, CancellationToken ct)
+    {
+        using var connection = new SqliteConnection(db.ConnectionString);
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        using var cmd = connection.CreateCommand();
+        cmd.CommandTimeout = 1;
+        cmd.CommandText = """
+            INSERT INTO maf_session_context (session_id, auto_suspended)
+            SELECT session_id, 1 FROM maf_sessions WHERE session_id = $sid
+            ON CONFLICT(session_id) DO UPDATE SET auto_suspended = 1
+            """;
+        cmd.Parameters.AddWithValue("$sid", sessionId);
+        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
     }
 
     public async Task<JsonElement?> LoadAsync(string sessionId, CancellationToken ct)
@@ -241,42 +255,91 @@ internal sealed class MafSessionStore(KautukaDatabase db)
         string entityId,
         string entityType,
         JsonElement state,
-        CancellationToken ct)
+        CancellationToken ct,
+        SessionContextSize? measured = null)
     {
+        JsonElement cleaned = StripApprovalContentItems(state);
+        long? prompt = null;
+        if (cleaned.TryGetProperty("stateBag", out var bag) && bag.TryGetProperty(PromptTokensKey, out var promptValue)
+            && promptValue.ValueKind == JsonValueKind.String
+            && long.TryParse(promptValue.GetString(), System.Globalization.CultureInfo.InvariantCulture, out long tokens))
+            prompt = tokens;
+        if (measured is null && TryGetHistory(cleaned, out var history))
+        {
+            try
+            {
+                measured = SessionContextEstimator.Measure(history.Deserialize(KautukaJsonContext.Default.ChatMessageArray) ?? []);
+            }
+            catch (JsonException)
+            {
+                // A legacy payload without a readable estimate remains usable by its original reader.
+            }
+        }
+
         using var connection = new SqliteConnection(db.ConnectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
+#pragma warning disable CA2007 // Async transaction disposal needs no synchronization context.
+        await using System.Data.Common.DbTransaction transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+#pragma warning restore CA2007
         using var cmd = connection.CreateCommand();
+        cmd.Transaction = (SqliteTransaction)transaction;
         cmd.CommandText = """
             INSERT INTO maf_sessions (session_id, entityId, entityType, stateJson, updated_at)
             VALUES ($sid, $eid, $etype, $state, $now)
             ON CONFLICT(session_id) DO UPDATE SET
-                entityId   = excluded.entityId,
-                entityType = excluded.entityType,
-                stateJson  = excluded.stateJson,
-                updated_at  = excluded.updated_at
+                entityId = excluded.entityId, entityType = excluded.entityType,
+                stateJson = excluded.stateJson, updated_at = excluded.updated_at;
+            INSERT INTO maf_session_context (session_id, text_tokens, image_count, pdf_pages, prompt_tokens)
+            VALUES ($sid, $text, $images, $pages, $prompt)
+            ON CONFLICT(session_id) DO UPDATE SET text_tokens = excluded.text_tokens, image_count = excluded.image_count,
+                pdf_pages = excluded.pdf_pages, prompt_tokens = excluded.prompt_tokens;
             """;
         cmd.Parameters.AddWithValue("$sid", sessionId);
         cmd.Parameters.AddWithValue("$eid", entityId);
         cmd.Parameters.AddWithValue("$etype", entityType);
-        cmd.Parameters.AddWithValue("$state", StripApprovalContentItems(state).GetRawText());
+        cmd.Parameters.AddWithValue("$state", cleaned.GetRawText());
         cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        cmd.Parameters.AddWithValue("$prompt", prompt is long value ? value : DBNull.Value);
+        BindSize(cmd, measured);
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task<bool> ReplaceHistoryAsync(string sessionId, JsonArray messages, CancellationToken ct)
+    public async Task<bool> ReplaceHistoryAsync(string sessionId, JsonArray messages, SessionContextSize measured, CancellationToken ct)
     {
         using var connection = new SqliteConnection(db.ConnectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
+#pragma warning disable CA2007 // Async transaction disposal needs no synchronization context.
+        await using System.Data.Common.DbTransaction transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+#pragma warning restore CA2007
         using var cmd = connection.CreateCommand();
+        cmd.Transaction = (SqliteTransaction)transaction;
         cmd.CommandText = """
             UPDATE maf_sessions SET stateJson = json_set(stateJson, '$.stateBag.InMemoryChatHistoryProvider.messages', json($messages)),
                                     updated_at = $now
-            WHERE session_id = $sid
+            WHERE session_id = $sid;
             """;
         cmd.Parameters.AddWithValue("$messages", messages.ToJsonString());
         cmd.Parameters.AddWithValue("$sid", sessionId);
         cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+        if (await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1) return false;
+        cmd.CommandText = """
+            INSERT INTO maf_session_context (session_id, text_tokens, image_count, pdf_pages)
+            VALUES ($sid, $text, $images, $pages)
+            ON CONFLICT(session_id) DO UPDATE SET text_tokens = excluded.text_tokens, image_count = excluded.image_count,
+                pdf_pages = excluded.pdf_pages, auto_suspended = 0;
+            """;
+        BindSize(cmd, measured);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return true;
+    }
+
+    private static void BindSize(SqliteCommand command, SessionContextSize? measured)
+    {
+        command.Parameters.AddWithValue("$text", measured.HasValue ? measured.Value.TextTokens : DBNull.Value);
+        command.Parameters.AddWithValue("$images", measured.HasValue ? measured.Value.ImageCount : DBNull.Value);
+        command.Parameters.AddWithValue("$pages", measured.HasValue ? measured.Value.PdfPages : DBNull.Value);
     }
 
     public async Task DeleteAsync(string sessionId, CancellationToken ct)
@@ -284,7 +347,7 @@ internal sealed class MafSessionStore(KautukaDatabase db)
         using var connection = new SqliteConnection(db.ConnectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         using var cmd = connection.CreateCommand();
-        cmd.CommandText = "DELETE FROM maf_sessions WHERE session_id = $sid";
+        cmd.CommandText = "DELETE FROM maf_session_context WHERE session_id = $sid; DELETE FROM maf_sessions WHERE session_id = $sid";
         cmd.Parameters.AddWithValue("$sid", sessionId);
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
@@ -306,7 +369,7 @@ internal sealed class MafSessionStore(KautukaDatabase db)
         {
             using var cmd = connection.CreateCommand();
             cmd.Transaction = (SqliteTransaction)transaction;
-            cmd.CommandText = "DELETE FROM maf_sessions WHERE session_id = $sid";
+            cmd.CommandText = "DELETE FROM maf_session_context WHERE session_id = $sid; DELETE FROM maf_sessions WHERE session_id = $sid";
             cmd.Parameters.AddWithValue("$sid", sessionId);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
