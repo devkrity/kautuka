@@ -281,6 +281,14 @@ internal sealed partial class AgentChatService
             approvalUserId = approvalSession.OwnerUserId;
         }
 
+        bool hasMalformedCall = packedRequests.Any(static request => request.ToolCall is FunctionCallContent { Exception: not null });
+        if (hasMalformedCall && malformedRetries >= limits.MalformedToolCallRetries)
+        {
+            throw new ModelToolCallException("malformed_tool_call_retry_limit",
+                "The model sent unreadable tool arguments and has no retries left. Retry the message.");
+        }
+
+        int retriesUsed = malformedRetries + (hasMalformedCall ? 1 : 0);
         PlatformConfiguration platformConfiguration = platformConfigurationProvider.GetCurrent();
         AgentToolInvocationContextState? agentToolInvocationContext = AgentToolInvocationContext.Current;
         var autoResponses = new List<ToolApprovalResponseInfo>();
@@ -428,7 +436,8 @@ internal sealed partial class AgentChatService
                     JsonSerializer.Serialize(io.Runtime.EffectiveBehavior, KautukaJsonContext.Default.EffectiveRunBehavior),
                     activeElapsed,
                     packedRequestIds,
-                    packedResults.Count > 0 ? packedResults : null);
+                    packedResults.Count > 0 ? packedResults : null,
+                    malformedRetriesUsed: retriesUsed);
                 wait = GetRunWaitStateStore().PauseRunForApproval(new RunWaitStateCreateRequest(
                     continuationRunId,
                     io.RunId,
@@ -527,11 +536,6 @@ internal sealed partial class AgentChatService
             return new PackedApprovalFinalizeOutcome(null, hitlRequestCount, PauseForHitl: false);
         }
 
-        if (malformedResponses.Count > 0 && malformedRetries >= limits.MalformedToolCallRetries)
-        {
-            throw new ModelToolCallException("malformed_tool_call_retry_limit",
-                "The model sent unreadable tool arguments and has no retries left. Retry the message.");
-        }
         foreach (ToolApprovalResponseInfo autoResponse in autoResponses)
         {
             await io.EmitToolCallStart(
@@ -566,7 +570,77 @@ internal sealed partial class AgentChatService
             io.RuntimeEventContext,
             io.MessageLifecycle,
             runActivity,
-            malformedRetries: malformedRetries + (malformedResponses.Count > 0 ? 1 : 0)).ConfigureAwait(false);
+            malformedRetries: retriesUsed).ConfigureAwait(false);
         return new PackedApprovalFinalizeOutcome(continuation, hitlRequestCount, PauseForHitl: false);
+    }
+
+    private async ValueTask PauseParentForNestedApprovalAsync(
+        string sessionId,
+        string agentId,
+        string? userId,
+        string runId,
+        string? continuationRunId,
+        GatewayChatApprovalRequest approvalRequest,
+        AgentToolCallerContextState callerContext,
+        IReadOnlyList<GatewayConversationAsset> checkpointGeneratedAssets,
+        Activity? runActivity,
+        int malformedRetries)
+    {
+        string toolCallId = callerContext.CallerToolCallId;
+        string toolName = callerContext.CallerToolName;
+        if (string.IsNullOrWhiteSpace(continuationRunId))
+        {
+            throw new InvalidOperationException($"AAAT approval '{approvalRequest.RequestId}' has no parent continuation run.");
+        }
+
+        IAgentToolInvocationLinkStore invocationLinkStore = GetAgentToolInvocationLinkStore();
+        GatewayToolApprovalRequest? storedApproval = approvalStore.GetById(approvalRequest.RequestId);
+        AgentToolInvocationLink? link = invocationLinkStore.GetByApprovalRequestId(approvalRequest.RequestId);
+        string? resolvedChildAgentId = approvalRequest.AgentId ?? storedApproval?.AgentId ?? link?.ChildAgentId;
+        string? resolvedChildRunId = approvalRequest.RunId ?? storedApproval?.RunId ?? link?.ChildRunId;
+        if (link is null
+            || string.IsNullOrWhiteSpace(link.ChildSessionId)
+            || !string.Equals(link.CallerToolCallId, toolCallId, StringComparison.Ordinal)
+            || !string.Equals(link.CallerSessionId, sessionId, StringComparison.Ordinal)
+            || !string.Equals(link.CallerRunId, callerContext.CallerRunId, StringComparison.Ordinal)
+            || !string.Equals(link.ChildRunId, resolvedChildRunId, StringComparison.Ordinal)
+            || !string.Equals(link.ChildAgentId, resolvedChildAgentId, StringComparison.Ordinal)
+            || !string.Equals(link.RootRunId, callerContext.RootRunId, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"AAAT approval '{approvalRequest.RequestId}' has incomplete parent/child lineage.");
+        }
+
+        string sessionStateJson = callerContext.PreExecSessionStateJson
+            ?? throw new InvalidOperationException("AAAT parent continuation is missing the pre-execution session snapshot.");
+        string behaviorJson = callerContext.PreExecBehaviorJson
+            ?? throw new InvalidOperationException("AAAT parent continuation is missing the pre-execution behavior snapshot.");
+
+        if (malformedRetries > 0)
+        {
+            behaviorJson = RunClockEnvelope.Wrap(behaviorJson, RunClockEnvelope.Unwrap(behaviorJson).Elapsed,
+                malformedRetriesUsed: malformedRetries);
+        }
+
+        GetRunWaitStateStore().PauseRunForChild(new RunWaitStateCreateRequest(
+            continuationRunId,
+            runId,
+            "agent",
+            agentId,
+            sessionId,
+            agentId,
+            userId ?? callerContext?.UserId,
+            CorrelationId: link.ChildSessionId,
+            sessionStateJson,
+            behaviorJson,
+            BuildArtifactManifestJson(checkpointGeneratedAssets),
+            ToolCallId: toolCallId,
+            ToolName: toolName,
+            ApprovalRequestId: link.ApprovalRequestId,
+            ChildSessionId: link.ChildSessionId,
+            ParentRunId: runId,
+            RootRunId: link.RootRunId,
+            ChildRunId: link.ChildRunId,
+            CanonicalEventId: link.CanonicalEventId,
+            TraceContext: AgentRunHostCallTracer.CaptureRunTraceContext(runActivity, runId)));
     }
 }

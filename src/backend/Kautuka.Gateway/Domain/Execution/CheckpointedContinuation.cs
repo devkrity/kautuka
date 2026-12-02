@@ -25,7 +25,8 @@ internal sealed record AgentContinuationRequest(
     string? BoundaryType = null,
     IReadOnlyList<ContinuationArtifactManifestEntry>? ArtifactManifest = null,
     IReadOnlyList<GatewayToolCall>? PriorToolCalls = null,
-    TimeSpan ActiveElapsed = default);
+    TimeSpan ActiveElapsed = default,
+    int MalformedRetriesUsed = 0);
 
 internal sealed record ContinuationCheckpointCreateRequest(
     string ContinuationRunId,

@@ -175,16 +175,21 @@ public sealed partial class NativeToolApprovalTests
     }
 
     [Theory]
-    [InlineData(null, 3)]
-    [InlineData(0, 0)]
-    [InlineData(1, 1)]
-    public async Task MalformedToolCallRetriesUseTheSavedRuntimeSetting(int? setting, int expectedRetries)
+    [InlineData(null, 3, false)]
+    [InlineData(0, 0, false)]
+    [InlineData(1, 1, false)]
+    [InlineData(0, 0, true)]
+    public async Task MalformedToolCallRetriesUseTheSavedRuntimeSetting(int? setting, int expectedRetries, bool includeValidCall)
     {
         var model = new ExactApprovalModel(Enumerable.Range(0, 5)
-            .Select(index => new ChatMessage(ChatRole.Assistant, [
-                FunctionCallContent.CreateFromParsedArguments("{bad", $"malformed-{index}", "lookup",
-                    raw => JsonSerializer.Deserialize(raw, KautukaJsonContext.Default.DictionaryStringObject)!),
-            ])).ToArray());
+            .Select(index =>
+            {
+                FunctionCallContent malformed = FunctionCallContent.CreateFromParsedArguments("{bad", $"malformed-{index}", "lookup",
+                    raw => JsonSerializer.Deserialize(raw, KautukaJsonContext.Default.DictionaryStringObject)!);
+                return new ChatMessage(ChatRole.Assistant, includeValidCall
+                    ? [new FunctionCallContent("valid", "lookup", new Dictionary<string, object?>()), malformed]
+                    : [malformed]);
+            }).ToArray());
         int calls = 0;
         var tool = new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => ++calls, "lookup"));
         var (host, session, token) = await StartChatAsync(new CompactionConfiguration(), model, tool);
@@ -205,6 +210,71 @@ public sealed partial class NativeToolApprovalTests
         Assert.Empty(fixture.Services.GetRequiredService<IGatewayApprovalStore>().ListBySession(session.Id));
         Assert.Equal(expectedRetries + 1, model.Requests);
         Assert.Equal(0, calls);
+    }
+
+    [Theory]
+    [InlineData(null, 3, null, false)]
+    [InlineData(1, 1, null, false)]
+    [InlineData(3, 1, 1, false)]
+    [InlineData(1, 0, null, true)]
+    public async Task MalformedRetriesStaySpentAcrossApprovalAndRestart(
+        int? initialLimit, int retriesBeforePause, int? resumedLimit, bool malformedBesideApproval)
+    {
+        static FunctionCallContent Malformed(string id) => FunctionCallContent.CreateFromParsedArguments(
+            "{bad", id, "lookup", raw => JsonSerializer.Deserialize(raw, KautukaJsonContext.Default.DictionaryStringObject)!);
+
+        var replies = Enumerable.Range(0, retriesBeforePause)
+            .Select(index => new ChatMessage(ChatRole.Assistant, [Malformed($"bad-before-{index}")])).ToList();
+        FunctionCallContent approvedCall = ExactCall("valid-approval", "expected");
+        replies.Add(new ChatMessage(ChatRole.Assistant,
+            malformedBesideApproval ? [approvedCall, Malformed("bad-beside-approval")] : [approvedCall]));
+        replies.Add(new ChatMessage(ChatRole.Assistant, [Malformed("bad-after-approval")]));
+        var model = new ExactApprovalModel(replies);
+        var invocations = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var tool = new ApprovalRequiredAIFunction(AIFunctionFactory.Create((string key) =>
+        {
+            invocations.Enqueue(key);
+            return key;
+        }, "lookup"));
+
+        var (host, session, token) = await StartChatAsync(new CompactionConfiguration(), model, tool);
+        await using var fixture = host;
+        async Task SaveLimitAsync(int limit)
+        {
+            using var saved = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/system",
+                new { system = new { runtimeLimits = new { malformedToolCallRetries = limit } } }, token);
+        }
+        if (initialLimit is { } before)
+        {
+            await SaveLimitAsync(before);
+        }
+
+        var events = await SendTurnAsync(fixture.Services, session, "Use the lookup tool.");
+        Assert.Contains(events, item => item.EventType == NaradEventTypes.RunPaused);
+        Assert.Equal(retriesBeforePause + 1, model.Requests);
+        Assert.Empty(invocations);
+        var store = fixture.Services.GetRequiredService<IGatewayApprovalStore>();
+        var pending = Assert.Single(store.ListBySession(session.Id));
+        Assert.Equal("valid-approval", pending.ToolCallId);
+
+        if (resumedLimit is { } after)
+        {
+            await SaveLimitAsync(after);
+        }
+        await fixture.RestartAsync();
+        Assert.Equal(ThreadCommandStatus.Accepted,
+            (await ResolveExactApprovalAsync(fixture.Services, session, pending.Id, true)).Status);
+        await WaitForExactApprovalRunAsync(fixture.Services, pending.Id);
+
+        var history = fixture.Services.GetRequiredService<IRuntimeEventHistoryReader>()
+            .ReadSessionHistory(session.TargetId, session.Id);
+        var failure = Assert.Single(history, item => item.EventType == NaradEventTypes.RunError);
+        Assert.Equal(pending.RunId, failure.RunId);
+        Assert.Equal("malformed_tool_call_retry_limit",
+            NaradPersistedEventReader.ParseBody(failure).GetProperty("code").GetString());
+        Assert.Equal(retriesBeforePause + 2, model.Requests);
+        Assert.Equal("expected", Assert.Single(invocations));
+        Assert.Single(fixture.Services.GetRequiredService<IGatewayApprovalStore>().ListBySession(session.Id));
     }
 
     private static FunctionCallContent ExactCall(string callId, string key)

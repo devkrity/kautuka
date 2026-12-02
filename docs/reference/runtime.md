@@ -46,6 +46,10 @@ After an approved tool call runs, its journal records an error when the returned
 
 Packed approvals produce one journal record after every member has a decision. The record carries each member’s decision. Gateway waits for delivery of that record before it releases the pack’s continuation. A publication outage leaves the continuation paused while Gateway retries.
 
+A run can retry unreadable tool arguments up to the configured limit, which defaults to three. Approval pauses save the number of retries already used. The resumed run applies the current limit to that saved count.
+
+When memory search ranks notes for a helper, the prompt keeps that order as it applies the note count and token limits. Recency breaks ties between equally relevant notes.
+
 Child events that belong in a parent conversation and their parent records are saved in one journal transaction. Gateway repairs missing parent records on startup and renders recovered child activity in its original order.
 
 Administrators can load live package-proxy cache inventory on demand at `GET /api/runtime/diagnostics/pkgs-proxy/stats` (`AdminDiagnostics`). Gateway asks Manager to `podman exec kautuka-pkgs-proxy proxy stats -json`; Kautuka does not persist that payload. The host port stays unpublished.

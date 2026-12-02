@@ -459,7 +459,8 @@ internal sealed partial class AgentChatService
                 runtimeEventContext,
                 assistantMessageLifecycle,
                 runActivity,
-                isContinuationResume ? null : requestContext?.PreparedUserMessage);
+                isContinuationResume ? null : requestContext?.PreparedUserMessage,
+                malformedRetries: continuationRequest.MalformedRetriesUsed);
 
             RestoreRunActivity();
             await foreach (NaradPersistedEvent evt in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
@@ -929,7 +930,8 @@ internal sealed partial class AgentChatService
                                 suspension!.ApprovalRequest,
                                 suspension.CallerContext,
                                 checkpointGeneratedAssets,
-                                runActivity).ConfigureAwait(false);
+                                runActivity,
+                                malformedRetries).ConfigureAwait(false);
                             result = "waiting_on_child";
                             suppressPausedAssistantOutput = true;
                             activeToolCallId = null;
@@ -961,7 +963,8 @@ internal sealed partial class AgentChatService
                                 suspension!.ApprovalRequest,
                                 suspension.CallerContext,
                                 checkpointGeneratedAssets,
-                                runActivity).ConfigureAwait(false);
+                                runActivity,
+                                malformedRetries).ConfigureAwait(false);
                             result = "waiting_on_child";
                             suppressPausedAssistantOutput = true;
                             activeToolCallId = null;
@@ -1473,69 +1476,6 @@ internal sealed partial class AgentChatService
         => JsonSerializer.Serialize([
             .. artifactAssets.Select(static asset => new ContinuationArtifactManifestEntry(asset.Id, asset.FileName, asset.ContentType)),
         ], KautukaJsonContext.Default.ListContinuationArtifactManifestEntry);
-
-    private async ValueTask PauseParentForNestedApprovalAsync(
-        string sessionId,
-        string agentId,
-        string? userId,
-        string runId,
-        string? continuationRunId,
-        GatewayChatApprovalRequest approvalRequest,
-        AgentToolCallerContextState callerContext,
-        IReadOnlyList<GatewayConversationAsset> checkpointGeneratedAssets,
-        Activity? runActivity)
-    {
-        string toolCallId = callerContext.CallerToolCallId;
-        string toolName = callerContext.CallerToolName;
-        if (string.IsNullOrWhiteSpace(continuationRunId))
-        {
-            throw new InvalidOperationException($"AAAT approval '{approvalRequest.RequestId}' has no parent continuation run.");
-        }
-
-        IAgentToolInvocationLinkStore invocationLinkStore = GetAgentToolInvocationLinkStore();
-        GatewayToolApprovalRequest? storedApproval = approvalStore.GetById(approvalRequest.RequestId);
-        AgentToolInvocationLink? link = invocationLinkStore.GetByApprovalRequestId(approvalRequest.RequestId);
-        string? resolvedChildAgentId = approvalRequest.AgentId ?? storedApproval?.AgentId ?? link?.ChildAgentId;
-        string? resolvedChildRunId = approvalRequest.RunId ?? storedApproval?.RunId ?? link?.ChildRunId;
-        if (link is null
-            || string.IsNullOrWhiteSpace(link.ChildSessionId)
-            || !string.Equals(link.CallerToolCallId, toolCallId, StringComparison.Ordinal)
-            || !string.Equals(link.CallerSessionId, sessionId, StringComparison.Ordinal)
-            || !string.Equals(link.CallerRunId, callerContext.CallerRunId, StringComparison.Ordinal)
-            || !string.Equals(link.ChildRunId, resolvedChildRunId, StringComparison.Ordinal)
-            || !string.Equals(link.ChildAgentId, resolvedChildAgentId, StringComparison.Ordinal)
-            || !string.Equals(link.RootRunId, callerContext.RootRunId, StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException($"AAAT approval '{approvalRequest.RequestId}' has incomplete parent/child lineage.");
-        }
-
-        string sessionStateJson = callerContext.PreExecSessionStateJson
-            ?? throw new InvalidOperationException("AAAT parent continuation is missing the pre-execution session snapshot.");
-        string behaviorJson = callerContext.PreExecBehaviorJson
-            ?? throw new InvalidOperationException("AAAT parent continuation is missing the pre-execution behavior snapshot.");
-
-        GetRunWaitStateStore().PauseRunForChild(new RunWaitStateCreateRequest(
-            continuationRunId,
-            runId,
-            "agent",
-            agentId,
-            sessionId,
-            agentId,
-            userId ?? callerContext?.UserId,
-            CorrelationId: link.ChildSessionId,
-            sessionStateJson,
-            behaviorJson,
-            BuildArtifactManifestJson(checkpointGeneratedAssets),
-            ToolCallId: toolCallId,
-            ToolName: toolName,
-            ApprovalRequestId: link.ApprovalRequestId,
-            ChildSessionId: link.ChildSessionId,
-            ParentRunId: runId,
-            RootRunId: link.RootRunId,
-            ChildRunId: link.ChildRunId,
-            CanonicalEventId: link.CanonicalEventId,
-            TraceContext: AgentRunHostCallTracer.CaptureRunTraceContext(runActivity, runId)));
-    }
 
     private bool TryResolveDurableNestedApprovalSuspension(
         string callerSessionId,

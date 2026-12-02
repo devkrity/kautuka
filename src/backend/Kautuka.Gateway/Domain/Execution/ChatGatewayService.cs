@@ -341,7 +341,8 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
                 BoundaryType: waitState.WaitReason,
                 ArtifactManifest: artifactManifest,
                 PriorToolCalls: continuationSession is null ? null : FindLatestSessionToolCalls(continuationSession),
-                ActiveElapsed: activeElapsed);
+                ActiveElapsed: activeElapsed,
+                MalformedRetriesUsed: RunClockEnvelope.ReadMalformedRetriesUsed(waitState.BehaviorJson));
         }
 
         requestContext = (requestContext ?? new AgentRequestContext()) with { CaptureMessageContent = captureMessageContent };

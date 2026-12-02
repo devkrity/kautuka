@@ -17,12 +17,14 @@ internal static class RunClockEnvelope
     private const string behaviorProperty = "effectiveBehavior";
     private const string packedApprovalRequestIdsProperty = "kautukaPackedApprovalRequestIds";
     private const string packedToolResultsProperty = "kautukaPackedToolResults";
+    private const string malformedRetriesProperty = "kautukaMalformedToolCallRetriesUsed";
 
     public static string Wrap(
         string behaviorJson,
         TimeSpan activeElapsed,
         IReadOnlyList<string>? packedApprovalRequestIds = null,
-        IReadOnlyDictionary<string, PackedToolResult>? packedToolResults = null)
+        IReadOnlyDictionary<string, PackedToolResult>? packedToolResults = null,
+        int? malformedRetriesUsed = null)
     {
         long milliseconds = (long)Math.Max(0, activeElapsed.TotalMilliseconds);
         JsonNode behaviorNode;
@@ -41,6 +43,10 @@ internal static class RunClockEnvelope
             && existing.ContainsKey(behaviorProperty))
         {
             existing[elapsedProperty] = milliseconds;
+            if (malformedRetriesUsed is int retries)
+            {
+                existing[malformedRetriesProperty] = retries;
+            }
             WritePackedIds(existing, packedApprovalRequestIds, preserveExisting: packedApprovalRequestIds is null);
             WritePackedResults(existing, packedToolResults, preserveExisting: packedToolResults is null);
             return existing.ToJsonString();
@@ -51,6 +57,10 @@ internal static class RunClockEnvelope
             [behaviorProperty] = behaviorNode,
             [elapsedProperty] = milliseconds,
         };
+        if (malformedRetriesUsed is > 0)
+        {
+            envelope[malformedRetriesProperty] = malformedRetriesUsed.Value;
+        }
         WritePackedIds(envelope, packedApprovalRequestIds, preserveExisting: false);
         WritePackedResults(envelope, packedToolResults, preserveExisting: false);
         return envelope.ToJsonString();
@@ -106,6 +116,30 @@ internal static class RunClockEnvelope
     /// </summary>
     public static bool TryReadElapsed(string? stored, out TimeSpan elapsed)
         => TryRead(stored, out _, out elapsed);
+
+    public static int ReadMalformedRetriesUsed(string? stored)
+    {
+        if (string.IsNullOrWhiteSpace(stored))
+        {
+            return 0;
+        }
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(stored);
+            JsonElement root = document.RootElement;
+            return root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty(malformedRetriesProperty, out JsonElement value)
+                && value.ValueKind == JsonValueKind.Number
+                && value.TryGetInt32(out int count)
+                ? Math.Max(0, count)
+                : 0;
+        }
+        catch (JsonException)
+        {
+            return 0;
+        }
+    }
 
     public static bool TryReadPackedApprovalRequestIds(string? stored, out IReadOnlyList<string> packedRequestIds)
         => TryReadPackedApprovalRequestIds(stored, out packedRequestIds, out _);
