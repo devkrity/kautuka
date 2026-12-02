@@ -572,6 +572,7 @@ public sealed partial class NativeToolApprovalTests
         await SendTurnAsync(fixture.Services, session, "lookup value");
         await SendTurnAsync(fixture.Services, session, "Keep this reply.");
         await SendTurnAsync(fixture.Services, session, "Keep the recent photo.", uploaded.Id);
+        Assert.Contains(model.LastRequest, message => message.Contents.OfType<DataContent>().Any(data => data.Data.Length == photo.Length));
         Assert.Equal(0, model.Summaries);
 
         var maf = fixture.Services.GetRequiredService<MafSessionStore>();

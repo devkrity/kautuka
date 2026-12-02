@@ -302,7 +302,9 @@ public sealed partial class NativeToolApprovalTests
 
     private sealed class ObservationDirectory : IDisposable
     {
-        public string Root { get; } = Path.Combine(Path.GetTempPath(), "kautuka-native-observation", Guid.NewGuid().ToString("N"));
+        // Workspace file opens reject symlinks in the full path. macOS TMPDIR can pass through /var.
+        public string Root { get; } = Path.Combine(OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath(),
+            "kautuka-native-observation", Guid.NewGuid().ToString("N"));
         public string SqlitePath => Path.Combine(Root, "gateway.db");
         public void Dispose()
         {
