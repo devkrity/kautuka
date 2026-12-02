@@ -373,9 +373,10 @@ internal sealed class AgentRuntimeFactory(
         ArgumentNullException.ThrowIfNull(runtime);
 
         if (string.IsNullOrEmpty(runtime.SessionId)) return;
-        MafSessionJson.StripAgentRequestMessageAttributions(runtime.Agent, runtime.Session);
+        IReadOnlyList<ChatMessage> history = runtime.HistoryProvider.GetMessages(runtime.Session);
+        MafSessionJson.StripAgentRequestMessageAttributions(history);
         JsonElement serial = await runtime.Agent.SerializeSessionAsync(runtime.Session, cancellationToken: ct).ConfigureAwait(false);
-        var size = SessionContextEstimator.Measure(MafSessionJson.GetHistory(runtime.Agent, runtime.Session));
+        var size = SessionContextEstimator.Measure(history);
         await mafSessionStore.SaveAsync(runtime.SessionId, runtime.AgentId, "agent", serial, ct, size).ConfigureAwait(false);
     }
 

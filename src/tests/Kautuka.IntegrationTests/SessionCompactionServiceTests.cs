@@ -8,6 +8,7 @@ using Kautuka.Gateway.Domain.Sessions;
 using Kautuka.Gateway.Domain.Stores;
 
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
@@ -365,6 +366,57 @@ public sealed partial class NativeToolApprovalTests
         await SendTurnAsync(fixture.Services, session, "Continue right after the upgrade.");
         Assert.Single(model.SummaryInputs);
         Assert.Contains(model.LastRequest, IsMarkedSummary);
+    }
+
+    [Fact]
+    public async Task StartupMaintenanceRetriesAnIncompletePassWithoutRestarting()
+    {
+        var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var logs = new ContextBackfillLoggerProvider(() => failed.TrySetResult());
+        var (host, session, token) = await StartChatAsync(new CompactionConfiguration(), new CompactionModel(),
+            AIFunctionFactory.Create(() => "done", "example"), logs: logs);
+        await using var fixture = host;
+        var ct = TestContext.Current.CancellationToken;
+        await fixture.Services.GetRequiredService<GatewayStartupMaintenance>().ExecuteTask!.WaitAsync(ct);
+        await SendTurnAsync(fixture.Services, session, "Saved history for the upgrade.");
+
+        var database = fixture.Services.GetRequiredService<KautukaDatabase>();
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(database.ConnectionString);
+        await connection.OpenAsync(ct);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM maf_session_context WHERE session_id = $session;
+            DELETE FROM system_settings WHERE key = $marker;
+            CREATE TRIGGER reject_backfill BEFORE INSERT ON maf_session_context
+            BEGIN SELECT RAISE(ABORT, 'maintenance temporarily unavailable'); END;
+            """;
+        command.Parameters.AddWithValue("$session", session.Id);
+        command.Parameters.AddWithValue("$marker", GatewayStartupMaintenance.ContextMarker);
+        await command.ExecuteNonQueryAsync(ct);
+
+        using var configuration = new ConfigurationManager
+        {
+            ["Kautuka:StartupMaintenance:StartupWaitMilliseconds"] = "0",
+            ["Kautuka:StartupMaintenance:RetryDelaySeconds"] = "1",
+        };
+        using var maintenance = new GatewayStartupMaintenance(database, fixture.Services.GetRequiredService<IAgentDefinitionStore>(),
+            configuration, TimeProvider.System, fixture.Services.GetRequiredService<ILogger<GatewayStartupMaintenance>>());
+        await maintenance.StartAsync(ct);
+        try
+        {
+            await failed.Task.WaitAsync(TimeSpan.FromSeconds(8), ct);
+            Assert.False(maintenance.ExecuteTask!.IsCompleted);
+            command.Parameters.Clear();
+            command.CommandText = "DROP TRIGGER reject_backfill";
+            await command.ExecuteNonQueryAsync(ct);
+            await maintenance.ExecuteTask.WaitAsync(TimeSpan.FromSeconds(8), ct);
+        }
+        finally
+        {
+            await maintenance.StopAsync(ct);
+        }
+        using var usage = await fixture.SendJsonAsync(HttpMethod.Get, $"/api/sessions/{session.Id}/context-usage", null, token);
+        Assert.True(usage.RootElement.GetProperty("estimatedTokens").GetInt32() > 0);
     }
 
     [Fact]

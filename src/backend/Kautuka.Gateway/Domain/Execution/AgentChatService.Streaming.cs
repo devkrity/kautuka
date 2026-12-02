@@ -701,7 +701,7 @@ internal sealed partial class AgentChatService
         var wireEmittedToolCallIds = new HashSet<string>(StringComparer.Ordinal);
 
         bool hasExistingSessionHistory = approvalResponse is not null
-            && await HasExistingSessionHistoryAsync(runtime, ct).ConfigureAwait(false);
+            && runtime.HistoryProvider.GetMessages(runtime.Session).Count > 0;
         AgentRunHostCallTracer.RestoreCurrent(runActivity);
 
         async ValueTask EmitToolCallStartAsync(

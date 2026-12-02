@@ -19,25 +19,7 @@ internal static class MafSessionJson
     /// <summary>
     /// Clears run-scoped <c>_attribution</c> tags that MAF cannot AOT-serialize.
     /// </summary>
-    public static void StripAgentRequestMessageAttributions(AIAgent agent, AgentSession session)
-    {
-        ArgumentNullException.ThrowIfNull(agent);
-        ArgumentNullException.ThrowIfNull(session);
-
-        StripFromMessages(GetHistory(agent, session));
-    }
-
-    internal static IReadOnlyList<ChatMessage> GetHistory(AIAgent agent, AgentSession session)
-    {
-        if (agent is ChatClientAgent { ChatHistoryProvider: InMemoryChatHistoryProvider history })
-            return history.GetMessages(session);
-
-        // Default InMemoryChatHistoryProvider state key (provider type name).
-        return session.StateBag.TryGetValue("InMemoryChatHistoryProvider", out InMemoryChatHistoryProvider.State? state,
-            AgentAbstractionsJsonUtilities.DefaultOptions) && state?.Messages is { } messages ? messages : [];
-    }
-
-    private static void StripFromMessages(IEnumerable<ChatMessage> messages)
+    public static void StripAgentRequestMessageAttributions(IEnumerable<ChatMessage> messages)
     {
         foreach (ChatMessage message in messages)
         {

@@ -80,7 +80,7 @@ Accepting connector desired state does not build connector images. Manager mater
 
 Gateway allocates a conversation’s model turn number in the same SQLite transaction that records the turn start. On upgrade, the first allocation uses the saved start events to continue numbering across restarts. The activity ledger and run trace use those saved numbers to label turns starting at one in each reply. Saved conversation cleanup removes MAF approval content by type and preserves ordinary text and tool results.
 
-Gateway waits up to one second for the session-context backfill and parent-conversation repair at startup. If either pass needs longer, the same worker continues after Gateway becomes ready. Successful passes record completion in the registry so later starts skip the history scans. An incomplete pass runs again on the next restart and retains any repairs it already committed. Context figures for sessions the worker has yet to reach may be temporarily unavailable.
+Gateway waits up to `Kautuka:StartupMaintenance:StartupWaitMilliseconds` for the session-context backfill and parent-conversation repair at startup. The default is 1,000 milliseconds and zero starts immediately. The same worker continues after Gateway becomes ready and retries incomplete passes after `Kautuka:StartupMaintenance:RetryDelaySeconds`, which defaults to 30 seconds. Successful passes record completion in the registry so later starts skip the history scans. Context figures for sessions the worker has yet to reach may be temporarily unavailable. Configure these host settings with `Kautuka__StartupMaintenance__StartupWaitMilliseconds` and `Kautuka__StartupMaintenance__RetryDelaySeconds`.
 
 Workflow checkpoints append an index entry and its value in one update. Gateway logs a warning and fails the checkpoint save if the workflow instance is missing. Memory recall orders scored facts by similarity and uses recency to break ties.
 
@@ -94,7 +94,7 @@ Queued memory extraction can include full error messages when capture was enable
 
 The Gateway minimum log level applies to Gateway console and exported logs as soon as the setting is saved. Gateway restores that level when the database is ready at startup. Provider and category rules can set stricter thresholds. The legacy `NOTSET` value uses Gateway’s `DEBUG` default. The local stack launcher also uses the saved level for the service logs displayed in its shared terminal and picks up changes while running. Each service still controls what it exports to OpenObserve.
 
-Appliance observability readiness requires successful OTLP log, metric, and trace requests through the same authenticated route as the appliance services. The probe sends empty requests.
+Appliance observability readiness requires successful OTLP log, metric, and trace requests through the same authenticated route as the appliance services. The probe sends empty requests. If the route fails while the rest of the appliance is ready, the dashboard identifies telemetry intake as the cause and points to the collector and its route.
 
 For a paired Slack owner's direct message, ChannelHost acknowledges delivery after it saves either the message or a failure notice. Gateway queues the notice to the owner in Slack and can resume delivery after a restart. If neither can be saved, ChannelHost leaves the envelope open for Slack to retry. Deliberate filtering follows the existing channel policy.
 

@@ -577,9 +577,11 @@ public sealed class ApplianceServiceSupervisorTests
                 rejectTraces = true;
                 await gateway.ReconcileServicesAsync(token);
                 Assert.False(gateway.IsReady);
+                Assert.True(gateway.TelemetryIntakeFailed);
                 rejectTraces = false;
                 await gateway.ReconcileServicesAsync(token);
                 Assert.True(gateway.IsReady);
+                Assert.False(gateway.TelemetryIntakeFailed);
 
                 Assert.True(await ApplianceServiceReadiness.CheckTelemetryAsync(podman, "kautuka-appliance-webhost", token),
                     "Envoy did not accept all three OTLP requests before the collector stopped.");

@@ -34,6 +34,8 @@ internal sealed class AgentRuntime(
 {
     public AIAgent Agent { get; } = agent;
     public AgentSession Session { get; } = session;
+    internal InMemoryChatHistoryProvider HistoryProvider { get; } = agent.GetService<InMemoryChatHistoryProvider>()
+        ?? throw new InvalidOperationException("The helper agent did not expose its configured history provider.");
     internal string SessionId { get; } = sessionId;
     internal string AgentId { get; } = agentId;
     internal string AgentName { get; } = agentName;

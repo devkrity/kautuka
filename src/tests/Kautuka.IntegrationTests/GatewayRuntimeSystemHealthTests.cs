@@ -16,13 +16,19 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class GatewayRuntimeSystemHealthTests
 {
-    [Fact]
-    public async Task SystemHealthReturnsCoreNotReadyWhenManagerUnavailable()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SystemHealthDistinguishesTelemetryIntakeFailureFromManagerUnavailability(bool telemetryFailure)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.TypeInfoResolver = new DefaultJsonTypeInfoResolver());
-        builder.Services.AddSingleton<IManagerGrpcService>(new FakeManagerGrpcService(throwUnavailable: true));
+        builder.Services.AddSingleton<IManagerGrpcService>(new FakeManagerGrpcService(new ManagerStatusResponse
+        {
+            Ok = true,
+            ApplianceTelemetryIntakeFailed = telemetryFailure,
+        }, throwUnavailable: !telemetryFailure));
         builder.Services.AddSingleton<IChannelHostGrpcService>(new FakeChannelHostGrpcService());
 
         var app = builder.Build();
@@ -36,7 +42,10 @@ public sealed class GatewayRuntimeSystemHealthTests
         JsonNode? json = JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true));
         Assert.Equal("core_not_ready", json?["lifecycle"]?["status"]?.GetValue<string>());
         Assert.False(json?["lifecycle"]?["coreReady"]?.GetValue<bool>());
-        Assert.Equal("initializeAgentRuntime", json?["actionHints"]?[0]?.GetValue<string>());
+        Assert.Equal(telemetryFailure ? "telemetry_intake_unavailable" : null, json?["lifecycle"]?["readinessReason"]?.GetValue<string>());
+        Assert.Equal(telemetryFailure ? "Check the Observability collector and its telemetry route." : "initializeAgentRuntime",
+            json?["actionHints"]?[0]?.GetValue<string>());
+        Assert.Equal(telemetryFailure ? 1 : 2, json?["actionHints"]?.AsArray().Count);
     }
 
     [Fact]

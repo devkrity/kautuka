@@ -52,11 +52,14 @@ internal sealed partial class ApplianceServiceSupervisor(
     private volatile bool recoveringNetwork;
     private volatile bool verificationPackageReady;
     private volatile bool telemetryReady;
+    private volatile bool telemetryProbeFailed;
     private string? channelCertificateGeneration;
 
     internal bool IsReady => cohortReady && topology?.IsStartupGateOpen == true
         && (!superviseObservability || telemetryReady)
         && (!verificationMode || (verificationPackageReady && topology.IsPackageProxyReady));
+
+    internal bool TelemetryIntakeFailed => cohortReady && topology?.IsStartupGateOpen == true && telemetryProbeFailed;
 
     private sealed class Service(string role, string stateName, bool networked)
     {
@@ -155,6 +158,7 @@ internal sealed partial class ApplianceServiceSupervisor(
             if (topology?.TelemetryConfigurationPending == true)
             {
                 telemetryReady = false;
+                telemetryProbeFailed = false;
                 return;
             }
         }
@@ -182,18 +186,21 @@ internal sealed partial class ApplianceServiceSupervisor(
 
         if (superviseObservability)
         {
+            string? probeContainer = collectorRunning && topology?.HasTelemetryAuthorization == true && webHost.Ready
+                ? webHost.ActiveContainer : null;
             try
             {
-                telemetryReady = collectorRunning && topology?.HasTelemetryAuthorization == true
-                    && webHost.Ready && webHost.ActiveContainer is { } webHostId
-                    && await ApplianceServiceReadiness.CheckTelemetryAsync(podman, webHostId, token).ConfigureAwait(false);
-                if (cohortReady && collectorRunning && !telemetryReady)
+                telemetryReady = probeContainer is not null
+                    && await ApplianceServiceReadiness.CheckTelemetryAsync(podman, probeContainer, token).ConfigureAwait(false);
+                telemetryProbeFailed = probeContainer is not null && !telemetryReady;
+                if (telemetryProbeFailed)
                     LogReconcileFailed(logger, ObservabilityRole, "Envoy OTLP readiness probe failed.");
             }
             catch (Exception error) when (!token.IsCancellationRequested
                 && error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
             {
                 telemetryReady = false;
+                telemetryProbeFailed = true;
                 LogReconcileFailed(logger, ObservabilityRole, error.Message);
             }
         }
@@ -271,6 +278,7 @@ internal sealed partial class ApplianceServiceSupervisor(
         cohortReady = false;
         verificationPackageReady = false;
         telemetryReady = false;
+        telemetryProbeFailed = false;
         Service[] services = [webHost, gateway, updater, channel, credentials, observability];
         var running = new Dictionary<Service, string>();
         bool stopped = true;

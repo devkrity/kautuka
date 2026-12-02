@@ -100,6 +100,7 @@ export const Dashboard = () => {
   const telegramStatus = (systemHealth?.channels.status ?? 'unknown').toLowerCase();
   const workspaceStatus = (systemHealth?.workspace.status ?? 'unknown').toLowerCase();
   const lifecycleStatus = (systemHealth?.lifecycle.status ?? 'core_not_ready').toLowerCase();
+  const telemetryUnavailable = systemHealth?.lifecycle.readinessReason === 'telemetry_intake_unavailable';
   const actionHints = systemHealth?.actionHints ?? [];
   const driftActions = systemHealth?.driftActions ?? [];
   let lifecycleStatusClass = 'unhealthy';
@@ -258,9 +259,12 @@ export const Dashboard = () => {
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-muted-foreground">Lifecycle</span>
                   <Badge variant={healthVariant(lifecycleStatusClass)}>
-                    {getLifecycleLabel(lifecycleStatus)}
+                    {telemetryUnavailable ? 'Telemetry intake unavailable' : getLifecycleLabel(lifecycleStatus)}
                   </Badge>
                 </div>
+                {telemetryUnavailable ? (
+                  <p className="text-xs text-muted-foreground">The appliance could not confirm trace intake.</p>
+                ) : null}
                 {driftActions.length > 0 ? (
                   <ul
                     aria-label="Connected service actions"

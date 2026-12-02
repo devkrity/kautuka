@@ -19,7 +19,8 @@ public sealed record SystemHealthLifecycleResponse(
     bool CoreReady,
     bool AgentsPending,
     bool AgentsReady,
-    string Status);
+    string Status,
+    string? ReadinessReason = null);
 
 public sealed record TopologyResponse(
     string GatewayService,

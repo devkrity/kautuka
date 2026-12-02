@@ -27,7 +27,7 @@ public sealed partial class WorkspaceGrpcService(
     Kautuka.NetworkAccessController.NetworkAccessController? networkAccessController = null,
     Kautuka.Manager.RuntimeContainer.Hosting.NetworkAccess.ImageCompatibilityStore? imageCompatibilityStore = null,
     Kautuka.Manager.RuntimeContainer.Hosting.NetworkAccess.EgressTopologyManager? egressTopologyManager = null,
-    Func<(string ReleaseId, bool VerificationMode, bool Ready)>? applianceStatus = null) : ManagerService.ManagerServiceBase
+    Func<(string ReleaseId, bool VerificationMode, bool Ready, bool TelemetryIntakeFailed)>? applianceStatus = null) : ManagerService.ManagerServiceBase
 {
     private readonly IContainerTool workspaceTool = workspaceTool;
     private readonly WorkspaceDesiredStateStore desiredStateStore = desiredStateStore;
@@ -123,6 +123,7 @@ public sealed partial class WorkspaceGrpcService(
             CoreReady = coreReady,
             ApplianceReleaseId = appliance?.ReleaseId ?? string.Empty,
             ApplianceVerificationMode = appliance?.VerificationMode ?? false,
+            ApplianceTelemetryIntakeFailed = !coreReady && runtimeAvailable && appliance is { TelemetryIntakeFailed: true },
             ApplianceRecovery = recoveryStatus,
             AppliancePreflight = appliance is not null && OperatingSystem.IsLinux()
                 ? TrustedApplianceReleaseFiles.ReadPreflightStatus(Path.GetDirectoryName(KautukaMaintenanceMode.MarkerPath)!) : null,

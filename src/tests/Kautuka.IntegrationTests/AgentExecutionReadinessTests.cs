@@ -452,7 +452,8 @@ public sealed class AgentExecutionReadinessTests
         {
             BuildNetworkScope = NetworkAccessContext.Current;
             var chatClient = new DeniedProviderChatClient(denial);
-            AIAgent agent = chatClient.AsAIAgent(new ChatClientAgentOptions { Id = agentId });
+            var historyProvider = new InMemoryChatHistoryProvider(new InMemoryChatHistoryProviderOptions());
+            AIAgent agent = chatClient.AsAIAgent(new ChatClientAgentOptions { Id = agentId, ChatHistoryProvider = historyProvider });
             AgentSession session = await agent.CreateSessionAsync(ct).ConfigureAwait(false);
             DateTimeOffset now = DateTimeOffset.UtcNow;
             ModelCapabilityProfile capabilityProfile = ModelCapabilityProfile.CreateNew(

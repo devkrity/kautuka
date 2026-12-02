@@ -1,6 +1,5 @@
 using System.Text.Json;
 
-using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 
 namespace Kautuka.Gateway.Domain.Execution;
@@ -16,9 +15,7 @@ internal sealed partial class AgentChatService
             return;
         }
 
-        InMemoryChatHistoryProvider history = runtime.Agent is ChatClientAgent { ChatHistoryProvider: InMemoryChatHistoryProvider provider }
-            ? provider
-            : new(new InMemoryChatHistoryProviderOptions());
+        var history = runtime.HistoryProvider;
         var messages = new List<ChatMessage>();
         foreach (ChatMessage message in history.GetMessages(runtime.Session))
         {
@@ -38,18 +35,8 @@ internal sealed partial class AgentChatService
         history.SetMessages(runtime.Session, messages);
     }
 
-    private static async ValueTask<bool> HasExistingSessionHistoryAsync(
-        AgentRuntime runtime,
-        CancellationToken cancellationToken)
-    {
-        JsonElement state = JsonDocument.Parse(
-            await SerializeSessionStateJsonAsync(runtime, cancellationToken).ConfigureAwait(false)).RootElement;
-        return TryGetSessionHistoryMessages(state, out JsonElement messages)
-            && messages.GetArrayLength() > 0;
-    }
-
     private static HashSet<string> ReadOpenToolCallIds(AgentRuntime runtime)
-        => ReadOpenToolCallIds(MafSessionJson.GetHistory(runtime.Agent, runtime.Session));
+        => ReadOpenToolCallIds(runtime.HistoryProvider.GetMessages(runtime.Session));
 
     internal static HashSet<string> ReadOpenToolCallIds(IEnumerable<ChatMessage> history)
     {
@@ -75,24 +62,11 @@ internal sealed partial class AgentChatService
         AgentRuntime runtime,
         CancellationToken cancellationToken)
     {
-        MafSessionJson.StripAgentRequestMessageAttributions(runtime.Agent, runtime.Session);
+        MafSessionJson.StripAgentRequestMessageAttributions(runtime.HistoryProvider.GetMessages(runtime.Session));
         JsonElement state = await runtime.Agent.SerializeSessionAsync(
             runtime.Session,
             cancellationToken: cancellationToken).ConfigureAwait(false);
         return state.GetRawText();
     }
 
-    private static bool TryGetSessionHistoryMessages(JsonElement state, out JsonElement messages)
-    {
-        if (state.TryGetProperty("stateBag", out JsonElement stateBag)
-            && stateBag.TryGetProperty("InMemoryChatHistoryProvider", out JsonElement historyProvider)
-            && historyProvider.TryGetProperty("messages", out messages)
-            && messages.ValueKind is JsonValueKind.Array)
-        {
-            return true;
-        }
-
-        messages = default;
-        return false;
-    }
 }

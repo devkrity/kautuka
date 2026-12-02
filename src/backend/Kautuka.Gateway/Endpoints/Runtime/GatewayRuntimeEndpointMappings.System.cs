@@ -224,7 +224,8 @@ internal static partial class GatewayRuntimeEndpointMappings
                 CoreReady: managerStatus.CoreReady,
                 AgentsPending: agentsPending,
                 AgentsReady: agentsReady,
-                Status: lifecycleStatus);
+                Status: lifecycleStatus,
+                ReadinessReason: managerStatus.ApplianceTelemetryIntakeFailed ? "telemetry_intake_unavailable" : null);
 
             string[] actionHints = ResolveActionHints(managerStatus, lifecycleStatus);
             // The route stays open for status words. Drift notes name containers, so only an
@@ -300,6 +301,9 @@ internal static partial class GatewayRuntimeEndpointMappings
         ManagerStatusResponse managerStatus,
         string lifecycleStatus)
     {
+        if (managerStatus.ApplianceTelemetryIntakeFailed)
+            return ["Check the Observability collector and its telemetry route."];
+
         if (!managerStatus.CoreReady)
         {
             return ["initializeAgentRuntime", "restartAgentSupervisor"];
