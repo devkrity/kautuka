@@ -82,7 +82,7 @@ internal sealed partial class AgentChatService
 
     private static GatewayChatResult Error(string targetType, string targetId, string sessionId, string error) =>
         new(targetType, targetId, sessionId, $"[{error}]", false, new GatewayMetrics(0, 0, 0), null, null, [],
-            Run: new GatewayRunState(GatewayRunPhases.Failed));
+            Run: new GatewayRunState(GatewayRunPhases.Failed, ErrorMessage: error));
 
     private async Task<IList<ChatMessage>> BuildTurnMessagesAsync(
         string sessionId,

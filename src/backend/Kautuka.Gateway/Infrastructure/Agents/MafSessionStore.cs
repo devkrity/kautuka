@@ -41,19 +41,20 @@ internal sealed class MafSessionStore(KautukaDatabase db)
     }
 
     // Only startup upgrade scans old history. Online reads use the saved counters.
-    internal static void TryBackfillContext(SqliteConnection connection, ILogger logger)
+    internal static bool TryBackfillContext(SqliteConnection connection, ILogger logger, CancellationToken cancellationToken)
     {
         try
         {
-            BackfillContext(connection, logger);
+            return BackfillContext(connection, logger, cancellationToken);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             MafContextBackfillLog.BackfillUnavailable(logger, ex.GetType().Name);
+            return false;
         }
     }
 
-    private static void BackfillContext(SqliteConnection connection, ILogger logger)
+    private static bool BackfillContext(SqliteConnection connection, ILogger logger, CancellationToken cancellationToken)
     {
         using var next = connection.CreateCommand();
         next.CommandTimeout = 1;
@@ -83,7 +84,8 @@ internal sealed class MafSessionStore(KautukaDatabase db)
         var prompt = write.Parameters.AddWithValue("$prompt", DBNull.Value);
         BindSize(write, null);
 
-        while (next.ExecuteScalar() is string sessionId)
+        bool complete = true;
+        while (!cancellationToken.IsCancellationRequested && next.ExecuteScalar() is string sessionId)
         {
             // Advance before touching the history so an unreadable row cannot stall later sessions.
             after.Value = readId.Value = writeId.Value = sessionId;
@@ -112,13 +114,15 @@ internal sealed class MafSessionStore(KautukaDatabase db)
                 write.Parameters["$text"].Value = size is { } measured ? measured.TextTokens : DBNull.Value;
                 write.Parameters["$images"].Value = size is { } images ? images.ImageCount : DBNull.Value;
                 write.Parameters["$pages"].Value = size is { } pages ? pages.PdfPages : DBNull.Value;
-                write.ExecuteNonQuery();
+                if (write.ExecuteNonQuery() == 0) complete = false;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 MafContextBackfillLog.HistoryUnreadable(logger, sessionId, ex.GetType().Name);
+                complete = false;
             }
         }
+        return complete && !cancellationToken.IsCancellationRequested;
     }
 
     private static long? ReadPromptTokens(JsonElement state)

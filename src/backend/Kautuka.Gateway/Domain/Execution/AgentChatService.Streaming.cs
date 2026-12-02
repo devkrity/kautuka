@@ -364,14 +364,17 @@ internal sealed partial class AgentChatService
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     GatewayFailureDiagnostics.Record(logger, "reply.initialize", ex, agentId, level: LogLevel.Error);
-                    throw;
+                    runtimeResult = AgentRuntimeResult.Failure(AgentRuntimeError.InitializationFailed, "The helper could not start this reply. Check the Gateway logs for details.");
                 }
             }
             RestoreRunActivity();
             if (!runtimeResult.IsSuccess)
             {
-                GatewayFailureDiagnostics.RecordOutcome(logger, "reply.initialize", runtimeResult.Error?.ToString() ?? "runtime_init_failed",
-                    agentId, runtimeResult.ErrorMessage, captureMessageContent);
+                if (runtimeResult.Error != AgentRuntimeError.InitializationFailed)
+                {
+                    GatewayFailureDiagnostics.RecordOutcome(logger, "reply.initialize", runtimeResult.Error?.ToString() ?? "runtime_init_failed",
+                        agentId, runtimeResult.ErrorMessage, captureMessageContent);
+                }
                 double runtimeInitFailedDurationMs = Stopwatch.GetElapsedTime(runStartTicks).TotalMilliseconds;
                 GetAgentRunMetrics().RecordRunCompleted(
                     new AgentRunMetricContext(agentId, runTrigger, null, null),

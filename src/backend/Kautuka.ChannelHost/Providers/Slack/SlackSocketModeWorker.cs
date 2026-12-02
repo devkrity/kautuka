@@ -13,6 +13,8 @@ using Kautuka.ChannelHost.Grpc;
 using Kautuka.NetworkAccess.Client;
 using Kautuka.Protos;
 
+using Microsoft.Data.Sqlite;
+
 namespace Kautuka.ChannelHost.Providers.Slack;
 
 internal static class SlackFileDownloadPolicy
@@ -623,6 +625,8 @@ internal sealed class SlackSocketModeWorker(
 
     internal async Task HandleWebSocketMessageAsync(string attachmentId, string ownerUserId, MemoryStream payloadStream, WebSocket webSocket, CancellationToken cancellationToken)
     {
+        ChannelInboundEventMessage? admittedOwnerMessage = null;
+        string envelopeId = string.Empty;
         try
         {
             using JsonDocument document = await JsonDocument.ParseAsync(payloadStream, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -650,7 +654,7 @@ internal sealed class SlackSocketModeWorker(
                 return;
             }
 
-            string envelopeId = root.TryGetProperty("envelope_id", out JsonElement envelopeIdElement)
+            envelopeId = root.TryGetProperty("envelope_id", out JsonElement envelopeIdElement)
                 ? envelopeIdElement.GetString() ?? string.Empty
                 : string.Empty;
 
@@ -737,31 +741,46 @@ internal sealed class SlackSocketModeWorker(
                         await AcknowledgeEnvelopeAsync(webSocket, envelopeId, cancellationToken).ConfigureAwait(false);
                     return;
                 }
+                admittedOwnerMessage = inboundMessage;
             }
 
             await EnrichSlackInboundContextAsync(attachmentId, inboundMessage, cancellationToken).ConfigureAwait(false);
             resourceGovernor?.EnforceProviderIngress(ProviderKey, attachmentId);
             _ = ingressStore.Enqueue(inboundMessage, inboundMessage.EventId);
+            admittedOwnerMessage = null;
             if (awaitingPairing) SlackSocketModeWorkerLog.PairingEvent(logger, attachmentId, "queued_for_gateway");
 
             // Slack must not observe the envelope acknowledgement before a normalized
             // inbound event is durably committed.
             await AcknowledgeEnvelopeAsync(webSocket, envelopeId, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is JsonException or WebSocketException or InvalidOperationException or RpcException or HttpRequestException)
+        catch (Exception ex) when (ex is JsonException or WebSocketException or InvalidOperationException or RpcException or HttpRequestException or SqliteException)
         {
             SlackSocketModeWorkerLog.MessageProcessingError(logger, ex, attachmentId);
+            if (admittedOwnerMessage is null) return;
             try
             {
-                payloadStream.Position = 0;
-                using JsonDocument envelope = await JsonDocument.ParseAsync(payloadStream, cancellationToken: cancellationToken).ConfigureAwait(false);
-                string envelopeId = envelope.RootElement.TryGetProperty("envelope_id", out JsonElement id) ? id.GetString() ?? string.Empty : string.Empty;
-                if (!string.IsNullOrWhiteSpace(envelopeId)) await AcknowledgeEnvelopeAsync(webSocket, envelopeId, cancellationToken).ConfigureAwait(false);
+                // This is a control event with the same delivery identity. It carries no
+                // message text and can only be handled as a notice by Gateway.
+                var failure = new ChannelInboundEventMessage
+                {
+                    EventId = admittedOwnerMessage.EventId,
+                    ChannelType = ProviderKey,
+                    RegistrationId = attachmentId,
+                    OwnerUserId = ownerUserId,
+                    ExternalUserId = admittedOwnerMessage.ExternalUserId,
+                    ConversationId = admittedOwnerMessage.ConversationId,
+                    ConversationThreadId = string.IsNullOrWhiteSpace(admittedOwnerMessage.ConversationThreadId)
+                        ? admittedOwnerMessage.SourceTransportMessageId : admittedOwnerMessage.ConversationThreadId,
+                    EventType = ChannelInboundEventTypes.SlackIntakeFailed,
+                };
+                _ = ingressStore.Enqueue(failure);
+                await AcknowledgeEnvelopeAsync(webSocket, envelopeId, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ackException) when (ackException is JsonException or WebSocketException or OperationCanceledException)
+            catch (Exception receiptError) when (receiptError is SqliteException or InvalidOperationException or WebSocketException)
             {
-                if (ackException is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-                    SlackSocketModeWorkerLog.MessageProcessingError(logger, ackException, attachmentId);
+                // If even the notice could not be saved, Slack may retry the delivery.
+                SlackSocketModeWorkerLog.MessageProcessingError(logger, receiptError, attachmentId);
             }
         }
     }

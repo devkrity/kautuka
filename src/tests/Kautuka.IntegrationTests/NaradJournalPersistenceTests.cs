@@ -280,7 +280,9 @@ public sealed class NaradJournalPersistenceTests
                 INSERT INTO agents (id, scope, enabled, owner_user_id, storage_locator_key, created_at, updated_at)
                 VALUES ('parent', 'user', 1, 'user-1', 'parent', '2026-08-05', '2026-08-05'),
                        ('child', 'user', 1, 'user-1', 'child', '2026-08-05', '2026-08-05');
+                DELETE FROM system_settings WHERE key = $repairMarker;
                 """;
+            register.Parameters.AddWithValue("$repairMarker", GatewayStartupMaintenance.ProjectionMarker);
             await register.ExecuteNonQueryAsync(cancellationToken);
         }
 
@@ -319,6 +321,7 @@ public sealed class NaradJournalPersistenceTests
         var before = Assert.Single(store.ListNaradSessionHistory("parent", "session-parent"));
 
         await fixture.RestartAsync();
+        await fixture.Services.GetRequiredService<GatewayStartupMaintenance>().ExecuteTask!.WaitAsync(cancellationToken);
         store = fixture.Services.GetRequiredService<IAgentDefinitionStore>();
         var after = store.ListNaradSessionHistory("parent", "session-parent");
         Assert.Collection(after,

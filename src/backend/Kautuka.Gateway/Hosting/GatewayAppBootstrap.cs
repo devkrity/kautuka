@@ -104,6 +104,8 @@ internal static partial class GatewayAppBootstrap
         // Test hosts can configure logging separately. Production already registers its live switch.
         builder.Services.TryAddSingleton(_ => new KautukaLogLevelSwitch(LogLevel.Debug));
         builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<GatewayStartupMaintenance>();
+        builder.Services.AddHostedService(static services => services.GetRequiredService<GatewayStartupMaintenance>());
 
         builder.AddKautukaTelemetry(
             KautukaActivitySources.ProcessKind.Gateway,
@@ -386,12 +388,11 @@ internal static partial class GatewayAppBootstrap
         app.GrantSocketGroupAccessWhenStarted(
             KautukaHostNetworkPolicy.Resolve(app.Configuration).Gateway);
 
-        database.EnsureReady(app.Logger);
+        database.EnsureReady();
         var state = app.Services.GetRequiredService<GatewayState>();
         app.Services.GetRequiredService<KautukaLogLevelSwitch>().SetLevel(
             KautukaLogLevelSwitch.Parse(state.SystemSettings.LogLevel, LogLevel.Debug));
         LogDatabaseEnsureReadyCompleted(app.Logger);
-        app.Services.GetRequiredService<IAgentDefinitionStore>().RepairNaradParentSessionProjections(app.Logger);
 
         if (app.Services.GetRequiredService<Domain.Stores.IGatewayUserStore>().CanSetup)
         {

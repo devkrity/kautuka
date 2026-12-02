@@ -14,6 +14,7 @@ internal enum AgentRuntimeError
     ProviderNotFound,
     ProviderUnavailable,
     ClientCreationFailed,
+    InitializationFailed,
 }
 
 internal sealed class AgentRuntime(

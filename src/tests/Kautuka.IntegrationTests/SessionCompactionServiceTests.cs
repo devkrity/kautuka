@@ -9,6 +9,7 @@ using Kautuka.Gateway.Domain.Stores;
 
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 
 namespace Kautuka.IntegrationTests;
@@ -97,7 +98,8 @@ public sealed partial class NativeToolApprovalTests
     }
 
     private static async Task<(PersonaSettingsEndpointsTests.PersonaApiFixture Fixture, GatewaySession Session, string Token)> StartChatAsync(
-        CompactionConfiguration config, IChatClient model, AIFunction tool, string workspacePath = "/workspace", ILoggerProvider? logs = null)
+        CompactionConfiguration config, IChatClient model, AIFunction tool, string workspacePath = "/workspace", ILoggerProvider? logs = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         var fixture = await PersonaSettingsEndpointsTests.PersonaApiFixture.CreateAsync(services =>
         {
@@ -108,6 +110,7 @@ public sealed partial class NativeToolApprovalTests
             services.AddSingleton<IWorkspaceRuntimeTool>(new Workspace(workspacePath));
             services.AddSingleton<IModelCapabilityService>(new Capabilities());
             services.AddSingleton<IAgentExecutionReadinessService>(new Ready());
+            configureServices?.Invoke(services);
         });
         string token = await fixture.LoginAsBootstrapAdminAsync();
         using var helper = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/agents/helper", new { name = "Helper", modelId = "model" }, token);
@@ -351,7 +354,8 @@ public sealed partial class NativeToolApprovalTests
         {
             await connection.OpenAsync(ct);
             using var command = connection.CreateCommand();
-            command.CommandText = "DROP TABLE maf_session_context";
+            command.CommandText = "DROP TABLE maf_session_context; DELETE FROM system_settings WHERE key = $marker";
+            command.Parameters.AddWithValue("$marker", GatewayStartupMaintenance.ContextMarker);
             await command.ExecuteNonQueryAsync(ct);
         }
         await fixture.RestartAsync();
@@ -366,9 +370,17 @@ public sealed partial class NativeToolApprovalTests
     [Fact]
     public async Task UpgradeStartsAndMeasuresLaterSessionsWhenOneSavedHistoryCannotBeRead()
     {
-        using var logs = new ContextBackfillLoggerProvider();
+        using var unblockRepair = new ManualResetEventSlim(false);
+        var repairReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var logs = new ContextBackfillLoggerProvider(() =>
+        {
+            repairReached.TrySetResult();
+            unblockRepair.Wait(TimeSpan.FromSeconds(20));
+        });
         var (host, session, token) = await StartChatAsync(new CompactionConfiguration(), new CompactionModel(),
-            AIFunctionFactory.Create(() => "done", "example"), logs: logs);
+            AIFunctionFactory.Create(() => "done", "example"), logs: logs,
+            configureServices: services => services.PostConfigure<HealthCheckServiceOptions>(options =>
+                options.Registrations.Remove(options.Registrations.Single(check => check.Name == "credentialshost-ready"))));
         await using var fixture = host;
         var store = fixture.Services.GetRequiredService<IGatewaySessionStore>();
         var earlier = store.EnsureSession("agent", "helper", "test-backfill-1", session.OwnerUserId);
@@ -392,11 +404,26 @@ public sealed partial class NativeToolApprovalTests
             Assert.Equal(1, await command.ExecuteNonQueryAsync(ct));
 
             command.Parameters.Clear();
-            command.CommandText = "DROP TABLE maf_session_context";
+            command.CommandText = "DROP TABLE maf_session_context; DELETE FROM system_settings WHERE key = $marker";
+            command.Parameters.AddWithValue("$marker", GatewayStartupMaintenance.ContextMarker);
             await command.ExecuteNonQueryAsync(ct);
         }
 
-        await fixture.RestartAsync();
+        var startup = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            await fixture.RestartAsync().WaitAsync(TimeSpan.FromSeconds(12), ct);
+            Assert.True(startup.Elapsed < TimeSpan.FromSeconds(12));
+            await repairReached.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            using var response = await fixture.Client.GetAsync(new Uri("/health", UriKind.Relative), ct);
+            Assert.True(response.IsSuccessStatusCode);
+            Assert.False(fixture.Services.GetRequiredService<GatewayStartupMaintenance>().ExecuteTask!.IsCompleted);
+        }
+        finally
+        {
+            unblockRepair.Set();
+        }
+        await fixture.Services.GetRequiredService<GatewayStartupMaintenance>().ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(8), ct);
 
         foreach (var saved in new[] { earlier, later })
         {
@@ -406,17 +433,23 @@ public sealed partial class NativeToolApprovalTests
         using var unknown = await fixture.SendJsonAsync(HttpMethod.Get, $"/api/sessions/{unreadable.Id}/context-usage", null, token);
         Assert.Equal(JsonValueKind.Null, unknown.RootElement.GetProperty("estimatedTokens").ValueKind);
         Assert.Contains(unreadable.Id, Assert.Single(logs.Warnings), StringComparison.Ordinal);
+
+        startup.Restart();
+        await fixture.RestartAsync().WaitAsync(TimeSpan.FromSeconds(8), ct);
+        Assert.True(startup.Elapsed < TimeSpan.FromSeconds(8));
+        Assert.True(fixture.Services.GetRequiredService<GatewayStartupMaintenance>().ExecuteTask!.IsCompletedSuccessfully);
+        Assert.Single(logs.Warnings);
     }
 
-    private sealed class ContextBackfillLoggerProvider : ILoggerProvider
+    private sealed class ContextBackfillLoggerProvider(Action? onUnreadable = null) : ILoggerProvider
     {
         public System.Collections.Concurrent.ConcurrentQueue<string> Warnings { get; } = new();
 
-        public ILogger CreateLogger(string categoryName) => new Capture(Warnings);
+        public ILogger CreateLogger(string categoryName) => new Capture(Warnings, onUnreadable);
 
         public void Dispose() { }
 
-        private sealed class Capture(System.Collections.Concurrent.ConcurrentQueue<string> warnings) : ILogger
+        private sealed class Capture(System.Collections.Concurrent.ConcurrentQueue<string> warnings, Action? onUnreadable) : ILogger
         {
             public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -425,7 +458,10 @@ public sealed partial class NativeToolApprovalTests
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
             {
                 if (IsEnabled(logLevel) && eventId.Name == "HistoryUnreadable")
+                {
                     warnings.Enqueue(formatter(state, exception));
+                    onUnreadable?.Invoke();
+                }
             }
         }
     }
@@ -628,7 +664,8 @@ public sealed partial class NativeToolApprovalTests
         {
             await connection.OpenAsync(ct);
             using var command = connection.CreateCommand();
-            command.CommandText = "DROP TABLE maf_session_context";
+            command.CommandText = "DROP TABLE maf_session_context; DELETE FROM system_settings WHERE key = $marker";
+            command.Parameters.AddWithValue("$marker", GatewayStartupMaintenance.ContextMarker);
             await command.ExecuteNonQueryAsync(ct);
         }
         await fixture.RestartAsync();

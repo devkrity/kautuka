@@ -51,7 +51,7 @@ internal interface IAgentDefinitionStore
         string rootStorageLocatorKey, string sourceStorageLocatorKey, NaradAuthorityEventDraft draft)
         => AppendNaradAuthorityEvent(rootStorageLocatorKey, sourceStorageLocatorKey, draft);
 
-    void RepairNaradParentSessionProjections(ILogger logger) { }
+    bool RepairNaradParentSessionProjections(ILogger logger, CancellationToken cancellationToken) => true;
 
     void MirrorNaradAuthorityEvent(string sourceStorageLocatorKey, NaradPersistedEvent persistedEvent);
 

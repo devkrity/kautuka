@@ -22,8 +22,9 @@ public static class KautukaHostLoggingExtensions
         string? otlpEndpoint = KautukaOtlpSettings.ResolveLogsEndpoint(builder.Configuration);
         string protocol = KautukaOtlpSettings.ResolveProtocol(builder.Configuration);
         string? headers = KautukaOtlpSettings.ResolveHeaders(builder.Configuration);
+        bool jsonConsole = string.Equals(builder.Configuration["Logging:Console:FormatterName"], "json", StringComparison.OrdinalIgnoreCase);
 
-        return AddKautukaLoggingCore(builder.Logging, builder.Services, defaultMinimumLevel, serviceName, otlpEndpoint, protocol, headers);
+        return AddKautukaLoggingCore(builder.Logging, builder.Services, defaultMinimumLevel, serviceName, otlpEndpoint, protocol, headers, jsonConsole);
     }
 
     public static KautukaLogLevelSwitch AddKautukaLogging(this ILoggingBuilder builder, LogLevel defaultMinimumLevel, string? serviceName = null)
@@ -45,13 +46,21 @@ public static class KautukaHostLoggingExtensions
         string? serviceName,
         string? otlpEndpoint,
         string protocol,
-        string? headers)
+        string? headers,
+        bool jsonConsole = false)
     {
         KautukaLogLevelSwitch logLevelSwitch = new(defaultMinimumLevel);
         services.AddSingleton(logLevelSwitch);
 
         builder.ClearProviders();
-        builder.AddConsole();
+        if (jsonConsole)
+        {
+            builder.AddJsonConsole();
+        }
+        else
+        {
+            builder.AddConsole();
+        }
         builder.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         builder.AddFilter("Grpc", LogLevel.Warning);
         builder.AddFilter("System.Net.Http", LogLevel.Warning);

@@ -350,6 +350,31 @@ public sealed class ChannelIngressServiceHardeningTests
         Assert.Contains("\"conversationThreadId\":null", response.PayloadJson, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task SlackIntakeFailurePersistsOneNoticeForOnlyThePairedOwner()
+    {
+        using var fixture = new ChannelIngressFixture(useDurableOutbox: true);
+        const string slackId = "slack:user-1:default";
+        fixture.State.ChannelRegistrations[slackId] = new GatewayChannelRegistration(slackId, "slack", "user-1", "slack-bot", true,
+            new JsonObject { ["slack_dm_channel_id"] = "D-OWNER", ["slack_owner_user_id"] = "U-OWNER" }, "created", "updated");
+        ChannelInboundEvent failure = new("failed-owner-event", "slack", slackId, "user-1", "U-OWNER", "D-OWNER", "100.001",
+            ChannelInboundEventTypes.SlackIntakeFailed, "private sample", null, null, null, JsonSerializer.SerializeToElement(new { }));
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        Assert.False((await fixture.Ingress.ReportSlackIntakeFailureAsync(failure with { ExternalUserId = "U-OTHER" }, ct)).Success);
+        Assert.True((await fixture.Ingress.ReportSlackIntakeFailureAsync(failure, ct)).Success);
+        Assert.True((await fixture.Ingress.ReportSlackIntakeFailureAsync(failure, ct)).Success);
+
+        ChannelOutboxEntry notice = Assert.Single(fixture.ReopenOutbox().LeasePending("restart", 10,
+            TimeSpan.FromMinutes(1), DateTimeOffset.UtcNow));
+        Assert.Equal("user-1", notice.OwnerUserId);
+        Assert.Equal("send_text", notice.ActionType);
+        using JsonDocument body = JsonDocument.Parse(notice.PayloadJson);
+        Assert.Contains("couldn't accept your Slack message", body.RootElement.GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("private sample", notice.PayloadJson, StringComparison.Ordinal);
+        Assert.Contains("100.001", notice.PayloadJson, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("D-OWNER", "U-OTHER")]
     [InlineData("C-CHANNEL", "U-OWNER")]
@@ -4470,7 +4495,7 @@ public sealed class ChannelIngressServiceHardeningTests
         private readonly Kautuka.Gateway.Infrastructure.Database.KautukaDatabase database;
 
         public ChannelIngressFixture(IHttpClientFactory? httpClientFactory = null, bool useSqliteApprovalStore = false, bool useCompaction = false,
-            bool usePackedApprovalCommands = false)
+            bool usePackedApprovalCommands = false, bool useDurableOutbox = false)
         {
             this.httpClientFactory = httpClientFactory ?? new FakeHttpClientFactory();
             State = CreateState(temp.SqlitePath);
@@ -4516,6 +4541,7 @@ public sealed class ChannelIngressServiceHardeningTests
                 : new NoOpSessionCompactionService();
             var sessionLifecycleService = new SessionLifecycleService(SessionStore, configProvider, Publisher);
             OutboxStore = new CapturingChannelOutboxStore();
+            IChannelOutboxStore ingressOutbox = useDurableOutbox ? ReopenOutbox() : OutboxStore;
             AttachmentRegistry = new FakeChannelAttachmentRegistry(State);
             ChannelHostGrpc = new FakeChannelHostGrpcService(State, OutboxStore);
             var runtimeEventProjector = new ChannelRuntimeEventProjector(OutboxStore, AttachmentRegistry, conversationMapStore, State, SessionStore);
@@ -4534,7 +4560,7 @@ public sealed class ChannelIngressServiceHardeningTests
                 ChatGateway,
                 new ChannelIngressInfrastructure(
                     this.httpClientFactory,
-                    OutboxStore,
+                    ingressOutbox,
                     new ChannelOutboundMessagePublisher(OutboxStore, AttachmentRegistry),
                     AssetStore,
                     ChannelHostGrpc,
@@ -4576,6 +4602,8 @@ public sealed class ChannelIngressServiceHardeningTests
         public MafSessionStore MafSessions { get; }
         public ChannelSummaryProvider CompactionProvider { get; } = new();
         public string DatabaseConnectionString => database.ConnectionString;
+
+        public SqliteChannelOutboxStore ReopenOutbox() => new(database);
 
         public GatewaySessionStore SessionStore { get; }
 

@@ -179,31 +179,34 @@ internal sealed partial class SqliteAgentDefinitionStore
         EnsureNaradEventOutbox(connection, transaction, projection, rootStorageLocatorKey, rootStorageLocatorKey);
     }
 
-    public void RepairNaradParentSessionProjections(ILogger logger)
+    public bool RepairNaradParentSessionProjections(ILogger logger, CancellationToken cancellationToken)
     {
+        bool complete = true;
         foreach (string storageLocatorKey in ListRegisteredStorageLocatorKeys())
         {
+            if (cancellationToken.IsCancellationRequested) return false;
             try
             {
                 if (File.Exists(GetDatabasePath(storageLocatorKey)))
                 {
-                    RepairNaradParentSessionProjections(storageLocatorKey);
+                    RepairNaradParentSessionProjections(storageLocatorKey, cancellationToken);
                 }
             }
             catch (Exception error) when (error is SqliteException or IOException or InvalidDataException or JsonException
                 or ArgumentException or UnauthorizedAccessException)
             {
                 GatewayFailureDiagnostics.Record(logger, "repair child event projections", error, target: storageLocatorKey);
+                complete = false;
             }
         }
+        return complete && !cancellationToken.IsCancellationRequested;
     }
 
-    private void RepairNaradParentSessionProjections(string storageLocatorKey)
+    private void RepairNaradParentSessionProjections(string storageLocatorKey, CancellationToken cancellationToken)
     {
         using var connection = OpenConnection(storageLocatorKey);
-        using SqliteTransaction transaction = connection.BeginTransaction();
+        connection.DefaultTimeout = 1;
         using SqliteCommand command = connection.CreateCommand();
-        command.Transaction = transaction;
         // A mirrored source event does not have an outbox row in the mirror database.
         command.CommandText = """
             SELECT j.event_id, j.protocol_version, j.event_type, j.session_id, j.session_sequence,
@@ -212,33 +215,46 @@ internal sealed partial class SqliteAgentDefinitionStore
                    json_extract(j.event_json, '$.parentSessionId')
             FROM narad_runtime_journal j
             JOIN runtime_event_outbox o ON o.event_id = j.event_id
-            WHERE json_extract(j.event_json, '$.parentSessionId') <> j.session_id
+            WHERE (j.session_id, j.session_sequence) > ($afterSession, $afterSequence)
+              AND json_extract(j.event_json, '$.parentSessionId') <> j.session_id
               AND json_extract(j.event_json, '$.sourceEventId') IS NULL
               AND NOT EXISTS (
                   SELECT 1 FROM narad_runtime_journal projection
                   WHERE projection.event_id = $projectionIdPrefix || j.event_id)
-            ORDER BY j.session_id, j.session_sequence;
+            ORDER BY j.session_id, j.session_sequence LIMIT 32;
             """;
         command.Parameters.AddWithValue("$projectionIdPrefix", parentProjectionIdPrefix);
+        SqliteParameter afterSession = command.Parameters.AddWithValue("$afterSession", string.Empty);
+        SqliteParameter afterSequence = command.Parameters.AddWithValue("$afterSequence", 0L);
 
-        var missing = new List<(NaradPersistedEvent Source, string ParentSessionId)>();
-        using (SqliteDataReader reader = command.ExecuteReader())
+        while (!cancellationToken.IsCancellationRequested)
         {
-            while (reader.Read())
+            var missing = new List<(NaradPersistedEvent Source, string ParentSessionId)>();
+            bool advanced = false;
+            using (SqliteDataReader reader = command.ExecuteReader())
             {
-                if (NaradEventTypes.ShouldProjectToParentConversation(reader.GetString(2)))
+                while (reader.Read())
                 {
-                    missing.Add((ReadNaradPersistedEvent(reader), reader.GetString(13)));
+                    advanced = true;
+                    afterSession.Value = reader.GetString(3);
+                    afterSequence.Value = reader.GetInt64(4);
+                    if (NaradEventTypes.ShouldProjectToParentConversation(reader.GetString(2)))
+                    {
+                        missing.Add((ReadNaradPersistedEvent(reader), reader.GetString(13)));
+                    }
                 }
             }
-        }
 
-        foreach (var (source, parentSessionId) in missing)
-        {
-            EnsureParentProjection(connection, transaction, storageLocatorKey, source, parentSessionId, recovered: true);
-        }
+            if (!advanced || cancellationToken.IsCancellationRequested) return;
+            if (missing.Count == 0) continue;
 
-        transaction.Commit();
+            using SqliteTransaction transaction = connection.BeginTransaction();
+            foreach (var (source, parentSessionId) in missing)
+            {
+                EnsureParentProjection(connection, transaction, storageLocatorKey, source, parentSessionId, recovered: true);
+            }
+            transaction.Commit();
+        }
     }
 
     public void MirrorNaradAuthorityEvent(string sourceStorageLocatorKey, NaradPersistedEvent persistedEvent)

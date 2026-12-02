@@ -1,5 +1,4 @@
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Kautuka.Gateway.Infrastructure.Database;
 
@@ -33,7 +32,7 @@ internal sealed class KautukaDatabase
     }
 
     /// <summary>Creates a new canonical database or validates an existing one. Call once at startup.</summary>
-    public void EnsureReady(ILogger? logger = null)
+    public void EnsureReady()
     {
         using var connection = new SqliteConnection(ConnectionString);
         connection.Open();
@@ -45,7 +44,6 @@ internal sealed class KautukaDatabase
 
         SqliteGatewaySchemaBootstrapper.EnsureCurrent(connection);
         RegionalSettingsUpgrade.Apply(connection);
-        MafSessionStore.TryBackfillContext(connection, logger ?? NullLogger.Instance);
         RestrictDatabaseFiles();
     }
 

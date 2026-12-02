@@ -22,6 +22,25 @@ public sealed class ApplianceServiceSupervisorTests
     private const string Role = "credentialshost";
     private const UnixFileMode PrivateDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 
+    [Theory]
+    [InlineData("200\n200\n503\n", false)]
+    [InlineData("200\n200\n200\n", true)]
+    public async Task TelemetryReadinessRequiresTraceIngestion(string responses, bool expected)
+    {
+        var commands = new List<IReadOnlyList<string>>();
+        var podman = new PodmanCommandRunner((args, _) =>
+        {
+            commands.Add(args);
+            return Task.FromResult(args[0] == "inspect"
+                ? new PodmanCommandResult(0, "321", "")
+                : new PodmanCommandResult(0, responses, ""));
+        });
+
+        Assert.Equal(expected, await ApplianceServiceReadiness.CheckTelemetryAsync(podman, "webhost", TestContext.Current.CancellationToken));
+        Assert.Equal(2, commands.Count);
+        Assert.Contains(commands[1], value => value.EndsWith("/v1/traces", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task RefusesToAdoptOrRemoveAContainerOwnedByAnotherProcess()
     {
@@ -421,6 +440,7 @@ public sealed class ApplianceServiceSupervisorTests
         int imageInspections = 0;
         var containerInspections = new List<int>();
         bool failBatch = false;
+        bool rejectTraces = false;
         var gatewayPodman = new PodmanCommandRunner((args, cancellation) =>
         {
             if (args.Count >= 2 && args[0] == "image" && args[1] == "inspect") imageInspections++;
@@ -430,6 +450,8 @@ public sealed class ApplianceServiceSupervisorTests
                 if (failBatch && args.Count > 3)
                     return Task.FromResult(new PodmanCommandResult(125, "", "fixture: batch failed"));
             }
+            if (rejectTraces && args[0] == "unshare" && args.Any(static arg => arg.EndsWith("/v1/traces", StringComparison.Ordinal)))
+                return Task.FromResult(new PodmanCommandResult(22, "200\n200\n503\n", "fixture: trace intake unavailable"));
             return podman.RunAsync(args, 30, cancellation);
         });
         int webHostPort = 0;
@@ -549,6 +571,14 @@ public sealed class ApplianceServiceSupervisorTests
                 Assert.Equal(serviceCount + 1, containerInspections.Count);
                 Assert.Equal(serviceCount, containerInspections[0]);
                 Assert.All(containerInspections.Skip(1), count => Assert.Equal(1, count));
+                Assert.True(gateway.IsReady);
+                failBatch = false;
+
+                rejectTraces = true;
+                await gateway.ReconcileServicesAsync(token);
+                Assert.False(gateway.IsReady);
+                rejectTraces = false;
+                await gateway.ReconcileServicesAsync(token);
                 Assert.True(gateway.IsReady);
 
                 Assert.True(await ApplianceServiceReadiness.CheckTelemetryAsync(podman, "kautuka-appliance-webhost", token),

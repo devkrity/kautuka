@@ -7,6 +7,8 @@ using Kautuka.Telemetry.Telemetry;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Console;
+using Microsoft.Extensions.Options;
 
 namespace Kautuka.IntegrationTests;
 
@@ -32,6 +34,7 @@ public sealed class GatewayLogLevelSettingsTests
             builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Logging:LogLevel:Default"] = "Information",
+                ["Logging:Console:FormatterName"] = "json",
                 [$"Logging:LogLevelProbe:LogLevel:{providerSpecific}"] = "Information",
                 [KautukaTelemetryDefaults.LogsEndpointKey] = "",
                 [KautukaTelemetryDefaults.TracesEndpointKey] = "",
@@ -40,6 +43,8 @@ public sealed class GatewayLogLevelSettingsTests
             builder.AddKautukaLogging(LogLevel.Debug);
             builder.Logging.AddProvider(capture);
         });
+        Assert.Equal(ConsoleFormatterNames.Json,
+            fixture.Services.GetRequiredService<IOptionsMonitor<ConsoleLoggerOptions>>().CurrentValue.FormatterName);
         string token = await fixture.LoginAsBootstrapAdminAsync();
         ILogger[] existing = CreateLoggers(fixture.Services);
 
