@@ -11,6 +11,7 @@ using Kautuka.Gateway.Domain.Assets;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Stores;
 using Kautuka.Gateway.Domain.Usage;
+using Kautuka.Gateway.Domain.Observability;
 using Kautuka.Gateway.Infrastructure.Observability;
 using Kautuka.NetworkAccess.Client;
 
@@ -52,6 +53,8 @@ internal sealed partial class AgentChatService
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         using IDisposable usageScope = GetUsageCaptureAccessor().BeginScope();
+        bool captureMessageContent = requestContext?.CaptureMessageContent
+            ?? GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false);
         string runId = approvalResponse?.RunId
             ?? requestContext?.RunId
             ?? Guid.NewGuid().ToString("N");
@@ -175,7 +178,7 @@ internal sealed partial class AgentChatService
             }
 
             // Single run.resumed site (domain map) — open journal pause only.
-            if (TryResolveNaradWaitId(approvalResponse, continuationRequest?.ContinuationRunId) is string resumeWaitId
+            if (TryResolveNaradWaitId(approvalResponse, continuationRequest?.ContinuationRunId, sessionId) is string resumeWaitId
                 && HasOpenRunPauseForWait(runtimeEventContext.RootRunId, runtimeEventContext.RunId, resumeWaitId))
             {
                 await foreach (NaradPersistedEvent resumed in EmitDomainAsync(
@@ -351,13 +354,27 @@ internal sealed partial class AgentChatService
             bool isContinuationResume = approvalResponse is not null
                 || continuationRequest?.Enabled == true;
             AgentRuntimeResult runtimeResult;
+            using (GatewayFailureDiagnostics.BeginCapture(captureMessageContent))
             using (NetworkAccessContext.BeginScope(userId: userId, agentId: agentId, purpose: "agent-run", service: "ai-model"))
             {
-                runtimeResult = await runtimeFactory.BuildAsync(agentId, sessionId, userId, stageTransitionId, memoryFacts, isContinuationResume, string.Equals(runTrigger, "workflow_test", StringComparison.Ordinal), continuationRequest?.SessionStateJson, continuationRequest?.EffectiveBehaviorJson, ct, executionSource: runTrigger).ConfigureAwait(false);
+                try
+                {
+                    runtimeResult = await runtimeFactory.BuildAsync(agentId, sessionId, userId, stageTransitionId, memoryFacts, isContinuationResume, string.Equals(runTrigger, "workflow_test", StringComparison.Ordinal), continuationRequest?.SessionStateJson, continuationRequest?.EffectiveBehaviorJson, ct, executionSource: runTrigger).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    GatewayFailureDiagnostics.Record(logger, "reply.initialize", ex, agentId, level: LogLevel.Error);
+                    runtimeResult = AgentRuntimeResult.Failure(AgentRuntimeError.InitializationFailed, "The helper could not start this reply. Check the Gateway logs for details.");
+                }
             }
             RestoreRunActivity();
             if (!runtimeResult.IsSuccess)
             {
+                if (runtimeResult.Error != AgentRuntimeError.InitializationFailed)
+                {
+                    GatewayFailureDiagnostics.RecordOutcome(logger, "reply.initialize", runtimeResult.Error?.ToString() ?? "runtime_init_failed",
+                        agentId, runtimeResult.ErrorMessage, captureMessageContent);
+                }
                 double runtimeInitFailedDurationMs = Stopwatch.GetElapsedTime(runStartTicks).TotalMilliseconds;
                 GetAgentRunMetrics().RecordRunCompleted(
                     new AgentRunMetricContext(agentId, runTrigger, null, null),
@@ -388,6 +405,16 @@ internal sealed partial class AgentChatService
             }
 
             AgentRuntime runtime = runtimeResult.Runtime;
+            if (!isContinuationResume && requestContext?.CompactionNotice is { } compactionNotice)
+            {
+                await foreach (NaradPersistedEvent delta in EmitDomainAsync(earlyEventWriter,
+                    new GatewayChatTokenDelta($"[{compactionNotice} This reply is using the existing history.]\n\n", false),
+                    runtimeEventContext, assistantMessageLifecycle, ct).ConfigureAwait(false))
+                {
+                    yield return delta;
+                    RestoreRunActivity();
+                }
+            }
             if (!isContinuationResume && runtime.EffectiveBehavior.Tooling.Definitions?.UnavailableConnectors is { Count: > 0 } unavailable)
             {
                 string notice = $"[These connectors are unavailable for this run: {string.Join(", ", unavailable)}. Run Test connection in Connectors, then start a new run.]\n\n";
@@ -434,7 +461,9 @@ internal sealed partial class AgentChatService
                 userId,
                 runtimeEventContext,
                 assistantMessageLifecycle,
-                runActivity);
+                runActivity,
+                isContinuationResume ? null : requestContext?.PreparedUserMessage,
+                malformedRetries: continuationRequest.MalformedRetriesUsed);
 
             RestoreRunActivity();
             await foreach (NaradPersistedEvent evt in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
@@ -498,11 +527,13 @@ internal sealed partial class AgentChatService
 
     private string? TryResolveNaradWaitId(
         ToolApprovalResponseInfo? approvalResponse,
-        string? continuationRunId)
+        string? continuationRunId,
+        string sessionId)
     {
         if (approvalResponse is not null)
         {
-            RunWaitState? packedWait = PackedToolApproval.FindActiveWait(
+            RunWaitState? packedWait = PackedToolApproval.FindActiveParentWaitForToolResult(
+                GetRunWaitStateStore(), sessionId, approvalResponse) ?? PackedToolApproval.FindActiveWait(
                 GetRunWaitStateStore(),
                 approvalResponse.RequestId,
                 approvalResponse.ContinuationRunId ?? continuationRunId);
@@ -616,8 +647,11 @@ internal sealed partial class AgentChatService
         string? userId = null,
         NaradEventContext? runtimeEventContext = null,
         AssistantMessageLifecycle? messageLifecycle = null,
-        Activity? runActivity = null)
+        Activity? runActivity = null,
+        ChatMessage? preparedUserMessage = null,
+        int malformedRetries = 0)
     {
+        using IDisposable failureCapture = GatewayFailureDiagnostics.BeginCapture(runtime.CaptureMessageContent);
         AgentRunHostCallTracer.RestoreCurrent(runActivity);
         CancellationToken callerCt = ct;
         ResolvedRunLimits limits = runLimitResolver?.ResolveForAgent(agentId)
@@ -650,6 +684,7 @@ internal sealed partial class AgentChatService
         string tagPending = string.Empty;
         bool inTagThought = false;
         string? errorMsg = null;
+        string? modelToolErrorCode = null;
         bool continuedViaBypass = false; // retained for produce-boundary paths that still check policy auto-approve re-entry
         bool contentProgressSinceCheckpoint = false;
         int approvalRequestCount = 0;
@@ -666,7 +701,7 @@ internal sealed partial class AgentChatService
         var wireEmittedToolCallIds = new HashSet<string>(StringComparer.Ordinal);
 
         bool hasExistingSessionHistory = approvalResponse is not null
-            && await HasExistingSessionHistoryAsync(runtime, ct).ConfigureAwait(false);
+            && runtime.HistoryProvider.GetMessages(runtime.Session).Count > 0;
         AgentRunHostCallTracer.RestoreCurrent(runActivity);
 
         async ValueTask EmitToolCallStartAsync(
@@ -742,7 +777,8 @@ internal sealed partial class AgentChatService
             SuppressToolFailureAssistantOutput = suppressToolFailureAssistantOutput,
         };
 
-        if (approvalResponse is not null)
+        HashSet<string>? openToolCallIds = approvalResponse is null ? null : ReadOpenToolCallIds(runtime);
+        if (approvalResponse is not null && continuationRequest?.BoundaryType != RunWaitReasons.Child)
         {
             approvalResponse = PackedToolApproval.AttachPackResponses(
                 approvalStore,
@@ -751,13 +787,13 @@ internal sealed partial class AgentChatService
                     approvalResponse.RequestId,
                     approvalResponse.ContinuationRunId),
                 approvalResponse);
-            approvalResponse = await JournalPackedToolLifecycleAsync(packedIo, approvalResponse).ConfigureAwait(false);
+            approvalResponse = await JournalPackedToolLifecycleAsync(packedIo, approvalResponse, openToolCallIds!).ConfigureAwait(false);
             suppressToolFailureAssistantOutput = packedIo.SuppressToolFailureAssistantOutput;
         }
 
-        bool resultCompletesExistingToolCall = approvalResponse is { ResultJson.Length: > 0, ToolCallId.Length: > 0 }
-            && await HasExistingToolCallInSessionHistoryAsync(runtime, approvalResponse.ToolCallId, ct).ConfigureAwait(false);
-        IList<ChatMessage> turnMessages = await BuildTurnMessagesAsync(
+        IList<ChatMessage> turnMessages = preparedUserMessage is not null && approvalResponse is null
+            ? [preparedUserMessage]
+            : await BuildTurnMessagesAsync(
             sessionId,
             userId,
             message,
@@ -765,7 +801,7 @@ internal sealed partial class AgentChatService
             workspaceFiles,
             approvalResponse,
             hasExistingSessionHistory,
-            resultCompletesExistingToolCall,
+            openToolCallIds,
             ct).ConfigureAwait(false);
 
         try
@@ -777,8 +813,7 @@ internal sealed partial class AgentChatService
                 ? ModelTurnProgressContext.Begin(
                     GetRuntimeEventPublisher(),
                     turnContext,
-                    writer,
-                    modelTurnOrdinalCounter)
+                    writer)
                 : null;
             AgentRunHostCallTracer.RestoreCurrent(runActivity);
             await foreach (AgentResponseUpdate update in NativeApprovalBoundaryStreamDrainer.DrainAfterBoundaryAsync(
@@ -898,7 +933,8 @@ internal sealed partial class AgentChatService
                                 suspension!.ApprovalRequest,
                                 suspension.CallerContext,
                                 checkpointGeneratedAssets,
-                                runActivity).ConfigureAwait(false);
+                                runActivity,
+                                malformedRetries).ConfigureAwait(false);
                             result = "waiting_on_child";
                             suppressPausedAssistantOutput = true;
                             activeToolCallId = null;
@@ -930,7 +966,8 @@ internal sealed partial class AgentChatService
                                 suspension!.ApprovalRequest,
                                 suspension.CallerContext,
                                 checkpointGeneratedAssets,
-                                runActivity).ConfigureAwait(false);
+                                runActivity,
+                                malformedRetries).ConfigureAwait(false);
                             result = "waiting_on_child";
                             suppressPausedAssistantOutput = true;
                             activeToolCallId = null;
@@ -971,15 +1008,7 @@ internal sealed partial class AgentChatService
                             inTagThought = false;
                             activeToolCallId = null;
                             activeToolName = null;
-                            AgentChatServiceLog.FrameworkToolExecutionFailed(
-                                logger,
-                                agentId,
-                                sessionId,
-                                runId,
-                                resultCallId,
-                                string.IsNullOrWhiteSpace(toolName) ? "(unknown)" : toolName,
-                                toolFailure.Code,
-                                toolException!.GetType().FullName ?? toolException.GetType().Name);
+                            GatewayFailureDiagnostics.Record(logger, "tool.execute", toolException!, toolName, level: LogLevel.Error);
 
                             await eventWriter.WriteAsync(
                                 writer,
@@ -1102,6 +1131,7 @@ internal sealed partial class AgentChatService
                 }
             }
 
+            RemoveMalformedToolRequestsFromHistory(runtime, packedApprovalRequests);
             await runtimeFactory.SaveSessionAsync(runtime, ct).ConfigureAwait(false);
 
             if (packedApprovalRequests.Count > 0
@@ -1119,7 +1149,8 @@ internal sealed partial class AgentChatService
                     workspaceFiles,
                     checkpointGeneratedAssets,
                     runStartTicks,
-                    runStartedAt).ConfigureAwait(false);
+                    runStartedAt,
+                    malformedRetries).ConfigureAwait(false);
                 approvalRequestCount += packedOutcome.HitlRequestCount;
                 suppressToolFailureAssistantOutput = packedIo.SuppressToolFailureAssistantOutput;
                 if (packedOutcome.PauseForHitl)
@@ -1190,7 +1221,8 @@ internal sealed partial class AgentChatService
 
             result = "failed";
             errorMsg = ex.Message;
-            AgentChatServiceLog.AgentStreamFailed(logger, ex, agentId);
+            modelToolErrorCode = (ex as ModelToolCallException)?.Code;
+            GatewayFailureDiagnostics.Record(logger, "reply", ex, agentId, level: LogLevel.Error);
         }
         finally
         {
@@ -1210,7 +1242,9 @@ internal sealed partial class AgentChatService
                                 Port: aiCallNacDenial.Port,
                                 RequestId: aiCallNacDenial.RequestId,
                                 ApprovalUrl: aiCallNacDenial.Kind == NetworkAccessDenialKind.Unavailable ? null : aiCallNacDenial.ApprovalUrl)
-                            : new GatewayRunState(GatewayRunPhases.Failed);
+                            : new GatewayRunState(GatewayRunPhases.Failed,
+                                ErrorCode: modelToolErrorCode,
+                                ErrorMessage: modelToolErrorCode is null ? null : errorMsg);
 
                         await eventWriter.WriteAsync(
                             writer,
@@ -1446,69 +1480,6 @@ internal sealed partial class AgentChatService
             .. artifactAssets.Select(static asset => new ContinuationArtifactManifestEntry(asset.Id, asset.FileName, asset.ContentType)),
         ], KautukaJsonContext.Default.ListContinuationArtifactManifestEntry);
 
-    private async ValueTask PauseParentForNestedApprovalAsync(
-        string sessionId,
-        string agentId,
-        string? userId,
-        string runId,
-        string? continuationRunId,
-        GatewayChatApprovalRequest approvalRequest,
-        AgentToolCallerContextState callerContext,
-        IReadOnlyList<GatewayConversationAsset> checkpointGeneratedAssets,
-        Activity? runActivity)
-    {
-        string toolCallId = callerContext.CallerToolCallId;
-        string toolName = callerContext.CallerToolName;
-        if (string.IsNullOrWhiteSpace(continuationRunId))
-        {
-            throw new InvalidOperationException($"AAAT approval '{approvalRequest.RequestId}' has no parent continuation run.");
-        }
-
-        IAgentToolInvocationLinkStore invocationLinkStore = GetAgentToolInvocationLinkStore();
-        GatewayToolApprovalRequest? storedApproval = approvalStore.GetById(approvalRequest.RequestId);
-        AgentToolInvocationLink? link = invocationLinkStore.GetByApprovalRequestId(approvalRequest.RequestId);
-        string? resolvedChildAgentId = approvalRequest.AgentId ?? storedApproval?.AgentId ?? link?.ChildAgentId;
-        string? resolvedChildRunId = approvalRequest.RunId ?? storedApproval?.RunId ?? link?.ChildRunId;
-        if (link is null
-            || string.IsNullOrWhiteSpace(link.ChildSessionId)
-            || !string.Equals(link.CallerToolCallId, toolCallId, StringComparison.Ordinal)
-            || !string.Equals(link.CallerSessionId, sessionId, StringComparison.Ordinal)
-            || !string.Equals(link.CallerRunId, callerContext.CallerRunId, StringComparison.Ordinal)
-            || !string.Equals(link.ChildRunId, resolvedChildRunId, StringComparison.Ordinal)
-            || !string.Equals(link.ChildAgentId, resolvedChildAgentId, StringComparison.Ordinal)
-            || !string.Equals(link.RootRunId, callerContext.RootRunId, StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException($"AAAT approval '{approvalRequest.RequestId}' has incomplete parent/child lineage.");
-        }
-
-        string sessionStateJson = callerContext.PreExecSessionStateJson
-            ?? throw new InvalidOperationException("AAAT parent continuation is missing the pre-execution session snapshot.");
-        string behaviorJson = callerContext.PreExecBehaviorJson
-            ?? throw new InvalidOperationException("AAAT parent continuation is missing the pre-execution behavior snapshot.");
-
-        GetRunWaitStateStore().PauseRunForChild(new RunWaitStateCreateRequest(
-            continuationRunId,
-            runId,
-            "agent",
-            agentId,
-            sessionId,
-            agentId,
-            userId ?? callerContext?.UserId,
-            CorrelationId: link.ChildSessionId,
-            sessionStateJson,
-            behaviorJson,
-            BuildArtifactManifestJson(checkpointGeneratedAssets),
-            ToolCallId: toolCallId,
-            ToolName: toolName,
-            ApprovalRequestId: link.ApprovalRequestId,
-            ChildSessionId: link.ChildSessionId,
-            ParentRunId: runId,
-            RootRunId: link.RootRunId,
-            ChildRunId: link.ChildRunId,
-            CanonicalEventId: link.CanonicalEventId,
-            TraceContext: AgentRunHostCallTracer.CaptureRunTraceContext(runActivity, runId)));
-    }
-
     private bool TryResolveDurableNestedApprovalSuspension(
         string callerSessionId,
         string callerToolCallId,
@@ -1601,7 +1572,7 @@ internal sealed partial class AgentChatService
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException)
             {
-                AgentChatServiceLog.AgentOutputAssetPersistFailed(logger, ex, sessionId, pendingAsset.FileName);
+                GatewayFailureDiagnostics.Record(logger, "reply.output-asset", ex, sessionId);
             }
         }
 

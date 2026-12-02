@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { createMemoryRouter, RouterProvider, useSearchParams } from 'react-router-dom';
@@ -18,9 +18,14 @@ const connectionStatusMock = vi.fn();
 const attachSnapshotMock = vi.fn();
 const runSummaryMock = vi.fn();
 const transcriptTurnsMock = vi.fn();
+const openApprovalsMock = vi.fn();
+const resolveInterruptMock = vi.fn();
+const stopActiveRootMock = vi.fn();
+const abortLocalDeliveryMock = vi.fn();
 
 vi.mock('@/features/approvals', () => ({
   HitlWorkspaceSummary: () => null,
+  approvalsQueryKeys: { bySession: (id: string) => ['approvals', id] },
 }));
 
 vi.mock('@/features/settings', () => ({
@@ -37,6 +42,9 @@ vi.mock('@/features/settings', () => ({
 vi.mock('@/features/auth', () => ({
   useCurrentUser: () => useCurrentUserMock(),
 }));
+
+const refreshContextUsageMock = vi.fn();
+const automaticPauseMock = vi.fn(() => false);
 
 vi.mock('@/features/chat', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/features/chat')>();
@@ -72,24 +80,28 @@ vi.mock('@/features/chat', async (importOriginal) => {
     useKautukaNaradConnectionStatus: () => connectionStatusMock(),
     useKautukaNaradIntents: () => ({
       sendUserMessage: sendUserMessageMock,
-      resolveInterrupt: vi.fn(),
-      stopActiveRoot: vi.fn(),
+      resolveInterrupt: resolveInterruptMock,
+      stopActiveRoot: stopActiveRootMock,
       retryTarget: vi.fn(),
       cancelGraphNode: vi.fn(),
-      abortLocalDelivery: vi.fn(),
+      abortLocalDelivery: abortLocalDeliveryMock,
     }),
     useKautukaTranscriptTurns: () => transcriptTurnsMock(),
     useKautukaPartialAssistantText: () => '',
+    useKautukaNaradSelector: () => '',
+    useSessionContextUsage: () => ({
+      data: { estimatedTokens: 12000, windowTokens: 32000, thresholdPercent: 80, autoSuspended: automaticPauseMock() },
+      refetch: refreshContextUsageMock,
+    }),
     useKautukaRunSummary: () => runSummaryMock(),
     useKautukaOpenInterrupts: () => [],
-    useKautukaMergedOpenInterrupts: () => [],
+    useKautukaMergedOpenInterrupts: () => openApprovalsMock() ?? [],
     useKautukaActiveRootGraph: () => ({ graph: null, resyncRequired: false }),
     useKautukaConnectionView: () => ({ lastError: null, resyncRequired: false, sessionGap: false }),
     useKautukaComposerLocked: () => false,
     useSessionAssets: () => ({ data: [] }),
     ExecutionGraphPanel: () => null,
     ActivityLedger: () => null,
-    ApprovalCard: () => null,
     RunTraceInspector: () => null,
     SessionQueue: () => null,
   };
@@ -129,6 +141,62 @@ function createAgentsTabMock() {
 }
 
 describe('AgentPageV2 deep-link and navigation', () => {
+  it('shows remaining decisions and offers no actions for a member missing its approval ID', async () => {
+    const pack = { interruptId: 'group', size: 3 };
+    const member = { toolName: 'lookup', toolType: 'mcp', decision: 'pending', requestedAt: '',
+      actions: [{ label: 'Approve', value: 'approve' }] };
+    openApprovalsMock.mockReturnValue([
+      { ...member, id: '', toolCallId: 'call-2', pack: { ...pack, position: 1 } },
+      { ...member, id: 'request-3', toolCallId: 'call-3', pack: { ...pack, position: 2 } },
+    ]);
+    resolveInterruptMock.mockResolvedValue({ status: 'accepted' });
+    const { AgentPageV2 } = await import('@/pages/AgentPageV2');
+    const router = createMemoryRouter(
+      [{ path: '/workspace/:agentId', element: <AgentPageV2 /> }],
+      { initialEntries: ['/workspace/agent-1?sessionId=session-1'] },
+    );
+    render(<RouterProvider router={router} />);
+    expect(await screen.findByText('Waiting for 2 more decisions before the helper can continue.')).toBeVisible();
+    const unavailable = screen.getByRole('region', { name: 'Unavailable approval for lookup' });
+    expect(unavailable).toHaveTextContent('This request cannot be answered because its approval ID is missing.');
+    expect(within(unavailable).queryByRole('button')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(resolveInterruptMock).toHaveBeenCalledWith({ interruptId: 'request-3', decision: 'approve' });
+  });
+  it('stops the paused reply from its unavailable approval card without resolving an approval or sending the draft', async () => {
+    openApprovalsMock.mockReturnValue([{ id: '', runId: 'paused-root', toolName: 'lookup', decision: 'pending' }]);
+    runSummaryMock.mockReturnValue({ activeRootRunId: 'paused-root', isRunning: true, nestedRuns: [] });
+    stopActiveRootMock.mockResolvedValue({ status: 'accepted' });
+    const { AgentPageV2 } = await import('@/pages/AgentPageV2');
+    const router = createMemoryRouter(
+      [{ path: '/workspace/:agentId', element: <AgentPageV2 /> }],
+      { initialEntries: ['/workspace/agent-1?sessionId=session-1'] },
+    );
+    render(<RouterProvider router={router} />);
+    const unavailable = await screen.findByRole('region', { name: 'Unavailable approval for lookup' });
+    const composer = screen.getByRole('textbox', { name: '' });
+    await userEvent.type(composer, 'retry this later');
+    expect(unavailable).toHaveTextContent('Stop this reply, then retry your message.');
+    await userEvent.click(within(unavailable).getByRole('button', { name: 'Stop reply' }));
+    expect(stopActiveRootMock).toHaveBeenCalledExactlyOnceWith({ runId: 'paused-root' });
+    await waitFor(() => expect(abortLocalDeliveryMock).toHaveBeenCalledTimes(1));
+    expect(resolveInterruptMock).not.toHaveBeenCalled();
+    expect(sendUserMessageMock).not.toHaveBeenCalled();
+    expect(composer).toHaveValue('retry this later');
+  });
+  it.each([undefined, 'earlier-root'])('does not offer to stop a different active reply for card run %s', async (runId) => {
+    openApprovalsMock.mockReturnValue([{ id: '', runId, toolName: 'lookup', decision: 'pending' }]);
+    runSummaryMock.mockReturnValue({ activeRootRunId: 'new-root', isRunning: true, nestedRuns: [] });
+    const { AgentPageV2 } = await import('@/pages/AgentPageV2');
+    const router = createMemoryRouter(
+      [{ path: '/workspace/:agentId', element: <AgentPageV2 /> }],
+      { initialEntries: ['/workspace/agent-1?sessionId=session-1'] },
+    );
+    render(<RouterProvider router={router} />);
+    const unavailable = await screen.findByRole('region', { name: 'Unavailable approval for lookup' });
+    expect(within(unavailable).queryByRole('button')).toBeNull();
+    expect(stopActiveRootMock).not.toHaveBeenCalled();
+  });
   it.each(['rejected', 'network'])(
     'preserves the draft on %s admission failure',
     async (failure) => {
@@ -155,6 +223,29 @@ describe('AgentPageV2 deep-link and navigation', () => {
     }
   );
 
+  it('compacts from the button without sending the draft', async () => {
+    automaticPauseMock.mockReturnValue(true);
+    sendUserMessageMock.mockResolvedValueOnce({ status: 'accepted', detail: 'Recent exchanges were kept in full.' });
+    const { AgentPageV2 } = await import('@/pages/AgentPageV2');
+    const router = createMemoryRouter(
+      [{ path: '/workspace/:agentId', element: <AgentPageV2 /> }],
+      { initialEntries: ['/workspace/agent-1?sessionId=session-1'] }
+    );
+    render(<RouterProvider router={router} />);
+    const composer = await screen.findByRole('textbox', { name: '' });
+    await userEvent.type(composer, 'keep this draft');
+    const compact = await screen.findByRole('button', { name: 'Compact conversation' });
+    expect(compact).toHaveAccessibleDescription(/38% of context used.*12,000 of 32,000 tokens.*80%/);
+    expect(compact).toHaveAccessibleDescription(/Automatic compaction paused.*compact and resume/);
+    refreshContextUsageMock.mockClear();
+    await userEvent.click(compact);
+    expect(refreshContextUsageMock).toHaveBeenCalled();
+    automaticPauseMock.mockReturnValue(false);
+    expect(sendUserMessageMock).toHaveBeenCalledWith('/compact', []);
+    expect(composer).toHaveValue('keep this draft');
+    expect(await screen.findByText('Recent exchanges were kept in full.')).toBeVisible();
+  });
+
   it('keeps the draft pending and clears it only after queue acceptance', async () => {
     let accept!: (value: { status: 'accepted' }) => void;
     sendUserMessageMock.mockReturnValueOnce(
@@ -178,6 +269,10 @@ describe('AgentPageV2 deep-link and navigation', () => {
   });
 
   beforeEach(() => {
+    stopActiveRootMock.mockReset();
+    abortLocalDeliveryMock.mockReset();
+    openApprovalsMock.mockReset();
+    resolveInterruptMock.mockReset();
     listSessionsForAgentMock.mockReset();
     naradProviderPropsMock.mockReset();
     sendUserMessageMock.mockReset();

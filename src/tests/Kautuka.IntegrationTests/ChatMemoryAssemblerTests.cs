@@ -7,6 +7,31 @@ namespace Kautuka.IntegrationTests;
 public sealed class ChatMemoryAssemblerTests
 {
     [Fact]
+    public void RelevanceRanksSavedFactsBeforeRecencyAndRecencyBreaksTies()
+    {
+        var store = new GatewayMemoryStore();
+        store.Restore([
+            Fact("exact", "owner", "exact match") with { UpdatedAt = "2025-01-01T00:00:00Z" },
+            Fact("noise", "owner", "new but less relevant") with { UpdatedAt = "2026-11-30T00:00:00Z" },
+            Fact("old-tie", "owner", "older equal match"),
+            Fact("new-tie", "owner", "newer equal match") with { UpdatedAt = "2026-11-01T00:00:00Z" },
+        ]);
+
+        IReadOnlyList<GatewayMemoryFact> saved = store.List("agent", "shared-agent");
+        AgentMemorySearchHit[] hits = [
+            new("noise", 0.2, ""),
+            new("old-tie", 0.8, ""),
+            new("new-tie", 0.8, ""),
+            new("exact", 1.0, ""),
+        ];
+
+        Assert.Equal(["exact", "new-tie", "old-tie", "noise"],
+            ChatMemoryAssembler.OrderFacts(saved, hits).Select(static fact => fact.Id));
+        Assert.Equal(["noise", "new-tie", "old-tie", "exact"],
+            ChatMemoryAssembler.OrderFacts(saved, []).Select(static fact => fact.Id));
+    }
+
+    [Fact]
     public void IsEmbeddingRankingEnabledReturnsFalseWhenEmbeddingsDisabled()
     {
         bool enabled = ChatMemoryAssembler.IsEmbeddingRankingEnabled(false, "agent", "hello");

@@ -22,8 +22,6 @@ export const makeMsg = (
   compact,
 });
 
-export const isCompactCommand = (text: string) => text.trim().toLowerCase().startsWith('/compact');
-
 const approvalWaitMessages = new Set([
   '[Waiting for tool approval to continue this run.]',
 ]);

@@ -13,7 +13,6 @@ internal sealed class SystemDefinition
 
 internal sealed class ObservabilityDefinition
 {
-    public bool IncludeBinaryContent { get; init; } = true;
 
     public bool CaptureMessageContent { get; init; }
 }

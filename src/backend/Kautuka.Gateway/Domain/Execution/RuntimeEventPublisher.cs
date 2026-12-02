@@ -65,10 +65,24 @@ internal sealed class RuntimeEventPublisher : IRuntimeEventPublisher, IRuntimeEv
         retryTask = Task.Run(RetryPendingOutboxAsync);
     }
 
-    public async ValueTask<NaradPersistedEvent> PublishAsync(
+    public ValueTask<NaradPersistedEvent> PublishAsync(
         NaradAuthorityEventDraft draft,
         NaradEventContext context,
         CancellationToken cancellationToken = default)
+        => PublishCoreAsync(draft, context, cancellationToken);
+
+    public ValueTask<NaradPersistedEvent> PublishModelTurnStartAsync(
+        NaradAuthorityEventDraft draft, NaradEventContext context, CancellationToken cancellationToken)
+        => PublishCoreAsync(draft, context, cancellationToken, modelTurnStart: true);
+
+    public ValueTask<NaradPersistedEvent> PublishRequiredWithIdAsync(
+        string eventId, string eventType, JsonElement body, NaradEventContext context, CancellationToken cancellationToken)
+        => PublishCoreAsync(NaradAuthorityEventDraftFactory.Create(eventId, eventType, body, context), context,
+            cancellationToken, requireDelivery: true);
+
+    private async ValueTask<NaradPersistedEvent> PublishCoreAsync(
+        NaradAuthorityEventDraft draft, NaradEventContext context, CancellationToken cancellationToken,
+        bool modelTurnStart = false, bool requireDelivery = false)
     {
         ArgumentNullException.ThrowIfNull(draft);
         ArgumentNullException.ThrowIfNull(context);
@@ -79,21 +93,18 @@ internal sealed class RuntimeEventPublisher : IRuntimeEventPublisher, IRuntimeEv
         ThrowIfQuiesced(sourceStorageLocatorKey);
         ThrowIfQuiesced(rootStorageLocatorKey);
 
-        NaradPersistedEvent persistedEvent = agentDefinitionStore.AppendNaradAuthorityEvent(
-            rootStorageLocatorKey,
-            sourceStorageLocatorKey,
-            draft);
+        NaradPersistedEvent persistedEvent = modelTurnStart
+            ? agentDefinitionStore.AppendNaradModelTurnStart(rootStorageLocatorKey, sourceStorageLocatorKey, draft)
+            : agentDefinitionStore.AppendNaradAuthorityEvent(rootStorageLocatorKey, sourceStorageLocatorKey, draft);
         await DispatchOutboxAsync(rootStorageLocatorKey, cancellationToken).ConfigureAwait(false);
 
-        if (!string.IsNullOrWhiteSpace(context.ParentSessionId)
-            && !string.Equals(context.ParentSessionId, persistedEvent.SessionId, StringComparison.Ordinal)
-            && NaradEventTypes.ShouldProjectToParentConversation(persistedEvent.EventType))
+        if (requireDelivery && !agentDefinitionStore.IsNaradEventDelivered(
+            rootStorageLocatorKey, persistedEvent.EventId,
+            includeParentProjection: !string.IsNullOrWhiteSpace(draft.ParentSessionId)
+                && draft.ParentSessionId != draft.SessionId
+                && NaradEventTypes.ShouldProjectToParentConversation(draft.EventType)))
         {
-            _ = agentDefinitionStore.AppendNaradParentSessionProjection(
-                rootStorageLocatorKey,
-                persistedEvent,
-                context.ParentSessionId);
-            await DispatchOutboxAsync(rootStorageLocatorKey, cancellationToken).ConfigureAwait(false);
+            throw new IOException("The required runtime event has not finished publication.");
         }
 
         if (IsRootTerminalEvent(persistedEvent))

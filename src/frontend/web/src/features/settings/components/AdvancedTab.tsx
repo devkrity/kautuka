@@ -4,7 +4,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useAdvancedTab } from '../hooks/useAdvancedTab';
+import { compactionFields, useAdvancedTab } from '../hooks/useAdvancedTab';
+import { MALFORMED_TOOL_CALL_RETRIES_CAP } from '../utils/settingsUtils';
 import { ObservabilitySection } from './ObservabilitySection';
 import { PersonaDefinitionsSection } from './PersonaDefinitionsSection';
 import { Banner } from './SettingsShared';
@@ -49,6 +50,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     allowMultipleToolCalls,
     allowConcurrentInvocation,
     maxParallelTools,
+    malformedToolCallRetries,
     sandboxImage,
     sandboxCpus,
     sandboxMemory,
@@ -79,6 +81,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     factInjectThreshold,
     maxInjectedFacts,
     injectionTokenBudget: memoryInjectionBudget,
+    compaction,
     sessionCompactionModelId,
     systemSettings,
     kautukaSettings,
@@ -95,6 +98,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     setAllowMultipleToolCalls,
     setAllowConcurrentInvocation,
     setMaxParallelTools,
+    setMalformedToolCallRetries,
     setSandboxImage,
     setSandboxCpus,
     setSandboxMemory,
@@ -123,6 +127,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     setFactInjectThreshold,
     setMaxInjectedFacts,
     setInjectionTokenBudget: setMemoryInjectionBudget,
+    setCompaction,
     setSessionCompactionModelId,
     save,
     noteLength,
@@ -445,6 +450,21 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                   task and does not count time waiting for approval. A helper can use its own limit
                   in its Runtime settings. The highest supported limit is 64.
                 </p>
+                <div className="mt-3">
+                  <Field label="Retries for unreadable tool arguments" id="runtime-malformed-tool-call-retries">
+                    <Input
+                      id="runtime-malformed-tool-call-retries"
+                      type="number"
+                      min={0}
+                      max={MALFORMED_TOOL_CALL_RETRIES_CAP}
+                      value={malformedToolCallRetries}
+                      onChange={(event) => setMalformedToolCallRetries(event.target.value)}
+                    />
+                  </Field>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Use 0 to turn off automatic retries.
+                  </p>
+                </div>
               </div>
             </TabsContent>
 
@@ -452,10 +472,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
               <ObservabilitySection
                 captureMessageContent={captureMessageContent}
                 logLevel={logLevel}
-                observabilityIncludeBinaryContent={Boolean(
-                  systemSettings?.observability?.includeBinaryContent
-                )}
-                effectiveLogLevel={systemSettings?.logLevel ?? logLevel}
+                savedLogLevel={systemSettings?.logLevel ?? logLevel}
                 onCaptureMessageContentChange={setCaptureMessageContent}
                 onLogLevelChange={setLogLevel}
                 showSaveAction={false}
@@ -620,12 +637,20 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
                       onChange={(e) => setFactInjectThreshold(e.target.value)}
                     />
                   </Field>
+                  {compactionFields.map(([key, label]) => (
+                    <Field key={key} label={label} id={key}>
+                      <Input id={key} type="number" min={1} value={compaction[key] ?? ''} onChange={(event) => {
+                        const value = event.target.value;
+                        setCompaction(current => ({ ...current, [key]: value }));
+                      }} />
+                    </Field>
+                  ))}
                   <Field label="Session compaction model" id="session-compaction-model-id">
                     <Input
                       id="session-compaction-model-id"
                       value={sessionCompactionModelId}
                       onChange={(e) => setSessionCompactionModelId(e.target.value)}
-                      placeholder="Optional model id for summarization compaction"
+                      placeholder="Use the helper’s assigned model"
                     />
                   </Field>
                 </div>

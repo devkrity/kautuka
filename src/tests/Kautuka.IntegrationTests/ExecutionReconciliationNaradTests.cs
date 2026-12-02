@@ -384,7 +384,6 @@ public sealed class ExecutionReconciliationNaradTests
         public long SaveDefinition(string storageLocatorKey, AgentDefinition definition, AgentDefinitionSnapshotMetadata? snapshotMetadata = null) => throw new NotSupportedException();
         public AgentDefinition? TryLoadLatestDefinition(string storageLocatorKey) => null;
         public NaradPersistedEvent AppendNaradAuthorityEvent(string rootStorageLocatorKey, string sourceStorageLocatorKey, NaradAuthorityEventDraft draft) => throw new NotSupportedException();
-        public NaradPersistedEvent AppendNaradParentSessionProjection(string rootStorageLocatorKey, NaradPersistedEvent sourceEvent, string parentSessionId) => throw new NotSupportedException();
         public void MirrorNaradAuthorityEvent(string sourceStorageLocatorKey, NaradPersistedEvent persistedEvent) { }
         public IReadOnlyList<NaradPersistedEvent> ListNaradSessionHistory(string storageLocatorKey, string sessionId) => [];
         public IReadOnlyList<NaradPersistedEvent> ListNaradRootHistory(string storageLocatorKey, string rootRunId) => [];

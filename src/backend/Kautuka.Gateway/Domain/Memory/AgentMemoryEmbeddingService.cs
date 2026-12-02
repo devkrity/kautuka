@@ -2,6 +2,8 @@ using System.Text;
 
 using Microsoft.Extensions.AI;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Domain.Memory;
 
 internal sealed partial class AgentMemoryEmbeddingService(
@@ -109,15 +111,15 @@ internal sealed partial class AgentMemoryEmbeddingService(
         }
         catch (InvalidOperationException ex)
         {
-            LogEmbeddingPersistFailed(logger, ex, targetId);
+            GatewayFailureDiagnostics.Record(logger, "memory.embed", ex, targetId, GatewayFailureDiagnostics.CaptureEnabled(state.SystemSettings.CaptureMessageContent));
         }
         catch (IOException ex)
         {
-            LogEmbeddingPersistFailed(logger, ex, targetId);
+            GatewayFailureDiagnostics.Record(logger, "memory.embed", ex, targetId, GatewayFailureDiagnostics.CaptureEnabled(state.SystemSettings.CaptureMessageContent));
         }
         catch (System.ClientModel.ClientResultException ex)
         {
-            LogEmbeddingPersistFailed(logger, ex, targetId);
+            GatewayFailureDiagnostics.Record(logger, "memory.embed", ex, targetId, GatewayFailureDiagnostics.CaptureEnabled(state.SystemSettings.CaptureMessageContent));
         }
     }
 
@@ -180,6 +182,4 @@ internal sealed partial class AgentMemoryEmbeddingService(
     [LoggerMessage(EventId = 161, Level = LogLevel.Warning, Message = "Embedding generator unavailable for agent {AgentId} using model {ModelName}")]
     private static partial void LogEmbeddingGeneratorUnavailable(ILogger logger, string agentId, string modelName);
 
-    [LoggerMessage(EventId = 162, Level = LogLevel.Warning, Message = "Persisting memory embeddings failed for agent {AgentId}")]
-    private static partial void LogEmbeddingPersistFailed(ILogger logger, Exception exception, string agentId);
 }

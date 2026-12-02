@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -6,26 +5,6 @@ using System.Threading.Channels;
 using Narad.Contracts;
 
 namespace Kautuka.Gateway.Domain.Execution;
-
-internal interface IModelTurnOrdinalCounter
-{
-    int Next(string runId);
-}
-
-/// <summary>
-/// Process-wide ordinals so HITL continuation <c>Begin()</c> does not reuse
-/// <c>agent-turn:{runId}:1</c> and overwrite the first invoke in the live reducer.
-/// </summary>
-internal sealed class ModelTurnOrdinalCounter : IModelTurnOrdinalCounter
-{
-    private readonly ConcurrentDictionary<string, int> ordinals = new(StringComparer.Ordinal);
-
-    public int Next(string runId)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(runId);
-        return ordinals.AddOrUpdate(runId, 1, static (_, current) => current + 1);
-    }
-}
 
 /// <summary>
 /// Ambient publisher so the long-lived chat client can emit Narad
@@ -39,13 +18,12 @@ internal static class ModelTurnProgressContext
     public static IDisposable Begin(
         IRuntimeEventPublisher publisher,
         NaradEventContext context,
-        ChannelWriter<NaradPersistedEvent>? streamWriter = null,
-        IModelTurnOrdinalCounter? ordinalCounter = null)
+        ChannelWriter<NaradPersistedEvent>? streamWriter = null)
     {
         ArgumentNullException.ThrowIfNull(publisher);
         ArgumentNullException.ThrowIfNull(context);
         Scope? prior = current.Value;
-        current.Value = new Scope(publisher, context, streamWriter, ordinalCounter);
+        current.Value = new Scope(publisher, context, streamWriter);
         return new Restore(prior);
     }
 
@@ -59,17 +37,14 @@ internal static class ModelTurnProgressContext
             return;
         }
 
-        int ordinal = scope.NextOrdinal();
-        string progressId = BuildProgressId(scope.Context.RunId, ordinal);
-        scope.ActiveProgressId = progressId;
-        scope.ActiveOrdinal = ordinal;
         await scope.PublishAsync(
-            progressId,
-            BuildLabel(scope.Context, ordinal),
+            BuildProgressId(scope.Context.RunId, ++scope.Ordinal),
+            BuildLabel(scope.Context.ParentRunId, scope.Ordinal),
             "active",
             detail: null,
             usage: null,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            started: true).ConfigureAwait(false);
     }
 
     public static async Task RecordTurnFinishedAsync(
@@ -81,32 +56,32 @@ internal static class ModelTurnProgressContext
     {
         Scope? scope = current.Value;
         string? progressId = scope?.ActiveProgressId;
-        int ordinal = scope?.ActiveOrdinal ?? 0;
-        if (scope is null || string.IsNullOrWhiteSpace(progressId) || ordinal <= 0)
+        string? label = scope?.ActiveLabel;
+        if (scope is null || string.IsNullOrWhiteSpace(progressId) || label is null)
         {
             return;
         }
 
         scope.ActiveProgressId = null;
-        scope.ActiveOrdinal = 0;
+        scope.ActiveLabel = null;
         JsonElement? usage = tokenIn > 0 || tokenOut > 0
             ? NaradEventBodies.Usage(tokenIn, tokenOut)
             : null;
         await scope.PublishAsync(
             progressId,
-            BuildLabel(scope.Context, ordinal),
+            label,
             status,
             BuildDetail(toolCalls),
             usage,
             cancellationToken).ConfigureAwait(false);
     }
 
-    internal static string BuildProgressId(string runId, int ordinal)
+    internal static string BuildProgressId(string runId, long ordinal)
         => string.Create(CultureInfo.InvariantCulture, $"agent-turn:{runId}:{ordinal}");
 
-    private static string BuildLabel(NaradEventContext context, int ordinal)
+    internal static string BuildLabel(string? parentRunId, long ordinal)
     {
-        string prefix = string.IsNullOrWhiteSpace(context.ParentRunId) ? "Agent turn" : "Nested agent turn";
+        string prefix = string.IsNullOrWhiteSpace(parentRunId) ? "Agent turn" : "Nested agent turn";
         return string.Create(CultureInfo.InvariantCulture, $"{prefix} {ordinal}");
     }
 
@@ -134,8 +109,7 @@ internal static class ModelTurnProgressContext
     private sealed class Scope(
         IRuntimeEventPublisher publisher,
         NaradEventContext context,
-        ChannelWriter<NaradPersistedEvent>? streamWriter,
-        IModelTurnOrdinalCounter? ordinalCounter)
+        ChannelWriter<NaradPersistedEvent>? streamWriter)
     {
         public NaradEventContext Context { get; } = context;
 
@@ -143,12 +117,7 @@ internal static class ModelTurnProgressContext
 
         public string? ActiveProgressId { get; set; }
 
-        public int ActiveOrdinal { get; set; }
-
-        public int NextOrdinal()
-            => ordinalCounter is not null
-                ? ordinalCounter.Next(Context.RunId)
-                : Interlocked.Increment(ref Ordinal);
+        public string? ActiveLabel { get; set; }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage(
             "Design",
@@ -160,7 +129,8 @@ internal static class ModelTurnProgressContext
             string status,
             string? detail,
             JsonElement? usage,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool started = false)
         {
             try
             {
@@ -175,8 +145,15 @@ internal static class ModelTurnProgressContext
                         detail,
                         usage),
                     Context);
-                NaradPersistedEvent persisted = await publisher.PublishAsync(draft, Context, cancellationToken)
-                    .ConfigureAwait(false);
+                NaradPersistedEvent persisted = started
+                    ? await publisher.PublishModelTurnStartAsync(draft, Context, cancellationToken).ConfigureAwait(false)
+                    : await publisher.PublishAsync(draft, Context, cancellationToken).ConfigureAwait(false);
+                if (started)
+                {
+                    JsonElement body = NaradPersistedEventReader.ParseBody(persisted);
+                    ActiveProgressId = body.GetProperty("progressId").GetString();
+                    ActiveLabel = body.GetProperty("label").GetString();
+                }
                 if (streamWriter is not null)
                 {
                     await streamWriter.WriteAsync(persisted, cancellationToken).ConfigureAwait(false);

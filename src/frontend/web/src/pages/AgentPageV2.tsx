@@ -10,6 +10,7 @@ import { AgentFilesPanel, downloadAgentFile, openDownloadedFile } from '@/featur
 import {
   ActivityLedger,
   ConversationAttachmentChips,
+  ContextUsageButton,
   CopyButton,
   ExecutionGraphPanel,
   KautukaNaradProvider,
@@ -33,6 +34,8 @@ import {
   useKautukaMergedOpenInterrupts,
   useKautukaPartialAssistantText,
   useKautukaRunSummary,
+  useKautukaNaradSelector,
+  useSessionContextUsage,
   useKautukaTranscriptTurns,
   useSessionAssets,
   type ActivityEntry,
@@ -53,7 +56,8 @@ import {
   useAgents,
 } from '@/features/settings';
 import type { AgentSummary } from '@/features/settings';
-import { HitlWorkspaceSummary } from '@/features/approvals';
+import { approvalsQueryKeys, HitlWorkspaceSummary } from '@/features/approvals';
+import { queryClient } from '@/lib/queryClient';
 import { cn } from '@/lib/utils';
 import {
   ArrowUp,
@@ -390,18 +394,49 @@ const PendingAssistantTurn: React.FC<{ liveText: string; runStatusLabel: string;
 const ApprovalDock: React.FC<{
   approvals: ChatSessionViewApproval[];
   resolvingRequestIds: ReadonlySet<string>;
+  activeRootRunId: string | null;
+  stoppingRunId: string | null;
+  onStopReply(runId: ChatSessionViewApproval['runId']): void;
   onDecision(approval: ChatSessionViewApproval, approved: boolean): void;
   onStopRun(approval: ChatSessionViewApproval): void;
-}> = ({ approvals, resolvingRequestIds, onDecision, onStopRun }) => {
+}> = ({ approvals, resolvingRequestIds, activeRootRunId, stoppingRunId, onStopReply, onDecision, onStopRun }) => {
   if (approvals.length === 0) return null;
   const anyResolving = resolvingRequestIds.size > 0;
+  const pendingByPack = new Map<string, { remaining: number; size: number }>();
+  for (const { pack } of approvals) {
+    if (pack) {
+      const counts = pendingByPack.get(pack.interruptId);
+      if (counts) counts.remaining++;
+      else pendingByPack.set(pack.interruptId, { remaining: 1, size: pack.size });
+    }
+  }
   return (
     <div className="rounded-2xl border border-attention/30 bg-attention/10 p-3 shadow-xl">
       <div className="section-label mb-2 text-attention">
         Approval required
       </div>
       <div className="space-y-3">
-        {approvals.map((approval) => (
+        {Array.from(pendingByPack, ([id, { remaining, size }]) =>
+          remaining < size ? (
+            <p key={id} role="status" className="text-sm">
+              Waiting for {remaining} more {remaining === 1 ? 'decision' : 'decisions'} before the helper can continue.
+            </p>
+          ) : null)}
+        {approvals.map((approval) => !approval.id ? (
+          <div key={JSON.stringify([approval.pack?.interruptId, approval.pack?.position])} role="region" aria-label={`Unavailable approval for ${approval.toolName}`} className="text-sm">
+            <strong>{approval.toolName}</strong>
+            <p>This request cannot be answered because its approval ID is missing.</p>
+            {approval.runId && approval.runId === activeRootRunId ? (
+              <>
+                <p>Stop this reply, then retry your message.</p>
+                <Button type="button" size="xs" variant="destructive" disabled={stoppingRunId !== null}
+                  onClick={() => onStopReply(approval.runId)}>
+                  {stoppingRunId === approval.runId ? 'Stopping…' : 'Stop reply'}
+                </Button>
+              </>
+            ) : <p>Refresh the conversation to check the reply’s status.</p>}
+          </div>
+        ) : (
           <ApprovalCard
             key={approval.id}
             approval={mapApproval(approval)}
@@ -445,6 +480,16 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
   const turns = useKautukaTranscriptTurns();
   const liveText = useKautukaPartialAssistantText();
   const runSummary = useKautukaRunSummary();
+  const contextLifecycle = useKautukaNaradSelector((snapshot) =>
+    [...snapshot.runs.values()]
+      .filter((run) => run.runId === run.rootRunId && run.state !== 'running')
+      .map((run) => `${run.runId}:${run.state}`)
+      .join('|'),
+  );
+  const { data: contextUsage, refetch: refreshContextUsage } = useSessionContextUsage(sessionId, connectionStatus === 'live');
+  React.useEffect(() => {
+    if (connectionStatus === 'live') void refreshContextUsage();
+  }, [connectionStatus, contextLifecycle, refreshContextUsage, sessionId]);
   const openInterrupts = useKautukaMergedOpenInterrupts(sessionId);
   const graphView = useKautukaActiveRootGraph();
   const composerLocked = useKautukaComposerLocked(localDeliveryPending);
@@ -527,8 +572,28 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
   );
 
   const sendInFlightRef = React.useRef(false);
+  const [compactNotice, setCompactNotice] = React.useState<string | null>(null);
+  const [compacting, setCompacting] = React.useState(false);
+  const handleCompact = async () => {
+    setCompacting(true);
+    setError(null);
+    setCompactNotice(null);
+    try {
+      const result = await intents.sendUserMessage('/compact', []);
+      if (!isNaradIntentAccepted(result.status)) setError(formatNaradIntentFailure(result));
+      else {
+        setCompactNotice(result.detail ?? null);
+        void refreshContextUsage();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to compact the session');
+    } finally {
+      setCompacting(false);
+    }
+  };
   const handleSend = async () => {
     if (sendInFlightRef.current || composerLocked || composerAttachments.hasUploading) return;
+    setCompactNotice(null);
     const submittedDraft = draft;
     const prompt = draft.trim();
     const readyAssets = composerAttachments.readyAssets;
@@ -542,6 +607,10 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
       if (!isNaradIntentAccepted(result.status)) {
         setError(formatNaradIntentFailure(result));
       } else {
+        if (result.detail) {
+          setCompactNotice(result.detail);
+          void refreshContextUsage();
+        }
         setDraft(current => current === submittedDraft ? '' : current);
         for (const id of submittedAttachmentIds) composerAttachments.remove(id);
       }
@@ -563,6 +632,8 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
         .then((result) => {
           if (!isNaradIntentAccepted(result.status)) {
             setError(formatNaradIntentFailure(result));
+          } else {
+            void queryClient.invalidateQueries({ queryKey: approvalsQueryKeys.bySession(sessionId) });
           }
         })
         .catch((err: unknown) =>
@@ -591,9 +662,8 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
     );
   };
 
-  const handleStopActiveRun = async () => {
-    const activeRunId = runSummary.activeRootRunId;
-    if (!activeRunId || stoppingRunId !== null) {
+  const handleStopActiveRun = async (activeRunId: string | null | undefined) => {
+    if (!activeRunId || activeRunId !== runSummary.activeRootRunId || stoppingRunId !== null) {
       return;
     }
 
@@ -602,6 +672,7 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
       const result = await intents.stopActiveRoot({ runId: activeRunId });
       if (result.status === 'accepted' || result.status === 'already_applied') {
         intents.abortLocalDelivery();
+        void queryClient.invalidateQueries({ queryKey: approvalsQueryKeys.bySession(sessionId) });
       } else {
         setError(result.detail ?? 'Failed to stop run');
       }
@@ -717,12 +788,16 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
               <div className="mb-3">
                 <ApprovalDock
                   approvals={dockApprovals}
+                  activeRootRunId={runSummary.activeRootRunId}
+                  stoppingRunId={stoppingRunId}
+                  onStopReply={handleStopActiveRun}
                   resolvingRequestIds={resolvingRequestIds}
                   onDecision={handleApprovalDecision}
                   onStopRun={(approval) => handleStopRun(approval)}
                 />
               </div>
             ) : null}
+            {compactNotice && <p className="text-sm text-muted-foreground" role="status">{compactNotice}</p>}
             <SessionQueue agentId={selectedAgent.id} sessionId={sessionId} />
             <MessageAttachmentComposer
               items={composerAttachments.items}
@@ -748,7 +823,7 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
                   variant="destructive"
                   size="icon"
                   disabled={stoppingRunId !== null}
-                  onClick={() => void handleStopActiveRun()}
+                  onClick={() => void handleStopActiveRun(runSummary.activeRootRunId)}
                 >
                   {stoppingRunId !== null ? (
                     <LoaderCircle className="h-4 w-4 animate-spin" />
@@ -757,6 +832,12 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
                   )}
                 </Button>
               ) : null}
+                <ContextUsageButton
+                  usage={contextUsage}
+                  compacting={compacting}
+                  disabled={initialHistoryLoading}
+                  onCompact={() => void handleCompact()}
+                />
                 <Button
                   size="icon"
                   disabled={

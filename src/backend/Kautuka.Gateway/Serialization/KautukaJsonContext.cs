@@ -206,6 +206,7 @@ namespace Kautuka.Gateway.Serialization;
 [JsonSerializable(typeof(GatewayBooleanSuccessResponse))]
 [JsonSerializable(typeof(GatewayChatResponse))]
 [JsonSerializable(typeof(GatewaySessionsResponse))]
+[JsonSerializable(typeof(GatewaySessionContextUsage))]
 [JsonSerializable(typeof(GatewayRunsResponse))]
 [JsonSerializable(typeof(GatewayUsageRunsResponse))]
 [JsonSerializable(typeof(GatewayUsageSummaryResponse))]

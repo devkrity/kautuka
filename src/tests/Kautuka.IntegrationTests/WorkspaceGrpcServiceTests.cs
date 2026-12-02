@@ -311,7 +311,7 @@ public sealed class WorkspaceGrpcServiceTests
             null!,
             null!,
             NullLogger<WorkspaceGrpcService>.Instance,
-            applianceStatus: () => ("v1.2.3", true, servicesReady));
+            applianceStatus: () => ("v1.2.3", true, servicesReady, !servicesReady));
 
         ManagerStatusResponse response = await service.GetHostStatus(
             new WorkspacePingRequest(),
@@ -319,6 +319,7 @@ public sealed class WorkspaceGrpcServiceTests
 
         Assert.True(response.Ok);
         Assert.Equal(expectedCoreReady, response.CoreReady);
+        Assert.Equal(runtimeAvailable && !servicesReady, response.ApplianceTelemetryIntakeFailed);
         Assert.Equal("v1.2.3", response.ApplianceReleaseId);
         Assert.True(response.ApplianceVerificationMode);
     }

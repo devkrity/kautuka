@@ -5,6 +5,8 @@ using Kautuka.NetworkAccess.Client;
 
 using Microsoft.Extensions.AI;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Domain.Execution;
 
 internal sealed partial class ChatGatewayService
@@ -263,7 +265,7 @@ internal sealed partial class ChatGatewayService
         }
     }
 
-    private void QueueFactExtraction(string targetType, string targetId, string sessionId, string userMessage, string assistantMessage)
+    private void QueueFactExtraction(string targetType, string targetId, string sessionId, string userMessage, string assistantMessage, bool captureMessageContent)
     {
         if (!IsFactExtractionEnabledForTarget(targetType, targetId))
         {
@@ -272,7 +274,7 @@ internal sealed partial class ChatGatewayService
         }
 
         GatewayMemoryScope writeScope = memoryScopePolicy.GetWriteScope(targetType, targetId);
-        if (!memoryExtractionJobs.Enqueue(writeScope.TargetType, writeScope.TargetId, sessionId, userMessage, assistantMessage))
+        if (!memoryExtractionJobs.Enqueue(writeScope.TargetType, writeScope.TargetId, sessionId, userMessage, assistantMessage, captureMessageContent))
         {
             ChatGatewayServiceLog.FactExtractionEnqueueFailed(logger, writeScope.TargetType, writeScope.TargetId, sessionId);
         }
@@ -288,6 +290,8 @@ internal sealed partial class ChatGatewayService
         string targetType = job.TargetType;
         string targetId = job.TargetId;
         string sessionId = job.SessionId;
+        using IDisposable failureCapture = GatewayFailureDiagnostics.BeginCapture(job.CaptureMessageContent
+            && GatewayFailureDiagnostics.CaptureEnabled(state.SystemSettings.CaptureMessageContent));
         try
         {
             state.Sessions.TryGetValue(sessionId, out GatewaySession? session);
@@ -329,17 +333,17 @@ internal sealed partial class ChatGatewayService
         }
         catch (InvalidOperationException ex)
         {
-            ChatGatewayServiceLog.FactExtractionFailed(logger, ex, targetType, targetId);
+            GatewayFailureDiagnostics.Record(logger, "memory.store", ex, targetId);
             return false;
         }
         catch (JsonException ex)
         {
-            ChatGatewayServiceLog.FactExtractionFailed(logger, ex, targetType, targetId);
+            GatewayFailureDiagnostics.Record(logger, "memory.store", ex, targetId);
             return false;
         }
         catch (IOException ex)
         {
-            ChatGatewayServiceLog.FactExtractionFailed(logger, ex, targetType, targetId);
+            GatewayFailureDiagnostics.Record(logger, "memory.store", ex, targetId);
             return false;
         }
     }
@@ -407,8 +411,6 @@ internal static partial class ChatGatewayServiceLog
     [LoggerMessage(EventId = 8, Level = LogLevel.Information, Message = "FactExtract: persisted {Count} facts")]
     public static partial void FactExtractionPersisted(ILogger logger, int count);
 
-    [LoggerMessage(EventId = 9, Level = LogLevel.Warning, Message = "Fact extraction failed for {TargetType}:{TargetId}")]
-    public static partial void FactExtractionFailed(ILogger logger, Exception exception, string targetType, string targetId);
 
     [LoggerMessage(EventId = 11, Level = LogLevel.Warning, Message = "Usage queue full. Dropping usage fact for run {RunId}")]
     public static partial void UsageQueueDropped(ILogger logger, string runId);

@@ -6,6 +6,14 @@ using Narad.Contracts;
 
 namespace Kautuka.Gateway.Domain.Execution;
 
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1032:Implement standard exception constructors",
+    Justification = "A public run error requires an explicit model tool-call error code.")]
+internal sealed class ModelToolCallException(string code, string message) : InvalidOperationException(message)
+{
+    public string Code { get; } = code;
+}
+
+
 internal sealed record AgentExecutionTerminalEvent(string EventType, JsonElement Payload, string ResumePhase)
 {
     public static bool IsWaitingOnChildBoundary(GatewayChatStreamDone done)

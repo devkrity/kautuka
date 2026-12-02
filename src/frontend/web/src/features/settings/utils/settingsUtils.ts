@@ -34,6 +34,8 @@ export function normalizeToolExposure(input?: Record<string, unknown> | null): A
 }
 
 export const MAX_PARALLEL_TOOLS_CAP = 64;
+export const MALFORMED_TOOL_CALL_RETRIES_CAP = 32;
+export const DEFAULT_MALFORMED_TOOL_CALL_RETRIES = 3;
 
 export const defaultSystemRuntimeLimits: SystemRuntimeLimitsSettings = {
   modelTimeoutSeconds: 300,
@@ -43,6 +45,7 @@ export const defaultSystemRuntimeLimits: SystemRuntimeLimitsSettings = {
   allowMultipleToolCalls: true,
   allowConcurrentInvocation: false,
   maxParallelTools: 0,
+  malformedToolCallRetries: DEFAULT_MALFORMED_TOOL_CALL_RETRIES,
 };
 
 export function normalizeHitlExpiryAction(value: unknown): HitlExpiryAction {
@@ -53,6 +56,7 @@ export function normalizeSystemRuntimeLimits(
   input?: Partial<SystemRuntimeLimitsSettings> | null
 ): SystemRuntimeLimitsSettings {
   const maxParallel = Number(input?.maxParallelTools);
+  const malformedRetries = input?.malformedToolCallRetries;
   return {
     ...defaultSystemRuntimeLimits,
     modelTimeoutSeconds: Math.max(1, Number(input?.modelTimeoutSeconds) || 300),
@@ -64,6 +68,9 @@ export function normalizeSystemRuntimeLimits(
     maxParallelTools: Number.isFinite(maxParallel)
       ? Math.min(MAX_PARALLEL_TOOLS_CAP, Math.max(0, Math.trunc(maxParallel)))
       : 0,
+    malformedToolCallRetries: typeof malformedRetries === 'number' && Number.isFinite(malformedRetries)
+      ? Math.min(MALFORMED_TOOL_CALL_RETRIES_CAP, Math.max(0, Math.trunc(malformedRetries)))
+      : DEFAULT_MALFORMED_TOOL_CALL_RETRIES,
   };
 }
 

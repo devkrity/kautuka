@@ -40,11 +40,18 @@ internal enum SkillAttachmentMode
 
 internal sealed class AgentSkillAttachmentDefinition
 {
+    private string context = SkillExecutionContext.AgentSandbox;
+
     public string SkillId { get; init; } = string.Empty;
 
     public SkillAttachmentMode Mode { get; init; } = SkillAttachmentMode.Disabled;
 
-    public string Context { get; init; } = SkillExecutionContext.AgentSandbox;
+    public string Context
+    {
+        get => context;
+        // Older saved attachments can omit context. Use the same isolated default as Settings.
+        init => context = value ?? SkillExecutionContext.Isolated;
+    }
 }
 
 internal static class SkillExecutionContext

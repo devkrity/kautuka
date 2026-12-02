@@ -123,9 +123,6 @@ internal static partial class ModelProbeServiceLog
     [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Tool-call probe failed")]
     public static partial void ToolCallProbeFailed(ILogger logger, Exception exception);
 
-    [LoggerMessage(EventId = 3, Level = LogLevel.Debug, Message = "Structured-JSON probe raw: {Text}")]
-    public static partial void StructuredJsonProbeRaw(ILogger logger, string text);
-
     [LoggerMessage(EventId = 4, Level = LogLevel.Warning, Message = "Structured-JSON probe failed")]
     public static partial void StructuredJsonProbeFailed(ILogger logger, Exception exception);
 }

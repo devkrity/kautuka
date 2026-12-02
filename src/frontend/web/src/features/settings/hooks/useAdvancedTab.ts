@@ -7,7 +7,7 @@ import type {
   ProviderCatalogEntry,
   SystemSettingsEntry,
 } from '../types/settingsTypes';
-import { apiError, normalizePersonaDefinitions, normalizeSystemRuntimeLimits } from '../utils/settingsUtils';
+import { apiError, DEFAULT_MALFORMED_TOOL_CALL_RETRIES, normalizePersonaDefinitions, normalizeSystemRuntimeLimits } from '../utils/settingsUtils';
 
 type AdvancedSettingsTabKey =
   | 'workspace'
@@ -20,6 +20,18 @@ type AdvancedSettingsTabKey =
   | 'provider-catalog'
   | 'provider-path'
   | 'memory';
+
+export const compactionFields = [
+  ['compactionRecentExchanges', 'Recent exchanges to keep', 4],
+  ['compactionSummaryTokens', 'Summary output tokens', 512],
+  ['compactionImageTokens', 'Estimated tokens per image', 512],
+  ['compactionPdfPageTokens', 'Estimated tokens per PDF page', 768],
+  ['compactionAutoTimeoutSeconds', 'Automatic compaction timeout (seconds)', 60],
+  ['compactionAutoRequestLimit', 'Maximum automatic summary requests', 6],
+  ['compactionDefaultWindowTokens', 'Default model context window', 32000],
+] as const;
+
+type CompactionField = (typeof compactionFields)[number][0];
 
 type AdvancedSettingsDraft = {
   captureMessageContent: boolean;
@@ -34,6 +46,7 @@ type AdvancedSettingsDraft = {
   allowMultipleToolCalls: boolean;
   allowConcurrentInvocation: boolean;
   maxParallelTools: string;
+  malformedToolCallRetries: string;
   sandboxImage: string;
   sandboxCpus: string;
   sandboxMemory: string;
@@ -65,6 +78,7 @@ type AdvancedSettingsDraft = {
   injectionTokenBudget: string;
   noteLength: string;
   noteCategories: string;
+  compaction: Partial<Record<CompactionField, string>>;
   sessionCompactionModelId: string;
 };
 
@@ -131,6 +145,7 @@ function buildDraft(settings: AdvancedSettingsEntry): AdvancedSettingsDraft {
     allowMultipleToolCalls: settings.system.runtimeLimits?.allowMultipleToolCalls !== false,
     allowConcurrentInvocation: Boolean(settings.system.runtimeLimits?.allowConcurrentInvocation),
     maxParallelTools: String(settings.system.runtimeLimits?.maxParallelTools ?? 0),
+    malformedToolCallRetries: String(settings.system.runtimeLimits?.malformedToolCallRetries ?? DEFAULT_MALFORMED_TOOL_CALL_RETRIES),
     sandboxImage: settings.kautuka.sandbox.image ?? 'kautuka-base:latest',
     sandboxCpus: String(settings.kautuka.sandbox.defaultCpus ?? 2),
     sandboxMemory: settings.kautuka.sandbox.defaultMemory ?? '4g',
@@ -171,6 +186,7 @@ function buildDraft(settings: AdvancedSettingsEntry): AdvancedSettingsDraft {
     injectionTokenBudget: String(settings.memory.injectionTokenBudget),
     noteLength: String(settings.memory.noteLength ?? ''),
     noteCategories: settings.memory.noteCategories ?? '',
+    compaction: Object.fromEntries(compactionFields.map(([key, , fallback]) => [key, String(settings.memory[key] ?? fallback)])),
     sessionCompactionModelId: settings.memory.sessionCompactionModelId ?? '',
   };
 }
@@ -209,6 +225,7 @@ export function useAdvancedTab() {
   const [allowMultipleToolCalls, setAllowMultipleToolCalls] = useState(true);
   const [allowConcurrentInvocation, setAllowConcurrentInvocation] = useState(false);
   const [maxParallelTools, setMaxParallelTools] = useState('0');
+  const [malformedToolCallRetries, setMalformedToolCallRetries] = useState(String(DEFAULT_MALFORMED_TOOL_CALL_RETRIES));
   const [sandboxImage, setSandboxImage] = useState('kautuka-base:latest');
   const [sandboxCpus, setSandboxCpus] = useState('2');
   const [sandboxMemory, setSandboxMemory] = useState('4g');
@@ -241,6 +258,7 @@ export function useAdvancedTab() {
   const [injectionTokenBudget, setInjectionTokenBudget] = useState('1024');
   const [noteLength, setNoteLength] = useState('');
   const [noteCategories, setNoteCategories] = useState('');
+  const [compaction, setCompaction] = useState<Partial<Record<CompactionField, string>>>({});
   const [sessionCompactionModelId, setSessionCompactionModelId] = useState('');
   const [baselineDraft, setBaselineDraft] = useState<AdvancedSettingsDraft | null>(null);
 
@@ -257,6 +275,7 @@ export function useAdvancedTab() {
     setAllowMultipleToolCalls(draft.allowMultipleToolCalls);
     setAllowConcurrentInvocation(draft.allowConcurrentInvocation);
     setMaxParallelTools(draft.maxParallelTools);
+    setMalformedToolCallRetries(draft.malformedToolCallRetries);
     setSandboxImage(draft.sandboxImage);
     setSandboxCpus(draft.sandboxCpus);
     setSandboxMemory(draft.sandboxMemory);
@@ -287,6 +306,7 @@ export function useAdvancedTab() {
     setInjectionTokenBudget(draft.injectionTokenBudget);
     setNoteLength(draft.noteLength);
     setNoteCategories(draft.noteCategories);
+    setCompaction(draft.compaction);
     setSessionCompactionModelId(draft.sessionCompactionModelId);
   };
 
@@ -315,6 +335,7 @@ export function useAdvancedTab() {
       allowMultipleToolCalls,
       allowConcurrentInvocation,
       maxParallelTools,
+      malformedToolCallRetries,
       sandboxImage,
       sandboxCpus,
       sandboxMemory,
@@ -346,6 +367,7 @@ export function useAdvancedTab() {
       injectionTokenBudget,
       noteLength,
       noteCategories,
+      compaction,
       sessionCompactionModelId,
     }),
     [
@@ -367,6 +389,7 @@ export function useAdvancedTab() {
       allowMultipleToolCalls,
       allowConcurrentInvocation,
       maxParallelTools,
+      malformedToolCallRetries,
       observationDecayWindowDays,
       parseRequiredExtensions,
       parserTimeoutSeconds,
@@ -385,6 +408,7 @@ export function useAdvancedTab() {
       sandboxEnvironment,
       noteLength,
       noteCategories,
+      compaction,
       sessionCompactionModelId,
       structuredJsonMinObservations,
       structuredJsonStrictPromotionThreshold,
@@ -426,6 +450,7 @@ export function useAdvancedTab() {
         'allowMultipleToolCalls',
         'allowConcurrentInvocation',
         'maxParallelTools',
+        'malformedToolCallRetries',
       ]),
       observability: haveFieldsChanged(baselineDraft, currentDraft, [
         'captureMessageContent',
@@ -458,7 +483,7 @@ export function useAdvancedTab() {
         'noteLength',
         'noteCategories',
         'sessionCompactionModelId',
-      ]),
+      ]) || (baselineDraft !== null && JSON.stringify(baselineDraft.compaction) !== JSON.stringify(currentDraft.compaction)),
     }),
     [baselineDraft, currentDraft, helperSetup, savedHelperSetup]
   );
@@ -472,7 +497,6 @@ export function useAdvancedTab() {
     system: {
       logLevel,
       observability: {
-        includeBinaryContent: Boolean(systemSettings?.observability.includeBinaryContent ?? false),
         captureMessageContent,
       },
       updates: {
@@ -490,6 +514,7 @@ export function useAdvancedTab() {
         allowMultipleToolCalls,
         allowConcurrentInvocation,
         maxParallelTools: Number.parseInt(maxParallelTools, 10),
+        malformedToolCallRetries: Number.parseInt(malformedToolCallRetries, 10),
       }),
     },
     kautuka: {
@@ -540,6 +565,7 @@ export function useAdvancedTab() {
       injectionTokenBudget: Number.parseInt(injectionTokenBudget, 10) || 1024,
       ...((noteLength || baselineDraft?.noteLength) ? { noteLength: Number.parseInt(noteLength, 10) } : {}),
       ...((noteCategories || baselineDraft?.noteCategories) ? { noteCategories } : {}),
+      ...Object.fromEntries(compactionFields.map(([key]) => [key, Number(compaction[key])])),
       sessionCompactionModelId: sessionCompactionModelId.trim() || null,
     },
   });
@@ -639,7 +665,7 @@ export function useAdvancedTab() {
       },
       {
         title: 'Compaction Model',
-        value: sessionCompactionModelId.trim() || 'Not configured',
+        value: sessionCompactionModelId.trim() || 'Helper’s assigned model',
       },
     ],
     [
@@ -672,6 +698,7 @@ export function useAdvancedTab() {
     allowMultipleToolCalls,
     allowConcurrentInvocation,
     maxParallelTools,
+    malformedToolCallRetries,
     sandboxImage,
     sandboxCpus,
     sandboxMemory,
@@ -701,6 +728,7 @@ export function useAdvancedTab() {
     factInjectThreshold,
     maxInjectedFacts,
     injectionTokenBudget,
+    compaction,
     sessionCompactionModelId,
     systemSettings,
     kautukaSettings,
@@ -720,6 +748,7 @@ export function useAdvancedTab() {
     setAllowMultipleToolCalls,
     setAllowConcurrentInvocation,
     setMaxParallelTools,
+    setMalformedToolCallRetries,
     setSandboxImage,
     setSandboxCpus,
     setSandboxMemory,
@@ -749,6 +778,7 @@ export function useAdvancedTab() {
     setFactInjectThreshold,
     setMaxInjectedFacts,
     setInjectionTokenBudget,
+    setCompaction,
     setSessionCompactionModelId,
     save,
     noteLength,

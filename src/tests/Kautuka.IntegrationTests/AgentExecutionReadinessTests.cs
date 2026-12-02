@@ -188,6 +188,28 @@ public sealed class AgentExecutionReadinessTests
     }
 
     [Fact]
+    public async Task InitializationExceptionPublishesRunErrorAfterRunStarted()
+    {
+        const string privateDetail = "private initialization details";
+        var runtimeFactory = new CountingRuntimeFactory(new InvalidOperationException(privateDetail));
+        AgentChatService service = CreateService(runtimeFactory,
+            new FixedReadinessService(new AgentExecutionReadiness(true, "READY", "ready", [])));
+
+        NaradPersistedEvent[] events = await CollectAsync(service.StreamAsync(
+            "agent", "session", "user", "chat", "hello", null, [], [], [], null, null,
+            ct: TestContext.Current.CancellationToken)).ConfigureAwait(true);
+
+        Assert.Equal(1, runtimeFactory.BuildCount);
+        NaradPersistedEvent started = Assert.Single(events, static item => item.EventType == NaradEventTypes.RunStarted);
+        NaradPersistedEvent failed = Assert.Single(events, static item => item.EventType == NaradEventTypes.RunError);
+        Assert.Equal(started.RunId, failed.RunId);
+        Assert.True(started.SessionSequence < failed.SessionSequence);
+        Assert.Equal("The helper could not start this reply. Check the Gateway logs for details.",
+            NaradPersistedEventReader.String(failed, "message"));
+        Assert.DoesNotContain(events, item => item.EventJson.Contains(privateDetail, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task StreamAsyncTreatsContradictoryApprovedStopAsTerminalWithoutConstructingRuntime()
     {
         var runtimeFactory = new CountingRuntimeFactory();
@@ -256,7 +278,6 @@ public sealed class AgentExecutionReadinessTests
             platformConfigurationProvider: null!,
             toolExecutionPolicyService: null!,
             runtimeEventPublisher: new TestRuntimeEventPublisher(),
-            modelTurnOrdinalCounter: new ModelTurnOrdinalCounter(),
             runtimeEventHistoryReader: new EmptyRuntimeEventHistoryReader(),
             executionReadinessService: new FixedReadinessService(new AgentExecutionReadiness(true, "READY", "ready", [])),
             configuration: new ConfigurationBuilder().Build());
@@ -371,7 +392,6 @@ public sealed class AgentExecutionReadinessTests
             platformConfigurationProvider: null!,
             toolExecutionPolicyService: null!,
             runtimeEventPublisher: new TestRuntimeEventPublisher(),
-            modelTurnOrdinalCounter: new ModelTurnOrdinalCounter(),
             runtimeEventHistoryReader: new EmptyRuntimeEventHistoryReader(),
             executionReadinessService: readinessService,
             configuration: new ConfigurationBuilder().Build());
@@ -384,7 +404,7 @@ public sealed class AgentExecutionReadinessTests
         return [.. events];
     }
 
-    private sealed class CountingRuntimeFactory : IAgentRuntimeFactory
+    private sealed class CountingRuntimeFactory(Exception? initializationError = null) : IAgentRuntimeFactory
     {
         public int BuildCount { get; private set; }
 
@@ -401,6 +421,11 @@ public sealed class AgentExecutionReadinessTests
             CancellationToken ct, string? executionSource = null)
         {
             BuildCount++;
+            if (initializationError is not null)
+            {
+                throw initializationError;
+            }
+
             return ValueTask.FromResult(AgentRuntimeResult.Failure(
                 AgentRuntimeError.ClientCreationFailed,
                 "Runtime factory should not have been called."));
@@ -427,7 +452,8 @@ public sealed class AgentExecutionReadinessTests
         {
             BuildNetworkScope = NetworkAccessContext.Current;
             var chatClient = new DeniedProviderChatClient(denial);
-            AIAgent agent = chatClient.AsAIAgent(new ChatClientAgentOptions { Id = agentId });
+            var historyProvider = new InMemoryChatHistoryProvider(new InMemoryChatHistoryProviderOptions());
+            AIAgent agent = chatClient.AsAIAgent(new ChatClientAgentOptions { Id = agentId, ChatHistoryProvider = historyProvider });
             AgentSession session = await agent.CreateSessionAsync(ct).ConfigureAwait(false);
             DateTimeOffset now = DateTimeOffset.UtcNow;
             ModelCapabilityProfile capabilityProfile = ModelCapabilityProfile.CreateNew(

@@ -13,6 +13,31 @@ describe('projectAuthorityTrace', () => {
     expect(spans.find((span) => span.id === 'tool-1')?.status).toBe('failed');
   });
 
+  it('shows one completed span for a recovered child tool and keeps finished turn progress', () => {
+    const projection = (sourceSequence: number) => ({
+      eventId: 'aaatproj:child-' + sourceSequence,
+      runId: 'child',
+      rootRunId: 'root',
+      sourceEventId: 'child-' + sourceSequence,
+      sourceSessionSequence: sourceSequence,
+      timestamp: '2026-08-05T00:00:0' + sourceSequence + '.000Z',
+    });
+    const turn = { type: 'progress.recorded', progressId: 'child-turn', category: 'agent.turn', label: 'Nested agent turn 7' };
+    const { spans } = projectAuthorityTrace([
+      { ...projection(3), type: 'tool.call.finished', toolCallId: 'tool', outcome: 'success' },
+      { ...projection(4), ...turn, status: 'completed' },
+      { ...projection(1), ...turn, status: 'active', projectionRecovered: true },
+      { ...projection(2), type: 'tool.call.started', toolCallId: 'tool', toolName: 'search', projectionRecovered: true },
+    ], 'root');
+
+    expect(spans.filter((span) => span.id === 'tool')).toEqual([
+      expect.objectContaining({ status: 'completed', latencyMs: 1000 }),
+    ]);
+    expect(spans.filter((span) => span.id === 'progress:child-turn')).toEqual([
+      expect.objectContaining({ status: 'completed' }),
+    ]);
+  });
+
   it('projects tool durations and terminal token usage from public authority events', () => {
     const { spans, summary } = projectAuthorityTrace(
       [
@@ -291,9 +316,9 @@ describe('projectAuthorityTrace', () => {
           timestamp: '2026-09-12T00:50:26.300Z',
           rootRunId: 'run-1',
           runId: 'run-1',
-          progressId: 'agent-turn:run-1:1',
+          progressId: 'agent-turn:run-1:41',
           category: 'agent.turn',
-          label: 'Agent turn 1',
+          label: 'Agent turn 41',
           status: 'completed',
           privacy: 'public',
           usage: { promptTokens: 1229, completionTokens: 65, totalTokens: 1294 },
@@ -304,9 +329,9 @@ describe('projectAuthorityTrace', () => {
           timestamp: '2026-09-12T00:50:52.000Z',
           rootRunId: 'run-1',
           runId: 'run-1',
-          progressId: 'agent-turn:run-1:2',
+          progressId: 'agent-turn:run-1:42',
           category: 'agent.turn',
-          label: 'Agent turn 2',
+          label: 'Agent turn 42',
           status: 'completed',
           privacy: 'public',
           usage: { promptTokens: 1375, completionTokens: 30, totalTokens: 1405 },
@@ -317,7 +342,10 @@ describe('projectAuthorityTrace', () => {
 
     expect(summary?.promptTokens).toBe(2604);
     expect(summary?.completionTokens).toBe(95);
-    expect(spans.filter((span) => span.id.startsWith('progress:agent-turn:run-1:'))).toHaveLength(2);
+    expect(spans.filter((span) => span.type === 'agent.turn').map(({ id, name }) => ({ id, name }))).toEqual([
+      { id: 'progress:agent-turn:run-1:41', name: 'Agent turn 1 · in 1229 / out 65' },
+      { id: 'progress:agent-turn:run-1:42', name: 'Agent turn 2 · in 1375 / out 30' },
+    ]);
   });
 });
 

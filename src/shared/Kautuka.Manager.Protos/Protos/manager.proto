@@ -143,6 +143,7 @@ message ManagerStatusResponse {
   bool appliance_verification_mode = 17;
   ApplianceRecoveryStatus appliance_recovery = 18;
   AppliancePreflightStatus appliance_preflight = 19;
+  bool appliance_telemetry_intake_failed = 20;
 }
 
 message AppliancePreflightStatus {

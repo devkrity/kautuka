@@ -53,7 +53,7 @@ public sealed class BackgroundJobDurabilityTests
         database.EnsureReady();
         var clock = new MutableTimeProvider(DateTimeOffset.Parse("2026-07-14T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
         var first = new MemoryExtractionJobStore(database, clock);
-        Assert.True(first.Enqueue("agent", "agent-1", "session-1", "user", "assistant"));
+        Assert.True(first.Enqueue("agent", "agent-1", "session-1", "user", "assistant", captureMessageContent: true));
 
         MemoryExtractionJob claimed = Assert.IsType<MemoryExtractionJob>(first.ClaimNext("worker-1", TimeSpan.FromMinutes(5)));
         var restarted = new MemoryExtractionJobStore(database, clock);
@@ -62,11 +62,43 @@ public sealed class BackgroundJobDurabilityTests
         clock.Advance(TimeSpan.FromMinutes(6));
         MemoryExtractionJob recovered = Assert.IsType<MemoryExtractionJob>(restarted.ClaimNext("worker-2", TimeSpan.FromMinutes(5)));
         Assert.Equal(claimed.Id, recovered.Id);
+        Assert.True(recovered.CaptureMessageContent);
         Assert.Equal(2, recovered.AttemptCount);
         restarted.Complete(recovered.Id);
         Assert.Null(restarted.ClaimNext("worker-2", TimeSpan.FromMinutes(5)));
         Assert.True(restarted.Enqueue("agent", "agent-1", "session-1", "user", "assistant"));
         Assert.Null(restarted.ClaimNext("worker-2", TimeSpan.FromMinutes(5)));
+        Assert.True(restarted.Enqueue("agent", "agent-1", "session-1", "another user message", "assistant"));
+        Assert.False(Assert.IsType<MemoryExtractionJob>(restarted.ClaimNext("worker-2", TimeSpan.FromMinutes(5))).CaptureMessageContent);
+    }
+
+    [Fact]
+    public void ExistingMemoryExtractionJobsDefaultToSafeDiagnosticsAfterUpgrade()
+    {
+        using var fixture = new DatabaseFixture();
+        KautukaDatabase database = fixture.CreateGatewayDatabase();
+        database.EnsureReady();
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(database.ConnectionString))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                DROP TABLE memory_extraction_raw_capture;
+                INSERT INTO memory_extraction_jobs
+                    (id,target_type,target_id,session_id,user_message,assistant_message,status,attempt_count,next_attempt_at,created_at,updated_at)
+                VALUES ('legacy','agent','agent-1','session-1','user','assistant','pending',0,
+                    '2026-07-14T00:00:00.0000000+00:00','2026-07-14T00:00:00.0000000+00:00','2026-07-14T00:00:00.0000000+00:00');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        database.EnsureReady();
+        database.EnsureReady();
+        var clock = new MutableTimeProvider(DateTimeOffset.Parse("2026-07-15T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        var store = new MemoryExtractionJobStore(database, clock);
+        MemoryExtractionJob job = Assert.IsType<MemoryExtractionJob>(store.ClaimNext("worker", TimeSpan.FromMinutes(5)));
+        Assert.Equal("legacy", job.Id);
+        Assert.False(job.CaptureMessageContent);
     }
 
     [Fact]

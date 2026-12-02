@@ -47,15 +47,11 @@ internal interface IAgentDefinitionStore
         string sourceStorageLocatorKey,
         NaradAuthorityEventDraft draft);
 
-    /// <summary>
-    /// Projects a child-session AAAT event onto the parent conversation as a session-lane row:
-    /// new parent <c>sessionSequence</c>/<c>eventId</c>, lineage in JSON (<c>runId</c>/<c>rootRunId</c>/
-    /// <c>parent*</c>), no run-tree <c>sequence</c>. Marked with <c>sourceEventId</c>.
-    /// </summary>
-    NaradPersistedEvent AppendNaradParentSessionProjection(
-        string rootStorageLocatorKey,
-        NaradPersistedEvent sourceEvent,
-        string parentSessionId);
+    NaradPersistedEvent AppendNaradModelTurnStart(
+        string rootStorageLocatorKey, string sourceStorageLocatorKey, NaradAuthorityEventDraft draft)
+        => AppendNaradAuthorityEvent(rootStorageLocatorKey, sourceStorageLocatorKey, draft);
+
+    bool RepairNaradParentSessionProjections(ILogger logger, CancellationToken cancellationToken) => true;
 
     void MirrorNaradAuthorityEvent(string sourceStorageLocatorKey, NaradPersistedEvent persistedEvent);
 
@@ -64,6 +60,10 @@ internal interface IAgentDefinitionStore
         string sessionId,
         long afterSessionSequence,
         int limit);
+
+    IReadOnlyList<NaradPersistedEvent> ListNaradSessionHistoryForDelivery(
+        string storageLocatorKey, string sessionId, long afterSessionSequence, int limit)
+        => ListNaradSessionHistory(storageLocatorKey, sessionId, afterSessionSequence, limit);
 
     IReadOnlyList<NaradPersistedEvent> ListNaradSessionHistoryFull(string storageLocatorKey, string sessionId);
 
@@ -98,6 +98,9 @@ internal interface IAgentDefinitionStore
         string leaseOwner,
         TimeSpan leaseDuration,
         int limit);
+
+    bool IsNaradEventDelivered(string rootStorageLocatorKey, string eventId, bool includeParentProjection)
+        => throw new NotSupportedException();
 
     void MarkNaradEventPublished(string rootStorageLocatorKey, string eventId, string leaseOwner);
 

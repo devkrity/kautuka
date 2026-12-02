@@ -232,10 +232,10 @@ internal sealed record NaradIntentResponse(
 
 internal static class NaradIntentResponses
 {
-    public static IResult Accepted(long? currentRevision = null, long? currentSessionSequence = null)
+    public static IResult Accepted(long? currentRevision = null, long? currentSessionSequence = null, string? detail = null)
         => Results.Json(
             new NaradIntentResponse(
-                "accepted",
+                "accepted", detail,
                 CurrentRevision: currentRevision,
                 CurrentSessionSequence: currentSessionSequence),
             KautukaJsonContext.Default.NaradIntentResponse);

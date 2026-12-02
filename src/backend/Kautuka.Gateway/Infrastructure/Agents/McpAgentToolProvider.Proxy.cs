@@ -10,6 +10,8 @@ using Microsoft.Extensions.AI;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Infrastructure.Agents;
 
 internal sealed partial class McpAgentToolProvider
@@ -218,10 +220,14 @@ internal sealed partial class McpAgentToolProvider
                     }
                     catch (RemoteMcpConfigurationException ex)
                     {
+                        GatewayFailureDiagnostics.Record(logger, "connector.call", ex, connectorId,
+                            GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false));
                         throw new InvalidOperationException(ex.Message);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
+                        GatewayFailureDiagnostics.Record(logger, "connector.call", ex, connectorId,
+                            GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false));
                         throw new InvalidOperationException(RemoteMcpFailureMessages.Describe(ex) + " If the connector's tools have changed, start a new run.");
                     }
                 }
@@ -258,6 +264,12 @@ internal sealed partial class McpAgentToolProvider
             CallToolResult result = await client.CallToolAsync(toolName, toolInput, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
             IReadOnlyList<string> textBlocks = [.. result.Content.OfType<TextContentBlock>().Select(static block => block.Text)];
+            if (result.IsError == true)
+            {
+                bool capture = GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false);
+                GatewayFailureDiagnostics.RecordOutcome(logger, "connector.call", "mcp_tool_error", serverDef.Id,
+                    capture ? string.Join("\n", textBlocks) : null, capture);
+            }
             return McpToolInvocationCodec.ToInvokeResult(result.StructuredContent, result.IsError, textBlocks);
         }
     }
@@ -320,6 +332,8 @@ internal sealed partial class McpAgentToolProvider
             .ConfigureAwait(false);
         if (!callResponse.Ok)
         {
+            GatewayFailureDiagnostics.RecordOutcome(logger, "connector.call", callResponse.UnavailabilityReason.ToString(),
+                serverDef.Id, callResponse.Message, GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false));
             throw new InvalidOperationException($"Container MCP tool '{toolName}' failed: {callResponse.Message}");
         }
 

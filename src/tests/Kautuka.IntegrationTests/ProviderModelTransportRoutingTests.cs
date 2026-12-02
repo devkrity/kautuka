@@ -82,6 +82,78 @@ public sealed class ProviderModelTransportRoutingTests
         Assert.False(explicitHandler.Disposed);
     }
 
+    [Theory]
+    [InlineData(false, "blank")]
+    [InlineData(true, "blank")]
+    [InlineData(false, "omitted")]
+    [InlineData(true, "omitted")]
+    [InlineData(true, "late")]
+    [InlineData(true, "blank-then-late")]
+    public async Task OpenAiCompatibleServerToolCallIdCanArriveBlankOmittedOrLate(bool streaming, string idMode)
+    {
+        using var transport = new BlankToolIdHandler(streaming, idMode);
+        var provider = new OpenAiCompatibleProvider("openai", "http://model.example.test", transportFactory: _ => transport);
+        using var client = new MalformedToolCallChatClient(provider.TryCreate(new JsonObject(), "model", "test-key")!);
+        ChatMessage[] prompt = [new(ChatRole.User, "Find the invoice.")];
+        var token = TestContext.Current.CancellationToken;
+        var calls = new List<FunctionCallContent>();
+        if (streaming)
+        {
+            await foreach (var update in client.GetStreamingResponseAsync(prompt, cancellationToken: token))
+            {
+                calls.AddRange(update.Contents.OfType<FunctionCallContent>());
+            }
+        }
+        else
+        {
+            var response = await client.GetResponseAsync(prompt, cancellationToken: token);
+            calls.AddRange(response.Messages.SelectMany(message => message.Contents).OfType<FunctionCallContent>());
+        }
+        var call = Assert.Single(calls);
+        Assert.False(string.IsNullOrWhiteSpace(call.CallId));
+        if (idMode is "late" or "blank-then-late")
+        {
+            Assert.Equal("server-id", call.CallId);
+        }
+        Assert.Equal("lookup", call.Name);
+        Assert.Equal("invoice", call.Arguments?["key"]?.ToString());
+    }
+
+    private sealed class BlankToolIdHandler(bool streaming, string idMode) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            const string completion = """
+                {"id":"reply","object":"chat.completion","created":1,"model":"model","choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"","type":"function","function":{"name":"lookup","arguments":"{\"key\":\"invoice\"}"}}]},"finish_reason":"tool_calls"}]}
+                """;
+            const string stream = """
+                data: {"id":"reply","object":"chat.completion.chunk","created":1,"model":"model","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"","type":"function","function":{"name":"lookup","arguments":"{\"key\":\"invoice\"}"}}]},"finish_reason":"tool_calls"}]}
+
+                data: [DONE]
+
+
+                """;
+            string body = streaming ? stream : completion;
+            if (idMode is "omitted" or "late")
+            {
+                body = body.Replace("\"id\":\"\",", string.Empty, StringComparison.Ordinal);
+            }
+            if (idMode is "late" or "blank-then-late")
+            {
+                const string idUpdate = """
+                    data: {"id":"reply","object":"chat.completion.chunk","created":1,"model":"model","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"server-id"}]}}]}
+
+                    data: [DONE]
+                    """;
+                body = body.Replace("data: [DONE]", idUpdate, StringComparison.Ordinal);
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, streaming ? "text/event-stream" : "application/json"),
+            });
+        }
+    }
+
     private sealed class RecordingHandler : HttpMessageHandler
     {
         internal int RequestCount { get; private set; }

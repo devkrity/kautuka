@@ -29,7 +29,6 @@ internal sealed partial class AgentChatService(
     IPlatformConfigurationProvider platformConfigurationProvider,
     IToolExecutionPolicyService toolExecutionPolicyService,
     IRuntimeEventPublisher runtimeEventPublisher,
-    IModelTurnOrdinalCounter modelTurnOrdinalCounter,
     IRuntimeEventHistoryReader runtimeEventHistoryReader,
     IAgentExecutionReadinessService executionReadinessService,
     IConfiguration configuration,

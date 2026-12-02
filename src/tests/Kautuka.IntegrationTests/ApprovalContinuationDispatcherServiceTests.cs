@@ -1367,6 +1367,9 @@ public sealed class ApprovalContinuationDispatcherServiceTests
             TargetId = "agent-inner-1",
             AgentId = "agent-inner-1",
             CorrelationId = "req-inner-1",
+            ApprovalRequestId = "req-inner-1",
+            ToolCallId = "tool-call-inner-1",
+            ToolName = "run_skill_script",
         };
         var sessionStore = new FakeSessionStore();
         var runWaitStateStore = new FakeRunWaitStateStore(CreateParentWaitState(), childApprovalWait);
@@ -2302,7 +2305,7 @@ public sealed class ApprovalContinuationDispatcherServiceTests
         public void DeleteBySession(string sessionId)
             => currentStates.RemoveAll(state => string.Equals(state.SessionId, sessionId, StringComparison.Ordinal));
 
-        public void PutPackedToolResult(string waitId, string requestId, string resultJson, bool journaledStart)
+        public void PutPackedToolResult(string waitId, string requestId, string resultJson, bool journaledStart, TimeSpan? activeElapsed = null)
         {
             int index = currentStates.FindIndex(state => string.Equals(state.WaitId, waitId, StringComparison.Ordinal));
             if (index < 0)
@@ -2316,7 +2319,7 @@ public sealed class ApprovalContinuationDispatcherServiceTests
                     currentStates[index].BehaviorJson,
                     requestId,
                     resultJson,
-                    journaledStart),
+                    journaledStart, activeElapsed),
             };
         }
 

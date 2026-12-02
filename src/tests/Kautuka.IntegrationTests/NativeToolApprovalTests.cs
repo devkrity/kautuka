@@ -21,7 +21,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Kautuka.IntegrationTests;
 
 [Collection(ProcessEnvironmentTestGroup.Name)]
-public sealed class NativeToolApprovalTests
+public sealed partial class NativeToolApprovalTests
 {
     [Theory]
     [InlineData(false)]
@@ -413,9 +413,9 @@ public sealed class NativeToolApprovalTests
         public void Dispose() { }
     }
 
-    private sealed class FakeProvider(IChatClient client) : IAiClientProvider
+    private sealed class FakeProvider(IChatClient client, string providerType = "ollama") : IAiClientProvider
     {
-        public string ProviderType => "ollama";
+        public string ProviderType => providerType;
         public IChatClient TryCreate(JsonObject settings, string modelName, string? apiKey) => client;
     }
     private sealed class FixedConfiguration : IPlatformConfigurationProvider
@@ -427,11 +427,11 @@ public sealed class NativeToolApprovalTests
             Providers = [new ProviderDefinition { Id = "provider", Type = "ollama", Settings = new() { ["base_url"] = "http://localhost:11434/" } }],
         };
     }
-    private sealed class Catalogue(AIFunction tool) : IAgentToolCatalog
+    private sealed class Catalogue(params AIFunction[] tools) : IAgentToolCatalog
     {
-        public ValueTask<IReadOnlyList<AIFunction>> BuildToolsAsync(AgentToolContext context, CancellationToken ct) => ValueTask.FromResult<IReadOnlyList<AIFunction>>([tool]);
-        public ValueTask<AgentRunToolSet> BuildRunToolsAsync(AgentToolContext context, AgentToolSurfaceCatalogue? pinned, CancellationToken ct) => ValueTask.FromResult(new AgentRunToolSet([tool], new(), "test"));
-        public ValueTask<AIFunction> BuildPinnedToolAsync(AgentToolContext context, AgentToolSurfaceCatalogue pinned, string expectedHash, string toolName, string? connectorId, CancellationToken ct) => ValueTask.FromResult(tool);
+        public ValueTask<IReadOnlyList<AIFunction>> BuildToolsAsync(AgentToolContext context, CancellationToken ct) => ValueTask.FromResult<IReadOnlyList<AIFunction>>(tools);
+        public ValueTask<AgentRunToolSet> BuildRunToolsAsync(AgentToolContext context, AgentToolSurfaceCatalogue? pinned, CancellationToken ct) => ValueTask.FromResult(new AgentRunToolSet(tools, new(), "test"));
+        public ValueTask<AIFunction> BuildPinnedToolAsync(AgentToolContext context, AgentToolSurfaceCatalogue pinned, string expectedHash, string toolName, string? connectorId, CancellationToken ct) => ValueTask.FromResult(tools.Single(tool => tool.Name == toolName));
     }
     private sealed class MutableClock : TimeProvider
     {
@@ -458,9 +458,9 @@ public sealed class NativeToolApprovalTests
             => ValueTask.FromResult(ModelCapabilityProfile.CreateNew(key, new(), new()));
         public ValueTask RecordObservationAsync(ModelCapabilityKey key, RuntimeObservation observation, CancellationToken ct = default) => ValueTask.CompletedTask;
     }
-    private sealed class Workspace : IWorkspaceRuntimeTool
+    private sealed class Workspace(string hostPath = "/workspace") : IWorkspaceRuntimeTool
     {
-        public WorkspaceRuntimeContext DescribeAgentWorkspace(string agentId, string? userId = null) => new("agent", agentId, userId, "/workspace", "/workspace", "/workspace", "test", 120, [], new Dictionary<string, string>());
+        public WorkspaceRuntimeContext DescribeAgentWorkspace(string agentId, string? userId = null) => new("agent", agentId, userId, hostPath, "/workspace", "/workspace", "test", 120, [], new Dictionary<string, string>());
         public WorkspaceRuntimeContext RebuildAgentWorkspace(string agentId, string? userId = null) => DescribeAgentWorkspace(agentId, userId);
         public bool DeleteAgentWorkspace(string agentId) => throw new NotSupportedException();
         public Task<WorkspaceSandboxSession> SpawnAgentSandboxAsync(string agentId, string? userId = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();

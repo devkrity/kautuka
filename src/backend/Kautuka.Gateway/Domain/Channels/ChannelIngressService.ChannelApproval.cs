@@ -36,7 +36,8 @@ internal sealed partial class ChannelIngressService
             approved: string.Equals(decision, "approved", StringComparison.OrdinalIgnoreCase),
             expired: string.Equals(decision, "expired", StringComparison.OrdinalIgnoreCase),
             reason: approval.Reason,
-            stopRun: string.Equals(approval.Reason, "stopped", StringComparison.OrdinalIgnoreCase));
+            stopRun: string.Equals(decision, "stopped", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(approval.Reason, "stopped", StringComparison.OrdinalIgnoreCase));
 
         await SyncChannelApprovalResolutionAsync(
             new ChannelApprovalResolution(
