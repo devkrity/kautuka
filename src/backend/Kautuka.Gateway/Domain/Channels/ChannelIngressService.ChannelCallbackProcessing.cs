@@ -203,7 +203,8 @@ internal sealed partial class ChannelIngressService
                     string.Equals(storedApproval.Decision, "approved", StringComparison.Ordinal),
                     string.Equals(storedApproval.Decision, "expired", StringComparison.Ordinal),
                     storedApproval.Reason,
-                    string.Equals(storedApproval.Reason, "stopped", StringComparison.OrdinalIgnoreCase));
+                    string.Equals(storedApproval.Decision, "stopped", StringComparison.Ordinal)
+                        || string.Equals(storedApproval.Reason, "stopped", StringComparison.OrdinalIgnoreCase));
             interactionStatus = string.Equals(storedApproval.Decision, "expired", StringComparison.Ordinal)
                 ? "expired"
                 : "resolved";
@@ -215,6 +216,7 @@ internal sealed partial class ChannelIngressService
                 {
                     "approved" => "Approval was already approved in another channel.",
                     "expired" => "Approval was expired in another channel.",
+                    "stopped" => "The run was already stopped in another channel.",
                     _ => "Approval was already denied in another channel.",
                 };
             }

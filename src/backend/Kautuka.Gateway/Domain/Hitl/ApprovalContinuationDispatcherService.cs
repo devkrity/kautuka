@@ -101,10 +101,13 @@ internal sealed class ApprovalContinuationDispatcherService(
                     bool packReady = waitState is not null && !PackedToolApproval.HasUndecidedHumanSiblings(approvalStore, initialPackedIds, work.RequestId);
                     if (packReady && !runWaitStateStore.TryClaimExecution(waitState!.WaitId, leaseOwner, TimeSpan.FromMinutes(2)))
                         throw new InvalidOperationException("The approval wait could not be claimed for execution.");
-                    await MaterializeDecidedPackedGapsAsync(
-                        waitState,
-                        work,
-                        continuationCancellation.Token).ConfigureAwait(false);
+                    if (!work.StopRun)
+                    {
+                        await MaterializeDecidedPackedGapsAsync(
+                            waitState,
+                            work,
+                            continuationCancellation.Token).ConfigureAwait(false);
+                    }
                     waitState = PackedToolApproval.FindActiveWait(
                         runWaitStateStore,
                         work.RequestId,
@@ -154,7 +157,8 @@ internal sealed class ApprovalContinuationDispatcherService(
                             CheckpointId: null,
                             StopRun: work.StopRun,
                             ContinuationRunId: waitState?.ContinuationRunId,
-                            Expired: work.Source == HitlResolutionSource.SystemTimeout));
+                            Expired: string.Equals(approval.Decision, "expired", StringComparison.Ordinal)
+                                || (packedRequestIds.Count <= 1 && work.Source == HitlResolutionSource.SystemTimeout)));
 
                     ApprovalContinuationDispatcherServiceLog.DispatchUsingDirectContinuation(logger, work.RequestId, work.SessionId, work.TargetType, work.TargetId);
                     (string outputText, bool hasNestedApprovalRequest, string sessionId, string targetType, string targetId) continuation = await CollectOutputAsync(

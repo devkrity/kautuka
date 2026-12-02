@@ -102,7 +102,7 @@ public sealed class PackedToolApprovalTests
     }
 
     [Fact]
-    public void ShouldEmitInterruptResolvedHoldsUntilLastPackedSibling()
+    public void JournalInterruptUsesTheHumanHeadEvenWithAnAutoApprovedFirstMember()
     {
         RunWaitState wait = new(
             "wait-1",
@@ -116,7 +116,7 @@ public sealed class PackedToolApprovalTests
             RunWaitReasons.Approval,
             "apr-bbc",
             "{}",
-            RunClockEnvelope.Wrap("{}", TimeSpan.Zero, ["apr-bbc", "apr-cnn"]),
+            RunClockEnvelope.Wrap("{}", TimeSpan.Zero, ["apr-policy", "apr-bbc", "apr-cnn"]),
             "[]",
             "call-bbc",
             "kautuka_web_fetch",
@@ -129,76 +129,18 @@ public sealed class PackedToolApprovalTests
             DateTimeOffset.UtcNow.ToString("O"),
             null,
             "event-1");
-        var waits = new SingleWaitStore(wait);
-        var pending = new InMemoryApprovalStore(
-            CreateRow("apr-bbc", "call-bbc", Decision: null),
-            CreateRow("apr-cnn", "call-cnn", Decision: null));
-        Assert.False(PackedToolApproval.ShouldEmitInterruptResolved(
-            waits, pending, "apr-bbc", "continuation-1", out _, out _));
-
-        var lastSibling = new InMemoryApprovalStore(
-            CreateRow("apr-bbc", "call-bbc", "approved"),
-            CreateRow("apr-cnn", "call-cnn", Decision: null));
-        Assert.True(PackedToolApproval.ShouldEmitInterruptResolved(
-            waits, lastSibling, "apr-cnn", "continuation-1", out string interruptId, out string waitId));
-        Assert.Equal("apr-bbc", interruptId);
-        Assert.Equal("wait:apr-bbc", waitId);
         Assert.Equal("apr-bbc", PackedToolApproval.ResolveJournalInterruptId(wait, "apr-cnn"));
         Assert.Equal("wait:apr-bbc", PackedToolApproval.ResolveJournalWaitId(wait, "apr-cnn"));
     }
 
-    [Fact]
-    public void ResolvePackedInterruptDecisionIsDeniedWhenPackIsMixed()
-    {
-        var store = new InMemoryApprovalStore(
-            CreateRow("apr-roller", "call-roller", "denied"),
-            CreateRow("apr-fetch", "call-fetch", "approved"));
-
-        Assert.Equal(
-            "denied",
-            PackedToolApproval.ResolvePackedInterruptStorageDecision(
-                store,
-                ["apr-roller", "apr-fetch"],
-                "apr-fetch",
-                currentApproved: true,
-                currentExpired: false,
-                currentStopRun: false));
-    }
-
-    [Fact]
-    public void ResolvePackedInterruptDecisionIsApprovedWhenEveryMemberApproved()
-    {
-        var store = new InMemoryApprovalStore(
-            CreateRow("apr-roller", "call-roller", "approved"),
-            CreateRow("apr-fetch", "call-fetch", Decision: null));
-
-        Assert.Equal(
-            "approved",
-            PackedToolApproval.ResolvePackedInterruptStorageDecision(
-                store,
-                ["apr-roller", "apr-fetch"],
-                "apr-fetch",
-                currentApproved: true,
-                currentExpired: false,
-                currentStopRun: false));
-    }
-
-    [Fact]
-    public void ResolvePackedInterruptDecisionIsExpiredWhenAbortOnTimeout()
-    {
-        var store = new InMemoryApprovalStore(CreateRow("apr-1", "call-1", Decision: null));
-
-        Assert.Equal(
-            "expired",
-            PackedToolApproval.ResolvePackedInterruptStorageDecision(
-                store,
-                ["apr-1"],
-                "apr-1",
-                currentApproved: false,
-                currentExpired: true,
-                currentStopRun: true));
-        Assert.Equal("expired", PackedToolApproval.ToProtocolDecision("expired"));
-    }
+    [Theory]
+    [InlineData("approved", "denied", "denied")]
+    [InlineData("denied", "approved", "denied")]
+    [InlineData("approved", "approved", "approved")]
+    [InlineData("expired", "expired", "expired")]
+    [InlineData("approved", "stopped", "stopped")]
+    public void PackSummaryFoldsStoredDecisions(string first, string second, string expected)
+        => Assert.Equal(expected, PackedToolApproval.FoldPackedInterruptDecision([first, second]));
 
     [Fact]
     public void ToProtocolDecisionMapsStorageWordsOntoInterruptActions()
@@ -207,40 +149,6 @@ public sealed class PackedToolApprovalTests
         Assert.Equal("deny", PackedToolApproval.ToProtocolDecision("denied"));
         Assert.Equal("stop_run", PackedToolApproval.ToProtocolDecision("stopped"));
         Assert.Equal("expired", PackedToolApproval.ToProtocolDecision("expired"));
-    }
-
-    [Fact]
-    public void ToInterruptResolvedMembersEmitsPerMemberProtocolDecisions()
-    {
-        var store = new InMemoryApprovalStore(
-            CreateRow("apr-roller", "call-roller", "denied"),
-            CreateRow("apr-fetch", "call-fetch", "approved"));
-
-        System.Text.Json.Nodes.JsonArray members = Assert.IsType<System.Text.Json.Nodes.JsonArray>(
-            PackedToolApproval.ToInterruptResolvedMembers(store, ["apr-roller", "apr-fetch"]));
-        Assert.Equal(2, members.Count);
-        Assert.Equal("apr-roller", members[0]?["requestId"]?.GetValue<string>());
-        Assert.Equal("deny", members[0]?["decision"]?.GetValue<string>());
-        Assert.Equal("apr-fetch", members[1]?["requestId"]?.GetValue<string>());
-        Assert.Equal("approve", members[1]?["decision"]?.GetValue<string>());
-    }
-
-    [Fact]
-    public void ToInterruptResolvedMembersOverlaysStopOntoPendingLeftovers()
-    {
-        var store = new InMemoryApprovalStore(
-            CreateRow("apr-roller", "call-roller", null),
-            CreateRow("apr-fetch", "call-fetch", null));
-
-        System.Text.Json.Nodes.JsonArray members = Assert.IsType<System.Text.Json.Nodes.JsonArray>(
-            PackedToolApproval.ToInterruptResolvedMembers(
-                store,
-                ["apr-roller", "apr-fetch"],
-                overlayRequestId: "apr-roller",
-                overlayStorageDecision: "stopped",
-                overlayRemainingPendingAsStopped: true));
-        Assert.Equal("stop_run", members[0]?["decision"]?.GetValue<string>());
-        Assert.Equal("stop_run", members[1]?["decision"]?.GetValue<string>());
     }
 
     [Fact]

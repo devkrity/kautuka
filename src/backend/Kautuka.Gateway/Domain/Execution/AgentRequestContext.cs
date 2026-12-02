@@ -8,7 +8,8 @@ internal sealed record AgentRequestContext(
     string? UserMessageId = null,
     bool EarlyLifecycleEventsPublished = false,
     ChatMessage? PreparedUserMessage = null,
-    string? CompactionNotice = null);
+    string? CompactionNotice = null,
+    bool? CaptureMessageContent = null);
 
 internal sealed record AgentRequestTraceContext(
     string TraceParent,

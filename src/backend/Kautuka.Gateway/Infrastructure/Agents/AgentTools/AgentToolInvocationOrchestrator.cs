@@ -301,9 +301,8 @@ internal sealed class AgentToolInvocationOrchestrator(
                 RunWaitState? approvalWait = PackedToolApproval.FindActiveWait(
                     waitStateStore, nestedApproval.RequestId, nestedApproval.ContinuationRunId);
                 IReadOnlyList<string> memberIds = PackedToolApproval.ReadPackedRequestIds(approvalWait, nestedApproval.RequestId);
-                string[] humanIds = [.. memberIds.Where(id => approvalStore.GetById(id)?.Decision != "auto_approved")];
-                HitlApprovalResolved resolved = humanIds.Length > 1
-                    ? await approvalWaiter.WaitForPackAsync(nestedApproval.RequestId, humanIds, ct).ConfigureAwait(false)
+                HitlApprovalResolved resolved = memberIds.Count > 1
+                    ? await approvalWaiter.WaitForPackAsync(nestedApproval.RequestId, memberIds, ct).ConfigureAwait(false)
                     : await approvalWaiter.WaitAsync(nestedApproval.RequestId, ct).ConfigureAwait(false);
                 parkedOnNestedHitl = false;
 
@@ -330,7 +329,7 @@ internal sealed class AgentToolInvocationOrchestrator(
                     return new AgentToolRunOutcome(negativePayload);
                 }
 
-                if (humanIds.Length <= 1 && !resolved.Approved && resolved.Source != HitlResolutionSource.SystemTimeout)
+                if (memberIds.Count <= 1 && !resolved.Approved && resolved.Source != HitlResolutionSource.SystemTimeout)
                 {
                     const string outcome = "denied";
                     string text = $"Child tool '{nestedApproval.ToolName}' was denied.";

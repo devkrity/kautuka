@@ -17,7 +17,9 @@ internal interface IAgentToolApprovalWaiter
         => WaitAsync(requestId, cancellationToken);
 }
 
-internal sealed class AgentToolApprovalWaiter(IGatewayApprovalStore approvalStore) : IAgentToolApprovalWaiter, INotificationHandler<HitlApprovalResolved>
+internal sealed class AgentToolApprovalWaiter(
+    IGatewayApprovalStore approvalStore,
+    IApprovalResolutionEventStore? resolutionEventStore = null) : IAgentToolApprovalWaiter, INotificationHandler<HitlApprovalResolved>
 {
     private readonly ConcurrentDictionary<string, PendingApproval> pending = new(StringComparer.Ordinal);
 
@@ -44,6 +46,22 @@ internal sealed class AgentToolApprovalWaiter(IGatewayApprovalStore approvalStor
                 registered.Add(id);
             }
 
+            if (completion.RequestIds.Count > 1 && resolutionEventStore is not null)
+            {
+                // Publication can be retried by another process after the original decision notification.
+                using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+                do
+                {
+                    if (resolutionEventStore.IsResolutionEventPublished(completion.HeadId)
+                        && ReadSettledPack(completion) is { } published)
+                    {
+                        return published;
+                    }
+                }
+                while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false));
+                throw new OperationCanceledException(cancellationToken);
+            }
+
             if (ReadSettledPack(completion) is { } settled)
             {
                 return settled;
@@ -61,7 +79,8 @@ internal sealed class AgentToolApprovalWaiter(IGatewayApprovalStore approvalStor
 
     public ValueTask Handle(HitlApprovalResolved notification, CancellationToken cancellationToken)
     {
-        if (pending.TryGetValue(notification.RequestId, out PendingApproval? completion))
+        if (pending.TryGetValue(notification.RequestId, out PendingApproval? completion)
+            && (completion.RequestIds.Count <= 1 || resolutionEventStore is null))
         {
             HitlApprovalResolved? result = notification.StopRun || completion.RequestIds.Count == 1
                 ? notification

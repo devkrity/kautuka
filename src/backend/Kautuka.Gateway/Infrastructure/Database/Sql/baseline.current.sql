@@ -625,6 +625,9 @@ CREATE TABLE memory_extraction_jobs (
 );
 CREATE INDEX idx_memory_extraction_jobs_due
     ON memory_extraction_jobs(status,next_attempt_at,lease_expires_at);
+CREATE TABLE memory_extraction_raw_capture (
+    job_id TEXT PRIMARY KEY REFERENCES memory_extraction_jobs(id) ON DELETE CASCADE
+);
 CREATE TABLE usage_staging (
     id TEXT PRIMARY KEY,
     run_id TEXT NOT NULL UNIQUE,

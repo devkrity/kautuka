@@ -13,6 +13,8 @@ using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Infrastructure.Agents;
 
 internal interface IAgentRuntimeFactory
@@ -80,7 +82,8 @@ internal sealed class AgentRuntimeFactory(
         CancellationToken ct, string? executionSource = null)
     {
         PlatformConfiguration config = configProvider.GetCurrent();
-        bool captureMessageContent = config.System.Observability.CaptureMessageContent;
+        bool captureMessageContent = GatewayFailureDiagnostics.CaptureEnabled(config.System.Observability.CaptureMessageContent);
+        using IDisposable failureCapture = GatewayFailureDiagnostics.BeginCapture(captureMessageContent);
 
         AgentDefinition? agentDef = config.Agents.FirstOrDefault(a =>
             string.Equals(a.Id, agentId, StringComparison.Ordinal));
@@ -109,7 +112,9 @@ internal sealed class AgentRuntimeFactory(
             return AgentRuntimeResult.Failure(AgentRuntimeError.ClientCreationFailed,
                 $"Could not create chat client for provider '{providerDef.Id}'. Check API key and provider settings.");
 
-        rawChatClient = rawChatClient.AsBuilder()
+#pragma warning disable CA2000 // The chat client pipeline owns the provider.
+        rawChatClient = new ModelFailureChatClient(rawChatClient, logger, modelDef.ModelName, captureMessageContent).AsBuilder()
+#pragma warning restore CA2000
             .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Extensions.AI",
                 configure: telemetry => telemetry.EnableSensitiveData = captureMessageContent)
             .Build();
@@ -349,7 +354,8 @@ internal sealed class AgentRuntimeFactory(
                     agentDef.SuperExecMode,
                     agentDef.Sandbox.Enabled,
                     effectiveBehavior,
-                    requireApprovalForAllTools));
+                    requireApprovalForAllTools,
+                    captureMessageContent));
         }
         catch
         {

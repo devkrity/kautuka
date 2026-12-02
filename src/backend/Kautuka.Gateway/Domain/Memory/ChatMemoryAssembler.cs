@@ -1,3 +1,5 @@
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Domain.Memory;
 
 using Microsoft.Extensions.AI;
@@ -106,22 +108,22 @@ internal sealed partial class ChatMemoryAssembler(
         }
         catch (System.ClientModel.ClientResultException ex)
         {
-            LogEmbeddingRetrievalFailed(logger, ex.GetType().Name, targetId, model.ModelName);
+            GatewayFailureDiagnostics.Record(logger, "memory.retrieve", ex, targetId, GatewayFailureDiagnostics.CaptureEnabled(state?.SystemSettings.CaptureMessageContent ?? false));
             return [];
         }
         catch (InvalidOperationException ex)
         {
-            LogEmbeddingRetrievalFailed(logger, ex.GetType().Name, targetId, model.ModelName);
+            GatewayFailureDiagnostics.Record(logger, "memory.retrieve", ex, targetId, GatewayFailureDiagnostics.CaptureEnabled(state?.SystemSettings.CaptureMessageContent ?? false));
             return [];
         }
         catch (IOException ex)
         {
-            LogEmbeddingRetrievalFailed(logger, ex.GetType().Name, targetId, model.ModelName);
+            GatewayFailureDiagnostics.Record(logger, "memory.retrieve", ex, targetId, GatewayFailureDiagnostics.CaptureEnabled(state?.SystemSettings.CaptureMessageContent ?? false));
             return [];
         }
         catch (Exception ex) when (IsRecoverableEmbeddingFailure(ex, cancellationToken))
         {
-            LogEmbeddingRetrievalFailed(logger, ex.GetType().Name, targetId, model.ModelName);
+            GatewayFailureDiagnostics.Record(logger, "memory.retrieve", ex, targetId, GatewayFailureDiagnostics.CaptureEnabled(state?.SystemSettings.CaptureMessageContent ?? false));
             return [];
         }
 
@@ -178,6 +180,4 @@ internal sealed partial class ChatMemoryAssembler(
     [LoggerMessage(EventId = 163, Level = LogLevel.Debug, Message = "Embedding retrieval unavailable for agent {AgentId} using model {ModelName}; falling back to non-vector memory injection")]
     private static partial void LogEmbeddingRetrievalUnavailable(ILogger logger, string agentId, string modelName);
 
-    [LoggerMessage(EventId = 164, Level = LogLevel.Warning, Message = "Embedding retrieval failed for agent {AgentId} using model {ModelName}; falling back to non-vector memory injection ({ExceptionType}).")]
-    private static partial void LogEmbeddingRetrievalFailed(ILogger logger, string exceptionType, string agentId, string modelName);
 }

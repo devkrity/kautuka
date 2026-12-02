@@ -65,21 +65,36 @@ internal sealed class ChannelApprovalRequestedHandler(
     }
 }
 
-internal sealed class ChannelApprovalResolvedHandler(IChannelIngressService ingress) : INotificationHandler<HitlApprovalResolved>
+internal sealed class ChannelApprovalResolvedHandler(
+    IChannelIngressService ingress,
+    IGatewayApprovalStore approvalStore) : INotificationHandler<HitlApprovalResolved>
 {
-    // Hot-path adapter: the handler only forwards a Task-returning call and does not need async state machine allocation.
-    public ValueTask Handle(HitlApprovalResolved notification, CancellationToken cancellationToken)
-        => new(ingress.SyncChannelApprovalResolutionAsync(
-            new ChannelApprovalResolution(
-                notification.RequestId,
-                ApprovalActionCatalog.Resolve(
-                    notification.Approved,
-                    notification.Source == HitlResolutionSource.SystemTimeout,
-                    notification.Reason,
-                    notification.StopRun,
-                    notification.TrustThisRun),
-                notification.DecidedByUserId),
-            cancellationToken));
+    public async ValueTask Handle(HitlApprovalResolved notification, CancellationToken cancellationToken)
+    {
+        await ingress.SyncChannelApprovalResolutionAsync(new ChannelApprovalResolution(
+            notification.RequestId,
+            ApprovalActionCatalog.Resolve(
+                notification.Approved,
+                notification.Source == HitlResolutionSource.SystemTimeout,
+                notification.Reason,
+                notification.StopRun,
+                notification.TrustThisRun),
+            notification.DecidedByUserId), cancellationToken).ConfigureAwait(false);
+
+        if (!notification.StopRun || notification.PackedRequestIds is not { Count: > 1 } members)
+        {
+            return;
+        }
+
+        foreach (string memberId in members)
+        {
+            if (memberId != notification.RequestId && approvalStore.GetById(memberId) is { Decision: "stopped" } stopped)
+            {
+                await ingress.SyncChannelApprovalResolutionAsync(new ChannelApprovalResolution(
+                    memberId, ApprovalActionCatalog.StopRun, stopped.DecidedBy), cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
 }
 
 internal sealed class ApprovalContinuationEnqueueHandler(
@@ -92,7 +107,7 @@ internal sealed class ApprovalContinuationEnqueueHandler(
 {
     public async ValueTask Handle(HitlApprovalResolved notification, CancellationToken cancellationToken)
     {
-        if (agentToolApprovalWaiter.IsWaiting(notification.RequestId))
+        if (notification.Packed || agentToolApprovalWaiter.IsWaiting(notification.RequestId))
         {
             return;
         }

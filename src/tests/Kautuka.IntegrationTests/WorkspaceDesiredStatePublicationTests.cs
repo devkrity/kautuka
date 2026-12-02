@@ -3795,12 +3795,6 @@ public sealed class WorkspaceDesiredStatePublicationTests
         public NaradPersistedEvent AppendNaradAuthorityEvent(string rootStorageLocatorKey, string sourceStorageLocatorKey, NaradAuthorityEventDraft draft)
             => innerStore.AppendNaradAuthorityEvent(rootStorageLocatorKey, sourceStorageLocatorKey, draft);
 
-        public NaradPersistedEvent AppendNaradParentSessionProjection(
-            string rootStorageLocatorKey,
-            NaradPersistedEvent sourceEvent,
-            string parentSessionId)
-            => innerStore.AppendNaradParentSessionProjection(rootStorageLocatorKey, sourceEvent, parentSessionId);
-
         public void MirrorNaradAuthorityEvent(string sourceStorageLocatorKey, NaradPersistedEvent persistedEvent)
             => innerStore.MirrorNaradAuthorityEvent(sourceStorageLocatorKey, persistedEvent);
 

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+using Kautuka.Gateway.Domain.Hitl;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Stores;
 
@@ -324,86 +325,6 @@ internal static class PackedToolApproval
     }
 
     /// <summary>
-    /// Packed HITL journals one interrupt. Sibling store decisions must not emit
-    /// <c>interrupt.resolved</c> until the last human leftover is decided.
-    /// </summary>
-    public static bool ShouldEmitInterruptResolved(
-        IRunWaitStateStore? waitStore,
-        IGatewayApprovalStore approvalStore,
-        string requestId,
-        string? continuationRunId,
-        out string interruptId,
-        out string waitId)
-    {
-        interruptId = requestId;
-        waitId = NaradEventBodies.ApprovalWaitId(requestId);
-        if (waitStore is null)
-        {
-            return true;
-        }
-
-        RunWaitState? wait = FindActiveWait(waitStore, requestId, continuationRunId);
-        IReadOnlyList<string> packedIds = ReadPackedRequestIds(wait, requestId);
-        if (packedIds.Count <= 1)
-        {
-            return true;
-        }
-
-        if (HasUndecidedHumanSiblings(approvalStore, packedIds, requestId))
-        {
-            return false;
-        }
-
-        interruptId = ResolveJournalInterruptId(wait, requestId);
-        waitId = NaradEventBodies.ApprovalWaitId(interruptId);
-        return true;
-    }
-
-    /// <summary>
-    /// Packed HITL journals one <c>interrupt.resolved</c>. The decision must describe the
-    /// whole pack, not the leftover that happened to emit the event.
-    /// </summary>
-    public static string ResolvePackedInterruptStorageDecision(
-        IGatewayApprovalStore store,
-        IReadOnlyList<string> packedRequestIds,
-        string currentRequestId,
-        bool currentApproved,
-        bool currentExpired,
-        bool currentStopRun)
-    {
-        if (packedRequestIds.Count <= 1)
-        {
-            return NormalizeStorageDecision(CurrentMemberStorageDecision(
-                currentApproved,
-                currentExpired,
-                currentStopRun));
-        }
-
-        var normalized = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string requestId in packedRequestIds)
-        {
-            if (string.Equals(requestId, currentRequestId, StringComparison.Ordinal))
-            {
-                normalized.Add(NormalizeStorageDecision(CurrentMemberStorageDecision(
-                    currentApproved,
-                    currentExpired,
-                    currentStopRun)));
-                continue;
-            }
-
-            GatewayToolApprovalRequest? row = store.GetById(requestId);
-            if (row is null || string.IsNullOrWhiteSpace(row.Decision))
-            {
-                continue;
-            }
-
-            normalized.Add(NormalizeStorageDecision(row.Decision));
-        }
-
-        return FoldPackedInterruptDecision(normalized);
-    }
-
-    /// <summary>
     /// One interrupt.resolved decision for the pack. Any stop wins; else all approve;
     /// else all expired; otherwise deny — mixed leftover is not a protocol fact.
     /// </summary>
@@ -445,75 +366,73 @@ internal static class PackedToolApproval
             _ => ApprovalActionCatalog.Deny,
         };
 
-    public static JsonArray? ToInterruptResolvedMembers(
-        IGatewayApprovalStore store,
-        IReadOnlyList<string> packedRequestIds,
-        string? overlayRequestId = null,
-        string? overlayStorageDecision = null,
-        bool overlayRemainingPendingAsStopped = false)
+    internal static void PrepareResolutionWork(
+        Func<string, GatewayToolApprovalRequest?> readMember,
+        ref ApprovalContinuationWork? continuation,
+        ref ApprovalResolutionEventWork? resolutionEvent)
     {
-        if (packedRequestIds.Count <= 1)
+        if (resolutionEvent?.PackedRequestIds is not { Count: > 1 } packedIds)
         {
-            return null;
+            return;
         }
 
-        JsonNode?[] members =
-        [
-            .. packedRequestIds.Select(requestId =>
-            {
-                GatewayToolApprovalRequest? row = store.GetById(requestId);
-                if (row is null)
-                {
-                    return null;
-                }
-
-                string? stored = row.Decision;
-                if (string.Equals(requestId, overlayRequestId, StringComparison.Ordinal)
-                    && !string.IsNullOrWhiteSpace(overlayStorageDecision))
-                {
-                    stored = overlayStorageDecision;
-                }
-                else if (string.IsNullOrWhiteSpace(stored) && overlayRemainingPendingAsStopped)
-                {
-                    stored = "stopped";
-                }
-
-                return (JsonNode?)new JsonObject
-                {
-                    ["requestId"] = row.Id,
-                    ["toolCallId"] = row.ToolCallId,
-                    ["toolName"] = row.ToolName,
-                    ["toolType"] = row.ToolType,
-                    ["decision"] = ToProtocolDecision(stored),
-                };
-            }),
-        ];
-        JsonNode?[] present = [.. members.Where(static member => member is not null)];
-        return present.Length == 0 ? null : new JsonArray(present);
-    }
-
-    /// <summary>
-    /// After the current member row is written, remaining NULL decisions mean the pack
-    /// is incomplete and must not emit interrupt.resolved or enqueue continuation.
-    /// </summary>
-    public static bool PackHasPendingMembers(
-        IReadOnlyList<string>? packedRequestIds,
-        Func<string, string?> readDecision)
-    {
-        if (packedRequestIds is null || packedRequestIds.Count <= 1)
+        var members = new JsonArray();
+        var decisions = new List<string>(packedIds.Count);
+        GatewayToolApprovalRequest? head = null;
+        bool stopRun = resolutionEvent.StopRun;
+        foreach (string requestId in packedIds)
         {
-            return false;
-        }
-
-        foreach (string requestId in packedRequestIds)
-        {
-            if (string.IsNullOrWhiteSpace(readDecision(requestId)))
+            GatewayToolApprovalRequest? member = readMember(requestId);
+            if (member?.Decision is not { Length: > 0 } stored)
             {
-                return true;
+                continuation = null;
+                resolutionEvent = null;
+                return;
+            }
+
+            string decision = NormalizeStorageDecision(stored);
+            decisions.Add(decision);
+            members.Add((JsonNode)new JsonObject
+            {
+                ["requestId"] = member.Id,
+                ["toolCallId"] = member.ToolCallId,
+                ["toolName"] = member.ToolName,
+                ["toolType"] = member.ToolType,
+                ["decision"] = ToProtocolDecision(decision),
+            });
+            stopRun |= decision == "stopped" || member.Reason == HitlExpiryReasons.Abort;
+            if (member.Id == resolutionEvent.RequestId)
+            {
+                head = member;
             }
         }
 
-        return false;
+        if (head is null)
+        {
+            throw new InvalidDataException("The approval pack does not contain its published request.");
+        }
+
+        string aggregate = FoldPackedInterruptDecision(decisions);
+        resolutionEvent = resolutionEvent with
+        {
+            Payload = NaradEventBodies.InterruptResolved(
+                head.Id, NaradEventBodies.ApprovalWaitId(head.Id), ToProtocolDecision(aggregate), members: members),
+            ToolCallId = head.ToolCallId,
+            CheckpointId = head.CheckpointId,
+            StopRun = stopRun,
+        };
+
+        if (continuation is not null)
+        {
+            continuation = continuation with
+            {
+                RequestId = head.Id,
+                UserId = head.UserId ?? continuation.UserId,
+                Approved = NormalizeStorageDecision(head.Decision) == "approved",
+                Reason = head.Reason,
+                StopRun = stopRun,
+            };
+        }
     }
 
     public static string NormalizeStorageDecision(string? decision)
@@ -539,15 +458,6 @@ internal static class PackedToolApproval
 
         return "denied";
     }
-
-    private static string CurrentMemberStorageDecision(bool approved, bool expired, bool stopRun)
-        => expired
-            ? "expired"
-            : stopRun
-                ? "stopped"
-                : approved
-                    ? "approved"
-                    : "denied";
 
     /// <summary>
     /// Packed HITL post-decide invokes. 0 = unlimited overlap, 1 = serial, N = in-flight cap.

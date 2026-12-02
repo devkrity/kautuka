@@ -42,8 +42,8 @@ export const ObservabilitySection: React.FC<{
           <div className="space-y-1">
             <Label htmlFor="capture-raw-telemetry" className="font-medium">Include raw messages, tool arguments, and tool results in traces</Label>
             <p className="text-xs font-semibold text-destructive">
-              This records full prompts and model outputs, which can include images, file contents,
-              credentials, and personal data. Enable only for short troubleshooting windows.
+              This records full prompts and model outputs in traces and full failure messages in Gateway logs and traces.
+              These can include file contents, credentials, and personal data. Enable only for short troubleshooting windows.
             </p>
             <p className="text-xs text-muted-foreground">Applies to the next reply after saving.</p>
           </div>

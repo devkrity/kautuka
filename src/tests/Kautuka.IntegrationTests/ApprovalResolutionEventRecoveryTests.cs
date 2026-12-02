@@ -2,6 +2,7 @@ using System.Text.Json;
 
 using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Hitl;
+using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Sandbox;
 using Kautuka.Gateway.Domain.Skills;
 using Kautuka.Gateway.Domain.Stores;
@@ -318,6 +319,98 @@ public sealed class ApprovalResolutionEventRecoveryTests
         Assert.Single(publisher.VisibleEventIds);
         Assert.Null(durableStore.TryLeaseResolutionEvent("later-process", recoveredTime.GetUtcNow(), recoveredTime.GetUtcNow().AddMinutes(2), request.Id));
         Assert.Equal(staged.EventId, Assert.Single(publisher.VisibleEventIds));
+    }
+
+    [Fact]
+    public async Task GroupedHelperWaitsForDurablePackPublicationIncludingWhenItRegistersLate()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        var store = CreateGatewayApprovalStore(CreateDatabase(temp.SqlitePath));
+        var auto = MakeRequest() with { Id = "auto", ToolCallId = "call-auto", Decision = "auto_approved" };
+        var head = MakeRequest() with { Id = "head", ToolCallId = "call-head" };
+        var sibling = MakeRequest() with { Id = "sibling", ToolCallId = "call-sibling" };
+        store.CreateRequest(auto);
+        store.CreateRequest(head);
+        store.CreateRequest(sibling);
+        var staged = MakeEvent(head) with { PackedRequestIds = [auto.Id, head.Id, sibling.Id] };
+        Assert.True(store.Resolve(head.Id, "denied", null, "person-1", "chat", null, staged));
+
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var waiter = new AgentToolApprovalWaiter(store, store);
+        Task<HitlApprovalResolved> alreadyWaiting = waiter.WaitForPackAsync(head.Id, staged.PackedRequestIds, ct).AsTask();
+        Assert.True(store.Resolve(sibling.Id, "approved", null, "person-2", "telegram", null, staged));
+        var memberNotification = new HitlApprovalResolved(sibling.Id, true, null, "person-2", HitlResolutionSource.ChannelCallback, PackedRequestIds: staged.PackedRequestIds);
+        await waiter.Handle(memberNotification, ct);
+
+        var lateWaiter = new AgentToolApprovalWaiter(store, store);
+        Task<HitlApprovalResolved> registeredAfterDecision = lateWaiter.WaitForPackAsync(head.Id, staged.PackedRequestIds, ct).AsTask();
+        Assert.False(alreadyWaiting.IsCompleted);
+        Assert.False(registeredAfterDecision.IsCompleted);
+
+        // A separate dispatcher can complete publication without another decision notification.
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        for (int attempt = 0; attempt < 9; attempt++)
+        {
+            var failed = Assert.IsType<ApprovalResolutionEventLease>(
+                store.TryLeaseResolutionEvent("outage", now, now.AddMinutes(2), head.Id));
+            Assert.Equal(ApprovalResolutionEventFailureDisposition.RetryScheduled,
+                store.FailResolutionEvent(failed, "publication unavailable", now));
+            now = now.AddMinutes(2);
+        }
+
+        Assert.False(alreadyWaiting.IsCompleted);
+        Assert.False(registeredAfterDecision.IsCompleted);
+        var lease = Assert.IsType<ApprovalResolutionEventLease>(store.TryLeaseResolutionEvent("restored", now, now.AddMinutes(2), head.Id));
+        var members = lease.Work.Payload.GetProperty("members");
+        Assert.Equal("approve", members[0].GetProperty("decision").GetString());
+        Assert.Equal("deny", members[1].GetProperty("decision").GetString());
+        Assert.Equal("approve", members[2].GetProperty("decision").GetString());
+        store.MarkResolutionEventPublished(lease, now);
+        var results = await Task.WhenAll(alreadyWaiting, registeredAfterDecision).WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.All(results, result =>
+        {
+            Assert.Equal(head.Id, result.RequestId);
+            Assert.False(result.Approved);
+        });
+    }
+
+    [Fact]
+    public async Task PreviouslyQueuedSiblingWaitsForPackHeadPublication()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        KautukaDatabase database = CreateDatabase(temp.SqlitePath);
+        var store = CreateGatewayApprovalStore(database);
+        var head = MakeRequest() with { Id = "head" };
+        var sibling = MakeRequest() with { Id = "sibling", ToolCallId = "call-sibling" };
+        store.CreateRequest(head);
+        store.CreateRequest(sibling);
+
+        var waits = new SqliteRunWaitStateStore(database);
+        waits.PauseRunForApproval(new RunWaitStateCreateRequest(
+            "continuation-pack", head.RunId, "agent", head.AgentId, head.SessionId, head.AgentId, head.UserId,
+            head.Id, "{}", RunClockEnvelope.Wrap("{}", TimeSpan.Zero, [head.Id, sibling.Id]), "[]", "event-pack",
+            ToolCallId: head.ToolCallId, ToolName: head.ToolName, ApprovalRequestId: head.Id));
+        var staged = MakeEvent(head) with { PackedRequestIds = [head.Id, sibling.Id] };
+        Assert.True(store.Resolve(head.Id, "approved", null, "person-1", "chat", null, staged));
+        Assert.True(store.Resolve(sibling.Id, "denied", null, "person-2", "telegram", null, staged));
+
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var queue = new ApprovalContinuationQueue(database, TimeProvider.System);
+        await queue.EnqueueAsync(new ApprovalContinuationWork(
+            sibling.Id, sibling.SessionId!, "agent", sibling.AgentId!, sibling.UserId,
+            false, HitlResolutionSource.ChannelCallback, null, "person-2"), ct);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        await using var pending = queue.LeaseAllAsync("worker", timeout.Token).GetAsyncEnumerator(ct);
+        Task<bool> next = pending.MoveNextAsync().AsTask();
+        await Task.Delay(TimeSpan.FromMilliseconds(350), ct);
+        Assert.False(next.IsCompleted);
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var lease = Assert.IsType<ApprovalResolutionEventLease>(store.TryLeaseResolutionEvent("restored", now, now.AddMinutes(2), head.Id));
+        store.MarkResolutionEventPublished(lease, now);
+        Assert.True(await next);
+        Assert.Equal(sibling.Id, pending.Current.Work.RequestId);
     }
 
     [Fact]

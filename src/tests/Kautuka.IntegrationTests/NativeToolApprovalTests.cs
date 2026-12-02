@@ -427,11 +427,11 @@ public sealed partial class NativeToolApprovalTests
             Providers = [new ProviderDefinition { Id = "provider", Type = "ollama", Settings = new() { ["base_url"] = "http://localhost:11434/" } }],
         };
     }
-    private sealed class Catalogue(AIFunction tool) : IAgentToolCatalog
+    private sealed class Catalogue(params AIFunction[] tools) : IAgentToolCatalog
     {
-        public ValueTask<IReadOnlyList<AIFunction>> BuildToolsAsync(AgentToolContext context, CancellationToken ct) => ValueTask.FromResult<IReadOnlyList<AIFunction>>([tool]);
-        public ValueTask<AgentRunToolSet> BuildRunToolsAsync(AgentToolContext context, AgentToolSurfaceCatalogue? pinned, CancellationToken ct) => ValueTask.FromResult(new AgentRunToolSet([tool], new(), "test"));
-        public ValueTask<AIFunction> BuildPinnedToolAsync(AgentToolContext context, AgentToolSurfaceCatalogue pinned, string expectedHash, string toolName, string? connectorId, CancellationToken ct) => ValueTask.FromResult(tool);
+        public ValueTask<IReadOnlyList<AIFunction>> BuildToolsAsync(AgentToolContext context, CancellationToken ct) => ValueTask.FromResult<IReadOnlyList<AIFunction>>(tools);
+        public ValueTask<AgentRunToolSet> BuildRunToolsAsync(AgentToolContext context, AgentToolSurfaceCatalogue? pinned, CancellationToken ct) => ValueTask.FromResult(new AgentRunToolSet(tools, new(), "test"));
+        public ValueTask<AIFunction> BuildPinnedToolAsync(AgentToolContext context, AgentToolSurfaceCatalogue pinned, string expectedHash, string toolName, string? connectorId, CancellationToken ct) => ValueTask.FromResult(tools.Single(tool => tool.Name == toolName));
     }
     private sealed class MutableClock : TimeProvider
     {

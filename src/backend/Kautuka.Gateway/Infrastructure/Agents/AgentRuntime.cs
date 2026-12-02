@@ -28,7 +28,8 @@ internal sealed class AgentRuntime(
     string superExecMode,
     bool sandboxEnabled,
     EffectiveRunBehavior effectiveBehavior,
-    bool requireApprovalForAllTools)
+    bool requireApprovalForAllTools,
+    bool captureMessageContent = false)
 {
     public AIAgent Agent { get; } = agent;
     public AgentSession Session { get; } = session;
@@ -43,6 +44,7 @@ internal sealed class AgentRuntime(
     internal string SuperExecMode { get; } = superExecMode;
     internal bool SandboxEnabled { get; } = sandboxEnabled;
     internal EffectiveRunBehavior EffectiveBehavior { get; } = effectiveBehavior;
+    internal bool CaptureMessageContent { get; } = captureMessageContent;
     internal bool RequireApprovalForAllTools { get; } = requireApprovalForAllTools;
 }
 

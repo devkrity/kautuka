@@ -2,6 +2,8 @@ using Grpc.Core;
 
 using Kautuka.Manager.Protos;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Infrastructure.Connectors;
 
 /// <summary>
@@ -82,7 +84,8 @@ internal sealed record ContainerMcpToolCallResult(
 internal sealed class ContainerMcpConnectorClient(
     IManagerGrpcService workspaceGrpcService,
     WorkspaceRuntimeContextResolver contextResolver,
-    ILogger<ContainerMcpConnectorClient> logger) : IContainerMcpConnectorClient
+    ILogger<ContainerMcpConnectorClient> logger,
+    GatewayState? state = null) : IContainerMcpConnectorClient
 {
     private readonly IManagerGrpcService workspaceGrpcService = workspaceGrpcService ?? throw new ArgumentNullException(nameof(workspaceGrpcService));
     private readonly WorkspaceRuntimeContextResolver contextResolver = contextResolver ?? throw new ArgumentNullException(nameof(contextResolver));
@@ -136,12 +139,14 @@ internal sealed class ContainerMcpConnectorClient(
         }
         catch (RpcException ex)
         {
-            ContainerMcpConnectorClientLog.ProbeFailed(logger, ex, connectorId);
+            GatewayFailureDiagnostics.Record(logger, "connector.probe", ex, connectorId,
+                GatewayFailureDiagnostics.CaptureEnabled(state?.SystemSettings.CaptureMessageContent ?? false));
             return new ContainerMcpProbeResult(false, ex.Status.Detail, 0, [], "rpc_error");
         }
         catch (InvalidOperationException ex)
         {
-            ContainerMcpConnectorClientLog.ProbeFailed(logger, ex, connectorId);
+            GatewayFailureDiagnostics.Record(logger, "connector.probe", ex, connectorId,
+                GatewayFailureDiagnostics.CaptureEnabled(state?.SystemSettings.CaptureMessageContent ?? false));
             return new ContainerMcpProbeResult(false, ex.Message, 0, [], "unknown_error");
         }
     }
@@ -176,6 +181,12 @@ internal sealed class ContainerMcpConnectorClient(
             var response = await workspaceGrpcService.ListMcpContainerToolsAsync(request, cancellationToken).ConfigureAwait(false);
 
             string message = response.Message;
+            if (!response.Ok)
+            {
+                GatewayFailureDiagnostics.RecordOutcome(logger, "connector.call", response.UnavailabilityReason.ToString(),
+                    connectorId, message, GatewayFailureDiagnostics.CaptureEnabled(state?.SystemSettings.CaptureMessageContent ?? false));
+            }
+
             if (!response.Ok
                 && response.UnavailabilityReason != WorkspaceMcpConnectorUnavailabilityReason.UnavailabilityReasonUnspecified)
             {
@@ -191,12 +202,14 @@ internal sealed class ContainerMcpConnectorClient(
         }
         catch (RpcException ex)
         {
-            ContainerMcpConnectorClientLog.ListToolsFailed(logger, ex, connectorId);
+            GatewayFailureDiagnostics.Record(logger, "connector.list-tools", ex, connectorId,
+                GatewayFailureDiagnostics.CaptureEnabled(state?.SystemSettings.CaptureMessageContent ?? false));
             return new ContainerMcpToolListResult(false, ex.Status.Detail, 0, [], "rpc_error");
         }
         catch (InvalidOperationException ex)
         {
-            ContainerMcpConnectorClientLog.ListToolsFailed(logger, ex, connectorId);
+            GatewayFailureDiagnostics.Record(logger, "connector.list-tools", ex, connectorId,
+                GatewayFailureDiagnostics.CaptureEnabled(state?.SystemSettings.CaptureMessageContent ?? false));
             return new ContainerMcpToolListResult(false, ex.Message, 0, [], "unknown_error");
         }
     }
@@ -236,6 +249,12 @@ internal sealed class ContainerMcpConnectorClient(
             var response = await workspaceGrpcService.CallMcpContainerToolAsync(request, cancellationToken).ConfigureAwait(false);
 
             string message = response.Message;
+            if (!response.Ok)
+            {
+                GatewayFailureDiagnostics.RecordOutcome(logger, "connector.call", response.UnavailabilityReason.ToString(),
+                    connectorId, message, GatewayFailureDiagnostics.CaptureEnabled(state?.SystemSettings.CaptureMessageContent ?? false));
+            }
+
             if (!response.Ok
                 && response.UnavailabilityReason != WorkspaceMcpConnectorUnavailabilityReason.UnavailabilityReasonUnspecified)
             {
@@ -250,12 +269,14 @@ internal sealed class ContainerMcpConnectorClient(
         }
         catch (RpcException ex)
         {
-            ContainerMcpConnectorClientLog.CallToolFailed(logger, ex.GetType().Name, connectorId, toolName);
+            GatewayFailureDiagnostics.Record(logger, "connector.call", ex, connectorId,
+                GatewayFailureDiagnostics.CaptureEnabled(state?.SystemSettings.CaptureMessageContent ?? false));
             return new ContainerMcpToolCallResult(false, ex.Status.Detail, null, "rpc_error");
         }
         catch (InvalidOperationException ex)
         {
-            ContainerMcpConnectorClientLog.CallToolFailed(logger, ex.GetType().Name, connectorId, toolName);
+            GatewayFailureDiagnostics.Record(logger, "connector.call", ex, connectorId,
+                GatewayFailureDiagnostics.CaptureEnabled(state?.SystemSettings.CaptureMessageContent ?? false));
             return new ContainerMcpToolCallResult(false, ex.Message, null, "unknown_error");
         }
     }
@@ -273,16 +294,4 @@ internal sealed class ContainerMcpConnectorClient(
             OtlpProtocol = runtimeSettings.OtlpProtocol ?? string.Empty,
             OtlpHeaders = runtimeSettings.OtlpHeaders ?? string.Empty,
         };
-}
-
-internal static partial class ContainerMcpConnectorClientLog
-{
-    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Container MCP connector probe failed for connector '{ConnectorId}'.")]
-    public static partial void ProbeFailed(ILogger logger, Exception exception, string connectorId);
-
-    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Container MCP connector tool listing failed for connector '{ConnectorId}'.")]
-    public static partial void ListToolsFailed(ILogger logger, Exception exception, string connectorId);
-
-    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Container MCP connector tool call failed for connector '{ConnectorId}' tool '{ToolName}' ({ExceptionType}).")]
-    public static partial void CallToolFailed(ILogger logger, string exceptionType, string connectorId, string toolName);
 }

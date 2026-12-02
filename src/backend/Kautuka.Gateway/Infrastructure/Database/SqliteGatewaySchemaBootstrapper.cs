@@ -244,6 +244,11 @@ internal static class SqliteGatewaySchemaBootstrapper
     private static void ApplyCompatibleUpgrades(SqliteConnection connection)
     {
         UpgradeMcpServers(connection);
+        EnsureObject(connection, "table", "memory_extraction_raw_capture", """
+            CREATE TABLE memory_extraction_raw_capture (
+                job_id TEXT PRIMARY KEY REFERENCES memory_extraction_jobs(id) ON DELETE CASCADE
+            )
+            """);
         Domain.Stores.ToolApprovalSchemaCompat.EnsureAgentDefinitionRevisionColumn(connection);
         EnsureHitlStatsIndexes(connection);
         MovePreviousWorkflowJournalToCurrent(connection);

@@ -7,6 +7,8 @@ using Kautuka.Gateway.Domain.Assets;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Domain.Execution;
 
 internal sealed partial class AgentChatService
@@ -285,18 +287,21 @@ internal sealed partial class AgentChatService
                                     }
                                     else
                                     {
-                                        AgentChatServiceLog.DocumentParseFailed(logger, asset.Id, result.FileName, "Parser reported failure");
+                                        GatewayFailureDiagnostics.RecordOutcome(logger, "reply.document-parse", "parser_failed", asset.Id,
+                                            parsedAsset.SummaryMessage, GatewayFailureDiagnostics.CaptureEnabled(gatewayState.SystemSettings.CaptureMessageContent));
                                         // Fall through to fallback logic
                                     }
                                 }
                                 catch (IOException ex)
                                 {
-                                    AgentChatServiceLog.DocumentParseFailed(logger, asset.Id, result.FileName, ex.GetType().Name);
+                                    GatewayFailureDiagnostics.Record(logger, "reply.document-parse", ex, asset.Id,
+                                        GatewayFailureDiagnostics.CaptureEnabled(gatewayState.SystemSettings.CaptureMessageContent));
                                     // Fall through to fallback logic
                                 }
                                 catch (InvalidOperationException ex)
                                 {
-                                    AgentChatServiceLog.DocumentParseFailed(logger, asset.Id, result.FileName, ex.GetType().Name);
+                                    GatewayFailureDiagnostics.Record(logger, "reply.document-parse", ex, asset.Id,
+                                        GatewayFailureDiagnostics.CaptureEnabled(gatewayState.SystemSettings.CaptureMessageContent));
                                     // Fall through to fallback logic
                                 }
                             }
@@ -461,15 +466,11 @@ internal static partial class AgentChatServiceLog
     [LoggerMessage(EventId = 3, Level = LogLevel.Error, Message = "Chat failed for agent {AgentId}")]
     public static partial void AgentChatFailed(ILogger logger, Exception exception, string agentId);
 
-    [LoggerMessage(EventId = 4, Level = LogLevel.Error, Message = "Agent stream failed for {AgentId}. Error type: {ExceptionType}")]
-    public static partial void AgentStreamFailed(ILogger logger, string agentId, string exceptionType);
 
     [LoggerMessage(EventId = 5, Level = LogLevel.Information, Message = "Agent {AgentId} stream: {TokenIn} in / {TokenOut} out / {ElapsedMs}ms")]
     public static partial void AgentStreamCompleted(ILogger logger, string agentId, long tokenIn, long tokenOut, long elapsedMs);
 
 
-    [LoggerMessage(EventId = 7, Level = LogLevel.Warning, Message = "Failed to persist generated assistant asset {FileName} for session {SessionId}")]
-    public static partial void AgentOutputAssetPersistFailed(ILogger logger, Exception exception, string sessionId, string fileName);
 
     [LoggerMessage(EventId = 8, Level = LogLevel.Warning, Message = "Failed to reopen input asset {AssetId} for session {SessionId}; continuing without binary attachment")]
     public static partial void InputAssetOpenFailed(ILogger logger, string assetId, string sessionId);
@@ -486,8 +487,6 @@ internal static partial class AgentChatServiceLog
     [LoggerMessage(EventId = 12, Level = LogLevel.Information, Message = "Document {AssetId} ({FileName}) parsed successfully and markdown content used")]
     public static partial void DocumentParseSuccessUsed(ILogger logger, string assetId, string fileName);
 
-    [LoggerMessage(EventId = 13, Level = LogLevel.Warning, Message = "Document {AssetId} ({FileName}) parsing failed: {Reason}; falling back to other handling")]
-    public static partial void DocumentParseFailed(ILogger logger, string assetId, string fileName, string? reason);
 
     [LoggerMessage(EventId = 14, Level = LogLevel.Information, Message = "PDF {AssetId} ({FileName}) using image fallback for vision processing")]
     public static partial void PdfFallbackUsed(ILogger logger, string assetId, string fileName);
@@ -501,8 +500,6 @@ internal static partial class AgentChatServiceLog
     [LoggerMessage(EventId = 28, Level = LogLevel.Warning, Message = "Ignoring framework function result for tool call {ToolCallId}; no open canonical tool call was observed")]
     public static partial void OrphanedFunctionResultIgnored(ILogger logger, string toolCallId);
 
-    [LoggerMessage(EventId = 29, Level = LogLevel.Error, Message = "Framework tool execution failed for agent {AgentId}, session {SessionId}, run {RunId}, tool {ToolName}, call {ToolCallId}; code={FailureCode}, exceptionType={ExceptionType}")]
-    public static partial void FrameworkToolExecutionFailed(ILogger logger, string agentId, string sessionId, string runId, string toolCallId, string toolName, string failureCode, string exceptionType);
 
     [LoggerMessage(EventId = 16, Level = LogLevel.Debug, Message = "Published HitlApprovalRequested from AgentChatService for request {RequestId}")]
     public static partial void PublishedHitlApprovalRequested(ILogger logger, string requestId);

@@ -2740,14 +2740,12 @@ public sealed class ChannelIngressServiceHardeningTests
     [InlineData(false)]
     public async Task ChannelAcknowledgesThatTheOtherPackMemberIsStillWaiting(bool approveFirst)
     {
-        using var fixture = new ChannelIngressFixture(usePackedApprovalCommands: true);
+        using var fixture = new ChannelIngressFixture(useSqliteApprovalStore: true, usePackedApprovalCommands: true);
         fixture.SeedRegistration(new JsonObject { ["bot_token"] = "bot-token" });
-        SeedApprovalCallbackInteraction(fixture, "pack-one", "request-one", 381);
-        SeedApprovalCallbackInteraction(fixture, "pack-two", "request-two", 382);
-        var head = fixture.ApprovalStore.GetById("request-one")!;
-        var sibling = fixture.ApprovalStore.GetById("request-two")! with { RunId = head.RunId, SessionId = head.SessionId };
-        fixture.ApprovalStore.CreateRequest(sibling);
-        fixture.State.ChannelInteractions["pack-two"] = fixture.State.ChannelInteractions["pack-two"] with { SessionId = head.SessionId };
+        SeedApprovalCallbackInteraction(fixture, "pack-one", "request-one", 381, approvalStore: fixture.SqliteApprovalStore);
+        var head = fixture.SqliteApprovalStore.GetById("request-one")!;
+        SeedApprovalCallbackInteraction(fixture, "pack-two", "request-two", 382, head, approvalStore: fixture.SqliteApprovalStore);
+        var sibling = fixture.SqliteApprovalStore.GetById("request-two")!;
         fixture.RunWaits.PauseRunForApproval(new RunWaitStateCreateRequest(
             "continuation-pack", head.RunId, "agent", head.AgentId, head.SessionId, head.AgentId, head.UserId,
             head.Id, "{}", RunClockEnvelope.Wrap("{}", TimeSpan.Zero, [head.Id, sibling.Id]), "[]", "event-pack",
@@ -2758,7 +2756,7 @@ public sealed class ChannelIngressServiceHardeningTests
         var other = approveFirst ? sibling : head;
         Assert.True(first.Success);
         Assert.Contains("Another approval is still waiting.", first.Detail, StringComparison.Ordinal);
-        Assert.Null(fixture.ApprovalStore.GetById(other.Id)!.Decision);
+        Assert.Null(fixture.SqliteApprovalStore.GetById(other.Id)!.Decision);
         Assert.Equal("pending", fixture.State.ChannelInteractions[approveFirst ? "pack-two" : "pack-one"].Status);
         Assert.Contains(fixture.OutboxStore.Entries, entry => entry.ActionType == "acknowledge_callback"
             && entry.PayloadJson.Contains("Another approval is still waiting.", StringComparison.Ordinal));
@@ -2767,8 +2765,50 @@ public sealed class ChannelIngressServiceHardeningTests
             approveFirst ? "pack-two" : "pack-one", approveFirst ? "deny" : "approve", approveFirst ? 382 : 381));
         Assert.True(second.Success);
         Assert.DoesNotContain("still waiting", second.Detail, StringComparison.Ordinal);
-        Assert.Equal("approved", fixture.ApprovalStore.GetById(head.Id)!.Decision);
-        Assert.Equal("denied", fixture.ApprovalStore.GetById(sibling.Id)!.Decision);
+        Assert.Equal("approved", fixture.SqliteApprovalStore.GetById(head.Id)!.Decision);
+        Assert.Equal("denied", fixture.SqliteApprovalStore.GetById(sibling.Id)!.Decision);
+        Assert.Equal("approve", fixture.State.ChannelInteractions["pack-one"].Resolution);
+        Assert.Equal("deny", fixture.State.ChannelInteractions["pack-two"].Resolution);
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var lease = Assert.IsType<ApprovalResolutionEventLease>(
+            fixture.SqliteApprovalStore.TryLeaseResolutionEvent("test-channel", now, now.AddMinutes(2), head.Id));
+        var members = lease.Work.Payload.GetProperty("members").EnumerateArray()
+            .ToDictionary(member => member.GetProperty("requestId").GetString()!);
+        Assert.Equal("deny", lease.Work.Payload.GetProperty("decision").GetString());
+        Assert.Equal("approve", members[head.Id].GetProperty("decision").GetString());
+        Assert.Equal("deny", members[sibling.Id].GetProperty("decision").GetString());
+    }
+
+    [Fact]
+    public async Task PackedStopUpdatesEveryDeliveredChannelCardWithItsStoredDecision()
+    {
+        using var fixture = new ChannelIngressFixture(useSqliteApprovalStore: true);
+        fixture.SeedRegistration(new JsonObject { ["bot_token"] = "bot-token" });
+        SeedApprovalCallbackInteraction(fixture, "pack-done", "approved-member", 381, approvalStore: fixture.SqliteApprovalStore);
+        var head = fixture.SqliteApprovalStore.GetById("approved-member")!;
+        SeedApprovalCallbackInteraction(fixture, "pack-stop", "stop-member", 382, head, approvalStore: fixture.SqliteApprovalStore);
+        SeedApprovalCallbackInteraction(fixture, "pack-sibling", "stopped-member", 383, head, approvalStore: fixture.SqliteApprovalStore);
+
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var handler = new ChannelApprovalResolvedHandler(fixture.Ingress, fixture.SqliteApprovalStore);
+        Assert.True(fixture.SqliteApprovalStore.Resolve(head.Id, true, null, "user-1", "chat"));
+        await handler.Handle(new HitlApprovalResolved(head.Id, true, null, "user-1", HitlResolutionSource.Browser), ct);
+
+        const string reason = "Stop before making more changes.";
+        string[] members = [head.Id, "stop-member", "stopped-member"];
+        var work = new ApprovalResolutionEventWork("approval-resolution:" + head.Id, head.Id,
+            NaradEventBodies.InterruptResolved(head.Id, NaradEventBodies.ApprovalWaitId(head.Id), "stop_run"),
+            new NaradEventContext(head.AgentId!, head.SessionId!, head.UserId!, head.RunId!, head.RunId!),
+            head.ToolCallId, head.CheckpointId, StopRun: true, PackedRequestIds: members);
+        Assert.True(fixture.SqliteApprovalStore.Resolve("stop-member", "stopped", reason, "user-1", "chat", null, work));
+
+        await handler.Handle(new HitlApprovalResolved("stop-member", false, reason, "user-1", HitlResolutionSource.Browser,
+            StopRun: true, PackedRequestIds: members), ct);
+
+        Assert.Equal("approve", fixture.State.ChannelInteractions["pack-done"].Resolution);
+        Assert.Equal("stop_run", fixture.State.ChannelInteractions["pack-stop"].Resolution);
+        Assert.Equal("stop_run", fixture.State.ChannelInteractions["pack-sibling"].Resolution);
     }
 
     [Fact]
@@ -4241,9 +4281,20 @@ public sealed class ChannelIngressServiceHardeningTests
         ChannelIngressFixture fixture,
         string interactionId,
         string requestId,
-        long transportMessageId)
+        long transportMessageId,
+        GatewayToolApprovalRequest? packHead = null,
+        IGatewayApprovalStore? approvalStore = null)
     {
-        GatewaySession session = fixture.SessionStore.CreateSession("agent", "agent-1", "user-1");
+        GatewaySession session;
+        if (packHead?.SessionId is { } sessionId)
+        {
+            Assert.True(fixture.SessionStore.TryGetSession(sessionId, out GatewaySession? sharedSession));
+            session = Assert.IsType<GatewaySession>(sharedSession);
+        }
+        else
+        {
+            session = fixture.SessionStore.CreateSession("agent", "agent-1", "user-1");
+        }
         GatewayRun pendingRun = fixture.SessionStore.CreateInteractionRun(
             "agent",
             "agent-1",
@@ -4253,10 +4304,10 @@ public sealed class ChannelIngressServiceHardeningTests
             "Run shell?",
             ["approve", "deny", "cancel", "stop_run"]);
 
-        fixture.ApprovalStore.CreateRequest(new GatewayToolApprovalRequest(
+        (approvalStore ?? fixture.ApprovalStore).CreateRequest(new GatewayToolApprovalRequest(
             requestId,
             session.Id,
-            pendingRun.Id,
+            packHead?.RunId ?? pendingRun.Id,
             null,
             "agent-1",
             "user-1",

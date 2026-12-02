@@ -44,6 +44,10 @@ Mail sign-in checks access to the configured sign-in service and asks the user b
 
 After an approved tool call runs, its journal records an error when the returned result reports a tool failure, including MCP's `is_error` result; approval itself does not imply that execution succeeded.
 
+Packed approvals produce one journal record after every member has a decision. The record carries each member’s decision. Gateway waits for delivery of that record before it releases the pack’s continuation. A publication outage leaves the continuation paused while Gateway retries.
+
+Child events that belong in a parent conversation and their parent records are saved in one journal transaction. Gateway repairs missing parent records on startup and renders recovered child activity in its original order.
+
 Administrators can load live package-proxy cache inventory on demand at `GET /api/runtime/diagnostics/pkgs-proxy/stats` (`AdminDiagnostics`). Gateway asks Manager to `podman exec kautuka-pkgs-proxy proxy stats -json`; Kautuka does not persist that payload. The host port stays unpublished.
 
 ## State roots
@@ -78,7 +82,9 @@ Workflow checkpoints append an index entry and its value in one update. Gateway 
 
 Gateway registrations currently expose Ollama, Gemini, OpenAI, OpenAI Compatible (Responses), Azure OpenAI, Foundry, Anthropic, Groq, Mistral, and OpenRouter. The provider type catalog controls default URLs and credential requirements. Provider credentials are resolved separately from catalog configuration.
 
-Raw message capture is off by default. Saving the observability setting applies it to the next reply without restarting Gateway. When enabled, the agent and model traces can include prompts, model outputs, tool arguments, tool results, and attached content. Turn progress and diagnostic logs carry operational metadata. The former binary-content setting is ignored on upgrade.
+Raw message capture is off by default. Saving the observability setting applies it to the next reply without restarting Gateway. When enabled, the agent and model traces can include prompts, model outputs, tool arguments, tool results, and attached content. Gateway failure logs and traces identify the operation, code location, and exception type or status code. They include full error messages only when raw capture is enabled. The former binary-content setting is ignored on upgrade. Queued memory jobs capture full errors only when the originating reply opted in and raw capture is still enabled. Jobs saved before this setting was recorded use redacted diagnostics.
+
+Queued memory extraction can include full error messages when capture was enabled for the originating reply and is still enabled when the job starts. Jobs saved before the capture choice was stored use metadata-only diagnostics.
 
 The Gateway minimum log level applies to console and exported logs as soon as the setting is saved. Gateway restores that level when the database is ready at startup. Provider and category rules can set stricter thresholds. The legacy `NOTSET` value uses Gateway’s `DEBUG` default.
 

@@ -23,15 +23,13 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 using Scalar.AspNetCore;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Hosting;
 
 internal static partial class GatewayAppBootstrap
 {
     private const int workspaceGrpcMaxMessageSizeBytes = 64 * 1024 * 1024;
-
-    [LoggerMessage(EventId = 100, Level = LogLevel.Error,
-        Message = "Unhandled exception: {Method} {Path}")]
-    private static partial void LogUnhandledException(ILogger logger, Exception? exception, string method, string? path);
 
     [LoggerMessage(EventId = 105, Level = LogLevel.Warning,
         Message = "Rejected unreadable request {Method} {Path} with status {StatusCode}")]
@@ -389,10 +387,12 @@ internal static partial class GatewayAppBootstrap
             KautukaHostNetworkPolicy.Resolve(app.Configuration).Gateway);
 
         database.EnsureReady(app.Logger);
-        var settings = app.Services.GetRequiredService<GatewayState>().SystemSettings;
+        var state = app.Services.GetRequiredService<GatewayState>();
         app.Services.GetRequiredService<KautukaLogLevelSwitch>().SetLevel(
-            KautukaLogLevelSwitch.Parse(settings.LogLevel, LogLevel.Debug));
+            KautukaLogLevelSwitch.Parse(state.SystemSettings.LogLevel, LogLevel.Debug));
         LogDatabaseEnsureReadyCompleted(app.Logger);
+        app.Services.GetRequiredService<IAgentDefinitionStore>().RepairNaradParentSessionProjections(app.Logger);
+
         if (app.Services.GetRequiredService<Domain.Stores.IGatewayUserStore>().CanSetup)
         {
             SetupPossession setupToken = app.Services.GetRequiredService<SetupPossession>();
@@ -402,31 +402,43 @@ internal static partial class GatewayAppBootstrap
         KautukaUsageDatabase usageDatabase = app.Services.GetRequiredService<KautukaUsageDatabase>();
         usageDatabase.TryEnsureReady(app.Logger);
 
-        app.UseExceptionHandler(exApp => exApp.Run(async ctx =>
+        app.Use(async (context, next) =>
         {
-            var exFeature = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
-            Exception? ex = exFeature?.Error;
-            ILogger logger = ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Kautuka.Gateway.UnhandledException");
-            int statusCode = StatusCodes.Status500InternalServerError;
-            string detail = $"Internal server error. Correlation ID: {ctx.TraceIdentifier}";
-            if (ex is Microsoft.AspNetCore.Http.BadHttpRequestException badRequest)
-            {
-                statusCode = badRequest.StatusCode;
-                detail = "The request could not be read.";
-                LogRejectedRequest(logger, ctx.Request.Method, ctx.Request.Path.Value, statusCode);
-            }
-            else
-            {
-                LogUnhandledException(logger, ex, ctx.Request.Method, ctx.Request.Path.Value);
-            }
+            using IDisposable failureCapture = GatewayFailureDiagnostics.BeginCapture(state.SystemSettings.CaptureMessageContent);
+            await next(context).ConfigureAwait(false);
+        });
 
-            ctx.Response.StatusCode = statusCode;
-            ctx.Response.ContentType = "application/json";
-            string payload = JsonSerializer.Serialize(
-                new GatewayErrorResponse(detail),
-                KautukaJsonContext.Default.GatewayErrorResponse);
-            await ctx.Response.WriteAsync(payload, ctx.RequestAborted).ConfigureAwait(false);
-        }));
+        app.UseExceptionHandler(new ExceptionHandlerOptions
+        {
+            // Gateway publishes the structured failure below. The framework's default
+            // exception diagnostics would also publish the raw exception.
+            SuppressDiagnosticsCallback = static _ => true,
+            ExceptionHandler = async ctx =>
+            {
+                var exFeature = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
+                Exception? ex = exFeature?.Error;
+                ILogger logger = ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Kautuka.Gateway.UnhandledException");
+                int statusCode = StatusCodes.Status500InternalServerError;
+                string detail = $"Internal server error. Correlation ID: {ctx.TraceIdentifier}";
+                if (ex is Microsoft.AspNetCore.Http.BadHttpRequestException badRequest)
+                {
+                    statusCode = badRequest.StatusCode;
+                    detail = "The request could not be read.";
+                    LogRejectedRequest(logger, ctx.Request.Method, ctx.Request.Path.Value, statusCode);
+                }
+                else if (ex is not null)
+                {
+                    GatewayFailureDiagnostics.Record(logger, "gateway.request", ex, ctx.Request.Method, level: LogLevel.Error);
+                }
+
+                ctx.Response.StatusCode = statusCode;
+                ctx.Response.ContentType = "application/json";
+                string payload = JsonSerializer.Serialize(
+                    new GatewayErrorResponse(detail),
+                    KautukaJsonContext.Default.GatewayErrorResponse);
+                await ctx.Response.WriteAsync(payload, ctx.RequestAborted).ConfigureAwait(false);
+            },
+        });
 
         // The updater probes core readiness over the local Gateway socket while
         // public WebHost admission remains fenced.

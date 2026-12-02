@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Kautuka.Gateway.Domain.Execution;
+using Kautuka.Gateway.Domain.Memory;
 using Kautuka.Gateway.Domain.Sandbox;
 using Kautuka.Gateway.Domain.Stores;
 
@@ -30,16 +31,17 @@ public sealed partial class NativeToolApprovalTests
             var exported = new ConcurrentQueue<Activity>();
             var logs = new ReplyLogCapture();
             int toolRuns = 0;
-            AIFunction tool = AIFunctionFactory.Create((string value) =>
+            AIFunction tool = AIFunctionFactory.Create(ExecuteTelemetryTool, "echo_marker");
+            string ExecuteTelemetryTool(string value)
             {
                 toolRuns++;
                 if (value == "argument-tool-failure")
                 {
-                    throw new InvalidOperationException("private-tool-error");
+                    throw new InvalidOperationException("private-tool-error " + value + " private-tool-result");
                 }
 
                 return value.Replace("argument", "result", StringComparison.Ordinal);
-            }, "echo_marker");
+            }
             await using var fixture = await PersonaSettingsEndpointsTests.PersonaApiFixture.CreateAsync(services =>
             {
                 services.AddSingleton(new KautukaAiClientFactory([new FakeProvider(new TelemetryReplyClient())], null!));
@@ -106,26 +108,71 @@ public sealed partial class NativeToolApprovalTests
                     Assert.DoesNotContain("prompt-second", telemetry, StringComparison.Ordinal);
                     Assert.DoesNotContain("argument-second", telemetry, StringComparison.Ordinal);
                 }
+
+                await AssertFailureAsync("tool-failure", "tool.execute", "ExecuteTelemetryTool",
+                    "private-tool-error argument-tool-failure private-tool-result", enabled);
+                await AssertFailureAsync("failure", "model.call", nameof(TelemetryReplyClient.GetResponseAsync),
+                    "private-provider-error prompt-failure private-provider-result", enabled);
             }
 
-            exported.Clear();
-            await RunReplyAsync("tool-failure");
-            Activity toolError = Assert.Single(exported, span => span.Status == ActivityStatusCode.Error
-                && Equals(span.GetTagItem("gen_ai.operation.name"), "execute_tool"));
-            Assert.Null(toolError.StatusDescription);
-            Assert.Null(toolError.GetTagItem("gen_ai.tool.call.arguments"));
-            Assert.Null(toolError.GetTagItem("gen_ai.tool.call.result"));
-            Assert.DoesNotContain(logs.Messages, log => log.Contains("private-tool-error", StringComparison.Ordinal));
+            using JsonDocument enableCapture = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/advanced",
+                new { system = new { observability = new { captureMessageContent = true } } }, token);
+            var memoryProcessor = (IMemoryExtractionProcessor)chat;
+            foreach (bool originCapture in new[] { false, true })
+            {
+                exported.Clear();
+                logs.Messages.Clear();
+                var job = new MemoryExtractionJob("queued-reply", "agent", "capture-helper", session.Id,
+                    "queued-memory-private-marker", "assistant", 1, originCapture);
+                await memoryProcessor.ProcessMemoryExtractionAsync(job, TestContext.Current.CancellationToken);
+                Activity failure = Assert.Single(exported, span => Equals(span.GetTagItem("kautuka.failure.operation"), "memory.extract"));
+                Assert.Equal(originCapture, failure.StatusDescription?.Contains("queued-memory-private-marker", StringComparison.Ordinal) == true);
+                string log = Assert.Single(logs.Messages, entry => entry.Contains("Gateway failure in memory.extract", StringComparison.Ordinal));
+                Assert.Equal(originCapture, log.Contains("queued-memory-private-marker", StringComparison.Ordinal));
+            }
 
-            exported.Clear();
-            IReadOnlyList<NaradPersistedEvent> failed = await RunReplyAsync("failure");
-            Assert.Contains(failed, item => item.EventType == NaradEventTypes.RunError);
-            Activity[] errors = exported.Where(span => span.Status == ActivityStatusCode.Error).ToArray();
-            Assert.Contains(errors, span => span.Source.Name == "Experimental.Microsoft.Extensions.AI");
-            Assert.All(errors, span => Assert.Null(span.StatusDescription));
-            Assert.DoesNotContain(logs.Messages, log => log.Contains("private-provider-error", StringComparison.Ordinal));
-            Assert.DoesNotContain(logs.Messages, log => log.Contains("argument-first", StringComparison.Ordinal));
-            Assert.Equal(4, toolRuns);
+            Assert.Equal(6, toolRuns);
+
+            async Task AssertFailureAsync(string marker, string operation, string throwMethod, string message, bool enabled)
+            {
+                exported.Clear();
+                logs.Messages.Clear();
+                IReadOnlyList<NaradPersistedEvent> events = await RunReplyAsync(marker);
+                if (operation == "model.call")
+                {
+                    Assert.Contains(events, item => item.EventType == NaradEventTypes.RunError);
+                }
+
+                Activity failure = Assert.Single(exported, span =>
+                    Equals(span.GetTagItem("kautuka.failure.operation"), operation));
+                Assert.Equal(ActivityStatusCode.Error, failure.Status);
+                string? exceptionType = operation == "model.call"
+                    ? typeof(HttpRequestException).FullName : typeof(InvalidOperationException).FullName;
+                Assert.Equal(exceptionType, failure.GetTagItem("error.type"));
+                Assert.Equal(operation == "model.call" ? "502" : null, failure.GetTagItem("error.code"));
+                Assert.Contains(throwMethod, Assert.IsType<string>(failure.GetTagItem("error.stacktrace")), StringComparison.Ordinal);
+                string location = Assert.IsType<string>(failure.GetTagItem("code.location"));
+                Assert.Contains(".cs:", location, StringComparison.Ordinal);
+                string log = Assert.Single(logs.Messages, entry => entry.Contains("Gateway failure in " + operation, StringComparison.Ordinal));
+                Assert.Contains(throwMethod, log, StringComparison.Ordinal);
+                Assert.Contains(location, log, StringComparison.Ordinal);
+                Assert.Contains(exceptionType!, log, StringComparison.Ordinal);
+                Assert.Equal(enabled ? message : null, failure.GetTagItem("error.message"));
+                Assert.Equal(enabled ? message : null, failure.StatusDescription);
+                Assert.Equal(enabled, log.Contains(message, StringComparison.Ordinal));
+
+                if (!enabled)
+                {
+                    string visible = string.Join("\n", logs.Messages.Concat(exported.SelectMany(span =>
+                        span.Tags.Select(tag => tag.Value ?? "").Append(span.StatusDescription ?? "")
+                            .Concat(span.Events.SelectMany(evt => evt.Tags.Select(tag => tag.Value?.ToString() ?? ""))))));
+                    foreach (string sensitive in new[] { "prompt-" + marker, "argument-" + marker,
+                        "private-tool-error", "private-tool-result", "private-provider-error", "private-provider-result", "result-second" })
+                    {
+                        Assert.DoesNotContain(sensitive, visible, StringComparison.Ordinal);
+                    }
+                }
+            }
 
             async Task<IReadOnlyList<NaradPersistedEvent>> RunReplyAsync(string marker)
             {
@@ -180,10 +227,16 @@ public sealed partial class NativeToolApprovalTests
         {
             ChatMessage[] history = [.. messages];
             string prompt = history.Last(message => message.Role == ChatRole.User).Text;
+            if (prompt.Contains("queued-memory-private-marker", StringComparison.Ordinal))
+            {
+                throw new HttpRequestException("provider error with queued-memory-private-marker");
+            }
+
             string marker = prompt["prompt-".Length..];
             if (marker == "failure")
             {
-                throw new InvalidOperationException("private-provider-error");
+                throw new HttpRequestException("private-provider-error " + prompt + " private-provider-result",
+                    inner: null, System.Net.HttpStatusCode.BadGateway);
             }
 
             AIContent content = history[^1].Contents.OfType<FunctionResultContent>().Any()

@@ -168,6 +168,8 @@ internal sealed class ThreadCommandService(
             }
         }
 
+        RunWaitState? approvalWait = PackedToolApproval.FindActiveWait(runWaitStateStore, request.Id, continuationRunId: null);
+        bool packed = PackedToolApproval.ReadPackedRequestIds(approvalWait, request.Id).Count > 1;
         ThreadCommandGateResult<ThreadCommandResult> gate = await coordinator.ExecuteAsync(
             agentId,
             threadId,
@@ -190,7 +192,8 @@ internal sealed class ThreadCommandService(
             };
         }
 
-        if (ShouldResumeAfterBrowserResolve(command, request, result)
+        if (!packed && ShouldResumeAfterBrowserResolve(command, request, result)
+            && (result.Status != ThreadCommandStatus.AlreadyApplied || approvalWait is not null)
             && agentToolApprovalWaiter?.IsWaiting(request.Id) != true
             && !IsOwnedByInProcessAgentToolAwait(request.Id))
         {

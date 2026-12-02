@@ -1,13 +1,16 @@
 using Kautuka.Gateway.Domain.Execution;
+using Kautuka.Gateway.RuntimePlane.Projection;
 
 using System.Globalization;
 using System.Text.Json;
 
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Kautuka.IntegrationTests;
 
+[Collection(ProcessEnvironmentTestGroup.Name)]
 public sealed class NaradJournalPersistenceTests
 {
     [Fact]
@@ -210,10 +213,7 @@ public sealed class NaradJournalPersistenceTests
 
         Assert.Contains("\"parentSessionId\":\"session-parent\"", child.EventJson, StringComparison.Ordinal);
 
-        NaradPersistedEvent projection = store.AppendNaradParentSessionProjection(
-            "agent-1",
-            child,
-            "session-parent");
+        NaradPersistedEvent projection = Assert.Single(store.ListNaradSessionHistory("agent-1", "session-parent"));
 
         Assert.Equal("session-parent", projection.SessionId);
         Assert.Equal(1L, projection.SessionSequence);
@@ -229,11 +229,136 @@ public sealed class NaradJournalPersistenceTests
 
         Assert.Equal(["evt-child-1"], store.ListNaradRootHistory("agent-1", "run-root").Select(static evt => evt.EventId));
         Assert.Equal(["aaatproj:evt-child-1"], store.ListNaradSessionHistory("agent-1", "session-parent").Select(static evt => evt.EventId));
-
-        NaradPersistedEvent again = store.AppendNaradParentSessionProjection("agent-1", child, "session-parent");
-        Assert.Equal(projection.EventId, again.EventId);
-        Assert.Single(store.ListNaradSessionHistory("agent-1", "session-parent"));
     }
+
+    [Fact]
+    public void ParentProjectionFailureRollsBackOriginalEventAndBothOutboxWrites()
+    {
+        using NaradJournalTestDatabase temp = NaradJournalTestDatabase.Create();
+        temp.EnsureReady();
+        temp.InsertAgent("agent-1", "agent-1");
+        var store = CreateStore(temp);
+        var draft = ChildEvent("evt-atomic", "run.started");
+
+        // Initialise the store before installing a failure at the second journal insert.
+        store.AppendNaradAuthorityEvent("agent-1", "agent-1", Draft("unrelated", "unrelated"));
+        temp.ExecuteAgentStoreSql("agent-1", """
+            CREATE TRIGGER fail_projection BEFORE INSERT ON narad_runtime_journal
+            WHEN NEW.event_id = 'aaatproj:evt-atomic'
+            BEGIN SELECT RAISE(ABORT, 'injected projection failure'); END;
+            """);
+
+        Assert.Throws<SqliteException>(() => store.AppendNaradAuthorityEvent("agent-1", "agent-1", draft));
+        Assert.Empty(store.ListNaradSessionHistory("agent-1", draft.SessionId));
+        Assert.Empty(store.ListNaradSessionHistory("agent-1", draft.ParentSessionId!));
+        Assert.DoesNotContain(store.ListPendingNaradEventOutbox("agent-1", 10),
+            entry => entry.Event.EventId.EndsWith("evt-atomic", StringComparison.Ordinal));
+
+        temp.ExecuteAgentStoreSql("agent-1", "DROP TRIGGER fail_projection;");
+        NaradPersistedEvent source = store.AppendNaradAuthorityEvent("agent-1", "agent-1", draft);
+        Assert.Equal(source, store.AppendNaradAuthorityEvent("agent-1", "agent-1", draft));
+        Assert.Equal(1, source.SessionSequence);
+        var projection = Assert.Single(store.ListNaradSessionHistory("agent-1", draft.ParentSessionId!));
+        Assert.Equal("aaatproj:evt-atomic", projection.EventId);
+        Assert.Equal(1, projection.SessionSequence);
+        Assert.Equal(2, store.ListPendingNaradEventOutbox("agent-1", 10)
+            .Count(entry => entry.Event.EventId.EndsWith("evt-atomic", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task GatewayRestartRepairsMissingChildProjectionAndLeavesExistingParentRecordUnchanged()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        await using var fixture = await PersonaSettingsEndpointsTests.PersonaApiFixture.CreateAsync();
+        var database = fixture.Services.GetRequiredService<KautukaDatabase>();
+        var store = fixture.Services.GetRequiredService<IAgentDefinitionStore>();
+        using (var registry = new SqliteConnection(database.ConnectionString))
+        {
+            await registry.OpenAsync(cancellationToken);
+            using var register = registry.CreateCommand();
+            register.CommandText = """
+                INSERT INTO agents (id, scope, enabled, owner_user_id, storage_locator_key, created_at, updated_at)
+                VALUES ('parent', 'user', 1, 'user-1', 'parent', '2026-08-05', '2026-08-05'),
+                       ('child', 'user', 1, 'user-1', 'child', '2026-08-05', '2026-08-05');
+                """;
+            await register.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        var started = ChildEvent("legacy-start", "run.started");
+        store.AppendNaradAuthorityEvent("parent", "child", started with { ParentSessionId = null });
+        store.AppendNaradAuthorityEvent("parent", "child", ChildEvent("legacy-finish", "run.finished"));
+        store.AppendNaradAuthorityEvent("parent", "child", ChildEvent("child-private", "message.user.recorded"));
+
+        using var parentDatabase = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(database.DataDirectory, "agents", "parent", "agent.db"),
+        }.ToString());
+        await parentDatabase.OpenAsync(cancellationToken);
+        using (var legacy = parentDatabase.CreateCommand())
+        {
+            // Old rows had the parent id on the saved source, and no source sequence on the projection.
+            legacy.CommandText = """
+                UPDATE narad_runtime_journal
+                SET event_json = replace(event_json, '"parentRunId":', '"parentSessionId":"session-parent","parentRunId":')
+                WHERE event_id = 'legacy-start';
+                UPDATE narad_runtime_journal
+                SET event_json = json_remove(event_json, '$.sourceSessionSequence')
+                WHERE event_id = 'aaatproj:legacy-finish';
+                UPDATE runtime_event_outbox
+                SET published_at = available_at, mirrored_at = available_at
+                WHERE event_id = 'legacy-start';
+                """;
+            await legacy.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        var savedSource = store.ListNaradSessionHistory("parent", "session-child")[0];
+        store.MirrorNaradAuthorityEvent("child", savedSource);
+        using var readOldProjection = parentDatabase.CreateCommand();
+        readOldProjection.CommandText = "SELECT event_json FROM narad_runtime_journal WHERE event_id = 'aaatproj:legacy-finish';";
+        var oldJson = Assert.IsType<string>(await readOldProjection.ExecuteScalarAsync(cancellationToken));
+        var before = Assert.Single(store.ListNaradSessionHistory("parent", "session-parent"));
+
+        await fixture.RestartAsync();
+        store = fixture.Services.GetRequiredService<IAgentDefinitionStore>();
+        var after = store.ListNaradSessionHistory("parent", "session-parent");
+        Assert.Collection(after,
+            existing => Assert.Equal(before, existing),
+            repaired =>
+            {
+                Assert.Equal("aaatproj:legacy-start", repaired.EventId);
+                Assert.Equal(2, repaired.SessionSequence);
+                Assert.Equal(savedSource.OccurredAt, repaired.OccurredAt);
+                using var envelope = JsonDocument.Parse(repaired.EventJson);
+                Assert.Equal(savedSource.SessionSequence, envelope.RootElement.GetProperty("sourceSessionSequence").GetInt64());
+                Assert.True(envelope.RootElement.GetProperty("projectionRecovered").GetBoolean());
+            });
+        Assert.Equal(oldJson, await readOldProjection.ExecuteScalarAsync(cancellationToken));
+        Assert.Empty(store.ListNaradSessionHistory("child", "session-parent"));
+
+        var delivery = store.ListNaradSessionHistoryForDelivery("parent", "session-parent", 0, 10);
+        using var existingEnvelope = JsonDocument.Parse(delivery[0].EventJson);
+        Assert.Equal(2, existingEnvelope.RootElement.GetProperty("sourceSessionSequence").GetInt64());
+        var graph = NaradSessionProjection.Fold("session-parent", delivery).GetGraph("run-root");
+        Assert.NotNull(graph);
+        var nodes = Assert.IsType<System.Text.Json.Nodes.JsonArray>(
+            graph.BuildGraphSnapshot("session-parent", DateTimeOffset.UtcNow)["nodes"]);
+        Assert.Contains(nodes, node => node?["nodeId"]?.GetValue<string>() == NaradGraphSchema.RunNodeId("run-child")
+            && node?["status"]?.GetValue<string>() == "completed");
+
+        Assert.Equal(savedSource, store.AppendNaradAuthorityEvent("parent", "child", started));
+        await fixture.RestartAsync();
+        store = fixture.Services.GetRequiredService<IAgentDefinitionStore>();
+        Assert.Equal(after, store.ListNaradSessionHistory("parent", "session-parent"));
+        Assert.Equal(oldJson, await readOldProjection.ExecuteScalarAsync(cancellationToken));
+    }
+
+    private static NaradAuthorityEventDraft ChildEvent(string id, string eventType)
+        => Draft(id, "session-child", rootRunId: "run-root", runId: "run-child", eventType: eventType) with
+        {
+            ParentSessionId = "session-parent",
+            ParentRunId = "run-root",
+            ParentToolCallId = "tool-invoke",
+        };
 
     [Fact]
     public void AppendRejectsRootRunIdWithoutRunId()

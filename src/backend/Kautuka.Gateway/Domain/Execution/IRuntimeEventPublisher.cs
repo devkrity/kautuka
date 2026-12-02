@@ -28,6 +28,11 @@ internal interface IRuntimeEventPublisher
         NaradAuthorityEventDraft draft, NaradEventContext context, CancellationToken cancellationToken)
         => PublishAsync(draft, context, cancellationToken);
 
+    ValueTask<NaradPersistedEvent> PublishRequiredWithIdAsync(
+        string eventId, string eventType, System.Text.Json.JsonElement body, NaradEventContext context,
+        CancellationToken cancellationToken)
+        => PublishWithIdAsync(eventId, eventType, body, context, cancellationToken);
+
     ValueTask<NaradPersistedEvent> PublishWithIdAsync(
         string eventId,
         string eventType,

@@ -13,6 +13,31 @@ describe('projectAuthorityTrace', () => {
     expect(spans.find((span) => span.id === 'tool-1')?.status).toBe('failed');
   });
 
+  it('shows one completed span for a recovered child tool and keeps finished turn progress', () => {
+    const projection = (sourceSequence: number) => ({
+      eventId: 'aaatproj:child-' + sourceSequence,
+      runId: 'child',
+      rootRunId: 'root',
+      sourceEventId: 'child-' + sourceSequence,
+      sourceSessionSequence: sourceSequence,
+      timestamp: '2026-08-05T00:00:0' + sourceSequence + '.000Z',
+    });
+    const turn = { type: 'progress.recorded', progressId: 'child-turn', category: 'agent.turn', label: 'Nested agent turn 7' };
+    const { spans } = projectAuthorityTrace([
+      { ...projection(3), type: 'tool.call.finished', toolCallId: 'tool', outcome: 'success' },
+      { ...projection(4), ...turn, status: 'completed' },
+      { ...projection(1), ...turn, status: 'active', projectionRecovered: true },
+      { ...projection(2), type: 'tool.call.started', toolCallId: 'tool', toolName: 'search', projectionRecovered: true },
+    ], 'root');
+
+    expect(spans.filter((span) => span.id === 'tool')).toEqual([
+      expect.objectContaining({ status: 'completed', latencyMs: 1000 }),
+    ]);
+    expect(spans.filter((span) => span.id === 'progress:child-turn')).toEqual([
+      expect.objectContaining({ status: 'completed' }),
+    ]);
+  });
+
   it('projects tool durations and terminal token usage from public authority events', () => {
     const { spans, summary } = projectAuthorityTrace(
       [

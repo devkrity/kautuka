@@ -22,7 +22,7 @@ internal static class NaradProgressLedger
     public static IReadOnlyList<NaradProgressEntry> Fold(IEnumerable<NaradPersistedEvent> sessionHistory)
     {
         var entries = new Dictionary<string, NaradProgressEntry>(StringComparer.Ordinal);
-        foreach (NaradPersistedEvent persistedEvent in sessionHistory.OrderBy(static item => item.SessionSequence))
+        foreach (NaradPersistedEvent persistedEvent in sessionHistory)
         {
             if (!string.Equals(persistedEvent.EventType, NaradEventTypes.ProgressRecorded, StringComparison.Ordinal))
             {

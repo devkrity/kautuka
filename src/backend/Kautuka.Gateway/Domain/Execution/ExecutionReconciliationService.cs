@@ -313,6 +313,15 @@ internal sealed class ExecutionReconciliationService(
         GatewayToolApprovalRequest? approval = !string.IsNullOrWhiteSpace(approvalRequestId)
             ? approvalStore.GetById(approvalRequestId)
             : null;
+        // Top-level packs are queued transactionally even when a browser answers them.
+        // They can still be waiting for official publication after every row was decided.
+        if (approval is not null && wait.WaitReason == RunWaitReasons.Approval
+            && string.IsNullOrWhiteSpace(approval.OuterSessionId)
+            && PackedToolApproval.ReadPackedRequestIds(wait, approval.Id).Count > 1)
+        {
+            return true;
+        }
+
         return approval is not null
             && (string.IsNullOrWhiteSpace(approval.Decision)
                 || !string.Equals(approval.ResolutionSource, "chat", StringComparison.Ordinal));

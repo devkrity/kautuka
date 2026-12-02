@@ -11,6 +11,7 @@ using Kautuka.Gateway.Domain.Assets;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Stores;
 using Kautuka.Gateway.Domain.Usage;
+using Kautuka.Gateway.Domain.Observability;
 using Kautuka.Gateway.Infrastructure.Observability;
 using Kautuka.NetworkAccess.Client;
 
@@ -52,6 +53,8 @@ internal sealed partial class AgentChatService
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         using IDisposable usageScope = GetUsageCaptureAccessor().BeginScope();
+        bool captureMessageContent = requestContext?.CaptureMessageContent
+            ?? GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false);
         string runId = approvalResponse?.RunId
             ?? requestContext?.RunId
             ?? Guid.NewGuid().ToString("N");
@@ -351,13 +354,24 @@ internal sealed partial class AgentChatService
             bool isContinuationResume = approvalResponse is not null
                 || continuationRequest?.Enabled == true;
             AgentRuntimeResult runtimeResult;
+            using (GatewayFailureDiagnostics.BeginCapture(captureMessageContent))
             using (NetworkAccessContext.BeginScope(userId: userId, agentId: agentId, purpose: "agent-run", service: "ai-model"))
             {
-                runtimeResult = await runtimeFactory.BuildAsync(agentId, sessionId, userId, stageTransitionId, memoryFacts, isContinuationResume, string.Equals(runTrigger, "workflow_test", StringComparison.Ordinal), continuationRequest?.SessionStateJson, continuationRequest?.EffectiveBehaviorJson, ct, executionSource: runTrigger).ConfigureAwait(false);
+                try
+                {
+                    runtimeResult = await runtimeFactory.BuildAsync(agentId, sessionId, userId, stageTransitionId, memoryFacts, isContinuationResume, string.Equals(runTrigger, "workflow_test", StringComparison.Ordinal), continuationRequest?.SessionStateJson, continuationRequest?.EffectiveBehaviorJson, ct, executionSource: runTrigger).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    GatewayFailureDiagnostics.Record(logger, "reply.initialize", ex, agentId, level: LogLevel.Error);
+                    throw;
+                }
             }
             RestoreRunActivity();
             if (!runtimeResult.IsSuccess)
             {
+                GatewayFailureDiagnostics.RecordOutcome(logger, "reply.initialize", runtimeResult.Error?.ToString() ?? "runtime_init_failed",
+                    agentId, runtimeResult.ErrorMessage, captureMessageContent);
                 double runtimeInitFailedDurationMs = Stopwatch.GetElapsedTime(runStartTicks).TotalMilliseconds;
                 GetAgentRunMetrics().RecordRunCompleted(
                     new AgentRunMetricContext(agentId, runTrigger, null, null),
@@ -633,6 +647,7 @@ internal sealed partial class AgentChatService
         ChatMessage? preparedUserMessage = null,
         int malformedRetries = 0)
     {
+        using IDisposable failureCapture = GatewayFailureDiagnostics.BeginCapture(runtime.CaptureMessageContent);
         AgentRunHostCallTracer.RestoreCurrent(runActivity);
         CancellationToken callerCt = ct;
         ResolvedRunLimits limits = runLimitResolver?.ResolveForAgent(agentId)
@@ -987,15 +1002,7 @@ internal sealed partial class AgentChatService
                             inTagThought = false;
                             activeToolCallId = null;
                             activeToolName = null;
-                            AgentChatServiceLog.FrameworkToolExecutionFailed(
-                                logger,
-                                agentId,
-                                sessionId,
-                                runId,
-                                resultCallId,
-                                string.IsNullOrWhiteSpace(toolName) ? "(unknown)" : toolName,
-                                toolFailure.Code,
-                                toolException!.GetType().FullName ?? toolException.GetType().Name);
+                            GatewayFailureDiagnostics.Record(logger, "tool.execute", toolException!, toolName, level: LogLevel.Error);
 
                             await eventWriter.WriteAsync(
                                 writer,
@@ -1209,7 +1216,7 @@ internal sealed partial class AgentChatService
             result = "failed";
             errorMsg = ex.Message;
             modelToolErrorCode = (ex as ModelToolCallException)?.Code;
-            AgentChatServiceLog.AgentStreamFailed(logger, agentId, ex.GetType().Name);
+            GatewayFailureDiagnostics.Record(logger, "reply", ex, agentId, level: LogLevel.Error);
         }
         finally
         {
@@ -1622,7 +1629,7 @@ internal sealed partial class AgentChatService
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException)
             {
-                AgentChatServiceLog.AgentOutputAssetPersistFailed(logger, ex, sessionId, pendingAsset.FileName);
+                GatewayFailureDiagnostics.Record(logger, "reply.output-asset", ex, sessionId);
             }
         }
 

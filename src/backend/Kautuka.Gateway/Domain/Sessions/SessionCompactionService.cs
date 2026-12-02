@@ -11,6 +11,8 @@ using Microsoft.Agents.AI.Compaction;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Domain.Sessions;
 
 internal enum CompactionStatus { Applied, Unchanged, Busy, Failed, Missing }
@@ -57,6 +59,7 @@ internal sealed class SessionCompactionService(
         if (HasActiveRun(session))
             return new(CompactionStatus.Busy, "Wait for the current reply to finish, then compact again.");
 
+        using IDisposable failureCapture = GatewayFailureDiagnostics.BeginCapture(GatewayFailureDiagnostics.CaptureEnabled(state.SystemSettings.CaptureMessageContent));
         SessionCompactionResult result;
         try
         {
@@ -64,7 +67,7 @@ internal sealed class SessionCompactionService(
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            SessionCompactionServiceLog.SummarizationFailed(logger, ex.GetType().Name, session.Id);
+            GatewayFailureDiagnostics.Record(logger, "compaction.summarize", ex, session.Id);
             return new(CompactionStatus.Failed, CompactionFailure, session);
         }
         if (result.Status == CompactionStatus.Applied)
@@ -84,6 +87,7 @@ internal sealed class SessionCompactionService(
 
     public async ValueTask<SessionCompactionResult?> AutoCompactUnderLeaseAsync(GatewaySession session, int threshold, int upcomingTokens, CancellationToken cancellationToken)
     {
+        using IDisposable failureCapture = GatewayFailureDiagnostics.BeginCapture(GatewayFailureDiagnostics.CaptureEnabled(state.SystemSettings.CaptureMessageContent));
         if (pendingPauses.ContainsKey(session.Id))
         {
             await TrySavePauseAsync(session.Id, cancellationToken).ConfigureAwait(false);
@@ -100,7 +104,7 @@ internal sealed class SessionCompactionService(
         }
         catch (SqliteException ex)
         {
-            SessionCompactionServiceLog.HistoryWriteFailed(logger, ex, session.Id);
+            GatewayFailureDiagnostics.Record(logger, "compaction.history", ex, session.Id);
             return null;
         }
 
@@ -113,7 +117,7 @@ internal sealed class SessionCompactionService(
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            SessionCompactionServiceLog.SummarizationFailed(logger, ex.GetType().Name, session.Id);
+            GatewayFailureDiagnostics.Record(logger, "compaction.summarize", ex, session.Id);
             result = new(CompactionStatus.Failed, CompactionFailure, session);
         }
 
@@ -138,7 +142,7 @@ internal sealed class SessionCompactionService(
         }
         catch (SqliteException ex)
         {
-            SessionCompactionServiceLog.HistoryWriteFailed(logger, ex, sessionId);
+            GatewayFailureDiagnostics.Record(logger, "compaction.history", ex, sessionId);
         }
         return false;
     }
@@ -165,7 +169,11 @@ internal sealed class SessionCompactionService(
         string? modelId = config.Memory.SessionCompactionModelId ?? config.Agents.FirstOrDefault(agent => agent.Id == session.TargetId)?.ModelId;
         ModelDefinition? model = config.Models.FirstOrDefault(item => string.Equals(item.Id, modelId, StringComparison.OrdinalIgnoreCase));
         ProviderDefinition? provider = config.Providers.FirstOrDefault(item => string.Equals(item.Id, model?.ProviderId, StringComparison.OrdinalIgnoreCase));
-        if (provider is null || model is null) return new(CompactionStatus.Failed, CompactionFailure, session);
+        if (provider is null || model is null)
+        {
+            GatewayFailureDiagnostics.RecordOutcome(logger, "compaction.summarize", "missing_model", session.Id);
+            return new(CompactionStatus.Failed, CompactionFailure, session);
+        }
 
         ChatMessage summary;
         string displaySummary;
@@ -173,22 +181,34 @@ internal sealed class SessionCompactionService(
         {
             using IDisposable scope = NetworkAccessContext.BeginScope(userId: session.OwnerUserId, agentId: session.TargetId, purpose: "session-compaction", service: "ai-model");
             IChatClient? client = await aiClientFactory.TryCreateAsync(provider, model.ModelName, cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
-            if (client is null) return new(CompactionStatus.Failed, CompactionFailure, session);
+            if (client is null)
+            {
+                GatewayFailureDiagnostics.RecordOutcome(logger, "compaction.summarize", "client_unavailable", session.Id);
+                return new(CompactionStatus.Failed, CompactionFailure, session);
+            }
             int window = SessionContextLimits.ResolveWindow(model, config.Memory);
             using var bounded = new SummaryClient(client, Math.Min(config.Memory.CompactionSummaryTokens, Math.Max(1, window / 4)));
             ChatMessage[] summaryInput = HelperSessionHistory.CreateMissingSummary(messages, session) is { } legacy
                 ? [legacy, .. older]
                 : older;
             var (generated, limitReached) = await SummarizeAsync(bounded, summaryInput, window, requestLimit, cancellationToken).ConfigureAwait(false);
-            if (limitReached) return new(CompactionStatus.Failed, "Automatic compaction reached its summary request limit.", session);
+            if (limitReached)
+            {
+                GatewayFailureDiagnostics.RecordOutcome(logger, "compaction.summarize", "request_limit", session.Id);
+                return new(CompactionStatus.Failed, "Automatic compaction reached its summary request limit.", session);
+            }
+
             if (generated is null || string.IsNullOrWhiteSpace(bounded.SummaryText))
+            {
+                GatewayFailureDiagnostics.RecordOutcome(logger, "compaction.summarize", "no_summary", session.Id);
                 return new(CompactionStatus.Failed, CompactionFailure, session);
+            }
             summary = generated;
             displaySummary = bounded.SummaryText;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            SessionCompactionServiceLog.SummarizationFailed(logger, ex.GetType().Name, session.Id);
+            GatewayFailureDiagnostics.Record(logger, "compaction.summarize", ex, session.Id);
             return new(CompactionStatus.Failed, CompactionFailure, session);
         }
 
@@ -215,7 +235,7 @@ internal sealed class SessionCompactionService(
         }
         catch (SqliteException ex)
         {
-            SessionCompactionServiceLog.HistoryWriteFailed(logger, ex, session.Id);
+            GatewayFailureDiagnostics.Record(logger, "compaction.history", ex, session.Id);
             return new(CompactionStatus.Failed, "Could not save the compacted conversation. Try again or start a new conversation.", session);
         }
 
@@ -226,7 +246,7 @@ internal sealed class SessionCompactionService(
         }
         catch (SqliteException ex)
         {
-            SessionCompactionServiceLog.MetadataWriteFailed(logger, ex, session.Id);
+            GatewayFailureDiagnostics.Record(logger, "compaction.metadata", ex, session.Id);
             compacted = session with { Compacted = true, CompactSummary = displaySummary };
         }
         return new(CompactionStatus.Applied, "Session compacted. Recent exchanges were kept in full.", compacted);
@@ -341,16 +361,4 @@ internal sealed class SessionCompactionService(
             return response;
         }
     }
-}
-
-internal static partial class SessionCompactionServiceLog
-{
-    [LoggerMessage(EventId = 7015, Level = LogLevel.Warning, Message = "Could not replace the conversation history for {SessionId}.")]
-    public static partial void HistoryWriteFailed(ILogger logger, Exception exception, string sessionId);
-
-    [LoggerMessage(EventId = 7014, Level = LogLevel.Warning, Message = "Compacted MAF history for {SessionId}; display metadata could not be updated.")]
-    public static partial void MetadataWriteFailed(ILogger logger, Exception exception, string sessionId);
-
-    [LoggerMessage(EventId = 7013, Level = LogLevel.Warning, Message = "Session summary generation failed for {SessionId} ({ExceptionType}).")]
-    public static partial void SummarizationFailed(ILogger logger, string exceptionType, string sessionId);
 }

@@ -1,5 +1,6 @@
 import { apiClient } from '@/lib/apiClient';
 import { buildReplyTurnLabels, NARAD_PROGRESS_CATEGORY_AGENT_TURN } from '../activity/replyTurnLabels';
+import { orderRepairedChildProjections } from '../kautuka/childProjections';
 
 export interface RunTraceSpan {
   id: string;
@@ -109,7 +110,7 @@ export function projectAuthorityTrace(
   events: readonly NaradJournalEvent[],
   rootRunId: string,
 ): { spans: RunTraceSpan[]; summary: RunTraceView['summary'] } {
-  const relevant = events.filter((event) => belongsToRoot(event, rootRunId));
+  const relevant = orderRepairedChildProjections(events.filter((event) => belongsToRoot(event, rootRunId)));
   const turnLabels = buildReplyTurnLabels(relevant.filter((event) => event.type === 'progress.recorded'), rootRunId);
   const spans: RunTraceSpan[] = [];
   let runStartedAt: number | null = null;
