@@ -9,6 +9,7 @@ using Kautuka.ChannelHost;
 using Kautuka.ChannelHost.Grpc;
 using Kautuka.ChannelHost.Hosting;
 using Kautuka.ChannelHost.Providers.Slack;
+using Kautuka.ChannelContracts.Channels;
 using Kautuka.NetworkAccess.Client;
 using Kautuka.Protos;
 
@@ -20,6 +21,46 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class SlackSocketModeDispatchTests
 {
+    [Fact]
+    public async Task SlackAcknowledgesDurableOwnerFailureAndRecoversTheNoticeAfterReopen()
+    {
+        using DispatchFixture fixture = new(paired: true);
+        const string payload = """{"event_id":"owner-message","event":{"type":"message","channel_type":"im","user":"U_OWNER","channel":"D_OWNER","text":"private sample"}}""";
+        await fixture.SendAsync("events_api", payload.Replace("owner-message", "warmup", StringComparison.Ordinal));
+        fixture.FailIngressWrites(includeNotice: false);
+        await fixture.SendAsync("events_api", payload);
+        Assert.Equal(2, fixture.Socket.Messages.Count);
+        fixture.RestoreIngressWrites();
+        await fixture.SendAsync("events_api", payload);
+
+        IReadOnlyList<ChannelInboundEventMessage> queued = await fixture.ReadReopenedIngressAsync(2);
+        ChannelInboundEventMessage notice = Assert.Single(queued, evt => evt.EventType == ChannelInboundEventTypes.SlackIntakeFailed);
+        Assert.EndsWith("owner-message", notice.EventId, StringComparison.Ordinal);
+        Assert.Equal("D_OWNER", notice.ConversationId);
+        Assert.Empty(notice.Text);
+        Assert.Empty(notice.PayloadJson);
+        Assert.Equal(2, fixture.IngressCount);
+    }
+
+    [Fact]
+    public async Task FailedEnqueueLeavesEnvelopeUnacknowledgedAndRedeliveryIsSavedOnce()
+    {
+        using DispatchFixture fixture = new(paired: true);
+        const string payload = """{"event_id":"owner-message","event":{"type":"message","channel_type":"im","user":"U_OWNER","channel":"D_OWNER","text":"hello"}}""";
+        await fixture.SendAsync("events_api", payload.Replace("owner-message", "warmup", StringComparison.Ordinal));
+        fixture.FailIngressWrites(includeNotice: true);
+
+        await fixture.SendAsync("events_api", payload);
+        Assert.Equal(1, fixture.IngressCount);
+        Assert.Single(fixture.Socket.Messages);
+
+        fixture.RestoreIngressWrites();
+        await fixture.SendAsync("events_api", payload);
+        await fixture.SendAsync("events_api", payload);
+        Assert.Equal(2, fixture.IngressCount);
+        Assert.Equal(3, fixture.Socket.Messages.Count);
+    }
+
     [Fact]
     public async Task BotEchoInOwnerDmIsAcknowledgedWithoutNoticeOrIngress()
     {
@@ -178,7 +219,7 @@ public sealed class SlackSocketModeDispatchTests
     }
 
     [Fact]
-    public async Task IngressRateLimitRpcExceptionIsAcknowledgedAndDoesNotStopSocketMessageHandling()
+    public async Task IngressRateLimitIsAcknowledgedAfterSavingOwnerFailureNotices()
     {
         using DispatchFixture fixture = new(paired: true, withIngressGovernor: true);
         for (int index = 0; index < 302; index++)
@@ -190,7 +231,9 @@ public sealed class SlackSocketModeDispatchTests
 
         Assert.Equal(302, fixture.Socket.Messages.Count);
         Assert.Equal("env-1", fixture.Socket.Messages[^1].RootElement.GetProperty("envelope_id").GetString());
-        Assert.Equal(300, fixture.IngressCount);
+        Assert.Equal(302, fixture.IngressCount);
+        IReadOnlyList<ChannelInboundEventMessage> queued = await fixture.ReadReopenedIngressAsync(302);
+        Assert.Equal(2, queued.Count(evt => evt.EventType == ChannelInboundEventTypes.SlackIntakeFailed));
     }
 
     [Fact]
@@ -375,6 +418,37 @@ public sealed class SlackSocketModeDispatchTests
                 command.CommandText = "SELECT COUNT(*) FROM channel_ingress_outbox";
                 return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
             }
+        }
+
+        public void FailIngressWrites(bool includeNotice)
+        {
+            using SqliteConnection connection = database.OpenConnection();
+            using SqliteCommand command = connection.CreateCommand();
+            if (includeNotice)
+                command.CommandText = "CREATE TRIGGER fail_intake BEFORE INSERT ON channel_ingress_outbox BEGIN SELECT RAISE(ABORT, 'save unavailable'); END";
+            else
+                command.CommandText = "CREATE TRIGGER fail_intake BEFORE INSERT ON channel_provider_cursors BEGIN SELECT RAISE(ABORT, 'save unavailable'); END";
+            command.ExecuteNonQuery();
+        }
+
+        public void RestoreIngressWrites()
+        {
+            using SqliteConnection connection = database.OpenConnection();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "DROP TRIGGER fail_intake";
+            command.ExecuteNonQuery();
+        }
+
+        public async Task<IReadOnlyList<ChannelInboundEventMessage>> ReadReopenedIngressAsync(int count)
+        {
+            using var reopened = new ChannelIngressStore(database);
+            var events = new List<ChannelInboundEventMessage>();
+            await foreach (ChannelInboundEventMessage evt in reopened.StreamAsync("gateway-ingress", TestContext.Current.CancellationToken))
+            {
+                events.Add(evt);
+                if (events.Count == count) break;
+            }
+            return events;
         }
 
         public async Task SendAsync(string type, string payload)

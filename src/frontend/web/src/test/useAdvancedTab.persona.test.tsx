@@ -27,7 +27,6 @@ describe('useAdvancedTab persona definitions behavior', () => {
         system: {
           logLevel: 'DEBUG',
           observability: {
-            includeBinaryContent: false,
             captureMessageContent: false,
           },
           updates: {
@@ -96,6 +95,38 @@ describe('useAdvancedTab persona definitions behavior', () => {
     });
 
     saveAdvancedSettingsMock.mockImplementation(async (body) => ({ data: body }));
+  });
+
+  it('defaults to three unreadable tool retries and saves zero', async () => {
+    const { result } = renderHook(() => useAdvancedTab());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.malformedToolCallRetries).toBe('3');
+
+    act(() => result.current.setMalformedToolCallRetries('0'));
+    expect(result.current.dirtyTabs.runtime).toBe(true);
+    await act(async () => result.current.save());
+
+    expect(saveAdvancedSettingsMock).toHaveBeenCalledWith(expect.objectContaining({
+      system: expect.objectContaining({
+        runtimeLimits: expect.objectContaining({ malformedToolCallRetries: 0 }),
+      }),
+    }));
+    expect(result.current.malformedToolCallRetries).toBe('0');
+  });
+
+  it('loads compaction defaults and saves an edited exchange window and summary budget', async () => {
+    const { result } = renderHook(() => useAdvancedTab());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.compaction.compactionRecentExchanges).toBe('4');
+    expect(result.current.compaction.compactionSummaryTokens).toBe('512');
+    act(() => {
+      result.current.setCompaction(current => ({ ...current, compactionRecentExchanges: '6', compactionSummaryTokens: '128', compactionImageTokens: '350' }));
+    });
+    expect(result.current.dirtyTabs.memory).toBe(true);
+    await act(async () => result.current.save());
+    expect(saveAdvancedSettingsMock).toHaveBeenCalledWith(expect.objectContaining({
+      memory: expect.objectContaining({ compactionRecentExchanges: 6, compactionSummaryTokens: 128, compactionImageTokens: 350 }),
+    }));
   });
 
   it('tracks shared wording and note formatting in the same save and discard flow', async () => {
@@ -178,7 +209,6 @@ describe('useAdvancedTab persona definitions behavior', () => {
       expect.objectContaining({
         system: expect.objectContaining({
           observability: expect.objectContaining({
-            includeBinaryContent: false,
             captureMessageContent: false,
           }),
           updates: {

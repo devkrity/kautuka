@@ -2856,57 +2856,43 @@ public sealed class WorkspaceDesiredStatePublicationTests
     [Fact]
     public async Task SaveSystemSettingsPersistsCaptureMessageContentAndRoundTripsAsync()
     {
-        string? previousValue = Environment.GetEnvironmentVariable(
-            GenAiTelemetryEnvironment.CaptureMessageContentEnvVar,
-            EnvironmentVariableTarget.Process);
+        using var temp = new TemporaryGatewayStateDirectory();
+        IConfiguration configuration = CreateConfiguration(temp.SqlitePath);
+        GatewayState state = CreateState(temp.SqlitePath, configuration);
+        var publisher = new RecordingDesiredStatePublisher();
+        var store = new GatewaySettingsStore(
+            state,
+            new KautukaLogLevelSwitch(LogLevel.Warning),
+            publisher,
+            new NoOpUpdateServiceGrpcService(),
+            configuration,
+            new StaticPlatformConfigurationProvider(CreatePlatformConfiguration()));
 
-        try
-        {
-            using var temp = new TemporaryGatewayStateDirectory();
-            IConfiguration configuration = CreateConfiguration(temp.SqlitePath);
-            GatewayState state = CreateState(temp.SqlitePath, configuration);
-            var publisher = new RecordingDesiredStatePublisher();
-            var store = new GatewaySettingsStore(
-                state,
-                new KautukaLogLevelSwitch(LogLevel.Warning),
-                publisher,
-                new NoOpUpdateServiceGrpcService(),
-                configuration,
-                new StaticPlatformConfigurationProvider(CreatePlatformConfiguration()));
-
-            using JsonDocument body = JsonDocument.Parse(
-                """
-                {
-                  "system": {
-                    "observability": {
-                      "captureMessageContent": true
-                    }
-                  }
+        using JsonDocument body = JsonDocument.Parse(
+            """
+            {
+              "system": {
+                "observability": {
+                  "captureMessageContent": true
                 }
-                """);
+              }
+            }
+            """);
 
-            await store.SaveAsync(body.RootElement, TestContext.Current.CancellationToken).ConfigureAwait(true);
+        await store.SaveAsync(body.RootElement, TestContext.Current.CancellationToken).ConfigureAwait(true);
 
-            Assert.True(state.SystemSettings.CaptureMessageContent);
-            Assert.True(store.GetPayload().System.Observability.CaptureMessageContent);
+        Assert.True(state.SystemSettings.CaptureMessageContent);
+        Assert.True(store.GetPayload().System.Observability.CaptureMessageContent);
 
-            GatewayState hydratedState = GatewayState.FromDatabase(
-                new KautukaDatabase(configuration),
-                NullLogger<GatewayState>.Instance,
-                new GatewayMemoryStore(),
-                new SqliteAgentDefinitionStore(configuration),
-                configuration,
-                new NoOpWorkspaceRuntimeTool());
+        GatewayState hydratedState = GatewayState.FromDatabase(
+            new KautukaDatabase(configuration),
+            NullLogger<GatewayState>.Instance,
+            new GatewayMemoryStore(),
+            new SqliteAgentDefinitionStore(configuration),
+            configuration,
+            new NoOpWorkspaceRuntimeTool());
 
-            Assert.True(hydratedState.SystemSettings.CaptureMessageContent);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(
-                GenAiTelemetryEnvironment.CaptureMessageContentEnvVar,
-                previousValue,
-                EnvironmentVariableTarget.Process);
-        }
+        Assert.True(hydratedState.SystemSettings.CaptureMessageContent);
     }
 
     [Fact]
@@ -3808,12 +3794,6 @@ public sealed class WorkspaceDesiredStatePublicationTests
 
         public NaradPersistedEvent AppendNaradAuthorityEvent(string rootStorageLocatorKey, string sourceStorageLocatorKey, NaradAuthorityEventDraft draft)
             => innerStore.AppendNaradAuthorityEvent(rootStorageLocatorKey, sourceStorageLocatorKey, draft);
-
-        public NaradPersistedEvent AppendNaradParentSessionProjection(
-            string rootStorageLocatorKey,
-            NaradPersistedEvent sourceEvent,
-            string parentSessionId)
-            => innerStore.AppendNaradParentSessionProjection(rootStorageLocatorKey, sourceEvent, parentSessionId);
 
         public void MirrorNaradAuthorityEvent(string sourceStorageLocatorKey, NaradPersistedEvent persistedEvent)
             => innerStore.MirrorNaradAuthorityEvent(sourceStorageLocatorKey, persistedEvent);

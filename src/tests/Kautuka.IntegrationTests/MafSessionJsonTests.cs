@@ -1,31 +1,51 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Kautuka.IntegrationTests;
 
 public sealed class MafSessionJsonTests
 {
     [Fact]
+    public void MafHistorySerializerOnlyResolvesAttributionThroughReflection()
+    {
+        JsonSerializerOptions options = AgentAbstractionsJsonUtilities.DefaultOptions;
+
+        Assert.True(options.IsReadOnly);
+        if (JsonSerializer.IsReflectionEnabledByDefault)
+        {
+            JsonTypeInfo attribution = options.GetTypeInfo(typeof(AgentRequestMessageSourceAttribution));
+            Assert.IsType<DefaultJsonTypeInfoResolver>(attribution.OriginatingResolver);
+        }
+        else
+        {
+            Assert.False(options.TryGetTypeInfo(typeof(AgentRequestMessageSourceAttribution), out _));
+        }
+    }
+
+    [Fact]
     public async Task StripAgentRequestMessageAttributionsRemovesAttributionBeforeSerialize()
     {
-        ChatClientAgent agent = new(
-            new NoOpChatClient(),
-            new ChatClientAgentOptions
-            {
-                ChatHistoryProvider = new InMemoryChatHistoryProvider(new InMemoryChatHistoryProviderOptions()),
-            });
+        using var services = new ServiceCollection().BuildServiceProvider();
+        using var client = new NoOpChatClient();
+        var configuredHistory = new InMemoryChatHistoryProvider(new InMemoryChatHistoryProviderOptions { StateKey = "trial-history" });
+        AIAgent agent = new ChatClientAgent(client, new ChatClientAgentOptions { ChatHistoryProvider = configuredHistory })
+            .AsBuilder().UseOpenTelemetry().Build(services);
 
         AgentSession session = await agent.CreateSessionAsync(TestContext.Current.CancellationToken);
-        var history = (InMemoryChatHistoryProvider)agent.ChatHistoryProvider!;
+        var history = Assert.IsType<InMemoryChatHistoryProvider>(agent.GetService<InMemoryChatHistoryProvider>());
+        Assert.Same(configuredHistory, history);
+        Assert.Empty(history.GetMessages(session));
         ChatMessage tagged = new ChatMessage(ChatRole.User, "roll a d999")
             .WithAgentRequestMessageSource(AgentRequestMessageSourceType.External, "test-user");
         history.SetMessages(session, [tagged]);
 
         Assert.True(tagged.AdditionalProperties?.ContainsKey(AgentRequestMessageSourceAttribution.AdditionalPropertiesKey) == true);
 
-        MafSessionJson.StripAgentRequestMessageAttributions(agent, session);
+        MafSessionJson.StripAgentRequestMessageAttributions(history.GetMessages(session));
 
         Assert.False(tagged.AdditionalProperties?.ContainsKey(AgentRequestMessageSourceAttribution.AdditionalPropertiesKey) == true);
 
@@ -33,6 +53,8 @@ public sealed class MafSessionJsonTests
         string json = serialized.GetRawText();
         Assert.Contains("roll a d999", json, StringComparison.Ordinal);
         Assert.DoesNotContain("_attribution", json, StringComparison.Ordinal);
+        AgentSession restored = await agent.DeserializeSessionAsync(serialized, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("roll a d999", Assert.Single(history.GetMessages(restored)).Text);
     }
 
     private sealed class NoOpChatClient : IChatClient

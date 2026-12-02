@@ -8,6 +8,8 @@ using Kautuka.NetworkAccess.Client;
 
 using Microsoft.Extensions.AI;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Infrastructure.Agents;
 
 /// <summary>
@@ -19,7 +21,8 @@ internal sealed class PackedApprovedToolInvoker(
     IWorkspaceRuntimeTool workspaceTool,
     IAgentToolCatalog toolCatalog,
     IEffectiveSkillManifestResolver skillManifestResolver,
-    ILogger<PackedApprovedToolInvoker> logger) : IPackedApprovedToolInvoker
+    ILogger<PackedApprovedToolInvoker> logger,
+    GatewayState? state = null) : IPackedApprovedToolInvoker
 {
     public async ValueTask<string> InvokeAsync(
         string agentId,
@@ -38,6 +41,8 @@ internal sealed class PackedApprovedToolInvoker(
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(toolName);
 
+        using IDisposable failureCapture = GatewayFailureDiagnostics.BeginCapture(
+            GatewayFailureDiagnostics.CaptureEnabled(state?.SystemSettings.CaptureMessageContent ?? false));
         AIFunction executable;
         AIFunctionArguments arguments;
         try
@@ -63,11 +68,17 @@ internal sealed class PackedApprovedToolInvoker(
             }
 
             executable = ConcurrencyLimitedAIFunction.UnwrapApprovalRequired(match);
-            arguments = ParseArguments(argumentsJson);
+            var savedArguments = PackedToolApproval.ReadSavedArguments(argumentsJson);
+            arguments = savedArguments is null ? new AIFunctionArguments() : new AIFunctionArguments(savedArguments);
+        }
+        catch (JsonException ex)
+        {
+            GatewayFailureDiagnostics.Record(logger, "tool.approved.arguments", ex, toolName);
+            return PackedToolApproval.CreateOutcomeResultJson(toolName, "malformed", PackedToolApproval.MalformedArgumentsMessage);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not NetworkAccessDeniedException)
         {
-            PackedApprovedToolInvokerLog.ToolFailed(logger, ex, agentId, sessionId, toolName);
+            GatewayFailureDiagnostics.Record(logger, "tool.approved", ex, toolName, level: LogLevel.Error);
             return PackedToolApproval.CreateOutcomeResultJson(toolName, "error", ex.Message);
         }
         try
@@ -77,28 +88,8 @@ internal sealed class PackedApprovedToolInvoker(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            PackedApprovedToolInvokerLog.ToolFailed(logger, ex, agentId, sessionId, toolName);
+            GatewayFailureDiagnostics.Record(logger, "tool.approved", ex, toolName, level: LogLevel.Error);
             return PackedToolApproval.CreateOutcomeResultJson(toolName, "error", ex.Message);
-        }
-    }
-
-    private static AIFunctionArguments ParseArguments(string? argumentsJson)
-    {
-        if (string.IsNullOrWhiteSpace(argumentsJson))
-        {
-            return new AIFunctionArguments();
-        }
-
-        try
-        {
-            Dictionary<string, object?>? parsed = JsonSerializer.Deserialize(
-                argumentsJson,
-                KautukaJsonContext.Default.DictionaryStringObject);
-            return parsed is null ? new AIFunctionArguments() : new AIFunctionArguments(parsed);
-        }
-        catch (JsonException)
-        {
-            return new AIFunctionArguments();
         }
     }
 
@@ -135,6 +126,4 @@ internal static partial class PackedApprovedToolInvokerLog
     [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Packed tool {ToolName} was not found for agent {AgentId} session {SessionId}")]
     public static partial void ToolNotFound(ILogger logger, string agentId, string sessionId, string toolName);
 
-    [LoggerMessage(EventId = 2, Level = LogLevel.Error, Message = "Packed tool {ToolName} failed for agent {AgentId} session {SessionId}")]
-    public static partial void ToolFailed(ILogger logger, Exception exception, string agentId, string sessionId, string toolName);
 }

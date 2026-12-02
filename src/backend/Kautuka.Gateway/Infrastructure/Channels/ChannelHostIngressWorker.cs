@@ -140,7 +140,9 @@ internal sealed partial class ChannelHostIngressWorker(
         ChannelIngressResult result;
         try
         {
-            result = await ingress.AdmitInboundEventAsync(evt, ct).ConfigureAwait(false);
+            result = evt.EventType == ChannelInboundEventTypes.SlackIntakeFailed
+                ? await ingress.ReportSlackIntakeFailureAsync(evt, ct).ConfigureAwait(false)
+                : await ingress.AdmitInboundEventAsync(evt, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -152,7 +154,7 @@ internal sealed partial class ChannelHostIngressWorker(
         LogIngressEventProcessed(logger, msg.EventId, result.Success, result.Status);
         // An exception may mean the durable queue admission failed. Keep the host
         // delivery lease recoverable rather than acknowledging a lost prompt.
-        return result.Status != "ingress_exception";
+        return result.Status is not ("ingress_exception" or "slack_notice_pending");
     }
 
     private static string? NullIfEmpty(string value) => string.IsNullOrEmpty(value) ? null : value;

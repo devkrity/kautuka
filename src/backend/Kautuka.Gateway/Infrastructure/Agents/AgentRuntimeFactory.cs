@@ -5,11 +5,15 @@ using Kautuka.Gateway.Domain.Assets;
 using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Sandbox;
+using Kautuka.Gateway.Domain.Sessions;
 using Kautuka.Gateway.Domain.Skills;
 using Kautuka.Gateway.Domain.Stores;
 
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
+
+using Kautuka.Gateway.Domain.Observability;
 
 namespace Kautuka.Gateway.Infrastructure.Agents;
 
@@ -78,7 +82,8 @@ internal sealed class AgentRuntimeFactory(
         CancellationToken ct, string? executionSource = null)
     {
         PlatformConfiguration config = configProvider.GetCurrent();
-        GenAiTelemetryEnvironment.ApplyCaptureMessageContent(config.System.Observability.CaptureMessageContent);
+        bool captureMessageContent = GatewayFailureDiagnostics.CaptureEnabled(config.System.Observability.CaptureMessageContent);
+        using IDisposable failureCapture = GatewayFailureDiagnostics.BeginCapture(captureMessageContent);
 
         AgentDefinition? agentDef = config.Agents.FirstOrDefault(a =>
             string.Equals(a.Id, agentId, StringComparison.Ordinal));
@@ -107,8 +112,11 @@ internal sealed class AgentRuntimeFactory(
             return AgentRuntimeResult.Failure(AgentRuntimeError.ClientCreationFailed,
                 $"Could not create chat client for provider '{providerDef.Id}'. Check API key and provider settings.");
 
-        rawChatClient = rawChatClient.AsBuilder()
-            .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Extensions.AI")
+#pragma warning disable CA2000 // The chat client pipeline owns the provider.
+        rawChatClient = new ModelFailureChatClient(rawChatClient, logger, modelDef.ModelName, captureMessageContent).AsBuilder()
+#pragma warning restore CA2000
+            .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Extensions.AI",
+                configure: telemetry => telemetry.EnableSensitiveData = captureMessageContent)
             .Build();
 
         if (logger.IsEnabled(LogLevel.Information))
@@ -253,13 +261,15 @@ internal sealed class AgentRuntimeFactory(
                 chatClient = new MailImageChatClient(chatClient, mailImages);
             }
 
-            chatClient = new ModelTurnProgressChatClient(chatClient);
+            chatClient = new MalformedToolCallChatClient(new ModelTurnProgressChatClient(chatClient));
 #pragma warning restore CA2000
 
+            // MEAI's Trace logger can write tool arguments independently of the span opt-in.
             AIAgent agent = chatClient
-                .AsAIAgent(agentOptions)
+                .AsAIAgent(agentOptions, loggerFactory: NullLoggerFactory.Instance)
                 .AsBuilder()
-                .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Agents.AI")
+                .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Agents.AI",
+                    configure: telemetry => telemetry.EnableSensitiveData = captureMessageContent)
                 .Build(serviceProvider);
 
             AgentSession agentSession;
@@ -321,6 +331,16 @@ internal sealed class AgentRuntimeFactory(
                 toolContext.WorkspaceBinding.UserId,
                 toolContext.WorkspaceBinding.StageTransitionId);
 
+            // Save only a size estimate for the prompt and advertised tool definitions.
+            // The next admission check runs before it constructs the new runtime.
+            int promptTokens = SessionContextEstimator.EstimateTextTokens(baseInstructions)
+                + SessionContextEstimator.EstimateTextTokens(suffix);
+            foreach (AIFunction tool in tools)
+                promptTokens += SessionContextEstimator.EstimateTextTokens(tool.Name)
+                    + SessionContextEstimator.EstimateTextTokens(tool.Description)
+                    + SessionContextEstimator.EstimateTextTokens(tool.JsonSchema.GetRawText());
+            agentSession.StateBag.SetValue(MafSessionStore.PromptTokensKey, promptTokens.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
             return AgentRuntimeResult.Success(
                 new AgentRuntime(
                     agent,
@@ -334,7 +354,8 @@ internal sealed class AgentRuntimeFactory(
                     agentDef.SuperExecMode,
                     agentDef.Sandbox.Enabled,
                     effectiveBehavior,
-                    requireApprovalForAllTools));
+                    requireApprovalForAllTools,
+                    captureMessageContent));
         }
         catch
         {
@@ -352,9 +373,11 @@ internal sealed class AgentRuntimeFactory(
         ArgumentNullException.ThrowIfNull(runtime);
 
         if (string.IsNullOrEmpty(runtime.SessionId)) return;
-        MafSessionJson.StripAgentRequestMessageAttributions(runtime.Agent, runtime.Session);
+        IReadOnlyList<ChatMessage> history = runtime.HistoryProvider.GetMessages(runtime.Session);
+        MafSessionJson.StripAgentRequestMessageAttributions(history);
         JsonElement serial = await runtime.Agent.SerializeSessionAsync(runtime.Session, cancellationToken: ct).ConfigureAwait(false);
-        await mafSessionStore.SaveAsync(runtime.SessionId, runtime.AgentId, "agent", serial, ct).ConfigureAwait(false);
+        var size = SessionContextEstimator.Measure(history);
+        await mafSessionStore.SaveAsync(runtime.SessionId, runtime.AgentId, "agent", serial, ct, size).ConfigureAwait(false);
     }
 
     internal static JsonElement ParseSessionStateOverride(string sessionStateOverrideJson, bool isContinuationResume)

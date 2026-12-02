@@ -228,6 +228,20 @@ internal sealed class WorkflowCommandService(
         string userId,
         CancellationToken cancellationToken)
     {
+        RunWaitState? packWait = PackedToolApproval.FindActiveWait(waitStateStore, approval.Id, continuationRunId: null);
+        IReadOnlyList<string> members = PackedToolApproval.ReadPackedRequestIds(packWait, approval.Id);
+        if (members.Count > 1)
+        {
+            if (PackedToolApproval.HasUndecidedHumanSiblings(approvalStore, members, approval.Id))
+            {
+                return new ThreadCommandResult(ThreadCommandStatus.Conflict, Detail: "Resolve the remaining pack members first.");
+            }
+
+            string headId = PackedToolApproval.ResolveJournalInterruptId(packWait, approval.Id);
+            approval = approvalStore.GetById(headId)
+                ?? throw new InvalidDataException("The approval pack is missing its published request.");
+        }
+
         if (agentToolApprovalWaiter?.IsWaiting(approval.Id) == true)
         {
             // Nested AAAT owns this approval in-process; durable enqueue would race the waiter.

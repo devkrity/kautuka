@@ -64,8 +64,8 @@ public sealed class ModelTurnProgressChatClientTests
         var inner = new ScriptedOllamaChatClient(
         [
             new ChatResponseUpdate { Contents = [new FunctionCallContent("a", "kautuka_web_fetch", arguments)] },
-            new ChatResponseUpdate { Contents = [new FunctionCallContent("b", "kautuka_web_fetch", arguments)] },
-            new ChatResponseUpdate { Contents = [new FunctionCallContent("c", "kautuka_web_fetch", arguments)] },
+            new ChatResponseUpdate { Contents = [new FunctionCallContent("a", "kautuka_web_fetch", arguments)] },
+            new ChatResponseUpdate { Contents = [new FunctionCallContent("a", "kautuka_web_fetch", arguments)] },
         ]);
         var client = new ModelTurnProgressChatClient(inner);
         var context = new NaradEventContext("agent-1", "session-1", "user-1", "run-1", "run-1");
@@ -81,7 +81,7 @@ public sealed class ModelTurnProgressChatClientTests
 
         JsonElement completed = NaradPersistedEventReader.ParseBody(publisher.Published[1]);
         Assert.Equal(
-            "1 tool call: kautuka_web_fetch url=https://www.bbc.com [streamed 3]",
+            "1 tool call: kautuka_web_fetch [streamed 3]",
             completed.GetProperty("detail").GetString());
     }
 
@@ -136,7 +136,6 @@ public sealed class ModelTurnProgressChatClientTests
     public async Task HitlContinuationKeepsMonotonicProgressIdsAndMirrorsOntoTheProduceChannel()
     {
         var publisher = new RecordingNaradEventPublisher();
-        var ordinals = new ModelTurnOrdinalCounter();
         var channel = Channel.CreateUnbounded<NaradPersistedEvent>();
         var inner = new ScriptedOllamaChatClient(
             [new ChatResponseUpdate { Contents = [new UsageContent(new UsageDetails { InputTokenCount = 10, OutputTokenCount = 2 })] }],
@@ -144,7 +143,7 @@ public sealed class ModelTurnProgressChatClientTests
         var client = new ModelTurnProgressChatClient(inner);
         var context = new NaradEventContext("agent-1", "session-1", "user-1", "run-1", "run-1");
 
-        using (ModelTurnProgressContext.Begin(publisher, context, channel.Writer, ordinals))
+        using (ModelTurnProgressContext.Begin(publisher, context, channel.Writer))
         {
             await foreach (ChatResponseUpdate _ in client.GetStreamingResponseAsync(
                 [new ChatMessage(ChatRole.User, "first")],
@@ -153,7 +152,7 @@ public sealed class ModelTurnProgressChatClientTests
             }
         }
 
-        using (ModelTurnProgressContext.Begin(publisher, context, channel.Writer, ordinals))
+        using (ModelTurnProgressContext.Begin(publisher, context, channel.Writer))
         {
             await foreach (ChatResponseUpdate _ in client.GetStreamingResponseAsync(
                 [new ChatMessage(ChatRole.User, "resume")],
@@ -186,6 +185,17 @@ public sealed class ModelTurnProgressChatClientTests
     private sealed class RecordingNaradEventPublisher : IRuntimeEventPublisher
     {
         private readonly TestNaradEventPublisher inner = new();
+        private long ordinal;
+
+        public ValueTask<NaradPersistedEvent> PublishModelTurnStartAsync(
+            NaradAuthorityEventDraft draft, NaradEventContext context, CancellationToken cancellationToken)
+        {
+            long next = ++ordinal;
+            return PublishAsync(NaradAuthorityEventDraftFactory.Create(draft.EventId, NaradEventTypes.ProgressRecorded,
+                NaradEventBodies.ProgressRecorded(ModelTurnProgressContext.BuildProgressId(context.RunId, next),
+                    NaradProgressCategories.AgentTurn, ModelTurnProgressContext.BuildLabel(context.ParentRunId, next),
+                    "active", "public", null, null), context), context, cancellationToken);
+        }
 
         public List<NaradPersistedEvent> Published { get; } = [];
 

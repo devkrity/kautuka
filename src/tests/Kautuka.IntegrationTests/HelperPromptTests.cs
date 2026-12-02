@@ -149,9 +149,9 @@ public sealed class HelperPromptTests
     }
 
     [Fact]
-    public void HundredStoredNotesYieldNewestTenCleanBoundedDatedLines()
+    public void HundredRankedNotesYieldFirstTenCleanBoundedDatedLines()
     {
-        var facts = Enumerable.Range(0, 100).Select(index => new InjectedMemoryFact("agent", "a", "## Title\n\0", $"Fact {index:D3} " + new string('x', 500), "bad\ncategory", DateTimeOffset.UnixEpoch.AddDays(index).ToString("O"))).ToArray();
+        var facts = Enumerable.Range(0, 100).Reverse().Select(index => new InjectedMemoryFact("agent", "a", "## Title\n\0", $"Fact {index:D3} " + new string('x', 500), "bad\ncategory", DateTimeOffset.UnixEpoch.AddDays(index).ToString("O"))).ToArray();
         var config = new FixedConfiguration(new MemorySettings { InjectionTokenBudget = 10000 });
         string text = new SourceAwareMemoryContextBuilder(new DefaultMemoryFactFormatter(config), config).Build(facts);
         string[] lines = text.Split('\n');
@@ -163,6 +163,40 @@ public sealed class HelperPromptTests
         Assert.StartsWith("- 1970-04-10", lines[1], StringComparison.Ordinal);
         Assert.Equal(100, facts.Length);
         Assert.Equal(1, config.Reads);
+    }
+
+    [Fact]
+    public async Task ModelReceivesOlderExactMatchWhenOnlyOneNoteFits()
+    {
+        const string exact = "The preferred invoice reference is CEDAR-441.";
+        const string unrelated = "The garden shed is painted navy.";
+        GatewayMemoryFact[] facts =
+        [
+            new("new", "agent", "helper", "owner", "Garden", unrelated, "general", "model", 0.9,
+                "2026-11-30T00:00:00Z", "2026-11-30T00:00:00Z"),
+            new("old", "agent", "helper", "owner", "Invoice reference", exact, "general", "model", 0.9,
+                "2025-01-01T00:00:00Z", "2025-01-01T00:00:00Z"),
+        ];
+        AgentMemorySearchHit[] matches = [new("new", 0.1, ""), new("old", 1.0, "")];
+        var ranked = ChatMemoryAssembler.OrderFacts(facts, matches).Select(fact => new InjectedMemoryFact(
+            fact.TargetType, fact.TargetId, fact.Title, fact.Content, fact.Category, fact.UpdatedAt)).ToArray();
+        var config = new FixedConfiguration(new MemorySettings { MaxInjectedFacts = 1 });
+        string notes = new SourceAwareMemoryContextBuilder(new DefaultMemoryFactFormatter(config), config).Build(ranked);
+        EffectiveRuntimeGrounding time = HelperPromptComposer.Grounding("en-AU", "UTC", new FixedClock(DateTimeOffset.UnixEpoch), new());
+        string suffix = HelperPromptComposer.Suffix(new(), notes, null, "chat", time);
+
+        using var client = new ApprovalClient();
+        var helper = client.AsAIAgent(new ChatClientAgentOptions
+        {
+            ChatOptions = new ChatOptions { Instructions = "Stable setup" },
+            AIContextProviders = [new HelperRunContextProvider(suffix)],
+        });
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        AgentSession session = await helper.CreateSessionAsync(ct);
+        await helper.RunAsync("What is the preferred invoice reference?", session, cancellationToken: ct);
+
+        Assert.Contains(exact, client.Instructions, StringComparison.Ordinal);
+        Assert.DoesNotContain(unrelated, client.Instructions, StringComparison.Ordinal);
     }
 
     [Fact]

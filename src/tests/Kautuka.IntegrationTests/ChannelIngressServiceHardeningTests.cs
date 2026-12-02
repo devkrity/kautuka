@@ -16,6 +16,7 @@ using Kautuka.Gateway.Domain.Channels;
 using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Hitl;
 using Kautuka.Gateway.Domain.Memory;
+using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Sandbox;
 using Kautuka.Gateway.Domain.Sessions;
 using Kautuka.Gateway.Domain.Stores;
@@ -27,6 +28,7 @@ using Kautuka.Protos;
 using Mediator;
 
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -346,6 +348,31 @@ public sealed class ChannelIngressServiceHardeningTests
             && entry.PayloadJson.Contains("Sending to", StringComparison.Ordinal)
             && entry.PayloadJson.Contains("Use Sessions to switch sessions", StringComparison.Ordinal));
         Assert.Contains("\"conversationThreadId\":null", response.PayloadJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SlackIntakeFailurePersistsOneNoticeForOnlyThePairedOwner()
+    {
+        using var fixture = new ChannelIngressFixture(useDurableOutbox: true);
+        const string slackId = "slack:user-1:default";
+        fixture.State.ChannelRegistrations[slackId] = new GatewayChannelRegistration(slackId, "slack", "user-1", "slack-bot", true,
+            new JsonObject { ["slack_dm_channel_id"] = "D-OWNER", ["slack_owner_user_id"] = "U-OWNER" }, "created", "updated");
+        ChannelInboundEvent failure = new("failed-owner-event", "slack", slackId, "user-1", "U-OWNER", "D-OWNER", "100.001",
+            ChannelInboundEventTypes.SlackIntakeFailed, "private sample", null, null, null, JsonSerializer.SerializeToElement(new { }));
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        Assert.False((await fixture.Ingress.ReportSlackIntakeFailureAsync(failure with { ExternalUserId = "U-OTHER" }, ct)).Success);
+        Assert.True((await fixture.Ingress.ReportSlackIntakeFailureAsync(failure, ct)).Success);
+        Assert.True((await fixture.Ingress.ReportSlackIntakeFailureAsync(failure, ct)).Success);
+
+        ChannelOutboxEntry notice = Assert.Single(fixture.ReopenOutbox().LeasePending("restart", 10,
+            TimeSpan.FromMinutes(1), DateTimeOffset.UtcNow));
+        Assert.Equal("user-1", notice.OwnerUserId);
+        Assert.Equal("send_text", notice.ActionType);
+        using JsonDocument body = JsonDocument.Parse(notice.PayloadJson);
+        Assert.Contains("couldn't accept your Slack message", body.RootElement.GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("private sample", notice.PayloadJson, StringComparison.Ordinal);
+        Assert.Contains("100.001", notice.PayloadJson, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -697,6 +724,61 @@ public sealed class ChannelIngressServiceHardeningTests
         Assert.Equal(2, pickerEntries.Length);
         Assert.Contains(pickerEntries, entry => entry.RegistrationId == fixture.RegistrationId);
         Assert.Contains(pickerEntries, entry => entry.RegistrationId == slackRegistrationId);
+    }
+
+    [Fact]
+    public async Task ChannelCompactRepliesImmediatelyForBusyPendingAndApplied()
+    {
+        using var fixture = new ChannelIngressFixture(useSqliteApprovalStore: true, useCompaction: true);
+        fixture.SeedRegistration(new JsonObject { ["target_threads"] = new JsonObject { ["agent:agent-1"] = "101" } });
+        var session = fixture.SessionStore.CreateSession("agent", "agent-1", "user-1");
+        fixture.ConversationMapStore.GetOrCreatePermanentTopic("telegram", fixture.RegistrationId,
+            "agent", "agent-1", "chat-1", "target:AGENT:agent-1", session.Id);
+        var ct = TestContext.Current.CancellationToken;
+        async Task CompactAsync(string id, string expected)
+        {
+            var inbound = new ChannelInboundEvent(id, "telegram", fixture.RegistrationId, "user-1", "tg-user-1",
+                "chat-1", null, "message", "/compact", null, null, null, JsonSerializer.SerializeToElement(new { }, jsonOptions));
+            await fixture.Ingress.AdmitInboundEventAsync(inbound, ct);
+            Assert.Contains(expected, fixture.OutboxStore.Entries.Last().PayloadJson, StringComparison.Ordinal);
+        }
+
+        using (await SessionExecutionGate.EnterAsync($"agent-1:{session.Id}", ct))
+            await CompactAsync("compact-busy", "Wait for the current reply").WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        fixture.SqliteApprovalStore.CreateRequest(new GatewayToolApprovalRequest(
+            "compact-approval", session.Id, "tool-run", null, "agent-1", "user-1", "tool-call", "lookup", "native", null,
+            "{}", DateTimeOffset.UtcNow.ToString("O"), null, null, null, null, null));
+        await CompactAsync("compact-approval", "Answer the pending approval");
+        Assert.True(fixture.SqliteApprovalStore.Resolve("compact-approval", true, null, "user-1", "test"));
+
+        using var persisted = JsonDocument.Parse("""
+            {"stateBag":{"InMemoryChatHistoryProvider":{"messages":[
+                {"role":"user","contents":[{"$type":"text","text":"Older exchange"}]},
+                {"role":"assistant","contents":[{"$type":"text","text":"Older reply"}]},
+                {"role":"user","contents":[{"$type":"text","text":"Recent exchange"}]}
+            ]}}}
+            """);
+        await fixture.MafSessions.SaveAsync(session.Id, "agent-1", "agent", persisted.RootElement, ct);
+        fixture.CompactionProvider.Fail = true;
+        await CompactAsync("compact-failed", "Try a different compaction model");
+        fixture.CompactionProvider.Fail = false;
+        await CompactAsync("compact-done", "Session compacted");
+        await CompactAsync("compact-noop", "Only recent exchanges remain");
+    }
+
+    private sealed class ChannelSummaryProvider : IAiClientProvider
+    {
+        public bool Fail { get; set; }
+        public string ProviderType => "ollama";
+        public IChatClient TryCreate(JsonObject settings, string modelName, string? apiKey) => new ChannelSummaryClient(Fail);
+
+        private sealed class ChannelSummaryClient(bool fail) : DelegatingChatClient(new ScriptedOllamaChatClient())
+        {
+            public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+                => fail ? Task.FromException<ChatResponse>(new HttpRequestException("Summary unavailable"))
+                    : Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Completed the older work.")));
+        }
     }
 
     [Fact]
@@ -2678,6 +2760,82 @@ public sealed class ChannelIngressServiceHardeningTests
         Assert.Equal("ignored_duplicate", second.Status);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChannelAcknowledgesThatTheOtherPackMemberIsStillWaiting(bool approveFirst)
+    {
+        using var fixture = new ChannelIngressFixture(useSqliteApprovalStore: true, usePackedApprovalCommands: true);
+        fixture.SeedRegistration(new JsonObject { ["bot_token"] = "bot-token" });
+        SeedApprovalCallbackInteraction(fixture, "pack-one", "request-one", 381, approvalStore: fixture.SqliteApprovalStore);
+        var head = fixture.SqliteApprovalStore.GetById("request-one")!;
+        SeedApprovalCallbackInteraction(fixture, "pack-two", "request-two", 382, head, approvalStore: fixture.SqliteApprovalStore);
+        var sibling = fixture.SqliteApprovalStore.GetById("request-two")!;
+        fixture.RunWaits.PauseRunForApproval(new RunWaitStateCreateRequest(
+            "continuation-pack", head.RunId, "agent", head.AgentId, head.SessionId, head.AgentId, head.UserId,
+            head.Id, "{}", RunClockEnvelope.Wrap("{}", TimeSpan.Zero, [head.Id, sibling.Id]), "[]", "event-pack",
+            ToolCallId: head.ToolCallId, ToolName: head.ToolName, ApprovalRequestId: head.Id));
+
+        var first = await ProcessTelegramUpdateAsync(fixture, CreateApprovalCallbackUpdate(3311, "callback-first",
+            approveFirst ? "pack-one" : "pack-two", approveFirst ? "approve" : "deny", approveFirst ? 381 : 382));
+        var other = approveFirst ? sibling : head;
+        Assert.True(first.Success);
+        Assert.Contains("Another approval is still waiting.", first.Detail, StringComparison.Ordinal);
+        Assert.Null(fixture.SqliteApprovalStore.GetById(other.Id)!.Decision);
+        Assert.Equal("pending", fixture.State.ChannelInteractions[approveFirst ? "pack-two" : "pack-one"].Status);
+        Assert.Contains(fixture.OutboxStore.Entries, entry => entry.ActionType == "acknowledge_callback"
+            && entry.PayloadJson.Contains("Another approval is still waiting.", StringComparison.Ordinal));
+
+        var second = await ProcessTelegramUpdateAsync(fixture, CreateApprovalCallbackUpdate(3312, "callback-second",
+            approveFirst ? "pack-two" : "pack-one", approveFirst ? "deny" : "approve", approveFirst ? 382 : 381));
+        Assert.True(second.Success);
+        Assert.DoesNotContain("still waiting", second.Detail, StringComparison.Ordinal);
+        Assert.Equal("approved", fixture.SqliteApprovalStore.GetById(head.Id)!.Decision);
+        Assert.Equal("denied", fixture.SqliteApprovalStore.GetById(sibling.Id)!.Decision);
+        Assert.Equal("approve", fixture.State.ChannelInteractions["pack-one"].Resolution);
+        Assert.Equal("deny", fixture.State.ChannelInteractions["pack-two"].Resolution);
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var lease = Assert.IsType<ApprovalResolutionEventLease>(
+            fixture.SqliteApprovalStore.TryLeaseResolutionEvent("test-channel", now, now.AddMinutes(2), head.Id));
+        var members = lease.Work.Payload.GetProperty("members").EnumerateArray()
+            .ToDictionary(member => member.GetProperty("requestId").GetString()!);
+        Assert.Equal("deny", lease.Work.Payload.GetProperty("decision").GetString());
+        Assert.Equal("approve", members[head.Id].GetProperty("decision").GetString());
+        Assert.Equal("deny", members[sibling.Id].GetProperty("decision").GetString());
+    }
+
+    [Fact]
+    public async Task PackedStopUpdatesEveryDeliveredChannelCardWithItsStoredDecision()
+    {
+        using var fixture = new ChannelIngressFixture(useSqliteApprovalStore: true);
+        fixture.SeedRegistration(new JsonObject { ["bot_token"] = "bot-token" });
+        SeedApprovalCallbackInteraction(fixture, "pack-done", "approved-member", 381, approvalStore: fixture.SqliteApprovalStore);
+        var head = fixture.SqliteApprovalStore.GetById("approved-member")!;
+        SeedApprovalCallbackInteraction(fixture, "pack-stop", "stop-member", 382, head, approvalStore: fixture.SqliteApprovalStore);
+        SeedApprovalCallbackInteraction(fixture, "pack-sibling", "stopped-member", 383, head, approvalStore: fixture.SqliteApprovalStore);
+
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var handler = new ChannelApprovalResolvedHandler(fixture.Ingress, fixture.SqliteApprovalStore);
+        Assert.True(fixture.SqliteApprovalStore.Resolve(head.Id, true, null, "user-1", "chat"));
+        await handler.Handle(new HitlApprovalResolved(head.Id, true, null, "user-1", HitlResolutionSource.Browser), ct);
+
+        const string reason = "Stop before making more changes.";
+        string[] members = [head.Id, "stop-member", "stopped-member"];
+        var work = new ApprovalResolutionEventWork("approval-resolution:" + head.Id, head.Id,
+            NaradEventBodies.InterruptResolved(head.Id, NaradEventBodies.ApprovalWaitId(head.Id), "stop_run"),
+            new NaradEventContext(head.AgentId!, head.SessionId!, head.UserId!, head.RunId!, head.RunId!),
+            head.ToolCallId, head.CheckpointId, StopRun: true, PackedRequestIds: members);
+        Assert.True(fixture.SqliteApprovalStore.Resolve("stop-member", "stopped", reason, "user-1", "chat", null, work));
+
+        await handler.Handle(new HitlApprovalResolved("stop-member", false, reason, "user-1", HitlResolutionSource.Browser,
+            StopRun: true, PackedRequestIds: members), ct);
+
+        Assert.Equal("approve", fixture.State.ChannelInteractions["pack-done"].Resolution);
+        Assert.Equal("stop_run", fixture.State.ChannelInteractions["pack-stop"].Resolution);
+        Assert.Equal("stop_run", fixture.State.ChannelInteractions["pack-sibling"].Resolution);
+    }
+
     [Fact]
     public async Task ProcessInboundEventAsyncCallbackResolutionUpdatesRunAndSession()
     {
@@ -4148,9 +4306,20 @@ public sealed class ChannelIngressServiceHardeningTests
         ChannelIngressFixture fixture,
         string interactionId,
         string requestId,
-        long transportMessageId)
+        long transportMessageId,
+        GatewayToolApprovalRequest? packHead = null,
+        IGatewayApprovalStore? approvalStore = null)
     {
-        GatewaySession session = fixture.SessionStore.CreateSession("agent", "agent-1", "user-1");
+        GatewaySession session;
+        if (packHead?.SessionId is { } sessionId)
+        {
+            Assert.True(fixture.SessionStore.TryGetSession(sessionId, out GatewaySession? sharedSession));
+            session = Assert.IsType<GatewaySession>(sharedSession);
+        }
+        else
+        {
+            session = fixture.SessionStore.CreateSession("agent", "agent-1", "user-1");
+        }
         GatewayRun pendingRun = fixture.SessionStore.CreateInteractionRun(
             "agent",
             "agent-1",
@@ -4160,10 +4329,10 @@ public sealed class ChannelIngressServiceHardeningTests
             "Run shell?",
             ["approve", "deny", "cancel", "stop_run"]);
 
-        fixture.ApprovalStore.CreateRequest(new GatewayToolApprovalRequest(
+        (approvalStore ?? fixture.ApprovalStore).CreateRequest(new GatewayToolApprovalRequest(
             requestId,
             session.Id,
-            pendingRun.Id,
+            packHead?.RunId ?? pendingRun.Id,
             null,
             "agent-1",
             "user-1",
@@ -4325,7 +4494,8 @@ public sealed class ChannelIngressServiceHardeningTests
         private readonly InMemoryConversationMapStore conversationMapStore;
         private readonly Kautuka.Gateway.Infrastructure.Database.KautukaDatabase database;
 
-        public ChannelIngressFixture(IHttpClientFactory? httpClientFactory = null, bool useSqliteApprovalStore = false)
+        public ChannelIngressFixture(IHttpClientFactory? httpClientFactory = null, bool useSqliteApprovalStore = false, bool useCompaction = false,
+            bool usePackedApprovalCommands = false, bool useDurableOutbox = false)
         {
             this.httpClientFactory = httpClientFactory ?? new FakeHttpClientFactory();
             State = CreateState(temp.SqlitePath);
@@ -4334,6 +4504,7 @@ public sealed class ChannelIngressServiceHardeningTests
             conversationMapStore = new InMemoryConversationMapStore();
             database = CreateDatabase(temp.SqlitePath);
             SqliteApprovalStore = new GatewayApprovalStore(database);
+            RunWaits = new SqliteRunWaitStateStore(database);
             ActiveApprovalStore = useSqliteApprovalStore ? SqliteApprovalStore : ApprovalStore;
             WorkflowStore = new GatewayWorkflowStore(database);
             AssetStore = new ConversationAssetStore(database, State, new NoOpWorkspaceRuntimeTool(), NullLogger<ConversationAssetStore>.Instance);
@@ -4352,15 +4523,25 @@ public sealed class ChannelIngressServiceHardeningTests
                     new AgentDefinition
                     {
                         Id = "agent-1",
+                        ModelId = "summary",
                         Session = new AgentSessionDefinition
                         {
                             MaxHistoryRuns = 5,
                         },
                     },
                 ],
+                Models = [new ModelDefinition { Id = "summary", ModelName = "summary", ProviderId = "ollama" }],
+                Providers = [new ProviderDefinition { Id = "ollama", Type = "ollama" }],
+                Memory = new MemorySettings { CompactionRecentExchanges = 1 },
             });
+            MafSessions = new MafSessionStore(database);
+            ISessionCompactionService compaction = useCompaction
+                ? new SessionCompactionService(SessionStore, configProvider, new KautukaAiClientFactory([CompactionProvider], null!),
+                    MafSessions, ActiveApprovalStore, State, NullLogger<SessionCompactionService>.Instance)
+                : new NoOpSessionCompactionService();
             var sessionLifecycleService = new SessionLifecycleService(SessionStore, configProvider, Publisher);
             OutboxStore = new CapturingChannelOutboxStore();
+            IChannelOutboxStore ingressOutbox = useDurableOutbox ? ReopenOutbox() : OutboxStore;
             AttachmentRegistry = new FakeChannelAttachmentRegistry(State);
             ChannelHostGrpc = new FakeChannelHostGrpcService(State, OutboxStore);
             var runtimeEventProjector = new ChannelRuntimeEventProjector(OutboxStore, AttachmentRegistry, conversationMapStore, State, SessionStore);
@@ -4379,19 +4560,21 @@ public sealed class ChannelIngressServiceHardeningTests
                 ChatGateway,
                 new ChannelIngressInfrastructure(
                     this.httpClientFactory,
-                    OutboxStore,
+                    ingressOutbox,
                     new ChannelOutboundMessagePublisher(OutboxStore, AttachmentRegistry),
                     AssetStore,
                     ChannelHostGrpc,
                     ActiveApprovalStore,
                     ApprovalResolution,
-                    new ChannelThreadCommandAdapter(ApprovalResolution),
+                    usePackedApprovalCommands
+                        ? ThreadCommandTestSupport.CreateService(ActiveApprovalStore, runWaitStateStore: RunWaits)
+                        : new ChannelThreadCommandAdapter(ApprovalResolution),
                     Publisher,
                     runtimeEventProjector,
                     OwnerTargetSyncNotifier),
                 new ChannelIngressRoutingInfrastructure(
                     SessionStore,
-                    new NoOpSessionCompactionService(),
+                    compaction,
                     sessionLifecycleService,
                     conversationMapStore,
                     AttachmentRegistry,
@@ -4416,7 +4599,11 @@ public sealed class ChannelIngressServiceHardeningTests
 
         public string SqlitePath => temp.SqlitePath;
 
+        public MafSessionStore MafSessions { get; }
+        public ChannelSummaryProvider CompactionProvider { get; } = new();
         public string DatabaseConnectionString => database.ConnectionString;
+
+        public SqliteChannelOutboxStore ReopenOutbox() => new(database);
 
         public GatewaySessionStore SessionStore { get; }
 
@@ -4431,6 +4618,8 @@ public sealed class ChannelIngressServiceHardeningTests
         public FakeGatewayApprovalStore ApprovalStore { get; }
 
         public GatewayApprovalStore SqliteApprovalStore { get; }
+
+        public SqliteRunWaitStateStore RunWaits { get; }
 
         public IGatewayApprovalStore ActiveApprovalStore { get; }
 
@@ -4449,12 +4638,6 @@ public sealed class ChannelIngressServiceHardeningTests
         public CapturingPublisher Publisher { get; }
 
         public InMemoryConversationMapStore ConversationMapStore => conversationMapStore;
-
-        private sealed class NoOpSessionCompactionService : ISessionCompactionService
-        {
-            public ValueTask<GatewaySession?> CompactAsync(string sessionId, string reason, CancellationToken cancellationToken)
-                => ValueTask.FromResult<GatewaySession?>(null);
-        }
 
         public string RegistrationId => registrationId;
 

@@ -5,6 +5,7 @@ using System.Text.Json.Serialization.Metadata;
 using Kautuka.Gateway.Domain.Auth;
 using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Memory;
+using Kautuka.Gateway.Domain.Sessions;
 using Kautuka.Gateway.Domain.Stores;
 using Kautuka.Gateway.Endpoints.Runtime;
 using Kautuka.Gateway.RuntimePlane.Projection;
@@ -130,6 +131,7 @@ internal static class NaradTestSupport
 
         if (intentHandler is null)
         {
+            builder.Services.AddSingleton<ISessionCompactionService, NoOpSessionCompactionService>();
             builder.Services.AddSingleton<INaradIntentRequestHandler, NaradIntentRequestHandler>();
         }
         else

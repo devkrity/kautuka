@@ -5,6 +5,20 @@ namespace Kautuka.IntegrationTests;
 public sealed class RunClockEnvelopeTests
 {
     [Fact]
+    public void RecordingPackedResultsKeepsRetriesSpentAndOldWaitsDefaultToZero()
+    {
+        const string legacyBehavior = "{\"modelId\":\"helper-model\"}";
+        Assert.Equal(0, RunClockEnvelope.ReadMalformedRetriesUsed(legacyBehavior));
+        string checkpoint = RunClockEnvelope.Wrap(legacyBehavior, TimeSpan.FromSeconds(1),
+            ["approval"], malformedRetriesUsed: 3);
+        string withResult = RunClockEnvelope.PutPackedToolResult(checkpoint, "approval", "ok",
+            journaledStart: true, activeElapsed: TimeSpan.FromSeconds(2));
+
+        Assert.Equal(3, RunClockEnvelope.ReadMalformedRetriesUsed(withResult));
+        Assert.Equal(TimeSpan.FromSeconds(2), RunClockEnvelope.Unwrap(withResult).Elapsed);
+    }
+
+    [Fact]
     public void WrapThenUnwrapRestoresElapsedAndBehavior()
     {
         const string behavior = """{"providerId":"ollama","modelId":"qwen"}""";

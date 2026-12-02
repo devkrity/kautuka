@@ -56,7 +56,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         string releaseChannel = state.SystemSettings.ReleaseChannel;
         string locale = state.SystemSettings.Locale;
         string timeZone = state.SystemSettings.TimeZone;
-        bool includeBinaryContent = state.SystemSettings.IncludeBinaryContent;
         bool captureMessageContent = state.SystemSettings.CaptureMessageContent;
         string? sandboxImage = state.SystemSettings.SandboxImage;
         int sandboxCpus = state.SystemSettings.SandboxDefaultCpus;
@@ -78,6 +77,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         bool allowMultipleToolCalls = state.SystemSettings.AllowMultipleToolCalls;
         bool allowConcurrentInvocation = state.SystemSettings.AllowConcurrentInvocation;
         int maxParallelTools = state.SystemSettings.MaxParallelTools;
+        int malformedToolCallRetries = state.SystemSettings.MalformedToolCallRetries;
 
         if (body.TryGetProperty("system", out JsonElement system) && system.ValueKind == JsonValueKind.Object)
         {
@@ -91,7 +91,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
 
             if (system.TryGetProperty("observability", out JsonElement observability) && observability.ValueKind == JsonValueKind.Object)
             {
-                includeBinaryContent = observability.GetBoolProperty("includeBinaryContent", includeBinaryContent);
                 captureMessageContent = observability.GetBoolProperty("captureMessageContent", captureMessageContent);
             }
 
@@ -118,6 +117,8 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
                     "allowConcurrentInvocation", allowConcurrentInvocation);
                 maxParallelTools = RuntimeSettingKeys.ClampMaxParallelTools(
                     runtimeLimits.GetIntProperty("maxParallelTools", maxParallelTools));
+                malformedToolCallRetries = RuntimeSettingKeys.ClampMalformedToolCallRetries(
+                    runtimeLimits.GetIntProperty("malformedToolCallRetries", malformedToolCallRetries));
             }
         }
 
@@ -197,7 +198,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ReleaseChannel = releaseChannel,
             Locale = locale,
             TimeZone = timeZone,
-            IncludeBinaryContent = includeBinaryContent,
             CaptureMessageContent = captureMessageContent,
             WorkspaceBaseRoot = WorkspaceHostRootPolicy.ResolveWorkspaceBaseRoot(configuration, configuredBaseRoot: null),
             SandboxImage = sandboxImage,
@@ -218,6 +218,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             AllowMultipleToolCalls = allowMultipleToolCalls,
             AllowConcurrentInvocation = allowConcurrentInvocation,
             MaxParallelTools = maxParallelTools,
+            MalformedToolCallRetries = malformedToolCallRetries,
         };
 
         state.PersistRawSettingsAuthoritatively(new Dictionary<string, string>(StringComparer.Ordinal)
@@ -226,7 +227,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ["system.locale"] = locale,
             ["system.time_zone"] = timeZone,
             ["updates.release_channel"] = releaseChannel,
-            ["system.observability.include_binary_content"] = includeBinaryContent ? "true" : "false",
             ["system.observability.capture_message_content"] = captureMessageContent ? "true" : "false",
             ["infra.sandbox.image"] = sandboxImage ?? string.Empty,
             ["infra.sandbox.default_cpus"] = sandboxCpus.ToString(CultureInfo.InvariantCulture),
@@ -246,6 +246,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ["runtime.allow_multiple_tool_calls"] = allowMultipleToolCalls ? "true" : "false",
             ["runtime.allow_concurrent_invocation"] = allowConcurrentInvocation ? "true" : "false",
             ["runtime.max_parallel_tools"] = maxParallelTools.ToString(CultureInfo.InvariantCulture),
+            [RuntimeSettingKeys.MalformedToolCallRetries] = malformedToolCallRetries.ToString(CultureInfo.InvariantCulture),
         }, sandboxEnvironmentChanged ? new Dictionary<string, string>
         {
             ["infra.sandbox.container_env_json"] = JsonSerializer.Serialize(new Dictionary<string, string>(sandboxEnvironment), KautukaJsonContext.Default.DictionaryStringString),
@@ -257,8 +258,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             state.SandboxEnvironmentNotices.AddRange(sandboxEnvironment.Select(pair => ConnectorEnvironmentKeyPolicy.SandboxSettingError(pair.Key, pair.Value)).OfType<string>());
         }
         state.SystemSettings = newSettings;
-        GenAiTelemetryEnvironment.ApplyCaptureMessageContent(captureMessageContent);
-        logLevelSwitch.SetLevel(KautukaLogLevelSwitch.Parse(logLevel, LogLevel.Warning));
+        logLevelSwitch.SetLevel(KautukaLogLevelSwitch.Parse(logLevel, LogLevel.Debug));
         await desiredStatePublisher.TryPublishCurrentAsync("system-settings-save", cancellationToken).ConfigureAwait(false);
     }
 
@@ -271,7 +271,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         new GatewaySystemSettingsPayload(
             state.SystemSettings.LogLevel,
             new GatewayObservabilitySettingsPayload(
-                state.SystemSettings.IncludeBinaryContent,
                 state.SystemSettings.CaptureMessageContent),
             new GatewayUpdateSettingsPayload(
                 state.SystemSettings.ReleaseChannel),
@@ -285,7 +284,8 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
                 state.SystemSettings.HitlExpiryAction,
                 state.SystemSettings.AllowMultipleToolCalls,
                 state.SystemSettings.AllowConcurrentInvocation,
-                state.SystemSettings.MaxParallelTools)),
+                state.SystemSettings.MaxParallelTools,
+                state.SystemSettings.MalformedToolCallRetries)),
         new GatewayKautukaInfrastructureSettingsPayload(
             new GatewayWorkspaceSettingsPayload(state.SystemSettings.WorkspaceBaseRoot),
             new GatewaySandboxSettingsPayload(
@@ -502,6 +502,13 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             settings.FactInjectThreshold,
             settings.MaxInjectedFacts,
             settings.InjectionTokenBudget,
+            settings.CompactionImageTokens,
+            settings.CompactionPdfPageTokens,
+            settings.CompactionDefaultWindowTokens,
+            settings.CompactionAutoTimeoutSeconds,
+            settings.CompactionAutoRequestLimit,
+            settings.CompactionRecentExchanges,
+            settings.CompactionSummaryTokens,
             settings.SessionCompactionModelId, settings.NoteLength, settings.NoteCategories);
     }
 
@@ -742,6 +749,46 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ["memory.injection_token_budget"] = injectionTokenBudget.ToString(CultureInfo.InvariantCulture),
             ["memory.session_compaction_model_id"] = sessionCompactionModelId.Trim(),
         };
+        if (body.TryGetProperty("compactionImageTokens", out JsonElement compactionImageTokens))
+        {
+            if (compactionImageTokens.ValueKind != JsonValueKind.Number || !compactionImageTokens.TryGetInt32(out int value) || value <= 0)
+                throw new ArgumentException("compactionImageTokens must be a positive whole number.");
+            result["memory.compaction_image_tokens"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionPdfPageTokens", out JsonElement compactionPdfPageTokens))
+        {
+            if (compactionPdfPageTokens.ValueKind != JsonValueKind.Number || !compactionPdfPageTokens.TryGetInt32(out int value) || value <= 0)
+                throw new ArgumentException("compactionPdfPageTokens must be a positive whole number.");
+            result["memory.compaction_pdf_page_tokens"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionDefaultWindowTokens", out JsonElement compactionDefaultWindowTokens))
+        {
+            if (compactionDefaultWindowTokens.ValueKind != JsonValueKind.Number || !compactionDefaultWindowTokens.TryGetInt32(out int value) || value <= 0)
+                throw new ArgumentException("compactionDefaultWindowTokens must be a positive whole number.");
+            result["memory.compaction_default_window_tokens"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionAutoTimeoutSeconds", out JsonElement compactionAutoTimeoutSeconds))
+        {
+            if (compactionAutoTimeoutSeconds.ValueKind != JsonValueKind.Number || !compactionAutoTimeoutSeconds.TryGetInt32(out int value) || value is < 1 or > 600)
+                throw new ArgumentException("Automatic compaction timeout (seconds) must be between 1 and 600.");
+            result["memory.compaction_auto_timeout_seconds"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionAutoRequestLimit", out JsonElement compactionAutoRequestLimit))
+        {
+            if (compactionAutoRequestLimit.ValueKind != JsonValueKind.Number || !compactionAutoRequestLimit.TryGetInt32(out int value) || value is < 1 or > 32)
+                throw new ArgumentException("Maximum automatic summary requests must be between 1 and 32.");
+            result["memory.compaction_auto_request_limit"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionRecentExchanges", out JsonElement compactionRecentExchanges))
+        {
+            if (compactionRecentExchanges.ValueKind != JsonValueKind.Number || !compactionRecentExchanges.TryGetInt32(out int value) || value <= 0) throw new ArgumentException("Recent exchanges to keep must be a positive whole number.");
+            result["memory.compaction_recent_exchanges"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionSummaryTokens", out JsonElement compactionSummaryTokens))
+        {
+            if (compactionSummaryTokens.ValueKind != JsonValueKind.Number || !compactionSummaryTokens.TryGetInt32(out int value) || value <= 0) throw new ArgumentException("Maximum summary tokens must be a positive whole number.");
+            result["memory.compaction_summary_tokens"] = value.ToString(CultureInfo.InvariantCulture);
+        }
         if (body.TryGetProperty("noteLength", out JsonElement noteLength))
         {
             if (noteLength.ValueKind != JsonValueKind.Number || !noteLength.TryGetInt32(out int length) || length <= 0) throw new ArgumentException("Enter a positive length for each note.");

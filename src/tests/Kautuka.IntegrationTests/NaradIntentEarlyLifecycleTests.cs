@@ -288,7 +288,6 @@ public sealed class NaradIntentEarlyLifecycleTests
             platformConfigurationProvider: null!,
             toolExecutionPolicyService: null!,
             runtimeEventPublisher: publisher,
-            modelTurnOrdinalCounter: new ModelTurnOrdinalCounter(),
             runtimeEventHistoryReader: historyReader,
             executionReadinessService: new FixedReadinessService(UnavailableReadiness()),
             configuration: new ConfigurationBuilder().Build());

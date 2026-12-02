@@ -7,6 +7,28 @@ namespace Kautuka.IntegrationTests;
 public sealed class MafSessionStoreTests
 {
     [Fact]
+    public void CleanupKeepsTextAndToolResultsThatMentionApprovalTypes()
+    {
+        using JsonDocument document = JsonDocument.Parse("""
+            {"stateBag":{"InMemoryChatHistoryProvider":{"messages":[
+                {"role":"user","content":[{"$type":"text","text":"Keep toolApprovalRequest and toolApprovalResponse in my notes."}]},
+                {"role":"assistant","contents":[{"$type":"toolApprovalRequest","requestId":"reviewed"}]},
+                {"role":"user","contents":[{"$type":"toolApprovalResponse","approved":true}]},
+                {"role":"tool","contents":[{"$type":"functionResult","callId":"lookup","result":{"$type":"toolApprovalRequest","value":"literal result"}}]}
+            ]}}}
+            """);
+
+        JsonElement cleaned = MafSessionStore.StripApprovalContentItems(document.RootElement);
+
+        Assert.True(MafSessionStore.TryGetHistory(cleaned, out JsonElement remaining));
+        Assert.True(MafSessionStore.TryGetHistory(document.RootElement, out JsonElement original));
+        Assert.Equal(2, remaining.GetArrayLength());
+        Assert.True(JsonElement.DeepEquals(original[0], remaining[0]));
+        Assert.True(JsonElement.DeepEquals(original[3], remaining[1]));
+        Assert.Equal(cleaned.GetRawText(), MafSessionStore.StripApprovalContentItems(cleaned).GetRawText());
+    }
+
+    [Fact]
     public async Task SaveAndLoadStripApprovalContentFromChatHistoryOnly()
     {
         using TemporaryDatabase temp = TemporaryDatabase.Create();

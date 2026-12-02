@@ -7,6 +7,7 @@ using Kautuka.NetworkAccess.Client;
 using Microsoft.Extensions.AI;
 
 using OpenAI;
+using OpenAI.Responses;
 
 namespace Kautuka.Gateway.Infrastructure.AI;
 
@@ -38,14 +39,30 @@ internal sealed class OpenAiResponsesCompatibleProvider(
             : transportFactory(checker) ?? throw new InvalidOperationException("Configured model transport returned no handler."));
 
 #pragma warning disable OPENAI001
-        IChatClient inner = new OpenAIClient(
+        return new OpenAIClient(
             new ApiKeyCredential(apiKey),
             OpenAiCompatibleEndpoint.CreateClientOptions(baseUrl, effectiveHandler))
             .GetResponsesClient()
-            .AsIChatClient(modelName);
-#pragma warning restore OPENAI001
+            .AsIChatClient(modelName)
+            .AsBuilder()
+            .ConfigureOptions(options =>
+            {
+                Func<IChatClient, object?>? existing = options.RawRepresentationFactory;
+                options.RawRepresentationFactory = client =>
+                {
+                    var response = existing?.Invoke(client) as CreateResponseOptions ?? new CreateResponseOptions();
+                    response.StoredOutputEnabled = false;
+                    const string encryptedReasoning = "reasoning.encrypted_content";
+                    if (!response.IncludedProperties.Contains(encryptedReasoning))
+                    {
+                        response.IncludedProperties.Add(encryptedReasoning);
+                    }
 
-        return new StatelessOpenAiResponsesChatClient(inner);
+                    return response;
+                };
+            })
+            .Build();
+#pragma warning restore OPENAI001
 #pragma warning restore CA2000
     }
 

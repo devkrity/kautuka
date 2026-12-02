@@ -36,13 +36,13 @@ public sealed class ProviderTestTemporaryAccessTests
     }
 
     [Fact]
-    public void TemporaryAccessOnlyAppliesToTheApprovedTestAndLeavesNoRule()
+    public async Task TemporaryAccessOnlyAppliesToTheApprovedTestAndLeavesNoRule()
     {
         string root = Path.Combine(Path.GetTempPath(), "provider-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
-            using var store = new NetworkAccessPolicyStore(Path.Combine(root, "policy.json"));
+            await using var store = new NetworkAccessPolicyStore(Path.Combine(root, "policy.json"));
             var controller = new NetworkAccessController.NetworkAccessController(store, new WorkloadRegistry());
             var admin = new NetworkAccessActor("admin", true);
             string token = controller.PrepareProviderTest(admin, "provider.example", 443, false, confirmed: true).Token;

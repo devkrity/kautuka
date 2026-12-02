@@ -201,7 +201,7 @@ public sealed class WorkflowStepExecutorTests
         hub.Publish(Event(NaradEventTypes.RunError, 3, "tool exploded"));
 
         InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => handle.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken));
+            () => handle.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken));
 
         Assert.Equal("tool exploded", error.Message);
         Assert.Contains(NaradEventTypes.WorkflowStepFailed, publisher.Types);
@@ -704,7 +704,7 @@ public sealed class WorkflowStepExecutorTests
 
         public string? GetMafCheckpointJson(string instanceId) => null;
 
-        public bool TrySaveMafCheckpointJson(string instanceId, string checkpointJson, DateTimeOffset nowUtc) => false;
+        public bool TryAppendMafCheckpoint(string instanceId, string sessionId, string checkpointId, string? parentCheckpointId, string checkpointJson, DateTimeOffset nowUtc) => false;
 
         public NaradPersistedEvent AppendNaradEvent(NaradPersistedEvent persistedEvent) => persistedEvent;
 

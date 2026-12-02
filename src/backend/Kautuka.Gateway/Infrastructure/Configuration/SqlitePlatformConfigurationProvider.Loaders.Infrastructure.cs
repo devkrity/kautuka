@@ -229,9 +229,6 @@ internal partial class SqlitePlatformConfigurationProvider
             TimeZone = LoadSetting(connection, "system.time_zone") ?? string.Empty,
             Observability = new ObservabilityDefinition
             {
-                IncludeBinaryContent = !string.Equals(
-                    LoadSetting(connection, "system.observability.include_binary_content"), "false",
-                    StringComparison.OrdinalIgnoreCase),
                 CaptureMessageContent = string.Equals(
                     LoadSetting(connection, "system.observability.capture_message_content"), "true",
                     StringComparison.OrdinalIgnoreCase),
@@ -297,6 +294,13 @@ internal partial class SqlitePlatformConfigurationProvider
                 defaults.InjectionTokenBudget),
             NoteLength = LoadInt(connection, "memory.note_length", defaults.NoteLength),
             NoteCategories = LoadSetting(connection, "memory.note_categories") ?? defaults.NoteCategories,
+            CompactionRecentExchanges = Math.Max(1, LoadInt(connection, "memory.compaction_recent_exchanges", defaults.CompactionRecentExchanges)),
+            CompactionSummaryTokens = Math.Max(1, LoadInt(connection, "memory.compaction_summary_tokens", defaults.CompactionSummaryTokens)),
+            CompactionImageTokens = Math.Max(1, LoadInt(connection, "memory.compaction_image_tokens", defaults.CompactionImageTokens)),
+            CompactionPdfPageTokens = Math.Max(1, LoadInt(connection, "memory.compaction_pdf_page_tokens", defaults.CompactionPdfPageTokens)),
+            CompactionDefaultWindowTokens = Math.Max(1, LoadInt(connection, "memory.compaction_default_window_tokens", defaults.CompactionDefaultWindowTokens)),
+            CompactionAutoTimeoutSeconds = Math.Clamp(LoadInt(connection, "memory.compaction_auto_timeout_seconds", defaults.CompactionAutoTimeoutSeconds), 1, 600),
+            CompactionAutoRequestLimit = Math.Clamp(LoadInt(connection, "memory.compaction_auto_request_limit", defaults.CompactionAutoRequestLimit), 1, 32),
             SessionCompactionModelId = NormalizeOptionalSetting(
                 LoadSetting(connection, "memory.session_compaction_model_id")),
         };

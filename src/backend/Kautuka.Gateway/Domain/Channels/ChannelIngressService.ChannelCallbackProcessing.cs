@@ -117,12 +117,16 @@ internal sealed partial class ChannelIngressService
             return new ChannelIngressResult(true, "callback_acknowledged", "Unknown interaction option selected.");
         }
 
-        await AnswerChannelCallbackAsync(registration, envelope.CallbackQueryId, selected.Label, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(interaction.ApprovalRequestId))
+        {
+            await AnswerChannelCallbackAsync(registration, envelope.CallbackQueryId, selected.Label, cancellationToken).ConfigureAwait(false);
+        }
 
         string interactionStatus = "resolved";
         string interactionResolution = selected.Value;
         string? resolvedByExternalUserId = envelope.ExternalUserId;
         string? alreadyResolvedMessage = null;
+        bool approvalPackStillWaiting = false;
         if (!string.IsNullOrWhiteSpace(interaction.ApprovalRequestId))
         {
             GatewayToolApprovalRequest? storedApproval = approvalStore.GetById(interaction.ApprovalRequestId);
@@ -171,11 +175,13 @@ internal sealed partial class ChannelIngressService
                         OriginatingChannelType: registration.ChannelType),
                     CancellationToken.None).ConfigureAwait(false);
                 resolvedHere = commandResult.Status is ThreadCommandStatus.Accepted;
+                approvalPackStillWaiting = commandResult.ApprovalPackStillWaiting;
                 storedApproval = approvalStore.GetById(storedApproval.Id);
             }
 
             if (string.IsNullOrWhiteSpace(storedApproval?.Decision))
             {
+                await AnswerChannelCallbackAsync(registration, envelope.CallbackQueryId, "Approval request could not be resolved.", cancellationToken).ConfigureAwait(false);
                 return new ChannelIngressResult(
                     false,
                     "approval_resolve_failed",
@@ -197,7 +203,8 @@ internal sealed partial class ChannelIngressService
                     string.Equals(storedApproval.Decision, "approved", StringComparison.Ordinal),
                     string.Equals(storedApproval.Decision, "expired", StringComparison.Ordinal),
                     storedApproval.Reason,
-                    string.Equals(storedApproval.Reason, "stopped", StringComparison.OrdinalIgnoreCase));
+                    string.Equals(storedApproval.Decision, "stopped", StringComparison.Ordinal)
+                        || string.Equals(storedApproval.Reason, "stopped", StringComparison.OrdinalIgnoreCase));
             interactionStatus = string.Equals(storedApproval.Decision, "expired", StringComparison.Ordinal)
                 ? "expired"
                 : "resolved";
@@ -209,6 +216,7 @@ internal sealed partial class ChannelIngressService
                 {
                     "approved" => "Approval was already approved in another channel.",
                     "expired" => "Approval was expired in another channel.",
+                    "stopped" => "The run was already stopped in another channel.",
                     _ => "Approval was already denied in another channel.",
                 };
             }
@@ -264,10 +272,17 @@ internal sealed partial class ChannelIngressService
             }
         }
 
+        string acknowledgement = alreadyResolvedMessage ?? (approvalPackStillWaiting
+            ? $"Recorded action: {selected.Label}. Another approval is still waiting."
+            : $"Recorded action: {selected.Label}. Continuing in background.");
+        if (!string.IsNullOrWhiteSpace(interaction.ApprovalRequestId))
+        {
+            await AnswerChannelCallbackAsync(registration, envelope.CallbackQueryId, acknowledgement, cancellationToken).ConfigureAwait(false);
+        }
         return new ChannelIngressResult(
             true,
             "callback_acknowledged",
-            alreadyResolvedMessage ?? $"Recorded action: {selected.Label}. Continuing in background.",
+            acknowledgement,
             resolvedInteraction.SessionId,
             resolvedInteraction.TargetType,
             resolvedInteraction.TargetId,

@@ -165,10 +165,10 @@ if (applianceEnabled)
         publishedWebPort: publishedWebPort, recoveryPage: new ApplianceRecoveryPage(publishedWebPort),
         confineManagerPeers: confineManagerPeers));
     AddApplianceVerificationService(sp => sp.GetRequiredService<ApplianceServiceSupervisor>());
-    builder.Services.AddSingleton<Func<(string ReleaseId, bool VerificationMode, bool Ready)>>(sp =>
+    builder.Services.AddSingleton<Func<(string ReleaseId, bool VerificationMode, bool Ready, bool TelemetryIntakeFailed)>>(sp =>
     {
         ApplianceServiceSupervisor supervisor = sp.GetRequiredService<ApplianceServiceSupervisor>();
-        return () => (release.ReleaseId, verifyAppliance, supervisor.IsReady);
+        return () => (release.ReleaseId, verifyAppliance, supervisor.IsReady, supervisor.TelemetryIntakeFailed);
     });
 }
 WindowsPodmanDevEgressOptions? windowsPodmanDevEgress = null;

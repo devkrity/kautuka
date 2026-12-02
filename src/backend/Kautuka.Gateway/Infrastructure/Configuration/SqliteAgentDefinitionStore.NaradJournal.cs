@@ -2,6 +2,9 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+using Kautuka.Gateway.Domain.Execution;
+using Kautuka.Gateway.Domain.Observability;
+
 using Microsoft.Data.Sqlite;
 
 using Narad.Contracts;
@@ -13,11 +16,20 @@ internal sealed partial class SqliteAgentDefinitionStore
     private const string naradSessionSequenceScope = "session";
     private const string naradRootSequenceScope = "root";
     private const string naradWorkflowSequenceScope = "workflow";
+    private const string parentProjectionIdPrefix = "aaatproj:";
 
     public NaradPersistedEvent AppendNaradAuthorityEvent(
         string rootStorageLocatorKey,
         string sourceStorageLocatorKey,
         NaradAuthorityEventDraft draft)
+        => AppendNaradAuthorityEvent(rootStorageLocatorKey, sourceStorageLocatorKey, draft, modelTurnStart: false);
+
+    public NaradPersistedEvent AppendNaradModelTurnStart(
+        string rootStorageLocatorKey, string sourceStorageLocatorKey, NaradAuthorityEventDraft draft)
+        => AppendNaradAuthorityEvent(rootStorageLocatorKey, sourceStorageLocatorKey, draft, modelTurnStart: true);
+
+    private NaradPersistedEvent AppendNaradAuthorityEvent(
+        string rootStorageLocatorKey, string sourceStorageLocatorKey, NaradAuthorityEventDraft draft, bool modelTurnStart)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootStorageLocatorKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceStorageLocatorKey);
@@ -30,10 +42,22 @@ internal sealed partial class SqliteAgentDefinitionStore
         NaradPersistedEvent? existing = ReadNaradEventById(connection, transaction, draft.EventId);
         if (existing is not null)
         {
+            if (modelTurnStart)
+            {
+                string progressId = NaradPersistedEventReader.ParseBody(existing).GetProperty("progressId").GetString()!;
+                draft = NumberModelTurnStart(draft, long.Parse(progressId.AsSpan(progressId.LastIndexOf(':') + 1), CultureInfo.InvariantCulture));
+            }
+
             ValidateNaradDraftMatchesPersisted(existing, draft);
             EnsureNaradEventOutbox(connection, transaction, existing, sourceStorageLocatorKey, rootStorageLocatorKey);
+            EnsureParentProjection(connection, transaction, rootStorageLocatorKey, existing, draft.ParentSessionId, recovered: true);
             transaction.Commit();
             return existing;
+        }
+
+        if (modelTurnStart)
+        {
+            draft = NumberModelTurnStart(draft, AllocateModelTurnOrdinal(connection, transaction, draft.SessionId));
         }
 
         long sessionSequence = AllocateNaradSequence(connection, transaction, naradSessionSequenceScope, draft.SessionId);
@@ -62,39 +86,76 @@ internal sealed partial class SqliteAgentDefinitionStore
 
         InsertNaradJournalRow(connection, transaction, persisted);
         EnsureNaradEventOutbox(connection, transaction, persisted, sourceStorageLocatorKey, rootStorageLocatorKey);
+        EnsureParentProjection(connection, transaction, rootStorageLocatorKey, persisted, draft.ParentSessionId, recovered: false);
         transaction.Commit();
         return persisted;
     }
 
-    public NaradPersistedEvent AppendNaradParentSessionProjection(
-        string rootStorageLocatorKey,
-        NaradPersistedEvent sourceEvent,
-        string parentSessionId)
+    private static NaradAuthorityEventDraft NumberModelTurnStart(NaradAuthorityEventDraft draft, long ordinal)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(rootStorageLocatorKey);
-        ArgumentNullException.ThrowIfNull(sourceEvent);
-        ArgumentException.ThrowIfNullOrWhiteSpace(parentSessionId);
-        if (string.Equals(parentSessionId, sourceEvent.SessionId, StringComparison.Ordinal))
+        var body = JsonObject.Create(draft.Body)!;
+        string progressId = body["progressId"]!.GetValue<string>();
+        body["progressId"] = string.Concat(progressId.AsSpan(0, progressId.LastIndexOf(':') + 1), ordinal.ToString(CultureInfo.InvariantCulture));
+        body["label"] = ModelTurnProgressContext.BuildLabel(draft.ParentRunId, ordinal);
+        using JsonDocument document = JsonDocument.Parse(body.ToJsonString());
+        return draft with { Body = document.RootElement.Clone() };
+    }
+
+    private static long AllocateModelTurnOrdinal(SqliteConnection connection, SqliteTransaction transaction, string sessionId)
+    {
+        using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // Seed once from the session's pre-upgrade starts. Old runs numbered independently.
+        command.CommandText = """
+            INSERT INTO runtime_event_sequences (sequence_scope, sequence_key, next_sequence)
+            VALUES ('model-turn', $sessionId, COALESCE(
+                (SELECT next_sequence + 1 FROM runtime_event_sequences
+                    WHERE sequence_scope = 'model-turn' AND sequence_key = $sessionId),
+                (SELECT 2 + MAX(
+                    COUNT(*),
+                    COALESCE(MAX(CAST(substr(json_extract(event_json, '$.label'),
+                        length(CASE WHEN json_extract(event_json, '$.label') GLOB 'Nested agent turn *'
+                            THEN 'Nested agent turn ' ELSE 'Agent turn ' END) + 1) AS INTEGER)), 0))
+                FROM narad_runtime_journal
+                WHERE session_id = $sessionId AND event_type = $eventType
+                    AND json_extract(event_json, '$.category') = $category
+                    AND json_extract(event_json, '$.status') = 'active'
+                    AND json_extract(event_json, '$.sourceEventId') IS NULL)))
+            ON CONFLICT(sequence_scope, sequence_key) DO UPDATE SET next_sequence = excluded.next_sequence
+            RETURNING next_sequence - 1;
+            """;
+        command.Parameters.AddWithValue("$sessionId", sessionId);
+        command.Parameters.AddWithValue("$eventType", NaradEventTypes.ProgressRecorded);
+        command.Parameters.AddWithValue("$category", NaradProgressCategories.AgentTurn);
+        return Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
+
+    private static void EnsureParentProjection(
+        SqliteConnection connection, SqliteTransaction transaction, string rootStorageLocatorKey,
+        NaradPersistedEvent sourceEvent, string? parentSessionId, bool recovered)
+    {
+        if (!string.IsNullOrWhiteSpace(parentSessionId)
+            && !string.Equals(parentSessionId, sourceEvent.SessionId, StringComparison.Ordinal)
+            && NaradEventTypes.ShouldProjectToParentConversation(sourceEvent.EventType))
         {
-            throw new ArgumentException("Parent session projection requires a different parentSessionId.", nameof(parentSessionId));
+            AppendNaradParentSessionProjection(connection, transaction, rootStorageLocatorKey, sourceEvent, parentSessionId, recovered);
         }
+    }
 
-        NaradJournalValidation.ValidateAuthorityPersistedEvent(sourceEvent);
+    private static void AppendNaradParentSessionProjection(
+        SqliteConnection connection, SqliteTransaction transaction, string rootStorageLocatorKey,
+        NaradPersistedEvent sourceEvent, string parentSessionId, bool recovered)
+    {
         string projectionEventId = BuildParentSessionProjectionEventId(sourceEvent.EventId);
-
-        using var connection = OpenConnection(rootStorageLocatorKey);
-        using SqliteTransaction transaction = connection.BeginTransaction();
-
         NaradPersistedEvent? existing = ReadNaradEventById(connection, transaction, projectionEventId);
         if (existing is not null)
         {
             EnsureNaradEventOutbox(connection, transaction, existing, rootStorageLocatorKey, rootStorageLocatorKey);
-            transaction.Commit();
-            return existing;
+            return;
         }
 
         long parentSessionSequence = AllocateNaradSequence(connection, transaction, naradSessionSequenceScope, parentSessionId);
-        string projectionJson = BuildParentSessionProjectionEventJson(sourceEvent, projectionEventId, parentSessionId, parentSessionSequence);
+        string projectionJson = BuildParentSessionProjectionEventJson(sourceEvent, projectionEventId, parentSessionId, parentSessionSequence, recovered);
         // Session-lane only: lineage stays in event_json (runId/rootRunId/parent*), journal
         // root/run/sequence columns stay null so this is not run-tree authority.
         var projection = new NaradPersistedEvent(
@@ -116,8 +177,84 @@ internal sealed partial class SqliteAgentDefinitionStore
         InsertNaradJournalRow(connection, transaction, projection);
         // Source == root: conversation projection stays on the parent/root store only.
         EnsureNaradEventOutbox(connection, transaction, projection, rootStorageLocatorKey, rootStorageLocatorKey);
-        transaction.Commit();
-        return projection;
+    }
+
+    public bool RepairNaradParentSessionProjections(ILogger logger, CancellationToken cancellationToken)
+    {
+        bool complete = true;
+        foreach (string storageLocatorKey in ListRegisteredStorageLocatorKeys())
+        {
+            if (cancellationToken.IsCancellationRequested) return false;
+            try
+            {
+                if (File.Exists(GetDatabasePath(storageLocatorKey)))
+                {
+                    RepairNaradParentSessionProjections(storageLocatorKey, cancellationToken);
+                }
+            }
+            catch (Exception error) when (error is SqliteException or IOException or InvalidDataException or JsonException
+                or ArgumentException or UnauthorizedAccessException)
+            {
+                GatewayFailureDiagnostics.Record(logger, "repair child event projections", error, target: storageLocatorKey);
+                complete = false;
+            }
+        }
+        return complete && !cancellationToken.IsCancellationRequested;
+    }
+
+    private void RepairNaradParentSessionProjections(string storageLocatorKey, CancellationToken cancellationToken)
+    {
+        using var connection = OpenConnection(storageLocatorKey);
+        connection.DefaultTimeout = 1;
+        using SqliteCommand command = connection.CreateCommand();
+        // A mirrored source event does not have an outbox row in the mirror database.
+        command.CommandText = """
+            SELECT j.event_id, j.protocol_version, j.event_type, j.session_id, j.session_sequence,
+                   j.root_run_id, j.run_id, j.sequence, j.workflow_id, j.workflow_sequence,
+                   j.record_class, j.event_json, j.occurred_at,
+                   json_extract(j.event_json, '$.parentSessionId')
+            FROM narad_runtime_journal j
+            JOIN runtime_event_outbox o ON o.event_id = j.event_id
+            WHERE (j.session_id, j.session_sequence) > ($afterSession, $afterSequence)
+              AND json_extract(j.event_json, '$.parentSessionId') <> j.session_id
+              AND json_extract(j.event_json, '$.sourceEventId') IS NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM narad_runtime_journal projection
+                  WHERE projection.event_id = $projectionIdPrefix || j.event_id)
+            ORDER BY j.session_id, j.session_sequence LIMIT 32;
+            """;
+        command.Parameters.AddWithValue("$projectionIdPrefix", parentProjectionIdPrefix);
+        SqliteParameter afterSession = command.Parameters.AddWithValue("$afterSession", string.Empty);
+        SqliteParameter afterSequence = command.Parameters.AddWithValue("$afterSequence", 0L);
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var missing = new List<(NaradPersistedEvent Source, string ParentSessionId)>();
+            bool advanced = false;
+            using (SqliteDataReader reader = command.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    advanced = true;
+                    afterSession.Value = reader.GetString(3);
+                    afterSequence.Value = reader.GetInt64(4);
+                    if (NaradEventTypes.ShouldProjectToParentConversation(reader.GetString(2)))
+                    {
+                        missing.Add((ReadNaradPersistedEvent(reader), reader.GetString(13)));
+                    }
+                }
+            }
+
+            if (!advanced || cancellationToken.IsCancellationRequested) return;
+            if (missing.Count == 0) continue;
+
+            using SqliteTransaction transaction = connection.BeginTransaction();
+            foreach (var (source, parentSessionId) in missing)
+            {
+                EnsureParentProjection(connection, transaction, storageLocatorKey, source, parentSessionId, recovered: true);
+            }
+            transaction.Commit();
+        }
     }
 
     public void MirrorNaradAuthorityEvent(string sourceStorageLocatorKey, NaradPersistedEvent persistedEvent)
@@ -147,6 +284,14 @@ internal sealed partial class SqliteAgentDefinitionStore
         string sessionId,
         long afterSessionSequence,
         int limit)
+        => ListNaradSessionHistory(storageLocatorKey, sessionId, afterSessionSequence, limit, forDelivery: false);
+
+    public IReadOnlyList<NaradPersistedEvent> ListNaradSessionHistoryForDelivery(
+        string storageLocatorKey, string sessionId, long afterSessionSequence, int limit)
+        => ListNaradSessionHistory(storageLocatorKey, sessionId, afterSessionSequence, limit, forDelivery: true);
+
+    private List<NaradPersistedEvent> ListNaradSessionHistory(
+        string storageLocatorKey, string sessionId, long afterSessionSequence, int limit, bool forDelivery)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(storageLocatorKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
@@ -156,7 +301,7 @@ internal sealed partial class SqliteAgentDefinitionStore
         }
 
         NaradJournalValidation.ValidateHistoryLimit(limit);
-        return ReadNaradSessionHistoryWindow(storageLocatorKey, sessionId, afterSessionSequence, limit);
+        return ReadNaradSessionHistoryWindow(storageLocatorKey, sessionId, afterSessionSequence, limit, forDelivery: forDelivery);
     }
 
     public IReadOnlyList<NaradPersistedEvent> ListNaradSessionHistoryFull(string storageLocatorKey, string sessionId)
@@ -382,7 +527,8 @@ internal sealed partial class SqliteAgentDefinitionStore
         string sessionId,
         long afterSessionSequence,
         int limit,
-        bool unbounded = false)
+        bool unbounded = false,
+        bool forDelivery = false)
     {
         string databasePath = GetDatabasePath(storageLocatorKey);
         if (!File.Exists(databasePath))
@@ -392,16 +538,27 @@ internal sealed partial class SqliteAgentDefinitionStore
 
         using var connection = OpenConnection(storageLocatorKey);
         using SqliteCommand command = connection.CreateCommand();
+        // Add source order to old projections on delivery, keeping their saved envelopes intact.
         command.CommandText = """
-            SELECT event_id, protocol_version, event_type, session_id, session_sequence,
-                   root_run_id, run_id, sequence, workflow_id, workflow_sequence,
-                   record_class, event_json, occurred_at
-            FROM narad_runtime_journal
-            WHERE session_id = $sessionId
-              AND session_sequence > $afterSessionSequence
-            ORDER BY session_sequence ASC, event_id ASC
+            SELECT history.event_id, history.protocol_version, history.event_type,
+                   history.session_id, history.session_sequence, history.root_run_id,
+                   history.run_id, history.sequence, history.workflow_id, history.workflow_sequence,
+                   history.record_class,
+                   CASE WHEN source.session_sequence IS NOT NULL
+                         AND json_extract(history.event_json, '$.sourceSessionSequence') IS NULL
+                        THEN json_set(history.event_json, '$.sourceSessionSequence', source.session_sequence)
+                        ELSE history.event_json END,
+                   history.occurred_at
+            FROM narad_runtime_journal history
+            LEFT JOIN narad_runtime_journal source
+                ON $forDelivery AND history.sequence IS NULL
+                AND source.event_id = json_extract(history.event_json, '$.sourceEventId')
+            WHERE history.session_id = $sessionId
+              AND history.session_sequence > $afterSessionSequence
+            ORDER BY history.session_sequence ASC, history.event_id ASC
             LIMIT $limit;
             """;
+        command.Parameters.AddWithValue("$forDelivery", forDelivery);
         command.Parameters.AddWithValue("$sessionId", sessionId);
         command.Parameters.AddWithValue("$afterSessionSequence", afterSessionSequence);
         command.Parameters.AddWithValue("$limit", unbounded ? int.MaxValue : limit);
@@ -668,13 +825,14 @@ internal sealed partial class SqliteAgentDefinitionStore
     }
 
     private static string BuildParentSessionProjectionEventId(string sourceEventId)
-        => $"aaatproj:{sourceEventId}";
+        => parentProjectionIdPrefix + sourceEventId;
 
     private static string BuildParentSessionProjectionEventJson(
         NaradPersistedEvent sourceEvent,
         string projectionEventId,
         string parentSessionId,
-        long parentSessionSequence)
+        long parentSessionSequence,
+        bool recovered)
     {
         JsonNode? parsed = JsonNode.Parse(sourceEvent.EventJson)
             ?? throw new InvalidDataException($"Narad source event '{sourceEvent.EventId}' has invalid JSON.");
@@ -688,6 +846,11 @@ internal sealed partial class SqliteAgentDefinitionStore
         envelope["sessionSequence"] = parentSessionSequence;
         envelope["sourceSessionId"] = sourceEvent.SessionId;
         envelope["sourceEventId"] = sourceEvent.EventId;
+        envelope["sourceSessionSequence"] = sourceEvent.SessionSequence;
+        if (recovered)
+        {
+            envelope["projectionRecovered"] = true;
+        }
         // Parent conversation row is already on the parent session.
         envelope.Remove("parentSessionId");
         // Not run-tree authority on the parent attach: drop ordering lanes, keep lineage ids.

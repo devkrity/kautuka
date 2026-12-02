@@ -7,6 +7,8 @@ using Kautuka.Gateway.Domain.Assets;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Domain.Execution;
 
 internal sealed partial class AgentChatService
@@ -80,7 +82,7 @@ internal sealed partial class AgentChatService
 
     private static GatewayChatResult Error(string targetType, string targetId, string sessionId, string error) =>
         new(targetType, targetId, sessionId, $"[{error}]", false, new GatewayMetrics(0, 0, 0), null, null, [],
-            Run: new GatewayRunState(GatewayRunPhases.Failed));
+            Run: new GatewayRunState(GatewayRunPhases.Failed, ErrorMessage: error));
 
     private async Task<IList<ChatMessage>> BuildTurnMessagesAsync(
         string sessionId,
@@ -90,7 +92,7 @@ internal sealed partial class AgentChatService
         IReadOnlyList<AgentWorkspaceFileReference> workspaceFiles,
         ToolApprovalResponseInfo? approvalResponse,
         bool hasExistingSessionHistory,
-        bool resultCompletesExistingToolCall,
+        IReadOnlySet<string>? openToolCallIds,
         CancellationToken ct)
     {
         if (approvalResponse is null)
@@ -99,7 +101,7 @@ internal sealed partial class AgentChatService
         }
 
         string resumeMessage = hasExistingSessionHistory ? string.Empty : message;
-        return BuildApprovalTurnMessages(sessionId, userId, resumeMessage, approvalResponse, logger, resultCompletesExistingToolCall);
+        return BuildApprovalTurnMessages(sessionId, userId, resumeMessage, approvalResponse, logger, openToolCallIds);
     }
 
     internal static IList<ChatMessage> BuildApprovalTurnMessages(
@@ -108,9 +110,8 @@ internal sealed partial class AgentChatService
         string message,
         ToolApprovalResponseInfo approvalResponse,
         ILogger logger,
-        bool resultCompletesExistingToolCall = false)
+        IReadOnlySet<string>? openToolCallIds = null)
     {
-
         AgentToolInvocationContextState? invocationContext = AgentToolInvocationContext.Current;
         AgentChatServiceLog.ReplayingApprovalResponse(
             logger,
@@ -128,39 +129,26 @@ internal sealed partial class AgentChatService
             approvalTurnMessages.Add(new ChatMessage(ChatRole.User, message));
         }
 
-        IDictionary<string, object?>? args = null;
-        if (!string.IsNullOrEmpty(approvalResponse.ArgumentsJson))
-        {
-            try
-            {
-                args = JsonSerializer.Deserialize(approvalResponse.ArgumentsJson, KautukaJsonContext.Default.DictionaryStringObject);
-            }
-            catch (JsonException ex)
-            {
-                AgentChatServiceLog.ToolApprovalArgumentsParseFailed(logger, ex, approvalResponse.ToolName, approvalResponse.ToolCallId);
-            }
-        }
-
-        IReadOnlyList<ToolApprovalResponseInfo> pack = approvalResponse.EnumeratePack();
         List<AIContent> functionCalls = [];
         List<AIContent> functionResults = [];
         List<AIContent> approvalContents = [];
-        foreach (ToolApprovalResponseInfo packResponse in pack)
+        foreach (ToolApprovalResponseInfo item in approvalResponse.EnumeratePack())
         {
-            IDictionary<string, object?>? packArgs = args;
-            if (!string.Equals(packResponse.RequestId, approvalResponse.RequestId, StringComparison.Ordinal))
+            ToolApprovalResponseInfo packResponse = item;
+            IDictionary<string, object?>? packArgs = null;
+            try
             {
-                packArgs = null;
-                if (!string.IsNullOrEmpty(packResponse.ArgumentsJson))
+                packArgs = PackedToolApproval.ReadSavedArguments(packResponse.ArgumentsJson);
+            }
+            catch (JsonException)
+            {
+                if (string.IsNullOrWhiteSpace(packResponse.ResultJson))
                 {
-                    try
+                    packResponse = packResponse with
                     {
-                        packArgs = JsonSerializer.Deserialize(packResponse.ArgumentsJson, KautukaJsonContext.Default.DictionaryStringObject);
-                    }
-                    catch (JsonException ex)
-                    {
-                        AgentChatServiceLog.ToolApprovalArgumentsParseFailed(logger, ex, packResponse.ToolName, packResponse.ToolCallId);
-                    }
+                        ResultJson = PackedToolApproval.CreateOutcomeResultJson(packResponse.ToolName, "malformed",
+                            PackedToolApproval.MalformedArgumentsMessage),
+                    };
                 }
             }
 
@@ -183,7 +171,7 @@ internal sealed partial class AgentChatService
             {
             }
 
-            if (!resultCompletesExistingToolCall)
+            if (openToolCallIds?.Contains(packResponse.ToolCallId) != true)
             {
                 functionCalls.Add(packCall);
             }
@@ -209,7 +197,7 @@ internal sealed partial class AgentChatService
         return approvalTurnMessages;
     }
 
-    private async Task<ChatMessage> BuildUserTurnMessageAsync(
+    public async Task<ChatMessage> BuildUserTurnMessageAsync(
         string sessionId,
         string? userId,
         string message,
@@ -299,18 +287,21 @@ internal sealed partial class AgentChatService
                                     }
                                     else
                                     {
-                                        AgentChatServiceLog.DocumentParseFailed(logger, asset.Id, result.FileName, parsedAsset.SummaryMessage);
+                                        GatewayFailureDiagnostics.RecordOutcome(logger, "reply.document-parse", "parser_failed", asset.Id,
+                                            parsedAsset.SummaryMessage, GatewayFailureDiagnostics.CaptureEnabled(gatewayState.SystemSettings.CaptureMessageContent));
                                         // Fall through to fallback logic
                                     }
                                 }
                                 catch (IOException ex)
                                 {
-                                    AgentChatServiceLog.DocumentParseFailed(logger, asset.Id, result.FileName, ex.Message);
+                                    GatewayFailureDiagnostics.Record(logger, "reply.document-parse", ex, asset.Id,
+                                        GatewayFailureDiagnostics.CaptureEnabled(gatewayState.SystemSettings.CaptureMessageContent));
                                     // Fall through to fallback logic
                                 }
                                 catch (InvalidOperationException ex)
                                 {
-                                    AgentChatServiceLog.DocumentParseFailed(logger, asset.Id, result.FileName, ex.Message);
+                                    GatewayFailureDiagnostics.Record(logger, "reply.document-parse", ex, asset.Id,
+                                        GatewayFailureDiagnostics.CaptureEnabled(gatewayState.SystemSettings.CaptureMessageContent));
                                     // Fall through to fallback logic
                                 }
                             }
@@ -475,17 +466,11 @@ internal static partial class AgentChatServiceLog
     [LoggerMessage(EventId = 3, Level = LogLevel.Error, Message = "Chat failed for agent {AgentId}")]
     public static partial void AgentChatFailed(ILogger logger, Exception exception, string agentId);
 
-    [LoggerMessage(EventId = 4, Level = LogLevel.Error, Message = "Stream failed for agent {AgentId}")]
-    public static partial void AgentStreamFailed(ILogger logger, Exception exception, string agentId);
 
     [LoggerMessage(EventId = 5, Level = LogLevel.Information, Message = "Agent {AgentId} stream: {TokenIn} in / {TokenOut} out / {ElapsedMs}ms")]
     public static partial void AgentStreamCompleted(ILogger logger, string agentId, long tokenIn, long tokenOut, long elapsedMs);
 
-    [LoggerMessage(EventId = 6, Level = LogLevel.Warning, Message = "Failed to parse tool approval arguments JSON for tool {ToolName} (call {ToolCallId})")]
-    public static partial void ToolApprovalArgumentsParseFailed(ILogger logger, Exception exception, string toolName, string toolCallId);
 
-    [LoggerMessage(EventId = 7, Level = LogLevel.Warning, Message = "Failed to persist generated assistant asset {FileName} for session {SessionId}")]
-    public static partial void AgentOutputAssetPersistFailed(ILogger logger, Exception exception, string sessionId, string fileName);
 
     [LoggerMessage(EventId = 8, Level = LogLevel.Warning, Message = "Failed to reopen input asset {AssetId} for session {SessionId}; continuing without binary attachment")]
     public static partial void InputAssetOpenFailed(ILogger logger, string assetId, string sessionId);
@@ -502,8 +487,6 @@ internal static partial class AgentChatServiceLog
     [LoggerMessage(EventId = 12, Level = LogLevel.Information, Message = "Document {AssetId} ({FileName}) parsed successfully and markdown content used")]
     public static partial void DocumentParseSuccessUsed(ILogger logger, string assetId, string fileName);
 
-    [LoggerMessage(EventId = 13, Level = LogLevel.Warning, Message = "Document {AssetId} ({FileName}) parsing failed: {Reason}; falling back to other handling")]
-    public static partial void DocumentParseFailed(ILogger logger, string assetId, string fileName, string? reason);
 
     [LoggerMessage(EventId = 14, Level = LogLevel.Information, Message = "PDF {AssetId} ({FileName}) using image fallback for vision processing")]
     public static partial void PdfFallbackUsed(ILogger logger, string assetId, string fileName);
@@ -517,8 +500,6 @@ internal static partial class AgentChatServiceLog
     [LoggerMessage(EventId = 28, Level = LogLevel.Warning, Message = "Ignoring framework function result for tool call {ToolCallId}; no open canonical tool call was observed")]
     public static partial void OrphanedFunctionResultIgnored(ILogger logger, string toolCallId);
 
-    [LoggerMessage(EventId = 29, Level = LogLevel.Error, Message = "Framework tool execution failed for agent {AgentId}, session {SessionId}, run {RunId}, tool {ToolName}, call {ToolCallId}; code={FailureCode}, exceptionType={ExceptionType}")]
-    public static partial void FrameworkToolExecutionFailed(ILogger logger, string agentId, string sessionId, string runId, string toolCallId, string toolName, string failureCode, string exceptionType);
 
     [LoggerMessage(EventId = 16, Level = LogLevel.Debug, Message = "Published HitlApprovalRequested from AgentChatService for request {RequestId}")]
     public static partial void PublishedHitlApprovalRequested(ILogger logger, string requestId);

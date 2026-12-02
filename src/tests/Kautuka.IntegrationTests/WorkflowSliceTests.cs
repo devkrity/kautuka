@@ -122,7 +122,7 @@ public sealed class WorkflowSliceTests
     }
 
     [Fact]
-    public async Task ResumeWaitingRootEnqueuesResolvedPackedSiblingNotPackHead()
+    public async Task ResumeWaitingRootUsesTheSamePackJobWhenTheSiblingWasResolvedLast()
     {
         const string packHead = "apr-roller";
         const string sibling = "apr-fetch";
@@ -168,7 +168,7 @@ public sealed class WorkflowSliceTests
                 Id = sibling,
                 ToolCallId = "call-fetch",
                 ToolName = "kautuka_web_fetch",
-                Decision = "denied",
+                Decision = "approved",
             });
         var workflow = CreateWorkflowService(
             agentStore,
@@ -191,7 +191,7 @@ public sealed class WorkflowSliceTests
         Assert.Equal(ThreadCommandStatus.Accepted, result.Status);
         Assert.Equal("continuation_enqueued", result.Decision);
         Assert.Single(continuationQueue.Enqueued);
-        Assert.Equal(sibling, continuationQueue.Enqueued[0].RequestId);
+        Assert.Equal(packHead, continuationQueue.Enqueued[0].RequestId);
         Assert.False(continuationQueue.Enqueued[0].Approved);
     }
 

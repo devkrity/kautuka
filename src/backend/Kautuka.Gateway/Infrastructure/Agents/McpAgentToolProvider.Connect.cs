@@ -9,11 +9,12 @@ using Kautuka.Manager.Protos;
 
 using ModelContextProtocol.Client;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Infrastructure.Agents;
 
 internal sealed partial class McpAgentToolProvider
 {
-    private const string noInnerMessage = "(none)";
     private static readonly TimeSpan remoteDiscoveryTimeout = TimeSpan.FromSeconds(10);
 
     private async Task<(string Id, IReadOnlyList<AgentToolSurfaceEntry>? Entries)> ConnectSafeAsync(
@@ -31,39 +32,46 @@ internal sealed partial class McpAgentToolProvider
             McpAgentToolProviderLog.ConnectorToolsLoaded(logger, serverDef.Id, entries.Count);
             return (serverDef.Id, entries);
         }
-        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
         {
-            McpAgentToolProviderLog.LoadToolsFailed(logger, new TimeoutException("Remote connector discovery timed out."), serverDef.Id, "Remote connector discovery timed out.", noInnerMessage);
+            GatewayFailureDiagnostics.Record(logger, "connector.list-tools", ex, serverDef.Id,
+                GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false));
             return (serverDef.Id, null);
         }
         catch (Exception ex) when (serverDef.Transport == McpTransport.Http && ex is not OperationCanceledException)
         {
-            McpAgentToolProviderLog.LoadToolsFailed(logger, new InvalidOperationException("Remote MCP connection failed."), serverDef.Id, "Remote MCP connection failed.", noInnerMessage);
+            GatewayFailureDiagnostics.Record(logger, "connector.list-tools", ex, serverDef.Id,
+                GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false));
             return (serverDef.Id, null);
         }
         catch (InvalidOperationException ex)
         {
-            McpAgentToolProviderLog.LoadToolsFailed(logger, ex, serverDef.Id, ex.Message, ex.InnerException?.Message ?? noInnerMessage);
+            GatewayFailureDiagnostics.Record(logger, "connector.list-tools", ex, serverDef.Id,
+                GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false));
             return (serverDef.Id, null);
         }
         catch (NotSupportedException ex)
         {
-            McpAgentToolProviderLog.LoadToolsFailed(logger, ex, serverDef.Id, ex.Message, ex.InnerException?.Message ?? noInnerMessage);
+            GatewayFailureDiagnostics.Record(logger, "connector.list-tools", ex, serverDef.Id,
+                GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false));
             return (serverDef.Id, null);
         }
         catch (HttpRequestException ex)
         {
-            McpAgentToolProviderLog.LoadToolsFailed(logger, ex, serverDef.Id, ex.Message, ex.InnerException?.Message ?? noInnerMessage);
+            GatewayFailureDiagnostics.Record(logger, "connector.list-tools", ex, serverDef.Id,
+                GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false));
             return (serverDef.Id, null);
         }
         catch (IOException ex)
         {
-            McpAgentToolProviderLog.LoadToolsFailed(logger, ex, serverDef.Id, ex.Message, ex.InnerException?.Message ?? noInnerMessage);
+            GatewayFailureDiagnostics.Record(logger, "connector.list-tools", ex, serverDef.Id,
+                GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false));
             return (serverDef.Id, null);
         }
         catch (RpcException ex)
         {
-            McpAgentToolProviderLog.LoadToolsFailed(logger, ex, serverDef.Id, ex.Status.Detail, ex.InnerException?.Message ?? noInnerMessage);
+            GatewayFailureDiagnostics.Record(logger, "connector.list-tools", ex, serverDef.Id,
+                GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false));
             return (serverDef.Id, null);
         }
     }

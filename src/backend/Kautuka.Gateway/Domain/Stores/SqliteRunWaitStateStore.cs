@@ -162,7 +162,7 @@ internal sealed class SqliteRunWaitStateStore(KautukaDatabase database) : IRunWa
         connection.Execute("DELETE FROM run_wait_states WHERE session_id = $sessionId", new { sessionId });
     }
 
-    public void PutPackedToolResult(string waitId, string requestId, string resultJson, bool journaledStart)
+    public void PutPackedToolResult(string waitId, string requestId, string resultJson, bool journaledStart, TimeSpan? activeElapsed = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(waitId);
         ArgumentException.ThrowIfNullOrWhiteSpace(requestId);
@@ -179,7 +179,7 @@ internal sealed class SqliteRunWaitStateStore(KautukaDatabase database) : IRunWa
             throw new InvalidOperationException($"Wait '{waitId}' was not found.");
         }
 
-        string next = RunClockEnvelope.PutPackedToolResult(wait.BehaviorJson, requestId, resultJson, journaledStart);
+        string next = RunClockEnvelope.PutPackedToolResult(wait.BehaviorJson, requestId, resultJson, journaledStart, activeElapsed);
         int changed = connection.Execute(
             """
             UPDATE run_wait_states

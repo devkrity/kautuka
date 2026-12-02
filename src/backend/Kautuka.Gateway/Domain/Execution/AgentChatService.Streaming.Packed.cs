@@ -41,7 +41,8 @@ internal sealed partial class AgentChatService
 
     private async Task<ToolApprovalResponseInfo> JournalPackedToolLifecycleAsync(
         PackedStreamIo io,
-        ToolApprovalResponseInfo head)
+        ToolApprovalResponseInfo head,
+        HashSet<string> openToolCalls)
     {
         List<ToolApprovalResponseInfo> pack = [.. head.EnumeratePack()];
         IRunWaitStateStore waitStore = GetRunWaitStateStore();
@@ -64,16 +65,13 @@ internal sealed partial class AgentChatService
         for (int index = 0; index < pack.Count; index++)
         {
             ToolApprovalResponseInfo current = pack[index];
-            if (string.IsNullOrWhiteSpace(current.ToolCallId))
+            if (current.MalformedCall || string.IsNullOrWhiteSpace(current.ToolCallId))
             {
                 continue;
             }
 
             bool alreadyStarted = current.ToolLifecycleAlreadyJournaled
-                || await HasExistingToolCallInSessionHistoryAsync(
-                    io.Runtime,
-                    current.ToolCallId,
-                    io.CancellationToken).ConfigureAwait(false);
+                || openToolCalls.Contains(current.ToolCallId);
             if (alreadyStarted)
             {
                 continue;
@@ -95,7 +93,7 @@ internal sealed partial class AgentChatService
 
         var leftoverInvokes = new List<(int Index, Func<CancellationToken, Task<string>> Invoke)>();
         Func<CancellationToken, Task<string>> CreateIndependentInvoke(ToolApprovalResponseInfo item)
-            => ct => ApprovedToolExecution.RunAsync(approvalStore, item.RequestId, io.AgentId, io.SessionId, approvalStore.GetById(item.RequestId)?.UserId, item.ToolName, item.ArgumentsJson, () => packedApprovedToolInvoker!.InvokePinnedAsync(
+            => ct => ApprovedToolExecution.RunAsync(approvalStore, item.RequestId, io.AgentId, io.SessionId, approvalStore.GetById(item.RequestId)?.UserId, item.ToolCallId, item.ToolName, item.ArgumentsJson, () => packedApprovedToolInvoker!.InvokePinnedAsync(
                 io.AgentId,
                 io.SessionId,
                 approvalStore.GetById(item.RequestId)?.UserId,
@@ -106,6 +104,10 @@ internal sealed partial class AgentChatService
         for (int index = 0; index < pack.Count; index++)
         {
             ToolApprovalResponseInfo current = pack[index];
+            if (current.MalformedCall)
+            {
+                continue;
+            }
             if (!current.Approved)
             {
                 if (current.ToolLifecycleAlreadyJournaled)
@@ -268,7 +270,8 @@ internal sealed partial class AgentChatService
         IReadOnlyList<AgentWorkspaceFileReference> workspaceFiles,
         List<GatewayConversationAsset> checkpointGeneratedAssets,
         long runStartTicks,
-        DateTimeOffset runStartedAt)
+        DateTimeOffset runStartedAt,
+        int malformedRetries)
     {
         string? approvalUserId = io.UserId;
         if (string.IsNullOrWhiteSpace(approvalUserId)
@@ -278,19 +281,35 @@ internal sealed partial class AgentChatService
             approvalUserId = approvalSession.OwnerUserId;
         }
 
+        bool hasMalformedCall = packedRequests.Any(static request => request.ToolCall is FunctionCallContent { Exception: not null });
+        if (hasMalformedCall && malformedRetries >= limits.MalformedToolCallRetries)
+        {
+            throw new ModelToolCallException("malformed_tool_call_retry_limit",
+                "The model sent unreadable tool arguments and has no retries left. Retry the message.");
+        }
+
+        int retriesUsed = malformedRetries + (hasMalformedCall ? 1 : 0);
         PlatformConfiguration platformConfiguration = platformConfigurationProvider.GetCurrent();
         AgentToolInvocationContextState? agentToolInvocationContext = AgentToolInvocationContext.Current;
         var autoResponses = new List<ToolApprovalResponseInfo>();
+        var malformedResponses = new List<ToolApprovalResponseInfo>();
         var packedRequestIds = new List<string>(packedRequests.Count);
-        ToolApprovalRequestContent? firstHitl = null;
-        string? firstHitlCallId = null;
-        string? firstHitlToolName = null;
         var hitlMembers = new List<PackedApprovalInterruptMember>();
-        NaradPersistedEvent? firstHitlEvent = null;
+        var humanRequests = new List<GatewayToolApprovalRequest>();
         int hitlRequestCount = 0;
 
         foreach (ToolApprovalRequestContent tarc in packedRequests)
         {
+            if (tarc.ToolCall is FunctionCallContent { Exception: not null } malformed)
+            {
+                malformedResponses.Add(new ToolApprovalResponseInfo(
+                    tarc.RequestId, malformed.CallId, malformed.Name, null, false, null,
+                    ResultJson: PackedToolApproval.CreateOutcomeResultJson(malformed.Name, "malformed",
+                        PackedToolApproval.MalformedArgumentsMessage),
+                    MalformedCall: true));
+                continue;
+            }
+
             string callId = tarc.ToolCall is FunctionCallContent fcc
                 ? (fcc.CallId ?? tarc.RequestId)
                 : tarc.RequestId;
@@ -350,7 +369,7 @@ internal sealed partial class AgentChatService
                 toolName,
                 argsJson,
                 toolType));
-            approvalStore.CreateRequest(new GatewayToolApprovalRequest(
+            humanRequests.Add(new GatewayToolApprovalRequest(
                 Id: tarc.RequestId,
                 SessionId: io.SessionId,
                 RunId: io.RunId,
@@ -372,40 +391,15 @@ internal sealed partial class AgentChatService
                 OuterAgentId: agentToolInvocationContext?.CallerAgentId,
                 AgentDefinitionRevision: agentDefinitionRevision));
 
-            AgentChatServiceLog.PublishingHitlApprovalRequested(logger, tarc.RequestId, toolName, io.RunId, io.UserId);
-            try
-            {
-                await mediator.Publish(new HitlApprovalRequested(
-                    tarc.RequestId,
-                    callId,
-                    toolName,
-                    argsJson,
-                    io.SessionId,
-                    "agent",
-                    io.AgentId,
-                    approvalUserId,
-                    RunId: io.RunId,
-                    ToolType: toolType,
-                    OuterSessionId: agentToolInvocationContext?.CallerSessionId,
-                    OuterAgentId: agentToolInvocationContext?.CallerAgentId), CancellationToken.None).ConfigureAwait(false);
-                AgentChatServiceLog.PublishedHitlApprovalRequested(logger, tarc.RequestId);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                AgentChatServiceLog.HitlChannelNotifyFailed(logger, ex, tarc.RequestId);
-            }
-
-            if (firstHitl is null)
-            {
-                firstHitl = tarc;
-                firstHitlCallId = callId;
-                firstHitlToolName = toolName;
-            }
         }
 
-        if (firstHitl is not null)
+        if (hitlMembers.Count > 0)
         {
             Dictionary<string, PackedToolResult> packedResults = new(StringComparer.Ordinal);
+            foreach (ToolApprovalResponseInfo malformed in malformedResponses)
+            {
+                packedResults.Add(malformed.RequestId, new PackedToolResult(malformed.ResultJson!, false, malformed.ToolCallId, malformed.ToolName));
+            }
             PackedApprovalInterruptMember hitlPackHead = hitlMembers[0];
             GatewayChatApprovalRequest packJournal = new(
                 hitlPackHead.RequestId,
@@ -421,16 +415,77 @@ internal sealed partial class AgentChatService
                 TraceId: runActivity?.TraceId.ToString(),
                 AgentId: io.AgentId,
                 SessionId: io.SessionId,
-                PauseRun: true,
+                PauseRun: false,
                 Members: hitlMembers.Count > 1 ? hitlMembers : null);
-            // Journal interrupt.requested before independent auto-invokes so a slow
-            // connector fetch cannot hide the HITL pack on the live journal/SSE.
-            firstHitlEvent = (await io.EventWriter.WriteAsync(
+            // The interrupt supplies the canonical event ID. The wait and all its requests
+            // must be saved before the pause and channel cards make the interrupt actionable.
+            NaradPersistedEvent? firstHitlEvent = await io.EventWriter.WriteAsync(
                 io.Writer,
                 packJournal,
                 io.RuntimeEventContext,
                 io.MessageLifecycle,
-                io.CancellationToken).ConfigureAwait(false))!;
+                io.CancellationToken).ConfigureAwait(false);
+
+            RunWaitState? wait = null;
+            if (!string.IsNullOrWhiteSpace(continuationRunId))
+            {
+                TimeSpan activeElapsed = runBudget.CaptureElapsed(continuationRequest?.ActiveElapsed ?? TimeSpan.Zero);
+                string sessionStateJson = await SerializeSessionStateJsonAsync(io.Runtime, io.CancellationToken)
+                    .ConfigureAwait(false);
+                string behaviorJson = RunClockEnvelope.Wrap(
+                    JsonSerializer.Serialize(io.Runtime.EffectiveBehavior, KautukaJsonContext.Default.EffectiveRunBehavior),
+                    activeElapsed,
+                    packedRequestIds,
+                    packedResults.Count > 0 ? packedResults : null,
+                    malformedRetriesUsed: retriesUsed);
+                wait = GetRunWaitStateStore().PauseRunForApproval(new RunWaitStateCreateRequest(
+                    continuationRunId,
+                    io.RunId,
+                    "agent",
+                    io.AgentId,
+                    io.SessionId,
+                    io.AgentId,
+                    approvalUserId,
+                    hitlPackHead.RequestId,
+                    sessionStateJson,
+                    behaviorJson,
+                    BuildArtifactManifestJson(checkpointGeneratedAssets),
+                    ToolCallId: hitlPackHead.ToolCallId,
+                    ToolName: hitlPackHead.ToolName,
+                    ApprovalRequestId: hitlPackHead.RequestId,
+                    RootRunId: io.RuntimeEventContext.RootRunId,
+                    CanonicalEventId: firstHitlEvent!.EventId,
+                    TraceContext: AgentRunHostCallTracer.CaptureRunTraceContext(runActivity, io.RunId)));
+            }
+
+            foreach (GatewayToolApprovalRequest request in humanRequests)
+            {
+                approvalStore.CreateRequest(request);
+            }
+            await io.EventWriter.WriteAsync(
+                io.Writer,
+                new GatewayChatRunPaused(NaradEventBodies.ApprovalWaitId(hitlPackHead.RequestId), hitlPackHead.RequestId),
+                io.RuntimeEventContext,
+                io.MessageLifecycle,
+                io.CancellationToken).ConfigureAwait(false);
+
+            foreach (GatewayToolApprovalRequest request in humanRequests)
+            {
+                AgentChatServiceLog.PublishingHitlApprovalRequested(logger, request.Id, request.ToolName, io.RunId, io.UserId);
+                try
+                {
+                    await mediator.Publish(new HitlApprovalRequested(
+                        request.Id, request.ToolCallId, request.ToolName, request.ArgumentsJson,
+                        io.SessionId, "agent", io.AgentId, approvalUserId, RunId: io.RunId,
+                        ToolType: request.ToolType, OuterSessionId: request.OuterSessionId,
+                        OuterAgentId: request.OuterAgentId), CancellationToken.None).ConfigureAwait(false);
+                    AgentChatServiceLog.PublishedHitlApprovalRequested(logger, request.Id);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    AgentChatServiceLog.HitlChannelNotifyFailed(logger, ex, request.Id);
+                }
+            }
 
             if (packedApprovedToolInvoker is not null)
             {
@@ -446,7 +501,7 @@ internal sealed partial class AgentChatService
                         autoResponse.ToolName,
                         autoResponse.ArgumentsJson ?? "{}",
                         io.CancellationToken).ConfigureAwait(false);
-                    string executed = await ApprovedToolExecution.RunAsync(approvalStore, autoResponse.RequestId, io.AgentId, io.SessionId, approvalUserId, autoResponse.ToolName, autoResponse.ArgumentsJson, () => packedApprovedToolInvoker.InvokePinnedAsync(
+                    string executed = await ApprovedToolExecution.RunAsync(approvalStore, autoResponse.RequestId, io.AgentId, io.SessionId, approvalUserId, autoResponse.ToolCallId, autoResponse.ToolName, autoResponse.ArgumentsJson, () => packedApprovedToolInvoker.InvokePinnedAsync(
                         io.AgentId,
                         io.SessionId,
                         approvalUserId,
@@ -464,45 +519,19 @@ internal sealed partial class AgentChatService
                         io.RuntimeEventContext,
                         io.MessageLifecycle,
                         io.CancellationToken).ConfigureAwait(false);
-                    packedResults[autoResponse.RequestId] = new PackedToolResult(executed, JournaledStart: true);
+                    if (wait is not null)
+                    {
+                        GetRunWaitStateStore().PutPackedToolResult(wait.WaitId, autoResponse.RequestId, executed, journaledStart: true,
+                            activeElapsed: runBudget.CaptureElapsed(continuationRequest?.ActiveElapsed ?? TimeSpan.Zero));
+                    }
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(continuationRunId))
-            {
-                TimeSpan activeElapsed = runBudget.CaptureElapsed(continuationRequest?.ActiveElapsed ?? TimeSpan.Zero);
-                runBudget.Pause();
-                string sessionStateJson = await SerializeSessionStateJsonAsync(io.Runtime, io.CancellationToken)
-                    .ConfigureAwait(false);
-                string behaviorJson = RunClockEnvelope.Wrap(
-                    JsonSerializer.Serialize(io.Runtime.EffectiveBehavior, KautukaJsonContext.Default.EffectiveRunBehavior),
-                    activeElapsed,
-                    packedRequestIds,
-                    packedResults.Count > 0 ? packedResults : null);
-                GetRunWaitStateStore().PauseRunForApproval(new RunWaitStateCreateRequest(
-                    continuationRunId,
-                    io.RunId,
-                    "agent",
-                    io.AgentId,
-                    io.SessionId,
-                    io.AgentId,
-                    approvalUserId,
-                    firstHitl.RequestId,
-                    sessionStateJson,
-                    behaviorJson,
-                    BuildArtifactManifestJson(checkpointGeneratedAssets),
-                    ToolCallId: firstHitlCallId,
-                    ToolName: firstHitlToolName,
-                    ApprovalRequestId: firstHitl.RequestId,
-                    RootRunId: io.RuntimeEventContext.RootRunId,
-                    CanonicalEventId: firstHitlEvent!.EventId,
-                    TraceContext: AgentRunHostCallTracer.CaptureRunTraceContext(runActivity, io.RunId)));
-            }
-
+            runBudget.Pause();
             return new PackedApprovalFinalizeOutcome(null, hitlRequestCount, PauseForHitl: true);
         }
 
-        if (autoResponses.Count == 0)
+        if (autoResponses.Count == 0 && malformedResponses.Count == 0)
         {
             return new PackedApprovalFinalizeOutcome(null, hitlRequestCount, PauseForHitl: false);
         }
@@ -516,6 +545,7 @@ internal sealed partial class AgentChatService
                 io.CancellationToken).ConfigureAwait(false);
         }
 
+        autoResponses.AddRange(malformedResponses);
         ToolApprovalResponseInfo packHead = autoResponses[0];
         if (autoResponses.Count > 1)
         {
@@ -539,7 +569,78 @@ internal sealed partial class AgentChatService
             io.UserId,
             io.RuntimeEventContext,
             io.MessageLifecycle,
-            runActivity).ConfigureAwait(false);
+            runActivity,
+            malformedRetries: retriesUsed).ConfigureAwait(false);
         return new PackedApprovalFinalizeOutcome(continuation, hitlRequestCount, PauseForHitl: false);
+    }
+
+    private async ValueTask PauseParentForNestedApprovalAsync(
+        string sessionId,
+        string agentId,
+        string? userId,
+        string runId,
+        string? continuationRunId,
+        GatewayChatApprovalRequest approvalRequest,
+        AgentToolCallerContextState callerContext,
+        IReadOnlyList<GatewayConversationAsset> checkpointGeneratedAssets,
+        Activity? runActivity,
+        int malformedRetries)
+    {
+        string toolCallId = callerContext.CallerToolCallId;
+        string toolName = callerContext.CallerToolName;
+        if (string.IsNullOrWhiteSpace(continuationRunId))
+        {
+            throw new InvalidOperationException($"AAAT approval '{approvalRequest.RequestId}' has no parent continuation run.");
+        }
+
+        IAgentToolInvocationLinkStore invocationLinkStore = GetAgentToolInvocationLinkStore();
+        GatewayToolApprovalRequest? storedApproval = approvalStore.GetById(approvalRequest.RequestId);
+        AgentToolInvocationLink? link = invocationLinkStore.GetByApprovalRequestId(approvalRequest.RequestId);
+        string? resolvedChildAgentId = approvalRequest.AgentId ?? storedApproval?.AgentId ?? link?.ChildAgentId;
+        string? resolvedChildRunId = approvalRequest.RunId ?? storedApproval?.RunId ?? link?.ChildRunId;
+        if (link is null
+            || string.IsNullOrWhiteSpace(link.ChildSessionId)
+            || !string.Equals(link.CallerToolCallId, toolCallId, StringComparison.Ordinal)
+            || !string.Equals(link.CallerSessionId, sessionId, StringComparison.Ordinal)
+            || !string.Equals(link.CallerRunId, callerContext.CallerRunId, StringComparison.Ordinal)
+            || !string.Equals(link.ChildRunId, resolvedChildRunId, StringComparison.Ordinal)
+            || !string.Equals(link.ChildAgentId, resolvedChildAgentId, StringComparison.Ordinal)
+            || !string.Equals(link.RootRunId, callerContext.RootRunId, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"AAAT approval '{approvalRequest.RequestId}' has incomplete parent/child lineage.");
+        }
+
+        string sessionStateJson = callerContext.PreExecSessionStateJson
+            ?? throw new InvalidOperationException("AAAT parent continuation is missing the pre-execution session snapshot.");
+        string behaviorJson = callerContext.PreExecBehaviorJson
+            ?? throw new InvalidOperationException("AAAT parent continuation is missing the pre-execution behavior snapshot.");
+
+        if (malformedRetries > 0)
+        {
+            behaviorJson = RunClockEnvelope.Wrap(behaviorJson, RunClockEnvelope.Unwrap(behaviorJson).Elapsed,
+                malformedRetriesUsed: malformedRetries);
+        }
+
+        GetRunWaitStateStore().PauseRunForChild(new RunWaitStateCreateRequest(
+            continuationRunId,
+            runId,
+            "agent",
+            agentId,
+            sessionId,
+            agentId,
+            userId ?? callerContext?.UserId,
+            CorrelationId: link.ChildSessionId,
+            sessionStateJson,
+            behaviorJson,
+            BuildArtifactManifestJson(checkpointGeneratedAssets),
+            ToolCallId: toolCallId,
+            ToolName: toolName,
+            ApprovalRequestId: link.ApprovalRequestId,
+            ChildSessionId: link.ChildSessionId,
+            ParentRunId: runId,
+            RootRunId: link.RootRunId,
+            ChildRunId: link.ChildRunId,
+            CanonicalEventId: link.CanonicalEventId,
+            TraceContext: AgentRunHostCallTracer.CaptureRunTraceContext(runActivity, runId)));
     }
 }

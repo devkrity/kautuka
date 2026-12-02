@@ -4,6 +4,7 @@
 import { apiClient } from '@/lib/apiClient';
 import { readApiArray } from '@/lib/apiResponse';
 import axios from 'axios';
+import { z } from 'zod';
 import {
   conversationAssetSchema,
   conversationAssetsResponseSchema,
@@ -83,13 +84,22 @@ export async function fetchSession(sessionId: string): Promise<Session> {
   return sessionSchema.parse(response.data);
 }
 
-export async function deleteSession(sessionId: string): Promise<void> {
-  await apiClient.delete(`/sessions/${sessionId}`);
+const sessionContextUsageSchema = z.object({
+  estimatedTokens: z.number().int().nonnegative().nullable(),
+  windowTokens: z.number().int().positive().nullable(),
+  thresholdPercent: z.number().int().min(1).max(100).nullable(),
+  autoSuspended: z.boolean().default(false),
+});
+
+export type SessionContextUsage = z.infer<typeof sessionContextUsageSchema>;
+
+export async function fetchSessionContextUsage(sessionId: string, signal: AbortSignal): Promise<SessionContextUsage> {
+  const response = await apiClient.get(`/sessions/${encodeURIComponent(sessionId)}/context-usage`, { signal });
+  return sessionContextUsageSchema.parse(response.data);
 }
 
-export async function compactSession(sessionId: string): Promise<Session> {
-  const response = await apiClient.post(`/sessions/${sessionId}/compact`, {});
-  return sessionSchema.parse(response.data);
+export async function deleteSession(sessionId: string): Promise<void> {
+  await apiClient.delete(`/sessions/${sessionId}`);
 }
 
 export async function listRecentSessions(limit = 20): Promise<Session[]> {

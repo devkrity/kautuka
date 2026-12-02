@@ -243,6 +243,8 @@ public sealed class ApprovalResolutionSideEffectDurabilityTests
             string? requestId = null)
             => throw new ObjectDisposedException("SqliteConnection");
 
+        public bool IsResolutionEventPublished(string requestId) => false;
+
         public void MarkResolutionEventPublished(ApprovalResolutionEventLease lease, DateTimeOffset nowUtc)
             => throw new NotSupportedException();
 

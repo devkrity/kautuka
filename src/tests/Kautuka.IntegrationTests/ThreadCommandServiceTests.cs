@@ -856,7 +856,7 @@ public sealed class ThreadCommandServiceTests
         Assert.Equal("approve", resolved.Payload.GetProperty("members")[0].GetProperty("decision").GetString());
         Assert.Equal("deny", resolved.Payload.GetProperty("members")[1].GetProperty("decision").GetString());
         Assert.Single(continuationQueue.Enqueued);
-        Assert.Equal(leftoverId, continuationQueue.Enqueued[0].RequestId);
+        Assert.Equal(headId, continuationQueue.Enqueued[0].RequestId);
         Assert.Equal("child-session", continuationQueue.Enqueued[0].SessionId);
     }
 

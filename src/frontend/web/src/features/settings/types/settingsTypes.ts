@@ -119,6 +119,13 @@ export interface MemorySettingsEntry {
   factInjectThreshold: number;
   maxInjectedFacts: number;
   injectionTokenBudget: number;
+  compactionRecentExchanges?: number;
+  compactionImageTokens?: number;
+  compactionPdfPageTokens?: number;
+  compactionDefaultWindowTokens?: number;
+  compactionAutoTimeoutSeconds?: number;
+  compactionAutoRequestLimit?: number;
+  compactionSummaryTokens?: number;
   sessionCompactionModelId?: string | null;
 }
 
@@ -214,7 +221,6 @@ export interface UserSettingsEntry {
 }
 
 export interface SystemObservabilitySettings {
-  includeBinaryContent: boolean;
   captureMessageContent: boolean;
 }
 
@@ -237,6 +243,7 @@ export interface SystemRuntimeLimitsSettings {
   allowMultipleToolCalls: boolean;
   allowConcurrentInvocation: boolean;
   maxParallelTools: number;
+  malformedToolCallRetries?: number;
 }
 
 export interface SystemSettingsEntry {

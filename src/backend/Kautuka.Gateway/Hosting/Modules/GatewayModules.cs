@@ -197,7 +197,6 @@ internal static class GatewayExecutionModule
     {
         builder.Services.AddKautukaAiClients();
         builder.Services.AddKautukaMAF();
-        builder.Services.AddSingleton<IModelTurnOrdinalCounter, ModelTurnOrdinalCounter>();
         builder.Services.AddSingleton<IAgentChatService, AgentChatService>();
         builder.Services.AddSingleton<ISessionTitleService, SessionTitleService>();
         builder.Services.AddSingleton<IAgentFilePathAuthorizationService, AgentFilePathAuthorizationService>();

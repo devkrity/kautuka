@@ -34,7 +34,7 @@ internal sealed class TestGatewayWorkflowStore(GatewayWorkflowInstance? instance
     public bool TryAddStepAttempt(GatewayWorkflowStepAttempt attempt) => false;
     public bool TryClearMafCheckpoint(string instanceId, DateTimeOffset nowUtc) => false;
     public string? GetMafCheckpointJson(string instanceId) => null;
-    public bool TrySaveMafCheckpointJson(string instanceId, string checkpointJson, DateTimeOffset nowUtc) => false;
+    public bool TryAppendMafCheckpoint(string instanceId, string sessionId, string checkpointId, string? parentCheckpointId, string checkpointJson, DateTimeOffset nowUtc) => false;
     public NaradPersistedEvent AppendNaradEvent(NaradPersistedEvent persistedEvent) => persistedEvent;
     public IReadOnlyList<NaradPersistedEvent> ListNaradEvents(string instanceId, long afterSessionSequence, int limit) => [];
     public long ReadNaradSessionSequence(string instanceId) => 0;

@@ -8,6 +8,8 @@ using Kautuka.Gateway.Domain.Execution;
 
 using Microsoft.Data.Sqlite;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Domain.Memory;
 
 internal sealed record MemoryExtractionJob(
@@ -17,7 +19,8 @@ internal sealed record MemoryExtractionJob(
     string SessionId,
     string UserMessage,
     string AssistantMessage,
-    int AttemptCount);
+    int AttemptCount,
+    bool CaptureMessageContent = false);
 
 internal interface IMemoryExtractionProcessor
 {
@@ -26,19 +29,25 @@ internal interface IMemoryExtractionProcessor
 
 internal sealed class MemoryExtractionJobStore(KautukaDatabase database, TimeProvider timeProvider)
 {
-    public bool Enqueue(string targetType, string targetId, string sessionId, string userMessage, string assistantMessage)
+    public bool Enqueue(string targetType, string targetId, string sessionId, string userMessage, string assistantMessage, bool captureMessageContent = false)
     {
         using var connection = OpenConnection();
         string now = Timestamp(timeProvider.GetUtcNow());
         string id = BuildJobId(targetType, targetId, sessionId, userMessage, assistantMessage);
-        _ = connection.Execute(
+        using var transaction = connection.BeginTransaction();
+        int inserted = connection.Execute(
             """
             INSERT INTO memory_extraction_jobs
                 (id,target_type,target_id,session_id,user_message,assistant_message,status,attempt_count,next_attempt_at,created_at,updated_at)
             VALUES (@id,@targetType,@targetId,@sessionId,@userMessage,@assistantMessage,'pending',0,@now,@now,@now)
             ON CONFLICT(id) DO NOTHING
             """,
-            new { id, targetType, targetId, sessionId, userMessage, assistantMessage, now });
+            new { id, targetType, targetId, sessionId, userMessage, assistantMessage, now }, transaction);
+        if (inserted == 1 && captureMessageContent)
+        {
+            connection.Execute("INSERT INTO memory_extraction_raw_capture (job_id) VALUES (@id)", new { id }, transaction);
+        }
+        transaction.Commit();
         return true;
     }
 
@@ -75,7 +84,8 @@ internal sealed class MemoryExtractionJobStore(KautukaDatabase database, TimePro
         MemoryExtractionJob job = connection.QuerySingle<MemoryExtractionJob>(
             """
             SELECT id AS Id,target_type AS TargetType,target_id AS TargetId,session_id AS SessionId,
-                   user_message AS UserMessage,assistant_message AS AssistantMessage,attempt_count AS AttemptCount
+                   user_message AS UserMessage,assistant_message AS AssistantMessage,attempt_count AS AttemptCount,
+                   EXISTS (SELECT 1 FROM memory_extraction_raw_capture WHERE job_id=@id) AS CaptureMessageContent
             FROM memory_extraction_jobs WHERE id=@id
             """, new { id }, transaction);
         transaction.Commit();
@@ -136,10 +146,11 @@ internal sealed class MemoryExtractionJobStore(KautukaDatabase database, TimePro
     }
 }
 
-internal sealed partial class MemoryExtractionDispatcherService(
+internal sealed class MemoryExtractionDispatcherService(
     MemoryExtractionJobStore jobs,
     IChatGatewayService chatGateway,
-    ILogger<MemoryExtractionDispatcherService> logger) : BackgroundService
+    ILogger<MemoryExtractionDispatcherService> logger,
+    GatewayState? state = null) : BackgroundService
 {
     private readonly string owner = $"gateway-{Guid.NewGuid():N}";
 
@@ -155,6 +166,8 @@ internal sealed partial class MemoryExtractionDispatcherService(
                 continue;
             }
 
+            using IDisposable failureCapture = GatewayFailureDiagnostics.BeginCapture(
+                job.CaptureMessageContent && state?.SystemSettings.CaptureMessageContent == true);
             try
             {
                 using CancellationTokenSource renewalStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
@@ -187,10 +200,10 @@ internal sealed partial class MemoryExtractionDispatcherService(
                 }
                 catch (Exception retryEx) when (retryEx is not OperationCanceledException)
                 {
-                    LogJobFailed(logger, retryEx, job.Id, job.AttemptCount);
+                    GatewayFailureDiagnostics.Record(logger, "memory.retry", retryEx, job.Id);
                 }
 
-                LogJobFailed(logger, ex, job.Id, job.AttemptCount);
+                GatewayFailureDiagnostics.Record(logger, "memory.job", ex, job.Id);
             }
         }
     }
@@ -206,7 +219,4 @@ internal sealed partial class MemoryExtractionDispatcherService(
             }
         }
     }
-
-    [LoggerMessage(EventId = 180, Level = LogLevel.Warning, Message = "Memory extraction job {JobId} failed on attempt {AttemptCount}")]
-    private static partial void LogJobFailed(ILogger logger, Exception exception, string jobId, int attemptCount);
 }

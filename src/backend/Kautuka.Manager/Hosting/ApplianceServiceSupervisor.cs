@@ -51,11 +51,15 @@ internal sealed partial class ApplianceServiceSupervisor(
     private volatile bool cohortReady;
     private volatile bool recoveringNetwork;
     private volatile bool verificationPackageReady;
-    private volatile bool verificationTelemetryReady;
+    private volatile bool telemetryReady;
+    private volatile bool telemetryProbeFailed;
     private string? channelCertificateGeneration;
 
     internal bool IsReady => cohortReady && topology?.IsStartupGateOpen == true
-        && (!verificationMode || (verificationTelemetryReady && verificationPackageReady && topology.IsPackageProxyReady));
+        && (!superviseObservability || telemetryReady)
+        && (!verificationMode || (verificationPackageReady && topology.IsPackageProxyReady));
+
+    internal bool TelemetryIntakeFailed => cohortReady && topology?.IsStartupGateOpen == true && telemetryProbeFailed;
 
     private sealed class Service(string role, string stateName, bool networked)
     {
@@ -130,11 +134,12 @@ internal sealed partial class ApplianceServiceSupervisor(
             return null;
         }
 
+        bool collectorRunning = false;
         if (superviseObservability)
         {
-            await TryReconcileAsync(observability, FindContainer(observability), token).ConfigureAwait(false);
+            collectorRunning = await TryReconcileAsync(observability, FindContainer(observability), token).ConfigureAwait(false);
             if (topology is { IsStartupGateOpen: true, HasTelemetryAuthorization: false }
-                && observability.Ready && observability.ActiveContainer is { } collector
+                && collectorRunning && observability.ActiveContainer is { } collector
                 && DateTimeOffset.UtcNow >= nextTelemetryProvisioningUtc)
             {
                 nextTelemetryProvisioningUtc = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(15);
@@ -150,7 +155,12 @@ internal sealed partial class ApplianceServiceSupervisor(
                     LogReconcileFailed(logger, ObservabilityRole, "Could not provision the ingestion credential.");
                 }
             }
-            if (topology?.TelemetryConfigurationPending == true) return;
+            if (topology?.TelemetryConfigurationPending == true)
+            {
+                telemetryReady = false;
+                telemetryProbeFailed = false;
+                return;
+            }
         }
         await TryReconcileAsync(credentials, FindContainer(credentials), token).ConfigureAwait(false);
         await TryReconcileAsync(channel, FindContainer(channel), token).ConfigureAwait(false);
@@ -172,27 +182,30 @@ internal sealed partial class ApplianceServiceSupervisor(
         if (!webHost.Ready)
             await EnsureRecoveryPageAsync(token).ConfigureAwait(false);
         cohortReady = credentials.IsHealthy && channel.IsHealthy && gateway.IsHealthy && webHost.IsHealthy
-            && (!superviseUpdateService || updater.IsHealthy) && (!superviseObservability || observability.Ready);
+            && (!superviseUpdateService || updater.IsHealthy);
 
-        if (verificationMode)
+        if (superviseObservability)
         {
+            string? probeContainer = collectorRunning && topology?.HasTelemetryAuthorization == true && webHost.Ready
+                ? webHost.ActiveContainer : null;
             try
             {
-                verificationTelemetryReady = !superviseObservability ||
-                    (cohortReady && webHost.ActiveContainer is { } webHostId &&
-                        await ApplianceServiceReadiness.CheckTelemetryAsync(podman, webHostId, token).ConfigureAwait(false));
-                if (cohortReady && !verificationTelemetryReady)
+                telemetryReady = probeContainer is not null
+                    && await ApplianceServiceReadiness.CheckTelemetryAsync(podman, probeContainer, token).ConfigureAwait(false);
+                telemetryProbeFailed = probeContainer is not null && !telemetryReady;
+                if (telemetryProbeFailed)
                     LogReconcileFailed(logger, ObservabilityRole, "Envoy OTLP readiness probe failed.");
             }
             catch (Exception error) when (!token.IsCancellationRequested
                 && error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
             {
-                verificationTelemetryReady = false;
+                telemetryReady = false;
+                telemetryProbeFailed = true;
                 LogReconcileFailed(logger, ObservabilityRole, error.Message);
             }
-            if (verificationSidecars is not null)
-                verificationPackageReady = await verificationSidecars.EnsurePackageProxyReadyForVerificationAsync(token).ConfigureAwait(false);
         }
+        if (verificationMode && verificationSidecars is not null)
+            verificationPackageReady = await verificationSidecars.EnsurePackageProxyReadyForVerificationAsync(token).ConfigureAwait(false);
     }
 
     private async Task EnsureRecoveryPageAsync(CancellationToken token)
@@ -264,7 +277,8 @@ internal sealed partial class ApplianceServiceSupervisor(
     {
         cohortReady = false;
         verificationPackageReady = false;
-        verificationTelemetryReady = false;
+        telemetryReady = false;
+        telemetryProbeFailed = false;
         Service[] services = [webHost, gateway, updater, channel, credentials, observability];
         var running = new Dictionary<Service, string>();
         bool stopped = true;
@@ -333,28 +347,26 @@ internal sealed partial class ApplianceServiceSupervisor(
         return true;
     }
 
-    private async Task TryReconcileAsync(Service service, JsonElement? inspection, CancellationToken token)
+    private async Task<bool> TryReconcileAsync(Service service, JsonElement? inspection, CancellationToken token)
     {
         try
         {
             await ReconcileAsync(service, inspection, token).ConfigureAwait(false);
+            return true;
         }
         catch (Exception ex) when (!token.IsCancellationRequested &&
             ex is IOException or InvalidDataException or InvalidOperationException or JsonException or KeyNotFoundException)
         {
             service.ResetReadiness();
             LogReconcileFailed(logger, service.Role, ex.Message);
+            return false;
         }
     }
 
     private async Task ReconcileAsync(Service service, JsonElement? inspection, CancellationToken token)
     {
         await EnsureRunningAsync(service, inspection, token).ConfigureAwait(false);
-        if (service.Role == ObservabilityRole)
-        {
-            service.Ready = true;
-            return;
-        }
+        if (service.Role == ObservabilityRole) return;
         string socket = Path.Combine(socketRoot, service.Role, service.Role + ".sock");
         string transport = Path.Combine(stateRoot, service.StateName, "transport");
         string security = Path.Combine(stateRoot, "security", "channel");
