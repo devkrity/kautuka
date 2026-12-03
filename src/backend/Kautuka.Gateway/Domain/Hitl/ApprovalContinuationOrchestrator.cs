@@ -170,7 +170,7 @@ internal sealed class ApprovalContinuationOrchestrator(
             {
                 ToolCallId = invocationLink.CallerToolCallId!,
                 ToolName = invocationLink.CallerToolName!,
-                ArgumentsJson = ApprovalContinuationOrchestratorHelpers.TryReadCallerToolArguments(parentWaitState, invocationLink.CallerToolCallId!),
+                ArgumentsJson = null,
                 RunId = invocationLink.CallerRunId,
                 RootRunId = invocationLink.RootRunId,
                 CheckpointId = null,

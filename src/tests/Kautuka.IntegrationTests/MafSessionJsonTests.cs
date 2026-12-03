@@ -1,9 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
+using Kautuka.Gateway.Domain.Execution;
+
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Kautuka.IntegrationTests;
 
@@ -55,6 +58,50 @@ public sealed class MafSessionJsonTests
         Assert.DoesNotContain("_attribution", json, StringComparison.Ordinal);
         AgentSession restored = await agent.DeserializeSessionAsync(serialized, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("roll a d999", Assert.Single(history.GetMessages(restored)).Text);
+    }
+
+    [Theory]
+    [InlineData("InMemoryChatHistoryProvider")]
+    [InlineData("configured-history")]
+    public async Task ParentContinuationRebuildsTheExactCallerToolCallFromSavedHistory(string stateKey)
+    {
+        using var client = new NoOpChatClient();
+        var agent = new ChatClientAgent(client, new ChatClientAgentOptions
+        {
+            ChatHistoryProvider = new InMemoryChatHistoryProvider(new InMemoryChatHistoryProviderOptions { StateKey = stateKey }),
+        });
+        string snapshot = $$$$"""
+            {"stateBag":{"{{{{stateKey}}}}":{"messages":[{"role":"assistant","contents":[
+                {"$type":"functionCall","callId":"other-call","name":"invoke_agent_roller","arguments":{"message":"roll a d100"}},
+                {"$type":"functionCall","callId":"caller-call","name":"invoke_agent_roller","arguments":{"message":"roll a d222"}},
+                {"$type":"functionCall","callId":"no-args","name":"invoke_agent_roller"}
+            ]}]}}}
+            """;
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        FunctionCallContent? callerCall = await AgentChatService.ReadCallerToolCallAsync(agent, snapshot, "caller-call", ct);
+        Assert.Null(await AgentChatService.ReadCallerToolCallAsync(agent, snapshot, "CALLER-CALL", ct));
+        Assert.Null(Assert.IsType<FunctionCallContent>(
+            await AgentChatService.ReadCallerToolCallAsync(agent, snapshot, "no-args", ct)).Arguments);
+
+        var response = new ToolApprovalResponseInfo("child-approval", "caller-call", "invoke_agent_roller",
+            ArgumentsJson: null, Approved: true, Reason: null, ResultJson: """{"result":"73"}""");
+        IList<ChatMessage> messages = AgentChatService.BuildApprovalTurnMessages(
+            "caller-session", "user-1", string.Empty, response, NullLogger.Instance, callerToolCall: callerCall);
+
+        Assert.Collection(messages,
+            message =>
+            {
+                Assert.Equal(ChatRole.Assistant, message.Role);
+                var call = Assert.IsType<FunctionCallContent>(Assert.Single(message.Contents));
+                Assert.Equal("caller-call", call.CallId);
+                Assert.Equal("roll a d222", Assert.IsType<JsonElement>(call.Arguments!["message"]).GetString());
+            },
+            message =>
+            {
+                Assert.Equal(ChatRole.Tool, message.Role);
+                Assert.Equal("caller-call", Assert.IsType<FunctionResultContent>(Assert.Single(message.Contents)).CallId);
+            });
     }
 
     private sealed class NoOpChatClient : IChatClient

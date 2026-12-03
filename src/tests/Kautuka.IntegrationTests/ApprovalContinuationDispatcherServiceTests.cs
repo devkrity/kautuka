@@ -1306,7 +1306,7 @@ public sealed class ApprovalContinuationDispatcherServiceTests
             Assert.Equal("continuation-caller-1", chatGateway.ApprovalResponses[1].ContinuationRunId);
             Assert.Equal("tool-call-caller-1", chatGateway.ApprovalResponses[1].ToolCallId);
             Assert.Equal("{\"result\":\"Inner continuation output.\"}", chatGateway.ApprovalResponses[1].ResultJson);
-            Assert.Equal("""{"message":"roll a d222"}""", chatGateway.ApprovalResponses[1].ArgumentsJson);
+            Assert.Null(chatGateway.ApprovalResponses[1].ArgumentsJson);
         }
         finally
         {
@@ -1704,7 +1704,7 @@ public sealed class ApprovalContinuationDispatcherServiceTests
         ToolApprovalResponseInfo callerResponse = Assert.Single(chatGateway.ApprovalResponses);
         Assert.True(callerResponse.Approved);
         Assert.Equal("{\"result\":\"73\"}", callerResponse.ResultJson);
-        Assert.Equal("""{"message":"roll a d222"}""", callerResponse.ArgumentsJson);
+        Assert.Null(callerResponse.ArgumentsJson);
         Assert.Equal(AgentToolInvocationStates.Completed, invocationStore.Get("invocation-1")!.State);
     }
 
