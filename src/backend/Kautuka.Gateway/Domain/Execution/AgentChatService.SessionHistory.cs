@@ -1,5 +1,6 @@
 using System.Text.Json;
 
+using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 
 namespace Kautuka.Gateway.Domain.Execution;
@@ -56,6 +57,34 @@ internal sealed partial class AgentChatService
             }
         }
         return open;
+    }
+
+    internal static async ValueTask<FunctionCallContent?> ReadCallerToolCallAsync(
+        AIAgent agent, string? snapshotJson, string toolCallId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(snapshotJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            using JsonDocument snapshot = JsonDocument.Parse(snapshotJson);
+            if (snapshot.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            AgentSession session = await agent.DeserializeSessionAsync(snapshot.RootElement, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return agent.GetService<InMemoryChatHistoryProvider>()?.GetMessages(session)
+                .SelectMany(static message => message.Contents)
+                .OfType<FunctionCallContent>()
+                .FirstOrDefault(call => string.Equals(call.CallId, toolCallId, StringComparison.Ordinal));
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static async ValueTask<string> SerializeSessionStateJsonAsync(

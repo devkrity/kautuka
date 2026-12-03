@@ -778,6 +778,7 @@ internal sealed partial class AgentChatService
         };
 
         HashSet<string>? openToolCallIds = approvalResponse is null ? null : ReadOpenToolCallIds(runtime);
+        FunctionCallContent? callerToolCall = null;
         if (approvalResponse is not null && continuationRequest?.BoundaryType != RunWaitReasons.Child)
         {
             approvalResponse = PackedToolApproval.AttachPackResponses(
@@ -789,6 +790,12 @@ internal sealed partial class AgentChatService
                 approvalResponse);
             approvalResponse = await JournalPackedToolLifecycleAsync(packedIo, approvalResponse, openToolCallIds!).ConfigureAwait(false);
             suppressToolFailureAssistantOutput = packedIo.SuppressToolFailureAssistantOutput;
+        }
+        else if (approvalResponse is { ArgumentsJson: null } && !openToolCallIds!.Contains(approvalResponse.ToolCallId))
+        {
+            // Use the checkpoint only to rebuild the call. The live session remains the model's history.
+            RunWaitState? parentWait = PackedToolApproval.FindActiveParentWaitForToolResult(GetRunWaitStateStore(), sessionId, approvalResponse);
+            callerToolCall = await ReadCallerToolCallAsync(runtime.Agent, parentWait?.SessionStateJson, approvalResponse.ToolCallId, ct).ConfigureAwait(false);
         }
 
         IList<ChatMessage> turnMessages = preparedUserMessage is not null && approvalResponse is null
@@ -802,6 +809,7 @@ internal sealed partial class AgentChatService
             approvalResponse,
             hasExistingSessionHistory,
             openToolCallIds,
+            callerToolCall,
             ct).ConfigureAwait(false);
 
         try

@@ -93,6 +93,7 @@ internal sealed partial class AgentChatService
         ToolApprovalResponseInfo? approvalResponse,
         bool hasExistingSessionHistory,
         IReadOnlySet<string>? openToolCallIds,
+        FunctionCallContent? callerToolCall,
         CancellationToken ct)
     {
         if (approvalResponse is null)
@@ -101,7 +102,7 @@ internal sealed partial class AgentChatService
         }
 
         string resumeMessage = hasExistingSessionHistory ? string.Empty : message;
-        return BuildApprovalTurnMessages(sessionId, userId, resumeMessage, approvalResponse, logger, openToolCallIds);
+        return BuildApprovalTurnMessages(sessionId, userId, resumeMessage, approvalResponse, logger, openToolCallIds, callerToolCall);
     }
 
     internal static IList<ChatMessage> BuildApprovalTurnMessages(
@@ -110,7 +111,8 @@ internal sealed partial class AgentChatService
         string message,
         ToolApprovalResponseInfo approvalResponse,
         ILogger logger,
-        IReadOnlySet<string>? openToolCallIds = null)
+        IReadOnlySet<string>? openToolCallIds = null,
+        FunctionCallContent? callerToolCall = null)
     {
         AgentToolInvocationContextState? invocationContext = AgentToolInvocationContext.Current;
         AgentChatServiceLog.ReplayingApprovalResponse(
@@ -150,6 +152,11 @@ internal sealed partial class AgentChatService
                             PackedToolApproval.MalformedArgumentsMessage),
                     };
                 }
+            }
+
+            if (packArgs is null && callerToolCall is not null && callerToolCall.CallId == packResponse.ToolCallId)
+            {
+                packArgs = callerToolCall.Arguments;
             }
 
             var packCall = new FunctionCallContent(packResponse.ToolCallId, packResponse.ToolName, packArgs);
