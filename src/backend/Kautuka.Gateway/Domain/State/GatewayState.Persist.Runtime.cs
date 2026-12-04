@@ -22,14 +22,28 @@ internal sealed partial class GatewayState
 
     private readonly object memoryWriteLock = new();
 
-    internal bool UpsertAgentMemoryFacts(string targetType, string targetId, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null)
+    internal IReadOnlyList<GatewayMemoryFact> UpsertAgentMemoryFacts(string targetType, string targetId, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null)
     {
         string storageLocatorKey = ResolveAgentRuntimeStorageLocator(targetType, targetId);
         lock (memoryWriteLock)
         {
-            if (!agentMemoryFactRepository.UpsertMemoryFacts(storageLocatorKey, facts, queuedAt)) return false;
-            memoryStore.AddRange(targetType, targetId, facts);
-            return true;
+            var saved = agentMemoryFactRepository.UpsertMemoryFacts(storageLocatorKey, facts, queuedAt);
+            memoryStore.AddRange(targetType, targetId, saved);
+            return saved;
+        }
+    }
+
+    internal bool SaveExplicitNote(GatewayMemoryFact fact)
+    {
+        lock (memoryWriteLock)
+        {
+            if (memoryStore.TryGet(fact.Id, out var existing))
+                return existing?.OwnerUserId == fact.OwnerUserId;
+            // A repeated delivery of the same command cannot undo a subsequent deletion.
+            var saved = agentMemoryFactRepository.UpsertMemoryFacts(
+                ResolveAgentRuntimeStorageLocator(fact.TargetType, fact.TargetId), [fact], explicitCommand: true);
+            memoryStore.AddRange(fact.TargetType, fact.TargetId, saved);
+            return saved.Count == 1;
         }
     }
 

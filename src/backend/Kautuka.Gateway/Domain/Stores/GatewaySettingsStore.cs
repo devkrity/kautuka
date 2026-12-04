@@ -509,7 +509,8 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             settings.CompactionAutoRequestLimit,
             settings.CompactionRecentExchanges,
             settings.CompactionSummaryTokens,
-            settings.SessionCompactionModelId, settings.NoteLength, settings.NoteCategories);
+            settings.SessionCompactionModelId, settings.NoteLength, settings.NoteCategories, settings.EmbeddingModelId,
+            !settings.EmbeddingsEnabled ? "off" : settings.EmbeddingStatus);
     }
 
     private static string NormalizeReleaseChannel(string? candidate, string fallback)
@@ -717,9 +718,9 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         };
     }
 
-    private static Dictionary<string, string> BuildMemoryRawSettings(JsonElement body)
+    private Dictionary<string, string> BuildMemoryRawSettings(JsonElement body)
     {
-        var defaults = new GatewayMemorySettings();
+        var defaults = configurationProvider.GetCurrent().Memory;
 
         bool embeddingsEnabled = body.GetBoolProperty(
             "embeddingsEnabled",
@@ -749,6 +750,19 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ["memory.injection_token_budget"] = injectionTokenBudget.ToString(CultureInfo.InvariantCulture),
             ["memory.session_compaction_model_id"] = sessionCompactionModelId.Trim(),
         };
+        if (body.TryGetProperty("embeddingModelId", out var selection))
+        {
+            string selected = selection.ValueKind == JsonValueKind.String ? selection.GetString()!.Trim() : string.Empty;
+            if (embeddingsEnabled && !state.Models.ContainsKey(selected))
+                throw new ArgumentException("Choose a memory search model first.");
+            result["memory.embedding_model_id"] = selected;
+            if (selected != defaults.EmbeddingModelId || embeddingsEnabled != defaults.EmbeddingsEnabled)
+            {
+                result["memory.embedding_status"] = "building";
+                result["memory.embedding_index_key"] = string.Empty;
+                result["memory.embedding_cutoff"] = "2";
+            }
+        }
         if (body.TryGetProperty("compactionImageTokens", out JsonElement compactionImageTokens))
         {
             if (compactionImageTokens.ValueKind != JsonValueKind.Number || !compactionImageTokens.TryGetInt32(out int value) || value <= 0)

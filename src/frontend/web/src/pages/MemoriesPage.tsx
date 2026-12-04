@@ -47,7 +47,7 @@ export const MemoriesPage: React.FC = () => {
       <PageIntro
         kicker="Memory Workspace"
         title="Memories"
-        description="Search through past conversations and view long-term facts that agents remember between sessions."
+        description="See what each helper remembers. To save a note in chat, say 'Remember that...' followed by the detail."
       />
 
       <div className="workspace-grid-fill grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)]">
@@ -88,7 +88,7 @@ export const MemoriesPage: React.FC = () => {
               <>
                 {!!memoriesData.skippedExtractions?.length && (
                   <Alert>
-                    <p>After you deleted a memory, this helper skipped notes from work already in progress. Some may have been unrelated. You can teach the helper those details again.</p>
+                    <p>After you deleted a note, this helper skipped older suggestions to keep it from coming back. Open the conversation to review them.</p>
                     <ul>
                       {memoriesData.skippedExtractions.map(({ sessionId, count }) => {
                         const session = memoriesData.sessions.find(item => item.id === sessionId);

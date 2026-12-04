@@ -758,7 +758,7 @@ internal sealed record GatewayMemorySettingsResponse(
     int CompactionRecentExchanges,
     int CompactionSummaryTokens,
     string? SessionCompactionModelId,
-    int? NoteLength = null, string? NoteCategories = null);
+    int? NoteLength = null, string? NoteCategories = null, string? EmbeddingModelId = null, string? EmbeddingStatus = null);
 
 internal sealed record GatewayProviderCatalogItem(
     string Type,

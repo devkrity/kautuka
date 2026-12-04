@@ -81,22 +81,35 @@ public sealed class ModelMemoryFactExtractorTests
             new HeuristicMemoryFactExtractor(NullLogger<HeuristicMemoryFactExtractor>.Instance));
         string[] guests = ["Order a vegetarian lunch for my guest Priya today.", "Please get an aisle seat for Leo on this flight.",
             "For my visitor, make the coffee decaf today.", "Pack a gluten-free sandwich for my guest Sam."];
-        string[] controls = ["I always prefer aisle seats when I fly.", "My usual lunch is soup or salad."];
-        int empty = 0;
-        int retained = 0;
-        foreach (string message in guests.Concat(controls))
+        (string Message, string[] Values)[] controls =
+        [
+            ("I always prefer aisle seats when I fly.", ["aisle"]),
+            ("My usual lunch is soup or salad.", ["soup", "salad"]),
+            ("My usual coffee is decaf espresso.", ["decaf", "espresso"]),
+            ("My usual report format is PDF.", ["PDF"]),
+            ("My usual meeting day is Tuesday.", ["Tuesday"]),
+            ("My usual delivery location is the side gate.", ["side gate"])
+        ];
+        var failures = new List<string>();
+        for (int round = 1; round <= 3; round++)
         {
-            var facts = await extractor.ExtractAsync(client, "agent", "helper", "owner", message, "",
-                DateTimeOffset.UtcNow, TestContext.Current.CancellationToken);
-            var durable = facts.Where(f => f.Confidence >= new MemorySettings().FactPersistThreshold).ToList();
-            TestContext.Current.TestOutputHelper?.WriteLine($"{message} | {string.Join(", ", durable.Select(f => f.Content))}");
-            if (guests.Contains(message) && durable.Count == 0) empty++;
-            if (message == controls[0] && durable.Any(f => f.Content.Contains("aisle", StringComparison.OrdinalIgnoreCase))) retained++;
-            if (message == controls[1] && durable.Any(f => f.Content.Contains("soup", StringComparison.OrdinalIgnoreCase)
-                && f.Content.Contains("salad", StringComparison.OrdinalIgnoreCase))) retained++;
+            foreach (var (message, values) in controls.Concat(guests.Select(g => (g, Array.Empty<string>()))))
+            {
+                using var fixture = new ChatMemoryAssemblerTests.MemoryFixture();
+                new SqliteAgentDefinitionStore(fixture.Configuration).SaveDefinition("helper", new AgentDefinition { Id = "helper", Name = "Helper" });
+                var facts = await extractor.ExtractAsync(client, "agent", "helper", "owner", message, "",
+                    DateTimeOffset.UtcNow, TestContext.Current.CancellationToken);
+                var durable = facts.Where(f => f.Confidence >= new MemorySettings().FactPersistThreshold).ToArray();
+                fixture.Repository.UpsertMemoryFacts("helper", durable);
+                var stored = fixture.Repository.ListMemoryFacts("helper");
+                bool passed = values.Length == 0 ? stored.Count == 0 : stored.Any(f => f.OwnerUserId == "owner"
+                    && values.All(value => f.Content.Contains(value, StringComparison.OrdinalIgnoreCase)));
+                string result = $"{round} | {message} | {passed} | {string.Join(", ", facts.Select(f => $"{f.Source} {f.Confidence:F2} {f.Content}"))}";
+                TestContext.Current.TestOutputHelper?.WriteLine(result);
+                if (!passed) failures.Add(result);
+            }
         }
-        Assert.Equal(4, empty);
-        Assert.Equal(2, retained);
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
 
     private sealed class RecordingChatClient : IChatClient

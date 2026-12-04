@@ -6,7 +6,7 @@ namespace Kautuka.Gateway.Infrastructure.Configuration;
 
 internal static class SqliteAgentStoreSchema
 {
-    private const string schemaId = "agent-store-2026-12-04.2";
+    private const string schemaId = "agent-store-2026-12-04.3";
     private const string schemaId202608071 = "agent-store-2026-08-07.1";
     private const string dynamicVectorPrefix = "runtime_memory_embeddings_vec_";
     private static readonly ConcurrentDictionary<string, object> schemaLocks = new(StringComparer.OrdinalIgnoreCase);
@@ -60,6 +60,12 @@ internal static class SqliteAgentStoreSchema
                 {
                     using var upgrade = connection.BeginTransaction(deferred: false);
                     Execute(connection, upgrade, SqliteEmbeddedSql.AgentMemorySkipped);
+                    upgrade.Commit();
+                }
+                if (TryReadSchemaMarker(connection) == "agent-store-2026-12-04.2")
+                {
+                    using var upgrade = connection.BeginTransaction(deferred: false);
+                    Execute(connection, upgrade, SqliteEmbeddedSql.AgentMemoryDeletedClaims);
                     upgrade.Commit();
                 }
                 actual = ReadAuthoritativeSchema(connection);

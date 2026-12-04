@@ -79,14 +79,14 @@ public sealed class ChatMemoryAssemblerTests
         var original = Fact("job-a-0", "owner", "weekday lunch soup");
         var repository = fixture.Repository;
         string before = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O");
-        Assert.True(repository.UpsertMemoryFacts("shared-agent", [original], before));
+        Assert.NotEmpty(repository.UpsertMemoryFacts("shared-agent", [original], before));
         Assert.True(repository.DeleteMemoryFact("shared-agent", original.Id));
         var reopened = new SqliteAgentMemoryFactRepository(fixture.Database);
-        Assert.False(reopened.UpsertMemoryFacts("shared-agent", [original], before));
-        Assert.False(reopened.UpsertMemoryFacts("shared-agent", [original with { Id = "job-b-0", Content = "soup on workdays" }], before));
-        Assert.True(reopened.UpsertMemoryFacts("shared-agent", [original with { Id = "independent-owner", OwnerUserId = "other" }], before));
+        Assert.Empty(reopened.UpsertMemoryFacts("shared-agent", [original], before));
+        Assert.Empty(reopened.UpsertMemoryFacts("shared-agent", [original with { Id = "job-b-0", Content = "soup on workdays" }], before));
+        Assert.NotEmpty(reopened.UpsertMemoryFacts("shared-agent", [original with { Id = "independent-owner", OwnerUserId = "other" }], before));
         Assert.Empty(reopened.Search("shared-agent", "shared-agent", "owner", "soup", 0.6, 10, []));
-        Assert.True(reopened.UpsertMemoryFacts("shared-agent", [original with { Id = "job-c-0" }], DateTimeOffset.UtcNow.ToString("O")));
+        Assert.NotEmpty(reopened.UpsertMemoryFacts("shared-agent", [original with { Id = "job-c-0" }], DateTimeOffset.UtcNow.ToString("O")));
         Assert.Equal("job-c-0", Assert.Single(reopened.Search("shared-agent", "shared-agent", "owner", "soup", 0.6, 10, [])).Id);
     }
 
@@ -103,10 +103,28 @@ public sealed class ChatMemoryAssemblerTests
             Fact("pending-1", "owner", "Send invoices on Friday") with { SessionId = "conversation" },
         ];
         for (int attempt = 0; attempt < 2; attempt++)
-            Assert.False(repository.UpsertMemoryFacts("shared-agent", pending, DateTimeOffset.UnixEpoch.ToString("O")));
+            Assert.NotEmpty(repository.UpsertMemoryFacts("shared-agent", pending, DateTimeOffset.UnixEpoch.ToString("O")));
         var reopened = new SqliteAgentMemoryFactRepository(fixture.Database);
-        Assert.Equal(new SkippedMemoryExtraction("conversation", 2), Assert.Single(reopened.ListSkippedExtractions("shared-agent", "owner")));
+        Assert.Equal(new SkippedMemoryExtraction("conversation", 1), Assert.Single(reopened.ListSkippedExtractions("shared-agent", "owner")));
         Assert.Empty(reopened.ListSkippedExtractions("shared-agent", "other-owner"));
+        Assert.Equal("pending-1", Assert.Single(reopened.ListMemoryFacts("shared-agent")).Id);
+    }
+
+    [Fact]
+    public void SameSourceStatementWithNewIdTitleAndWordingCannotReviveDeletedNote()
+    {
+        using var fixture = new MemoryFixture();
+        const string message = "I usually want the window seat.";
+        var old = Fact("first", "owner", "User prefers window seats");
+        string? evidence = MemoryClaimEvidence.Identify(message, old, 1);
+        Assert.NotNull(evidence);
+        old = old with { EvidenceFingerprint = evidence };
+        fixture.Repository.UpsertMemoryFacts("shared-agent", [old]);
+        fixture.Repository.DeleteMemoryFact("shared-agent", old.Id);
+        var restatement = Fact("other-job", "owner", "Sit beside the glass when flying");
+        restatement = restatement with { EvidenceFingerprint = MemoryClaimEvidence.Identify(message, restatement, 1) };
+        Assert.Empty(fixture.Repository.UpsertMemoryFacts("shared-agent", [restatement], DateTimeOffset.UnixEpoch.ToString("O")));
+        Assert.Empty(fixture.Repository.ListMemoryFacts("shared-agent"));
     }
 
     [Fact]

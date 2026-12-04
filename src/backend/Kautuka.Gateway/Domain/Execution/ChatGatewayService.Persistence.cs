@@ -321,17 +321,21 @@ internal sealed partial class ChatGatewayService
                 if (toStore.Count > 0)
                 {
                     List<GatewayMemoryFact> stamped = toStore
-                        .Select((f, index) => f with { Id = $"{job.Id}-{index}", OwnerUserId = ownerUserId, SessionId = sessionId })
+                        .Select((f, index) => f with
+                        {
+                            Id = $"{job.Id}-{index}",
+                            OwnerUserId = ownerUserId,
+                            SessionId = sessionId,
+                            EvidenceFingerprint = MemoryClaimEvidence.Identify(job.UserMessage, f, facts.Count)
+                        })
                         .Where(f => !state.MemoryStore.TryGet(f.Id, out _))
                         .ToList();
                     if (stamped.Count == 0) return true;
-                    if (!state.UpsertAgentMemoryFacts(targetType, targetId, stamped, job.QueuedAt))
-                    {
-                        ChatGatewayServiceLog.PreDeletionExtractionSkipped(logger, stamped.Count, targetId);
-                        return true;
-                    }
-                    ChatGatewayServiceLog.FactExtractionPersisted(logger, stamped.Count);
-                    _ = memoryEmbeddingService.EnqueuePersistFacts(targetType, targetId, stamped);
+                    var saved = state.UpsertAgentMemoryFacts(targetType, targetId, stamped, job.QueuedAt);
+                    if (saved.Count != stamped.Count)
+                        ChatGatewayServiceLog.PreDeletionExtractionSkipped(logger, stamped.Count - saved.Count, targetId);
+                    ChatGatewayServiceLog.FactExtractionPersisted(logger, saved.Count);
+                    _ = memoryEmbeddingService.EnqueuePersistFacts(targetType, targetId, saved);
                 }
             }
             return true;

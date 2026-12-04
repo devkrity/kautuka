@@ -4,7 +4,7 @@
 
 **Owner:** Product architecture
 
-**Activation condition:** Compare each recall change against the labelled fixture before enabling it in the release. Claim-level deletion matching remains open.
+**Activation condition:** Compare each recall change against the labelled fixture before enabling it in the release. The first-release measurements below are historical; the follow-up adds explicit saves, individual claim matching and optional semantic recall.
 
 Implementation baseline: c62deb6, 4 December 2026.
 
@@ -109,9 +109,24 @@ Run the current [assembler](../../src/backend/Kautuka.Gateway/Domain/Memory/Chat
 
 Add conversational correction visible on the next new turn and a “which memories were used” view based on facts actually included in the prompt. Start attribution with an optional subject and the guest-order test. Keep a guest's lunch attached to the guest. Introduce effective dates and supersession history only when correction scenarios require historical answers.
 
+## Optional embedding recall after extraction validation
+
+The prefixed local Ollama 300M model qualified for an optional installation-wide administrator setting. It recovered 6/8 natural requests including lunch, preserved 8/8 exact lookups, and abstained on every unrelated and Caesar query. The 740M model recovered one more natural case. FTS5 remains the default for every installation.
+
+- Use scoped FTS5 first. Only an empty result may trigger a bounded embedding lookup. Persist the selected model identity, document/query formats and calibration cutoff together. The 300M experiment used a cosine cutoff of 0.4203595129368051 with search-result query and title/text document prefixes.
+- On a model change, calibrate on separate examples and rebuild from canonical SQLite facts. Keep recall lexical until the matching index is ready. Show the admin whether embeddings are off, building, ready or unavailable. Cover cancellations and an offline provider.
+- Validate turning the real admin setting on, switching models and switching it off through the installed application's network-access rules. Include owner isolation, latency, indexing, an allowed local endpoint and a denied endpoint. The isolated Envoy experiment qualified the candidate; the follow-up integration test uses the registered provider, the admin API, local Ollama, SQLite and the network controller.
+
+### Repeated extraction gate
+
+Six explicit owner preferences and four guest orders were each presented three times. Each turn used a fresh SQLite fixture. The gate required 18/18 owner facts with the expected values after the default 0.70 persistence threshold, and 12/12 guest turns with no durable owner fact. The shipped prompt with local phi4-mini retained 16/18 and rejected 12/12. The lunch fallback had confidence 0.65 on its two misses. Two instruction experiments failed and were discarded. With the same shipped prompt, local gemma4:e4b retained 18/18 and rejected 12/12. These measurements exercise the extractor and SQLite repository; the installed job queue and network policy need their own acceptance run. With the same gate, local gemma4:12b retained 17/18 owner preferences and rejected all 12 guest orders. Helper model choice still determines automatic extraction. Explicit saves bypass extraction.
+
+### Microsoft Agent Framework
+
+Kautuka uses the .NET framework's context-provider extension point to add bounded notes to a run. Keep selection, source ownership and approval snapshots in Gateway. Microsoft's chat-history memory provider stores and retrieves past messages by vector similarity. That serves a different need from extracting an editable owner preference. The .NET Foundry integration implements scoped durable fact and summary extraction as a managed Azure service. Microsoft advises authorizing the scope before access and waiting for asynchronous writes before relying on a saved memory. Kautuka can apply both principles with SQLite and its existing extraction queue. Preserve source wording and evaluate attribution where facts are first written. [Managed semantic memory](https://learn.microsoft.com/en-us/agent-framework/integrations/by-component/context-providers/microsoft-foundry). [Agent pipeline](https://learn.microsoft.com/agent-framework/concepts/agents/agent-pipeline) and [chat-history memory provider](https://learn.microsoft.com/en-us/agent-framework/concepts/agents/conversations/chat-history-memory-provider).
+
 ## Decisions deferred until measured
 
-- **Semantic recall.** If labelled paraphrase failures matter in real tasks, compare FTS5 alone with FTS5 plus one optional admin-configured embedding model for the installation. Use the same corpus, scope and prompt budget. Include provider outage, latency, cost and backfill before adopting the setting.
 - **Background consolidation.** Collect examples of duplicates or contradictory inferences that affect answers. If consolidation helps, preserve independent source evidence and ensure generated summaries cannot corroborate themselves. Evaluate it separately from retrieval.
 - The tracked [memory governance backlog](memory-governance-backlog.md) describes broader policy work. Its role and obligation machinery is outside this release.
 

@@ -320,7 +320,10 @@ internal sealed record GatewayMemoryFact(
     double Confidence,
     string CreatedAt,
     string UpdatedAt,
-    string? SessionId = null);
+    string? SessionId = null)
+{
+    internal string? EvidenceFingerprint { get; init; }
+}
 
 internal sealed record GatewayChatResult(
     string TargetType,

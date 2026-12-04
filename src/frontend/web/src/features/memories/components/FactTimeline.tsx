@@ -60,7 +60,7 @@ export function FactTimeline({
 
       {facts.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          No durable facts captured yet. Use explicit memory statements.
+          No saved notes yet. Tell your helper, “Remember that my usual lunch is soup or salad.”
         </p>
       ) : (
         <div className="space-y-3">

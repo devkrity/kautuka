@@ -139,6 +139,15 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         GatewaySession session = string.IsNullOrWhiteSpace(sessionId)
             ? await sessionLifecycleService.CreateSessionAsync(targetType, targetId, userId ?? string.Empty, cancellationToken, source).ConfigureAwait(false)
             : await sessionLifecycleService.EnsureSessionAsync(targetType, targetId, sessionId, userId ?? string.Empty, cancellationToken, source).ConfigureAwait(false);
+        if (ExplicitMemory.ReadCommand(message) is string note && allowMemoryWrites && targetType == "agent"
+            && !string.IsNullOrWhiteSpace(userId) && session.OwnerUserId == userId
+            && assetIds.Count == 0 && workspaceFilePaths.Count == 0
+            && (source?.ToUpperInvariant() is null or "CHAT" or "WEB" or "BROWSER" or "SLACK" or "TELEGRAM" or "CHANNEL" or "NARAD"))
+        {
+            var events = await SaveExplicitMemoryAsync(session, message, note, requestedRunId, requestedUserMessageId, source, cancellationToken).ConfigureAwait(false);
+            foreach (var item in events) yield return item;
+            yield break;
+        }
         // /compact shortcut: inline the response without entering the agent loop
         if (SessionCompactionService.IsCommand(message))
         {

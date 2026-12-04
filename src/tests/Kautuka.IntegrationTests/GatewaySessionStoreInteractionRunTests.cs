@@ -498,7 +498,7 @@ public sealed class GatewaySessionStoreInteractionRunTests
         Assert.Equal("fact-1", work.Fact.Id);
 
         Assert.Empty(state.AgentMemoryFactRepository.ListMemoryFacts("ops-agent"));
-        Assert.False(state.UpsertAgentMemoryFacts("agent", "ops-agent", [fact with { Id = "pending-0", SessionId = "source" }],
+        Assert.Empty(state.UpsertAgentMemoryFacts("agent", "ops-agent", [fact with { Id = "pending-0", SessionId = "source" }],
             DateTimeOffset.UnixEpoch.ToString("O")));
         var memories = store.GetMemories("agent", "ops-agent", "user-123");
         Assert.Empty(memories.Facts);

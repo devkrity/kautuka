@@ -53,7 +53,7 @@ internal sealed partial class AgentMemoryEmbeddingService(
         GatewayProvider resolvedProvider = provider!;
         string resolvedStorageLocatorKey = storageLocatorKey!;
 
-        IEmbeddingGenerator<string, Embedding<float>>? generator = await aiClientFactory
+        using IEmbeddingGenerator<string, Embedding<float>>? generator = await aiClientFactory
             .TryCreateEmbeddingGeneratorAsync(resolvedProvider.Id, resolvedProvider.Type, resolvedProvider.Settings, resolvedModel.ModelName, cancellationToken)
             .ConfigureAwait(false);
         if (generator is null)
@@ -62,21 +62,17 @@ internal sealed partial class AgentMemoryEmbeddingService(
             return;
         }
 
-        using IDisposable? nacScope = Kautuka.NetworkAccess.Client.NetworkAccessContext.Current is null
-            ? Kautuka.NetworkAccess.Client.NetworkAccessContext.BeginScope(
-                userId: string.IsNullOrWhiteSpace(agent!.OwnerUserId) ? "system" : agent.OwnerUserId,
-                agentId: agent.Id,
-                purpose: "memory-embedding",
-                service: "ai-model")
-            : null;
-
         try
         {
-            string modelKey = BuildModelKey(resolvedProvider.Id, resolvedModel.ModelName);
+            var profile = new MemorySearchModel(resolvedModel, resolvedProvider);
+            string modelKey = profile.Key;
             var records = new List<AgentMemoryEmbeddingRecord>(facts.Count);
             foreach (GatewayMemoryFact fact in facts)
             {
-                string sourceText = BuildEmbeddingSourceText(fact);
+                if (MemorySearchModel.Resolve(state, configProvider.GetCurrent().Memory)?.Key != modelKey) return;
+                using var scope = Kautuka.NetworkAccess.Client.NetworkAccessContext.BeginScope(
+                    userId: fact.OwnerUserId, agentId: targetId, purpose: "memory-embedding", service: "ai-model");
+                string sourceText = profile.Document(fact.Title, fact.Category, fact.Content);
                 GeneratedEmbeddings<Embedding<float>> generated = await generator
                     .GenerateAsync([sourceText], options: null, cancellationToken)
                     .ConfigureAwait(false);
@@ -85,7 +81,7 @@ internal sealed partial class AgentMemoryEmbeddingService(
                     continue;
                 }
 
-                float[] vector = generated[0].Vector.ToArray();
+                float[] vector = MemorySearchModel.UnitVector(generated[0].Vector);
                 if (vector.Length == 0)
                 {
                     continue;
@@ -143,7 +139,7 @@ internal sealed partial class AgentMemoryEmbeddingService(
     private bool TryResolveAgentRuntime(string agentId, out GatewayAgent? agent, out GatewayModel? model, out GatewayProvider? provider, out string? storageLocatorKey)
     {
         if (!state.Agents.TryGetValue(agentId, out agent)
-            || !state.Models.TryGetValue(agent.ModelId, out model)
+            || !state.Models.TryGetValue(configProvider.GetCurrent().Memory.EmbeddingModelId ?? string.Empty, out model)
             || !state.Providers.TryGetValue(model.ProviderId, out provider)
             || !state.AgentStorageLocators.TryGetValue(agentId, out storageLocatorKey))
         {
@@ -174,7 +170,6 @@ internal sealed partial class AgentMemoryEmbeddingService(
         return builder.ToString();
     }
 
-    private static string BuildModelKey(string providerId, string modelName) => $"{providerId}:{modelName}";
 
     [LoggerMessage(EventId = 160, Level = LogLevel.Information, Message = "Persisted {Count} memory embedding(s) for agent {AgentId} using {ModelKey}")]
     private static partial void LogEmbeddingsPersisted(ILogger logger, int count, string agentId, string modelKey);

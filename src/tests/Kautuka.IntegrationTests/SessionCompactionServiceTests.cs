@@ -138,6 +138,24 @@ public sealed partial class NativeToolApprovalTests
     }
 
     [Fact]
+    public async Task ExplicitMemoryCommandCommitsAnEditableOwnerNote()
+    {
+        var model = new CompactionModel();
+        var (host, session, _) = await StartChatAsync(new CompactionConfiguration(), model,
+            AIFunctionFactory.Create(() => "unused", "lookup"));
+        await using var fixture = host;
+        await SendTurnAsync(fixture.Services, session, "Remember that my usual lunch is soup or salad.");
+        var state = fixture.Services.GetRequiredService<GatewayState>();
+        var fact = Assert.Single(state.AgentMemoryFactRepository.ListMemoryFacts(state.AgentStorageLocators[session.TargetId]));
+        Assert.Equal(session.OwnerUserId, fact.OwnerUserId);
+        Assert.Equal("my usual lunch is soup or salad.", fact.Content);
+        Assert.Equal("owner", fact.Source);
+        Assert.NotEmpty(state.UpsertAgentMemoryFacts("agent", session.TargetId, [fact with { Content = "I prefer soup." }]));
+        Assert.True(state.DeleteAgentMemoryFact(fact));
+        Assert.Empty(state.AgentMemoryFactRepository.ListMemoryFacts(state.AgentStorageLocators[session.TargetId]));
+    }
+
+    [Fact]
     public async Task CompactionSurvivesMetadataWriteFailureAndNextModelRequestGetsExactRecentToolHistory()
     {
         var config = new CompactionConfiguration();
