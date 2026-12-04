@@ -10,7 +10,7 @@ internal interface IChatMemoryAssembler
 }
 
 internal sealed partial class ChatMemoryAssembler(
-    IGatewayMemoryStore memoryStore,
+    IAgentMemoryFactRepository repository,
     IMemoryScopePolicy scopePolicy,
     IPlatformConfigurationProvider configProvider,
     GatewayState state,
@@ -23,44 +23,29 @@ internal sealed partial class ChatMemoryAssembler(
     public async Task<IReadOnlyList<InjectedMemoryFact>> AssembleAsync(string targetType, string targetId, string? queryText, string? actingUserId, CancellationToken cancellationToken = default)
     {
         IReadOnlyList<GatewayMemoryScope> scopes = scopePolicy.GetReadScopes(targetType, targetId);
-        double injectThreshold = configProvider.GetCurrent().Memory.FactInjectThreshold;
-
+        if (string.IsNullOrWhiteSpace(actingUserId) || string.IsNullOrWhiteSpace(queryText)) return [];
+        MemorySettings limits = configProvider.GetCurrent().Memory;
         var facts = new List<InjectedMemoryFact>();
-        IReadOnlyList<GatewayMemoryFact> available = [.. scopes.SelectMany(scope => memoryStore.List(scope.TargetType, scope.TargetId))
-            .Where(fact => BelongsToActingUser(fact, actingUserId))];
-        IReadOnlyList<AgentMemorySearchHit> hits = await FindMemoryHitsAsync(targetType, targetId, queryText, actingUserId, cancellationToken).ConfigureAwait(false);
-        foreach (GatewayMemoryFact fact in OrderFacts(available, hits))
+        foreach (GatewayMemoryScope scope in scopes)
         {
-            if (fact.Confidence < injectThreshold)
+            string locator = state.AgentStorageLocators.TryGetValue(scope.TargetId, out string? registered)
+                ? registered : agentDefinitionStore.GetStorageLocatorKey(scope.TargetId);
+            IReadOnlyList<AgentMemorySearchHit> hits = await FindMemoryHitsAsync(scope.TargetType, scope.TargetId, queryText, actingUserId, cancellationToken).ConfigureAwait(false);
+            var candidates = repository.Search(locator, scope.TargetId, actingUserId, queryText, limits.FactInjectThreshold,
+                Math.Clamp(limits.MaxInjectedFacts, 0, 100), hits.Select(hit => hit.FactId).ToArray());
+            foreach (GatewayMemoryFact fact in candidates)
             {
-                continue;
+                facts.Add(new InjectedMemoryFact(
+                    SourceScope: fact.TargetType,
+                    SourceId: fact.TargetId,
+                    Title: fact.Title,
+                    Content: fact.Content,
+                    Category: fact.Category,
+                    UpdatedAt: fact.UpdatedAt));
             }
-
-            facts.Add(new InjectedMemoryFact(
-                SourceScope: fact.TargetType,
-                SourceId: fact.TargetId,
-                Title: fact.Title,
-                Content: fact.Content,
-                Category: fact.Category,
-                UpdatedAt: fact.UpdatedAt));
         }
 
         return [.. facts.DistinctBy(BuildDedupeKey, StringComparer.OrdinalIgnoreCase)];
-    }
-
-    internal static IEnumerable<GatewayMemoryFact> OrderFacts(
-        IReadOnlyList<GatewayMemoryFact> facts, IReadOnlyList<AgentMemorySearchHit> hits)
-    {
-        var scores = hits.ToDictionary(static hit => hit.FactId, static hit => hit.Score, StringComparer.Ordinal);
-        var ranked = facts.Where(fact => scores.ContainsKey(fact.Id))
-            .OrderByDescending(fact => scores[fact.Id])
-            .ThenByDescending(GetSortTimestamp)
-            .ThenBy(static fact => fact.Id, StringComparer.Ordinal)
-            .ToList();
-
-        return ranked.Count > 0
-            ? ranked
-            : facts.OrderBy(static fact => fact.TargetId, StringComparer.OrdinalIgnoreCase).ThenByDescending(GetSortTimestamp);
     }
 
     private async Task<IReadOnlyList<AgentMemorySearchHit>> FindMemoryHitsAsync(
@@ -137,10 +122,6 @@ internal sealed partial class ChatMemoryAssembler(
             storageLocatorKey, modelKey, generated[0].Vector.Span, maxVectorFacts, actingUserId);
     }
 
-    private static bool BelongsToActingUser(GatewayMemoryFact fact, string? actingUserId)
-        => !string.IsNullOrWhiteSpace(actingUserId)
-            && string.Equals(fact.OwnerUserId, actingUserId, StringComparison.Ordinal);
-
     internal static bool IsEmbeddingRankingEnabled(bool embeddingsEnabled, string targetType, string? queryText)
         => embeddingsEnabled
             && !string.IsNullOrWhiteSpace(queryText)
@@ -171,11 +152,6 @@ internal sealed partial class ChatMemoryAssembler(
             fact.Category,
             fact.Title,
             fact.Content);
-
-    private static DateTimeOffset GetSortTimestamp(GatewayMemoryFact fact)
-        => DateTimeOffset.TryParse(fact.UpdatedAt, out DateTimeOffset parsed)
-            ? parsed
-            : DateTimeOffset.MinValue;
 
     [LoggerMessage(EventId = 163, Level = LogLevel.Debug, Message = "Embedding retrieval unavailable for agent {AgentId} using model {ModelName}; falling back to non-vector memory injection")]
     private static partial void LogEmbeddingRetrievalUnavailable(ILogger logger, string agentId, string modelName);

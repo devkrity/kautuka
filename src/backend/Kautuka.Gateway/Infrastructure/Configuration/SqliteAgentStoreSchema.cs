@@ -6,7 +6,7 @@ namespace Kautuka.Gateway.Infrastructure.Configuration;
 
 internal static class SqliteAgentStoreSchema
 {
-    private const string schemaId = "agent-store-2026-09-21.1";
+    private const string schemaId = "agent-store-2026-12-04.2";
     private const string schemaId202608071 = "agent-store-2026-08-07.1";
     private const string dynamicVectorPrefix = "runtime_memory_embeddings_vec_";
     private static readonly ConcurrentDictionary<string, object> schemaLocks = new(StringComparer.OrdinalIgnoreCase);
@@ -31,11 +31,14 @@ internal static class SqliteAgentStoreSchema
             Dictionary<(string Type, string Name), string> actual = ReadAuthoritativeSchema(connection);
             if (actual.Count == 0)
             {
+                using var initialize = connection.BeginTransaction(deferred: false);
                 using var create = connection.CreateCommand();
+                create.Transaction = initialize;
 #pragma warning disable CA2100 // Versioned embedded SQL; never contains external input.
                 create.CommandText = SqliteEmbeddedSql.AgentStoreCurrent;
 #pragma warning restore CA2100
                 create.ExecuteNonQuery();
+                initialize.Commit();
                 actual = ReadAuthoritativeSchema(connection);
             }
             else
@@ -47,6 +50,18 @@ internal static class SqliteAgentStoreSchema
                 }
 
                 MovePreviousJournalToCurrent(connection);
+                if (TryReadSchemaMarker(connection) == "agent-store-2026-09-21.1")
+                {
+                    using var upgrade = connection.BeginTransaction(deferred: false);
+                    Execute(connection, upgrade, SqliteEmbeddedSql.AgentMemorySearch);
+                    upgrade.Commit();
+                }
+                if (TryReadSchemaMarker(connection) == "agent-store-2026-12-04.1")
+                {
+                    using var upgrade = connection.BeginTransaction(deferred: false);
+                    Execute(connection, upgrade, SqliteEmbeddedSql.AgentMemorySkipped);
+                    upgrade.Commit();
+                }
                 actual = ReadAuthoritativeSchema(connection);
             }
 

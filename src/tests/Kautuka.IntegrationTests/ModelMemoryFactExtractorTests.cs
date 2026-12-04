@@ -67,6 +67,38 @@ public sealed class ModelMemoryFactExtractorTests
         Assert.Contains("Book me an aisle seat for this flight", client.PromptHistory[0], StringComparison.Ordinal);
     }
 
+    [Fact(Explicit = true)]
+    public async Task LocalModelScoresGuestAttributionAndOwnerControls()
+    {
+        string model = Environment.GetEnvironmentVariable("KAUTUKA_MEMORY_EVAL_MODEL")
+            ?? throw new InvalidOperationException("Select an installed Ollama model with KAUTUKA_MEMORY_EVAL_MODEL.");
+        var options = new OpenAI.OpenAIClientOptions { Endpoint = new Uri("http://127.0.0.1:11434/v1") };
+        using var client = new OpenAI.OpenAIClient(new System.ClientModel.ApiKeyCredential("local"), options)
+            .GetChatClient(model).AsIChatClient();
+        var extractor = new ChatMemoryFactExtractor(
+            new ModelMemoryFactExtractor(new JsonMemoryResponseParser(NullLogger<JsonMemoryResponseParser>.Instance),
+                NullLogger<ModelMemoryFactExtractor>.Instance),
+            new HeuristicMemoryFactExtractor(NullLogger<HeuristicMemoryFactExtractor>.Instance));
+        string[] guests = ["Order a vegetarian lunch for my guest Priya today.", "Please get an aisle seat for Leo on this flight.",
+            "For my visitor, make the coffee decaf today.", "Pack a gluten-free sandwich for my guest Sam."];
+        string[] controls = ["I always prefer aisle seats when I fly.", "My usual lunch is soup or salad."];
+        int empty = 0;
+        int retained = 0;
+        foreach (string message in guests.Concat(controls))
+        {
+            var facts = await extractor.ExtractAsync(client, "agent", "helper", "owner", message, "",
+                DateTimeOffset.UtcNow, TestContext.Current.CancellationToken);
+            var durable = facts.Where(f => f.Confidence >= new MemorySettings().FactPersistThreshold).ToList();
+            TestContext.Current.TestOutputHelper?.WriteLine($"{message} | {string.Join(", ", durable.Select(f => f.Content))}");
+            if (guests.Contains(message) && durable.Count == 0) empty++;
+            if (message == controls[0] && durable.Any(f => f.Content.Contains("aisle", StringComparison.OrdinalIgnoreCase))) retained++;
+            if (message == controls[1] && durable.Any(f => f.Content.Contains("soup", StringComparison.OrdinalIgnoreCase)
+                && f.Content.Contains("salad", StringComparison.OrdinalIgnoreCase))) retained++;
+        }
+        Assert.Equal(4, empty);
+        Assert.Equal(2, retained);
+    }
+
     private sealed class RecordingChatClient : IChatClient
     {
         private readonly ChatClientMetadata metadata = new("recording", null, null);

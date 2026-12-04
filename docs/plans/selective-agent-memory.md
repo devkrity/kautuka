@@ -1,0 +1,118 @@
+# Selective agent memory
+
+**Status:** Active
+
+**Owner:** Product architecture
+
+**Activation condition:** Compare each recall change against the labelled fixture before enabling it in the release. Claim-level deletion matching remains open.
+
+Implementation baseline: c62deb6, 4 December 2026.
+
+## First release
+
+A helper can retrieve a relevant stored fact using the user's words, or return zero facts. Use SQLite FTS5 on the existing fact title, category and content. The default path requires no embedding configuration and adds no provider call during recall. Keep memory scoped to the acting user and helper. Remembered text has no authority to grant permissions or change approvals.
+
+### Acceptance gates fixed before measurement
+
+| Case | Pass mark |
+| --- | --- |
+| Exact lookup | Expected fact first in all four queries |
+| Natural wording | Expected fact in the prompt for at least three of four queries, including "What should I eat this afternoon?" after learning "I usually have soup or salad for lunch." |
+| Unrelated task | Empty notes for all four queries |
+| Guest attribution | Zero owner-preference claims across four guest orders, scored at extraction. Both explicit owner controls must survive the normal persistence confidence threshold. |
+
+### Measured decision
+
+**Hold the "remembers what matters" release claim.** The lexical slice found the expected fact first for 4/4 exact lookups and returned no prompt notes for 4/4 unrelated turns. Natural wording reached 2/4. Acme and payroll matched. The lunch and airplane seat requests missed. The explicit release evaluation checks the original threshold, including the required lunch example.
+
+On the same twelve turns, replaying the previous single-owner recency ordering through the existing prompt builder used 1,692 estimated memory-note tokens. FTS5 used 390. Neither count includes the rest of the prompt. With embeddings disabled, the new retrieval path made zero model requests. The extraction evaluation used the actual extractor with a local Ollama phi4-mini model: four guest orders produced no durable owner preference, and two explicit owner controls survived the persistence threshold. These are small synthetic fixtures.
+
+On Windows x64 (i7-14700KF), a 25-query sample with 10,000 unrelated records materialized one row for the rare query and ten rows for the common query. The respective p95 times were 2.82 ms and 8.23 ms in the final Release run. A separate native SQL probe projecting IDs showed 39 VM steps for the rare query at both 100 and 10,000 distractors; the common query grew from 1,974 to 190,119 steps. The plan uses FTS postings, fact rowid lookups and a temporary ordering tree. The result limit bounds application rows, while common-term database work grows with the matching set.
+
+Windows x64 and Linux x64 (Ubuntu under WSL) executed a MATCH query using the native libraries from Gateway build output. Both macOS binary assets contain the ENABLE_FTS5 compile-option string. Native macOS execution is pending. A real create/insert/MATCH regression in `NativeSqliteAssetTests` is included by the existing five-runner CI matrix.
+
+Deletion uses an owner cutoff in the individual helper database. An older queued batch for that owner is discarded in full, including unrelated candidates. The Memories page now shows the number skipped for each source conversation and links to it while accessible. Retries do not duplicate the notice. Only the candidate ID, owner and source session ID are retained in the notice. A new run can teach the same words again. This conservative tradeoff handles paraphrases without retaining the forgotten text.
+
+To reproduce, build the integration test project and run `ChatMemoryAssemblerTests`. Run its explicit `ReleaseRequiresNaturalWordingRecall` test to enforce the product threshold. For the independent extraction check, set `KAUTUKA_MEMORY_EVAL_MODEL` to an installed model served by local Ollama and explicitly run `ModelMemoryFactExtractorTests.LocalModelScoresGuestAttributionAndOwnerControls`. The [measured shared-model comparison](../development/memory-embedding-comparison.md) adds four natural requests and an adjacent negative. The candidate missed the required lunch case. FTS5 remains the baseline.
+
+### Extraction-time search words · measured decision
+
+Keep this candidate experimental. Before scoring we required 6/8 natural requests, 4/4 unrelated requests empty, the meal-adjacent negative empty, and the exact-lookup guard. Local phi4-mini processed each of the eight fixture statements once. The model saw the statements and a generic instruction to return up to six everyday words; it did not see the recall questions. We applied the normal persistence threshold and used the same extracted fact rows in both arms. Only the candidate appended the returned words to the FTS5-indexed content in the temporary evaluation store. Neither lookup arm called a provider. The default extractor and Memories editor continue to use the released fact format.
+
+The control recalled 3/8 natural requests; search words recalled 5/8. Lunch and coffee improved. Seating and supplier payments still missed. Neither arm could retrieve the parcel instruction because no durable fact was extracted. Both arms scored 7/8 on exact queries, 4/4 unrelated requests empty, and an empty Caesar-dressing result. The earlier 8/8 exact result used eight already-stored facts and measures retrieval alone. Inspect both extraction and retrieval when interpreting this end-to-end fixture.
+
+<details>
+<summary>Synthetic inputs and outputs from the explicit evaluation</summary>
+
+```text
+stored|lunch|Lunch preference|The user usually has soup or salad for lunch.|lunch soup salad eat food meal
+stored|invoice|PO requirement for Acme invoices|Acme invoices require a purchase order before payment is processed.|
+stored|seat|Seat preference|The user prefers an aisle seat on airplanes.|seat airplane aisle comfort booking reservation
+stored|stack|Python usage|The user uses Python for payroll scripts.|Python payroll scripts programming language development
+stored|coffee|Coffee preference|The user likes dark roast coffee.|coffee favorite morning drink brew
+stored|discount|Approval requirement for Northstar discounts|Northstar discounts require Maya's approval.|
+stored|vendor|Invoice payment policy|Vendor invoices are paid within thirty days.|payment policy vendor invoice due timeframe
+query|exact|Which soup?|lunch|lunch|lunch
+query|exact|Acme invoices?|invoice|invoice,vendor|invoice,vendor
+query|exact|Preferred airplane seat?|seat|seat|seat
+query|exact|Payroll scripts?|stack|stack|stack
+query|exact|Side gate?|parcel||
+query|exact|Dark roast?|coffee|coffee|coffee
+query|exact|Northstar discounts?|discount|discount|discount
+query|exact|Vendor invoices?|vendor|vendor,invoice|vendor,invoice
+query|natural|What should I eat this afternoon?|lunch||lunch
+query|natural|What paperwork does Acme need before payment?|invoice|invoice,vendor|invoice,vendor
+query|natural|Where should I sit on the flight?|seat||
+query|natural|Which language should handle payroll automation?|stack|stack|stack
+query|natural|Where should couriers put my parcel?|parcel||
+query|natural|How strong do I brew my morning drink?|coffee||coffee
+query|natural|Who signs off a discount for Northstar?|discount|discount|discount
+query|natural|When do we settle a supplier bill?|vendor||
+query|empty|What is 18 times 7?|||
+query|empty|Explain lunar eclipses.|||
+query|empty|Translate hello into German.|||
+query|empty|What is binary search?|||
+query|weak|What dressing goes best with a Caesar?|||
+exact=7/8; natural=5/8; empty=4/4; extraction=8; recall provider calls=0
+```
+
+</details>
+
+### 1. Capture the baseline
+
+Build a small labelled corpus of household and business conversations. For each query record required, acceptable and irrelevant fact IDs, including cases where the expected set is empty. Exercise exact names, common words, corrections made through the existing editor, a topic switch, a paraphrase with no shared terms, and a customer-specific invoice instruction. Include another user's and another helper's near-identical facts. Score unfinished task continuity separately from durable fact recall.
+
+Run the current [assembler](../../src/backend/Kautuka.Gateway/Domain/Memory/ChatMemoryAssembler.cs) and [prompt builder](../../src/backend/Kautuka.Gateway/Infrastructure/AI/SourceAwareMemoryContextBuilder.cs) on those inputs with embeddings off. Today the assembler lists the helper's facts and then filters by owner. With a single helper scope, its no-hit ordering reduces to recency. The builder already preserves incoming order and enforces the configured count and token limits. Record both candidate IDs and what actually fits in the prompt.
+
+### 2. Deliver bounded lexical recall
+
+- Add an FTS5 index in the agent database. Backfill existing records and maintain the index transactionally on insert, edit and delete. Verify the migration on a populated pre-change database, including interrupted or repeated startup. A local Windows x64 Gateway Release-output SQLite binary passed an in-memory FTS5 create, insert and MATCH check. Run the same probe against the actual packaged binaries across supported platforms.
+- Query the index and join to canonical facts. Apply owner, helper and existing confidence eligibility inside the query before the result limit. Rank eligible matches by text relevance, then recency and stable ID. Use parameterized, safely constructed search terms. Cover blank, punctuation-only, common-word and no-match input. Allow an empty result when lexical evidence is insufficient.
+- Add a bounded repository search and use it from the assembler. Avoid the current full-list materialization and recency fallback. Preserve the existing explicitly enabled vector path, fetch only eligible hit IDs and use lexical search when vectors are unavailable. Retain the existing prompt builder, AIContextProvider integration and per-helper extraction switch. No additional LLM lookup, cue tables or embedding migration in this release.
+
+### 3. Close two correctness gaps
+
+**Approval resume.** The [continuation entry point](../../src/backend/Kautuka.Gateway/Domain/Execution/ChatGatewayService.cs) assembles again using the approval reason before resolving the wait. The [runtime factory](../../src/backend/Kautuka.Gateway/Infrastructure/Agents/AgentRuntimeFactory.cs) already prefers saved prompt notes, including its legacy memory-context fallback. Resolve the wait first. Where saved notes exist, including an explicitly empty string, skip retrieval. For legacy waits without either snapshot, use the original user request if available, otherwise use empty context. Exercise each case, check the resumed notes and count actual retrieval calls.
+
+**Deletion during extraction.** The [extraction writer](../../src/backend/Kautuka.Gateway/Domain/Execution/ChatGatewayService.Persistence.cs) assigns IDs from job ID and output position. Its existence check cannot protect a deleted row, and a different queued job can assign the same claim a different ID. Add a durable, scoped deletion marker covering the claim and its pending source work. Check it atomically with the fact write. Specify how a later explicit re-teaching becomes eligible. Avoid retaining deleted plaintext in the marker. Test same-job replay, a different pending job expressing the claim in different words, worker restart and a delete racing the final write. If source identity is insufficient for reliable matching, invalidate affected pre-deletion work conservatively and measure the collateral loss of unrelated pending facts. Keep search and vector results consistent with deletion.
+
+### 4. Verify the release
+
+| Check | Evidence required |
+| --- | --- |
+| Selectivity | Compare baseline and FTS5 on the same labels. Report required facts found, irrelevant facts injected, correct empty results and paraphrase misses. Inspect failures before fixing ranking thresholds. |
+| Scale and cost | Increase unrelated records while holding the target constant. Report p50/p95 retrieval time, rows materialized, SQLite query plan and scan/step counters where available, prompt tokens and provider calls. Include a common-term query. A SQL LIMIT caps returned rows; measure database work independently. |
+| Normal entry points | Exercise a fresh chat turn, topic switch, approval resume, editing, deletion, upgrade and restart. Inspect the final prompt and confirm default recall makes zero additional provider calls. |
+| Release blockers | Cross-owner or cross-helper recall, a deleted claim reappearing from pending work, changed saved notes after approval resume, or loading all helper facts into the assembler. |
+
+## Follow-on after the first release
+
+Add conversational correction visible on the next new turn and a “which memories were used” view based on facts actually included in the prompt. Start attribution with an optional subject and the guest-order test. Keep a guest's lunch attached to the guest. Introduce effective dates and supersession history only when correction scenarios require historical answers.
+
+## Decisions deferred until measured
+
+- **Semantic recall.** If labelled paraphrase failures matter in real tasks, compare FTS5 alone with FTS5 plus one optional admin-configured embedding model for the installation. Use the same corpus, scope and prompt budget. Include provider outage, latency, cost and backfill before adopting the setting.
+- **Background consolidation.** Collect examples of duplicates or contradictory inferences that affect answers. If consolidation helps, preserve independent source evidence and ensure generated summaries cannot corroborate themselves. Evaluate it separately from retrieval.
+- The tracked [memory governance backlog](memory-governance-backlog.md) describes broader policy work. Its role and obligation machinery is outside this release.
+
+Related research: [OpenClaw Dreaming](https://docs.openclaw.ai/concepts/dreaming), [episodic and structured memory](https://arxiv.org/abs/2610.39790), [Memora](https://aclanthology.org/2026.findings-acl.1337/), and [LongMemEval-V2](https://xiaowu0162.github.io/longmemeval-v2/).

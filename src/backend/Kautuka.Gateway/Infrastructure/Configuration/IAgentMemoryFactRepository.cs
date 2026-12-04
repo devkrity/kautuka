@@ -7,7 +7,11 @@ internal interface IAgentMemoryFactRepository
 {
     IReadOnlyList<GatewayMemoryFact> ListMemoryFacts(string storageLocatorKey);
 
-    void UpsertMemoryFacts(string storageLocatorKey, IReadOnlyList<GatewayMemoryFact> facts);
+    bool UpsertMemoryFacts(string storageLocatorKey, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null);
+
+    IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query, double confidence, int limit, IReadOnlyList<string> hitIds);
+
+    SkippedMemoryExtraction[] ListSkippedExtractions(string locator, string owner);
 
     bool DeleteMemoryFact(string storageLocatorKey, string factId);
 }

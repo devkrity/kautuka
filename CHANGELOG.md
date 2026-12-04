@@ -9,6 +9,12 @@ upgrade path.
 
 ## [Unreleased]
 
+### Agent memory
+
+- Helpers now search saved facts by words in their title, category, or content. They can leave the memory section empty for unrelated requests. A question phrased with different words can still miss the fact.
+- Resuming an approval reuses the notes saved for that run, including an empty set.
+- After you delete a fact, older extraction jobs for that helper and owner can also skip unrelated notes. The Memories page shows the skipped count and links to the source conversation when available. Matching deletions to individual claims remains open.
+
 ### Security
 
 - Sandbox proxy settings are now ignored because all outbound traffic goes through Kautuka's network access control. Admins can remove them from Sandbox environment settings on the Workspace tab in Advanced.

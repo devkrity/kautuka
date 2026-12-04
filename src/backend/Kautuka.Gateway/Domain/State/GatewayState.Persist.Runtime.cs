@@ -20,15 +20,31 @@ internal sealed partial class GatewayState
     internal void UpdateAgentRuntimeRun(GatewayRun run)
         => agentRuntimeRunRepository.UpdateRuntimeRun(ResolveAgentRuntimeStorageLocator(run.TargetType, run.TargetId), run);
 
-    internal void UpsertAgentMemoryFacts(string targetType, string targetId, IReadOnlyList<GatewayMemoryFact> facts)
+    private readonly object memoryWriteLock = new();
+
+    internal bool UpsertAgentMemoryFacts(string targetType, string targetId, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null)
     {
         string storageLocatorKey = ResolveAgentRuntimeStorageLocator(targetType, targetId);
-        agentMemoryFactRepository.UpsertMemoryFacts(storageLocatorKey, facts);
-        memoryStore.AddRange(targetType, targetId, facts);
+        lock (memoryWriteLock)
+        {
+            if (!agentMemoryFactRepository.UpsertMemoryFacts(storageLocatorKey, facts, queuedAt)) return false;
+            memoryStore.AddRange(targetType, targetId, facts);
+            return true;
+        }
     }
 
+    internal SkippedMemoryExtraction[] ListSkippedMemoryExtractions(string agentId, string ownerUserId)
+        => agentMemoryFactRepository.ListSkippedExtractions(ResolveAgentRuntimeStorageLocator("agent", agentId), ownerUserId);
+
     internal bool DeleteAgentMemoryFact(GatewayMemoryFact fact)
-        => agentMemoryFactRepository.DeleteMemoryFact(ResolveAgentRuntimeStorageLocator(fact.TargetType, fact.TargetId), fact.Id);
+    {
+        lock (memoryWriteLock)
+        {
+            if (!agentMemoryFactRepository.DeleteMemoryFact(ResolveAgentRuntimeStorageLocator(fact.TargetType, fact.TargetId), fact.Id)) return false;
+            memoryStore.Remove(fact.Id);
+            return true;
+        }
+    }
 
     private string ResolveAgentRuntimeStorageLocator(GatewaySession session)
         => ResolveAgentRuntimeStorageLocator(session.TargetType, session.TargetId);

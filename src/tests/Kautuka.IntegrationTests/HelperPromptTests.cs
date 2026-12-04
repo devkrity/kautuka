@@ -177,8 +177,10 @@ public sealed class HelperPromptTests
             new("old", "agent", "helper", "owner", "Invoice reference", exact, "general", "model", 0.9,
                 "2025-01-01T00:00:00Z", "2025-01-01T00:00:00Z"),
         ];
-        AgentMemorySearchHit[] matches = [new("new", 0.1, ""), new("old", 1.0, "")];
-        var ranked = ChatMemoryAssembler.OrderFacts(facts, matches).Select(fact => new InjectedMemoryFact(
+        using var fixture = new ChatMemoryAssemblerTests.MemoryFixture();
+        fixture.Repository.UpsertMemoryFacts("helper", facts);
+        var ranked = fixture.Repository.Search("helper", "helper", "owner", "invoice reference", 0.6, 10, [])
+            .Select(fact => new InjectedMemoryFact(
             fact.TargetType, fact.TargetId, fact.Title, fact.Content, fact.Category, fact.UpdatedAt)).ToArray();
         var config = new FixedConfiguration(new MemorySettings { MaxInjectedFacts = 1 });
         string notes = new SourceAwareMemoryContextBuilder(new DefaultMemoryFactFormatter(config), config).Build(ranked);

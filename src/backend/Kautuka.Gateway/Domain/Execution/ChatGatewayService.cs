@@ -305,11 +305,6 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         };
 
         bool captureMessageContent = state.SystemSettings.CaptureMessageContent;
-        IReadOnlyList<InjectedMemoryFact> memoryFacts;
-        using (GatewayFailureDiagnostics.BeginCapture(captureMessageContent))
-        {
-            memoryFacts = await memoryAssembler.AssembleAsync(targetType, targetId, continuationApprovalResponse.Reason, userId, cancellationToken).ConfigureAwait(false);
-        }
         sessions.TryGetSession(sessionId, out GatewaySession? continuationSession);
 
         AgentContinuationRequest? continuationRequest = null;
@@ -348,6 +343,13 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         requestContext = (requestContext ?? new AgentRequestContext()) with { CaptureMessageContent = captureMessageContent };
         string originalUserMessage = RunUserMessageResolver.Resolve(state.AgentDefinitionStore, sessions,
             targetId, sessionId, waitState?.RunId ?? continuationApprovalResponse.RunId, continuationApprovalResponse.ToolCallId) ?? string.Empty;
+        var savedBehavior = AgentRuntimeFactory.DeserializeEffectiveBehavior(continuationRequest?.EffectiveBehaviorJson);
+        IReadOnlyList<InjectedMemoryFact> memoryFacts = [];
+        if ((savedBehavior?.PromptSnapshot?.Notes ?? savedBehavior?.MemoryContext) is null && originalUserMessage.Length > 0)
+        {
+            using var capture = GatewayFailureDiagnostics.BeginCapture(captureMessageContent);
+            memoryFacts = await memoryAssembler.AssembleAsync(targetType, targetId, originalUserMessage, userId, cancellationToken).ConfigureAwait(false);
+        }
         IAsyncEnumerable<NaradPersistedEvent> stream =
             agentChatService.StreamAsync(targetId, sessionId, userId, "hitl", originalUserMessage, null, [], [], memoryFacts, continuationApprovalResponse, continuationRequest, requestContext, cancellationToken);
 
@@ -397,7 +399,7 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
                         sessionId,
                         originalUserMessage,
                         done.Result.Response,
-                        captureMessageContent);
+                        captureMessageContent, waitState?.RunId ?? continuationApprovalResponse.RunId ?? continuationRun.Id);
                 }
 
                 if (waitState is not null)
@@ -562,7 +564,7 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         if (queueFacts)
         {
             QueueFactExtraction(result.TargetType, result.TargetId, sessionId, userMessage, result.Response,
-                captureMessageContent ?? GatewayFailureDiagnostics.CaptureEnabled(state.SystemSettings.CaptureMessageContent));
+                captureMessageContent ?? GatewayFailureDiagnostics.CaptureEnabled(state.SystemSettings.CaptureMessageContent), run.Id);
         }
     }
 

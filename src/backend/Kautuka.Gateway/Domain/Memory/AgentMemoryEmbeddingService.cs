@@ -156,7 +156,7 @@ internal sealed partial class AgentMemoryEmbeddingService(
         return true;
     }
 
-    private static string BuildEmbeddingSourceText(GatewayMemoryFact fact)
+    internal static string BuildEmbeddingSourceText(GatewayMemoryFact fact)
     {
         var builder = new StringBuilder();
         if (!string.IsNullOrWhiteSpace(fact.Title))

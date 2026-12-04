@@ -523,8 +523,11 @@ public sealed class ChatGatewayServiceUsageTests
         Assert.Equal(2616, usageQueue.Facts.Sum(static fact => fact.TokenIn ?? 0));
     }
 
-    [Fact]
-    public async Task StreamChatWithApprovalAsyncPassesOriginalUserRequestToApprovalResume()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("frozen note")]
+    public async Task StreamChatWithApprovalAsyncPassesOriginalUserRequestToApprovalResume(string? savedNotes)
     {
         const string originalRequest = "roll a d100 then set patio lights to the result";
         var usageQueue = new CapturingUsageQueue();
@@ -566,11 +569,17 @@ public sealed class ChatGatewayServiceUsageTests
                 new GatewayMessage("later-user-777", "user", "roll d777", DateTimeOffset.UtcNow.ToString("O"), false, null, null)],
         };
         var agentChatService = new FakeAgentChatService(ApprovalCompletedEvents());
+        var lookup = new NoOpChatMemoryAssembler();
+        var wait = CreateWaitState("continuation-approval-1", null, null) with
+        {
+            BehaviorJson = new JsonObject { ["memoryContext"] = savedNotes }.ToJsonString(),
+        };
         var service = CreateService(
             usageQueue,
             sessionStore,
             new FakeSessionLifecycleService(),
-            agentChatService);
+            agentChatService, new FakeRunWaitStateStore(wait),
+            savedApproval: CreateSavedApproval("run_skill_script"), memoryAssembler: lookup);
 
         var approvalResponse = new ToolApprovalResponseInfo(
             "approval-1",
@@ -592,6 +601,7 @@ public sealed class ChatGatewayServiceUsageTests
         }
 
         Assert.Equal(originalRequest, agentChatService.LastMessage);
+        Assert.Equal(savedNotes is null ? [originalRequest] : Array.Empty<string>(), lookup.Queries.ToArray());
     }
 
     [Fact]
@@ -1029,7 +1039,7 @@ public sealed class ChatGatewayServiceUsageTests
         IGatewayCatalogStore? catalog = null,
         IMemoryFactExtractor? factExtractor = null,
         Action<GatewayState>? configureState = null,
-        GatewayToolApprovalRequest? savedApproval = null)
+        GatewayToolApprovalRequest? savedApproval = null, IChatMemoryAssembler? memoryAssembler = null)
     {
         IConfiguration configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -1062,7 +1072,7 @@ public sealed class ChatGatewayServiceUsageTests
             agentChatService ?? new FakeAgentChatService(AsyncEnumerable.Empty<GatewayChatStreamEvent>()),
             NullLogger<ChatGatewayService>.Instance,
             factExtractor ?? new NoOpFactExtractor(),
-            new NoOpChatMemoryAssembler(),
+            memoryAssembler ?? new NoOpChatMemoryAssembler(),
             new NoOpAgentMemoryEmbeddingService(),
             new PassthroughMemoryScopePolicy(),
             new KautukaAiClientFactory([], null!),
@@ -1823,8 +1833,12 @@ public sealed class ChatGatewayServiceUsageTests
 
     private sealed class NoOpChatMemoryAssembler : IChatMemoryAssembler
     {
+        public List<string?> Queries { get; } = [];
         public Task<IReadOnlyList<InjectedMemoryFact>> AssembleAsync(string targetType, string targetId, string? queryText, string? actingUserId, CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<InjectedMemoryFact>>([]);
+        {
+            Queries.Add(queryText);
+            return Task.FromResult<IReadOnlyList<InjectedMemoryFact>>([]);
+        }
     }
 
     private sealed class StaticPlatformConfigurationProvider : IPlatformConfigurationProvider

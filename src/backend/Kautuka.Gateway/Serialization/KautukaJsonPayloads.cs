@@ -980,7 +980,8 @@ internal sealed record GatewayMemoryFactPayload(
     string UpdatedAt,
     string? SessionId);
 
-internal sealed record GatewayMemoriesResponse(GatewaySession[] Sessions, GatewayMemoryFactPayload[] Facts);
+internal sealed record SkippedMemoryExtraction(string? SessionId, int Count);
+internal sealed record GatewayMemoriesResponse(GatewaySession[] Sessions, GatewayMemoryFactPayload[] Facts, SkippedMemoryExtraction[]? SkippedExtractions = null);
 
 internal sealed record GatewayChatRunResponse(
     string Response,

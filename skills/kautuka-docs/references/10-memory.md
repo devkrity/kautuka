@@ -6,7 +6,8 @@ Kautuka separates session history from durable memory facts. Session messages pr
 
 - Enable **Extract and persist memory facts after each run** in **Settings → Agents → Main**.
 - Select an agent on `/memories` to view its facts and sessions.
-- Edit a fact’s title, content, or category, or delete it.
+- Edit a fact’s title, content, or category, or delete it. Default recall searches the words in those fields. Using different wording can miss a saved fact.
+- If pending extraction skips notes after a deletion, the Memories page shows how many and links to the source conversation when available. A skipped batch may contain unrelated facts.
 - Open the source session when it still exists.
 - Delete a session independently; a fact can remain and will show that its source session was deleted.
 - Advanced memory settings control embeddings and the injected-memory token budget.

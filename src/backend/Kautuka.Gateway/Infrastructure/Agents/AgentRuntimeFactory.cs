@@ -388,7 +388,7 @@ internal sealed class AgentRuntimeFactory(
             : overrideState;
     }
 
-    private static EffectiveRunBehavior? DeserializeEffectiveBehavior(string? effectiveBehaviorOverrideJson)
+    internal static EffectiveRunBehavior? DeserializeEffectiveBehavior(string? effectiveBehaviorOverrideJson)
     {
         if (string.IsNullOrWhiteSpace(effectiveBehaviorOverrideJson))
         {

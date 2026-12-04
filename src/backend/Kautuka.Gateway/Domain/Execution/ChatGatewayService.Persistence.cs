@@ -265,7 +265,7 @@ internal sealed partial class ChatGatewayService
         }
     }
 
-    private void QueueFactExtraction(string targetType, string targetId, string sessionId, string userMessage, string assistantMessage, bool captureMessageContent)
+    private void QueueFactExtraction(string targetType, string targetId, string sessionId, string userMessage, string assistantMessage, bool captureMessageContent, string? runId)
     {
         if (!IsFactExtractionEnabledForTarget(targetType, targetId))
         {
@@ -274,7 +274,7 @@ internal sealed partial class ChatGatewayService
         }
 
         GatewayMemoryScope writeScope = memoryScopePolicy.GetWriteScope(targetType, targetId);
-        if (!memoryExtractionJobs.Enqueue(writeScope.TargetType, writeScope.TargetId, sessionId, userMessage, assistantMessage, captureMessageContent))
+        if (!memoryExtractionJobs.Enqueue(writeScope.TargetType, writeScope.TargetId, sessionId, userMessage, assistantMessage, captureMessageContent, runId))
         {
             ChatGatewayServiceLog.FactExtractionEnqueueFailed(logger, writeScope.TargetType, writeScope.TargetId, sessionId);
         }
@@ -324,7 +324,12 @@ internal sealed partial class ChatGatewayService
                         .Select((f, index) => f with { Id = $"{job.Id}-{index}", OwnerUserId = ownerUserId, SessionId = sessionId })
                         .Where(f => !state.MemoryStore.TryGet(f.Id, out _))
                         .ToList();
-                    state.UpsertAgentMemoryFacts(targetType, targetId, stamped);
+                    if (stamped.Count == 0) return true;
+                    if (!state.UpsertAgentMemoryFacts(targetType, targetId, stamped, job.QueuedAt))
+                    {
+                        ChatGatewayServiceLog.PreDeletionExtractionSkipped(logger, stamped.Count, targetId);
+                        return true;
+                    }
                     ChatGatewayServiceLog.FactExtractionPersisted(logger, stamped.Count);
                     _ = memoryEmbeddingService.EnqueuePersistFacts(targetType, targetId, stamped);
                 }
@@ -418,4 +423,7 @@ internal static partial class ChatGatewayServiceLog
     [LoggerMessage(EventId = 12, Level = LogLevel.Warning, Message = "Failed to durably enqueue memory extraction for {TargetType}:{TargetId} session {SessionId}")]
     public static partial void FactExtractionEnqueueFailed(ILogger logger, string targetType, string targetId, string sessionId);
 
+
+    [LoggerMessage(EventId = 801, Level = LogLevel.Information, Message = "Skipped {Count} extracted facts from work queued before a memory deletion for {TargetId}")]
+    public static partial void PreDeletionExtractionSkipped(ILogger logger, int count, string targetId);
 }

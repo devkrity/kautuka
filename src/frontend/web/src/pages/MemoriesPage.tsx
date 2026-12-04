@@ -86,6 +86,25 @@ export const MemoriesPage: React.FC = () => {
 
             return (
               <>
+                {!!memoriesData.skippedExtractions?.length && (
+                  <Alert>
+                    <p>After you deleted a memory, this helper skipped notes from work already in progress. Some may have been unrelated. You can teach the helper those details again.</p>
+                    <ul>
+                      {memoriesData.skippedExtractions.map(({ sessionId, count }) => {
+                        const session = memoriesData.sessions.find(item => item.id === sessionId);
+                        return (
+                          <li key={sessionId ?? 'unknown'}>
+                            {count} {count === 1 ? 'note' : 'notes'} · {session ? (
+                              <button type="button" className="underline" onClick={() =>
+                                navigate(`/workspace/${encodeURIComponent(selectedId)}?sessionId=${encodeURIComponent(session.id)}`)
+                              }>{session.title || 'Open conversation'}</button>
+                            ) : 'Source conversation unavailable'}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </Alert>
+                )}
                 <FactTimeline
                   selectedName={selectedName}
                   facts={factsTimeline}
