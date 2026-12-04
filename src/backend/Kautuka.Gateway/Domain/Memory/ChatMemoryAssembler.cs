@@ -42,7 +42,7 @@ internal sealed partial class ChatMemoryAssembler(
 #pragma warning restore CA2000
                     timeout.CancelAfter(TimeSpan.FromMilliseconds(800));
                     var hits = await FindMemoryHitsAsync(profile, scope.TargetId, locator, queryText, actingUserId, limits.EmbeddingCutoff, timeout.Token).ConfigureAwait(false);
-                    if (hits.Count > 0)
+                    if (hits.Count > 0 && MemorySearchModel.Resolve(state, configProvider.GetCurrent().Memory)?.Key == profile.Key)
                         candidates = repository.Search(locator, scope.TargetId, actingUserId, queryText, limits.FactInjectThreshold, 1, hits);
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested && (IsRecoverableEmbeddingFailure(ex, cancellationToken)

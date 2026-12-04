@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 
 using Grpc.Core;
 
+using MemorySearchModel = Kautuka.Gateway.Domain.Memory.MemorySearchModel;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Infrastructure.Updates;
 using Kautuka.UpdateService.Protos;
@@ -496,6 +497,14 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
     public GatewayMemorySettingsResponse GetMemorySettingsPayload()
     {
         MemorySettings settings = configurationProvider.GetCurrent().Memory;
+        var profile = MemorySearchModel.Resolve(state, settings);
+        string status = (settings.EmbeddingsEnabled, profile) switch
+        {
+            (false, _) => "off",
+            (true, null) => "unavailable",
+            _ when profile.Key != settings.EmbeddingIndexKey => "building",
+            _ => settings.EmbeddingStatus,
+        };
         return new GatewayMemorySettingsResponse(
             settings.EmbeddingsEnabled,
             settings.FactPersistThreshold,
@@ -510,7 +519,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             settings.CompactionRecentExchanges,
             settings.CompactionSummaryTokens,
             settings.SessionCompactionModelId, settings.NoteLength, settings.NoteCategories, settings.EmbeddingModelId,
-            !settings.EmbeddingsEnabled ? "off" : settings.EmbeddingStatus);
+            status);
     }
 
     private static string NormalizeReleaseChannel(string? candidate, string fallback)

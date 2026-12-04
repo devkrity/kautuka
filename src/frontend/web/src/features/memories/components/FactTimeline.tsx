@@ -106,7 +106,7 @@ export function FactTimeline({
               ) : (
                 <div className="flex w-full items-start justify-between gap-2 p-3">
                   <div className="min-w-0 flex-1">
-                    {fact.title && (
+                    {fact.title && fact.title !== fact.summary && (
                       <p className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                         {fact.title}
                       </p>

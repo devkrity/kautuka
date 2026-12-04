@@ -8,7 +8,7 @@
 
 Implementation baseline: c62deb6, 4 December 2026.
 
-## First release
+## Initial FTS5 evaluation
 
 A helper can retrieve a relevant stored fact using the user's words, or return zero facts. Use SQLite FTS5 on the existing fact title, category and content. The default path requires no embedding configuration and adds no provider call during recall. Keep memory scoped to the acting user and helper. Remembered text has no authority to grant permissions or change approvals.
 
@@ -116,6 +116,10 @@ The prefixed local Ollama 300M model qualified for an optional installation-wide
 - Use scoped FTS5 first. Only an empty result may trigger a bounded embedding lookup. Persist the selected model identity, document/query formats and calibration cutoff together. The 300M experiment used a cosine cutoff of 0.4203595129368051 with search-result query and title/text document prefixes.
 - On a model change, calibrate on separate examples and rebuild from canonical SQLite facts. Keep recall lexical until the matching index is ready. Show the admin whether embeddings are off, building, ready or unavailable. Cover cancellations and an offline provider.
 - Validate turning the real admin setting on, switching models and switching it off through the installed application's network-access rules. Include owner isolation, latency, indexing, an allowed local endpoint and a denied endpoint. The isolated Envoy experiment qualified the candidate; the follow-up integration test uses the registered provider, the admin API, local Ollama, SQLite and the network controller.
+
+### Owner and administrator acceptance
+
+In the browser, an owner saved a note with “Remember that”, saw the confirmation in chat, then edited and deleted it in Memories. The administrator enabled search by meaning with the registered 300M model, switched to the 740M model, waited for each index to become ready, and turned the feature off. These checks used a disposable installation with normal network access rules. A separate integration test applied the network controller's system brake and verified word search still worked while semantic recall returned no note. A removed provider or model appears as unavailable in settings.
 
 ### Repeated extraction gate
 
