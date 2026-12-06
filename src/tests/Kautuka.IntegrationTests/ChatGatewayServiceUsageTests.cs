@@ -1086,7 +1086,7 @@ public sealed class ChatGatewayServiceUsageTests
             runWaitStateStore ?? new NoOpRunWaitStateStore(),
             sessionCompactionService ?? new NoOpSessionCompactionService(),
             new TestRuntimeEventPublisher(),
-            approvalStore);
+            approvalStore, new NaradTestSupport.NaradTestAgentStore());
     }
 
     private static PlatformConfiguration CreateAutoCompactConfiguration()

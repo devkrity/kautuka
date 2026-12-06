@@ -19,7 +19,7 @@ internal sealed partial class ChatGatewayService
         return await runtimeEventPublisher.PublishAsync(draft, context, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<List<NaradPersistedEvent>> SaveExplicitMemoryAsync(GatewaySession session, string message, string note,
+    private async Task<List<NaradPersistedEvent>> SaveExplicitMemoryAsync(GatewaySession session, string message, string? note,
         string? requestedRunId, string? requestedMessageId, string? source, CancellationToken ct)
     {
         string runId = requestedRunId ?? Guid.NewGuid().ToString("N");
@@ -27,23 +27,46 @@ internal sealed partial class ChatGatewayService
         string assistantId = NaradEventBodies.BuildAssistantMessageId(runId, runId);
         using var lease = await SessionExecutionGate.EnterAsync($"{session.TargetId}:{session.Id}", ct).ConfigureAwait(false);
         string response;
-        if (note.Length == 0) response = "What would you like me to remember?";
+        sessions.TryGetSession(session.Id, out var latest);
+        int original = latest is null ? -1 : ReferencedMemory.OriginalTurn(latest.Messages, userMessageId);
+        ReferencedMemory.Resolution? resolution = null;
+        if (note is null || ReferencedMemory.IsReference(message, note))
+        {
+            if (latest?.OwnerUserId == session.OwnerUserId && latest.TargetId == session.TargetId)
+            {
+                // A redelivery must resolve against the original exchange.
+                if (original >= 0) latest = latest with { Messages = latest.Messages.Take(original).ToArray() };
+                if (original >= 0 || latest.Messages.Count == session.Messages.Count
+                    && (latest.Messages.Count == 0 || latest.Messages[^1].Id == session.Messages[^1].Id))
+                    resolution = ReferencedMemory.Resolve(latest, note ?? message, followUp: note is null, eventHistory);
+            }
+            resolution ??= new(null, ReferencedMemory.Missing);
+            note = resolution.Selected?.Text;
+        }
+        if (resolution?.Reply is string clarification) response = clarification;
+        else if (string.IsNullOrEmpty(note)) response = "What would you like me to remember?";
         else if (note.Length > 4000) response = "Please keep your note to 4,000 characters.";
         else
         {
             var fact = ExplicitMemory.CreateFact(session.TargetId, session.OwnerUserId, session.Id, userMessageId, note);
+            if (resolution?.Selected is { } observation)
+                fact = fact with { Source = observation.Source, Title = observation.Label };
             if (state.SaveExplicitNote(fact))
             {
                 response = "Saved. You can edit or delete this note in Memories.";
                 if (state.MemoryStore.TryGet(fact.Id, out var saved) && saved is not null)
+                {
                     memoryEmbeddingService.EnqueuePersistFacts("agent", session.TargetId, [saved]);
+                    if (saved.Source.StartsWith(ReferencedMemory.SourcePrefix, StringComparison.Ordinal))
+                        response = $"Saved “{saved.Content}” from {saved.Title}. You can edit or delete it in Memories.";
+                }
             }
             else response = "This note was already deleted. Send it again if you want to save it.";
         }
         string now = DateTimeOffset.UtcNow.ToString("O");
-        sessions.AppendMessages(session.Id,
+        if (original < 0) sessions.AppendMessages(session.Id,
             new GatewayMessage(userMessageId, "user", message, now, false, null, null, Source: source),
-            new GatewayMessage(assistantId, "assistant", response, now, false, null, null), userId: session.OwnerUserId);
+            new GatewayMessage(assistantId, "assistant", response, now, false, null, null, Source: resolution?.Choices == true ? ReferencedMemory.ChoiceSource : null), userId: session.OwnerUserId);
         var context = new NaradEventContext(session.TargetId, session.Id, session.OwnerUserId, runId, runId, SourceChannel: source ?? "chat");
         (string Type, JsonElement Body)[] reply = [
             (NaradEventTypes.RunStarted, NaradEventBodies.RunStarted(source ?? "chat")),

@@ -10,9 +10,9 @@ internal sealed partial class DefaultMemoryFactFormatter(IPlatformConfigurationP
         settings ??= configuration?.GetCurrent().Memory ?? new MemorySettings();
         string[] categories = settings.NoteCategories.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         string category = categories.FirstOrDefault(item => string.Equals(item, fact.Category, StringComparison.OrdinalIgnoreCase)) ?? categories.FirstOrDefault() ?? "general";
-        string date = DateTimeOffset.TryParse(fact.UpdatedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset updated)
+        string date = DateTimeOffset.TryParse(fact.ObservedAt ?? fact.UpdatedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset updated)
             ? updated.ToUniversalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "date unknown";
-        string prefix = $"- {date} [{Clean(category)}] ";
+        string prefix = fact.ObservedAt is null ? $"- {date} [{Clean(category)}] " : $"- Lookup on {date} [{Clean(category)}] ";
         if (settings.NoteLength <= prefix.Length) return string.Empty;
         string line = prefix + $"{Clean(fact.Title)}: {Clean(fact.Content)}";
         int length = Math.Clamp(settings.NoteLength, 0, line.Length);

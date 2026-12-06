@@ -31,6 +31,16 @@ interface FactTimelineProps {
   onOpenSession: (sessionId: string) => void;
 }
 
+function observationLabel(source: string) {
+  const corrected = source.startsWith('Owner correction · ');
+  const [kind, tool, observedAt, , document] = source.replace(/^Owner correction · /, '').split(' · ');
+  if (kind !== 'Tool observation' || !tool || !observedAt) return null;
+  const date = new Date(observedAt);
+  const label = document || tool.replace(/_/g, ' ');
+  if (corrected) return 'Edited by you · Original source: ' + label;
+  return Number.isNaN(date.getTime()) ? label : `Observed in ${label} on ${date.toLocaleDateString()}`;
+}
+
 export function FactTimeline({
   selectedName,
   facts,
@@ -115,7 +125,7 @@ export function FactTimeline({
                       {fact.summary}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      [{fact.category}] · source: {fact.source}
+                      {observationLabel(fact.source) ?? `[${fact.category}] · source: ${fact.source}`}
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-2 shrink-0">
@@ -147,7 +157,7 @@ export function FactTimeline({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-2">
-                      {fact.confidence !== null && (
+                      {fact.confidence !== null && !observationLabel(fact.source) && (
                         <Badge variant="muted">
                           {(fact.confidence * 100).toFixed(0)}% confidence
                         </Badge>

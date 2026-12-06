@@ -60,7 +60,8 @@ internal sealed partial class ChatMemoryAssembler(
                     Title: fact.Title,
                     Content: fact.Content,
                     Category: fact.Category,
-                    UpdatedAt: fact.UpdatedAt));
+                    UpdatedAt: fact.UpdatedAt,
+                    ObservedAt: ReferencedMemory.ObservationDate(fact.Source)));
             }
         }
 

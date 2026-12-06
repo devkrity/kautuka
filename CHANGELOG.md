@@ -14,6 +14,7 @@ upgrade path.
 - Helpers now search saved facts by words in their title, category, or content. They can leave the memory section empty for unrelated requests. A question phrased with different words can still miss the fact.
 - Resuming an approval reuses the notes saved for that run, including an empty set.
 - Say “Remember that my usual lunch is soup or salad” to save those words immediately. Open **Memories** to edit or delete the note.
+- After a lookup, say “Remember that payment term” to save the detail with its source. If several details fit, the helper lets you pick one.
 - Administrators can turn on **Search notes by meaning** under **Settings → Advanced → Memory** and choose one model for the installation. Word search works while the model is preparing, unavailable or off.
 - Deleting a note now checks pending suggestions individually against the deleted note's identity, wording and available source evidence. Unrelated suggestions from the same job can still be saved. Older deletions made before this upgrade retain their original whole-batch protection.
 

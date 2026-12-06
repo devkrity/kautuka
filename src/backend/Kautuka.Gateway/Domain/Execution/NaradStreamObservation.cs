@@ -83,7 +83,8 @@ internal static class NaradStreamObservation
             message,
             persistedEvent.EventType == NaradEventTypes.RunFinished,
             new GatewayMetrics((int)promptTokens, (int)completionTokens, 0),
-            Run: runState));
+            Run: runState,
+            EvidenceRunId: persistedEvent.EventType == NaradEventTypes.RunFinished && persistedEvent.RunId == persistedEvent.RootRunId ? persistedEvent.RunId : null));
     }
 
     public static string? TryReadRunErrorMessage(NaradPersistedEvent persistedEvent)

@@ -6,6 +6,10 @@ Kautuka separates session history from durable memory facts. Session messages pr
 
 In a chat, say “Remember that my usual lunch is soup or salad.” Your helper confirms after saving the note. This also works when automatic extraction is off. Open **Memories**, select the helper, then use **Edit fact** or **Delete fact**. To teach a deleted note again, send a new message.
 
+After a helper looks something up, say **Remember that payment term** or **Remember this**. The helper checks its last answer against the completed lookup in this chat. It shows the saved detail and its source. If two suppliers were discussed, reply with the supplier's name or the number beside the detail you want. If the source cannot support a detail, give the exact fact in a new **Remember that …** message. You can review the source conversation from **Memories**.
+
+A saved lookup records what the source said at the time. When current terms matter, the helper is instructed to check again and say when it last observed the fact if it cannot check.
+
 ## Configure and inspect
 
 - Enable **Extract and persist memory facts after each run** in **Settings → Agents → Main**.

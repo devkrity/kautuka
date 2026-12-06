@@ -399,6 +399,8 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
         {
             Title = title,
             Content = content,
+            Source = content != existing.Content && existing.Source.StartsWith(ReferencedMemory.SourcePrefix, StringComparison.Ordinal)
+                ? ReferencedMemory.EditedSourcePrefix + existing.Source : existing.Source,
             Category = category,
             UpdatedAt = Timestamp(),
         };

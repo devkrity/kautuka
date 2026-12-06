@@ -40,6 +40,7 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
     private readonly ISessionCompactionService sessionCompactionService;
     private readonly IRuntimeEventPublisher runtimeEventPublisher;
     private readonly IGatewayApprovalStore approvalStore;
+    private readonly IRuntimeEventHistoryReader eventHistory;
     private readonly MemoryExtractionJobStore memoryExtractionJobs;
 
     public ChatGatewayService(
@@ -62,7 +63,8 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         IRunWaitStateStore runWaitStateStore,
         ISessionCompactionService sessionCompactionService,
         IRuntimeEventPublisher runtimeEventPublisher,
-        IGatewayApprovalStore approvalStore)
+        IGatewayApprovalStore approvalStore,
+        IRuntimeEventHistoryReader eventHistory)
     {
         this.sessions = sessions;
         this.sessionLifecycleService = sessionLifecycleService;
@@ -84,6 +86,7 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         this.sessionCompactionService = sessionCompactionService;
         this.runtimeEventPublisher = runtimeEventPublisher;
         this.approvalStore = approvalStore;
+        this.eventHistory = eventHistory;
         memoryExtractionJobs = new MemoryExtractionJobStore(state.Database, TimeProvider.System);
     }
 
@@ -139,10 +142,13 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         GatewaySession session = string.IsNullOrWhiteSpace(sessionId)
             ? await sessionLifecycleService.CreateSessionAsync(targetType, targetId, userId ?? string.Empty, cancellationToken, source).ConfigureAwait(false)
             : await sessionLifecycleService.EnsureSessionAsync(targetType, targetId, sessionId, userId ?? string.Empty, cancellationToken, source).ConfigureAwait(false);
-        if (ExplicitMemory.ReadCommand(message) is string note && allowMemoryWrites && targetType == "agent"
+        string? note = ExplicitMemory.ReadCommand(message);
+        string? choiceMessageId = requestedUserMessageId ?? (requestedRunId is null ? null : NaradEventBodies.BuildUserMessageId(requestedRunId, requestedRunId));
+        if (allowMemoryWrites && targetType == "agent"
             && !string.IsNullOrWhiteSpace(userId) && session.OwnerUserId == userId
             && assetIds.Count == 0 && workspaceFilePaths.Count == 0
-            && (source?.ToUpperInvariant() is null or "CHAT" or "WEB" or "BROWSER" or "SLACK" or "TELEGRAM" or "CHANNEL" or "NARAD"))
+            && (source?.ToUpperInvariant() is null or "CHAT" or "WEB" or "BROWSER" or "SLACK" or "TELEGRAM" or "CHANNEL" or "NARAD")
+            && (note is not null || ReferencedMemory.HasChoice(session, message, choiceMessageId)))
         {
             var events = await SaveExplicitMemoryAsync(session, message, note, requestedRunId, requestedUserMessageId, source, cancellationToken).ConfigureAwait(false);
             foreach (var item in events) yield return item;

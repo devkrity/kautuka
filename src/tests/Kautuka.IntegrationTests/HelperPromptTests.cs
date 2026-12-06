@@ -149,6 +149,17 @@ public sealed class HelperPromptTests
     }
 
     [Fact]
+    public void RecalledLookupUsesItsOriginalDateAndDirectsCurrentQuestionsBackToTheSource()
+    {
+        var fact = new InjectedMemoryFact("agent", "helper", "Acme agreement", "Net 30", "general",
+            "2026-12-05T10:00:00Z", ObservedAt: "2026-11-01T10:00:00Z");
+        var text = new SourceAwareMemoryContextBuilder(new DefaultMemoryFactFormatter()).Build([fact]);
+        Assert.Contains("check the source again", text, StringComparison.Ordinal);
+        Assert.Contains("Lookup on 2026-11-01", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("2026-12-05", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void HundredRankedNotesYieldFirstTenCleanBoundedDatedLines()
     {
         var facts = Enumerable.Range(0, 100).Reverse().Select(index => new InjectedMemoryFact("agent", "a", "## Title\n\0", $"Fact {index:D3} " + new string('x', 500), "bad\ncategory", DateTimeOffset.UnixEpoch.AddDays(index).ToString("O"))).ToArray();

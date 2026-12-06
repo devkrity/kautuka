@@ -7,9 +7,9 @@ internal static class ExplicitMemory
 {
     internal static string? ReadCommand(string message)
     {
-        foreach (string prefix in new[] { "remember that", "please remember that", "remember:", "/remember" })
+        foreach (string prefix in new[] { "remember that", "please remember that", "remember this", "please remember this", "remember:", "/remember" })
         {
-            if (message.Equals(prefix, StringComparison.OrdinalIgnoreCase)) return string.Empty;
+            if (message.TrimEnd('.', '!', '?').Equals(prefix, StringComparison.OrdinalIgnoreCase)) return string.Empty;
             if (message.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
                 && (prefix.EndsWith(':') || char.IsWhiteSpace(message[prefix.Length])))
                 return message[prefix.Length..].Trim();

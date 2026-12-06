@@ -94,7 +94,8 @@ internal sealed partial class ChatGatewayService
                 TraceId: result.TraceId,
                 Run: result.Run,
                 ExecutedActions: result.ExecutedActions is { Count: > 0 } ? result.ExecutedActions : null,
-                ActivityEntries: result.ActivityEntries is { Count: > 0 } ? result.ActivityEntries : null);
+                ActivityEntries: result.ActivityEntries is { Count: > 0 } ? result.ActivityEntries : null,
+                EvidenceRunId: result.EvidenceRunId);
 
             sessions.AppendMessages(sessionId, userMsg, assistantMsg, userAssetIds, userId);
         }
@@ -150,7 +151,8 @@ internal sealed partial class ChatGatewayService
                 TraceId: result.TraceId,
                 Run: result.Run,
                 ExecutedActions: result.ExecutedActions is { Count: > 0 } ? result.ExecutedActions : null,
-                ActivityEntries: result.ActivityEntries is { Count: > 0 } ? result.ActivityEntries : null);
+                ActivityEntries: result.ActivityEntries is { Count: > 0 } ? result.ActivityEntries : null,
+                EvidenceRunId: result.EvidenceRunId);
 
             sessions.AppendAssistantMessage(sessionId, assistantMsg, userId);
         }
@@ -236,7 +238,8 @@ internal sealed partial class ChatGatewayService
                     TraceId: result.TraceId,
                     Run: result.Run,
                     ExecutedActions: result.ExecutedActions is { Count: > 0 } ? result.ExecutedActions : null,
-                    ActivityEntries: result.ActivityEntries is { Count: > 0 } ? result.ActivityEntries : null);
+                    ActivityEntries: result.ActivityEntries is { Count: > 0 } ? result.ActivityEntries : null,
+                EvidenceRunId: result.EvidenceRunId);
 
                 sessions.AppendMessages(sessionId, userMsg, assistantMsg, userAssetIds, userId);
             }

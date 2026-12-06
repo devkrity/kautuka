@@ -1,3 +1,4 @@
+using Kautuka.Gateway.Domain.Memory;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -50,6 +51,7 @@ public sealed partial class NativeToolApprovalTests
 
     private sealed class CompactionModel : IChatClient
     {
+        public string ToolAnswer { get; init; } = "Done.";
         public int Summaries { get; private set; }
         public List<string> SummaryInputs { get; } = [];
         public bool FailSummary { get; set; }
@@ -78,7 +80,7 @@ public sealed partial class NativeToolApprovalTests
             LastRequest = request;
             ChatMessage reply = request.Last().Role == ChatRole.User && request.Last().Text.Contains("lookup value", StringComparison.Ordinal)
                 ? new(ChatRole.Assistant, [new FunctionCallContent(CallId, "lookup", new Dictionary<string, object?> { ["key"] = "release" })])
-                : new(ChatRole.Assistant, "Done.");
+                : new(ChatRole.Assistant, ToolAnswer);
             return Task.FromResult(new ChatResponse(reply));
         }
 
@@ -119,9 +121,10 @@ public sealed partial class NativeToolApprovalTests
         return (fixture, fixture.Services.GetRequiredService<IGatewaySessionStore>().CreateSession("agent", "helper", owner), token);
     }
 
-    private static async Task<List<Narad.Contracts.NaradPersistedEvent>> SendTurnAsync(IServiceProvider services, GatewaySession session, string message, string? assetId = null, Func<Task>? onRunStarted = null, bool expectFailure = false)
+    private static async Task<List<Narad.Contracts.NaradPersistedEvent>> SendTurnAsync(IServiceProvider services, GatewaySession session, string message, string? assetId = null, Func<Task>? onRunStarted = null, bool expectFailure = false, string? messageId = null)
     {
         var request = new JsonObject { ["target_id"] = session.TargetId, ["session_id"] = session.Id, ["user_id"] = session.OwnerUserId, ["message"] = message, ["source"] = "chat" };
+        if (messageId is not null) request["user_message_id"] = messageId;
         if (assetId is not null) request["assetIds"] = new JsonArray(JsonValue.Create(assetId));
         var events = new List<Narad.Contracts.NaradPersistedEvent>();
         await foreach (var item in services.GetRequiredService<IChatGatewayService>().StreamChatAsync(
@@ -152,6 +155,96 @@ public sealed partial class NativeToolApprovalTests
         Assert.Equal("owner", fact.Source);
         Assert.NotEmpty(state.UpsertAgentMemoryFacts("agent", session.TargetId, [fact with { Content = "I prefer soup." }]));
         Assert.True(state.DeleteAgentMemoryFact(fact));
+        Assert.Empty(state.AgentMemoryFactRepository.ListMemoryFacts(state.AgentStorageLocators[session.TargetId]));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Northwind")]
+    [InlineData("2")]
+    public async Task OwnerCanSaveAnObservedTermFromThePreviousLookup(string? selection)
+    {
+        const string acme = """{"supplier":"Acme","payment_terms":"30 days","document_title":"Acme agreement"}""";
+        const string northwind = """{"supplier":"Northwind","payment_terms":"45 days","document_title":"Northwind agreement"}""";
+        bool compare = selection is not null;
+        string result = compare ? $"[{acme},{northwind}]" : acme;
+        var model = new CompactionModel { ToolAnswer = compare ? "Acme pays in 30 days. Northwind pays in 45 days." : "Acme pays in 30 days." };
+        var (host, session, _) = await StartChatAsync(new CompactionConfiguration(), model,
+            AIFunctionFactory.Create((string key) => result, "lookup"));
+        await using var fixture = host;
+        var state = fixture.Services.GetRequiredService<GatewayState>();
+        var store = fixture.Services.GetRequiredService<IGatewaySessionStore>();
+        var facts = () => state.AgentMemoryFactRepository.ListMemoryFacts(state.AgentStorageLocators[session.TargetId]);
+        await SendTurnAsync(fixture.Services, session, "lookup value for the supplier payment terms");
+        Assert.True(store.TryGetSession(session.Id, out var lookupSession));
+        var answer = lookupSession!.Messages[^1];
+        Assert.NotNull(answer.EvidenceRunId);
+        Assert.Equal(model.ToolAnswer, answer.Content);
+        var separate = store.CreateSession("agent", session.TargetId, session.OwnerUserId);
+        await SendTurnAsync(fixture.Services, separate, "Remember this.");
+        Assert.Empty(facts());
+        await SendTurnAsync(fixture.Services, session, "Remember that payment term.");
+        Assert.True(store.TryGetSession(session.Id, out var current));
+        if (compare)
+        {
+            Assert.Empty(facts());
+            Assert.Contains("Which detail should I save?", current!.Messages[^1].Content, StringComparison.Ordinal);
+            Assert.Contains("Acme", current.Messages[^1].Content, StringComparison.Ordinal);
+            Assert.Contains("Northwind", current.Messages[^1].Content, StringComparison.Ordinal);
+            await SendTurnAsync(fixture.Services, session, selection!, messageId: "owner-choice");
+            await SendTurnAsync(fixture.Services, session, selection!, messageId: "owner-choice");
+            Assert.True(store.TryGetSession(session.Id, out current));
+            Assert.Single(current!.Messages, m => m.Id == "owner-choice");
+        }
+        var saved = Assert.Single(facts());
+        Assert.Equal(session.Id, saved.SessionId);
+        Assert.Equal(session.OwnerUserId, saved.OwnerUserId);
+        Assert.Equal(compare ? "Northwind — payment terms: 45 days" : "Acme — payment terms: 30 days", saved.Content);
+        Assert.Contains(compare ? "Northwind agreement" : "Acme agreement", saved.Title, StringComparison.Ordinal);
+        Assert.Contains("lookup", saved.Source, StringComparison.Ordinal);
+        Assert.Contains(CompactionModel.CallId, saved.Source, StringComparison.Ordinal);
+        Assert.True(store.TryGetSession(session.Id, out current));
+        Assert.Contains(saved.Content, current!.Messages[^1].Content, StringComparison.Ordinal);
+        Assert.Contains(saved.Title, current.Messages[^1].Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RememberThisKeepsTheOriginalWordingAndDateFromAProseLookup()
+    {
+        const string sourceText = "The Acme payment term is 30 days.";
+        var model = new CompactionModel { ToolAnswer = "Acme pays 30 days." };
+        var (host, session, _) = await StartChatAsync(new CompactionConfiguration(), model, AIFunctionFactory.Create((string key) => sourceText, "lookup"));
+        await using var fixture = host;
+        await SendTurnAsync(fixture.Services, session, "lookup value for Acme");
+        await SendTurnAsync(fixture.Services, session, "Remember this.");
+        var state = fixture.Services.GetRequiredService<GatewayState>();
+        var facts = () => state.AgentMemoryFactRepository.ListMemoryFacts(state.AgentStorageLocators[session.TargetId]);
+        var fact = Assert.Single(facts());
+        Assert.Equal(sourceText, fact.Content);
+        var store = fixture.Services.GetRequiredService<IGatewaySessionStore>();
+        Assert.True(store.UpdateMemoryFact(fact.Id, fact.Title, "Acme has extended the term to 45 days.", fact.Category));
+        var edited = Assert.Single(facts());
+        Assert.Equal(ReferencedMemory.EditedSourcePrefix + fact.Source, edited.Source);
+        Assert.Equal(ReferencedMemory.ObservationDate(fact.Source), ReferencedMemory.ObservationDate(edited.Source));
+    }
+
+    [Theory]
+    [InlineData("The supplier is offering 60 days.")]
+    [InlineData("The supplier is not offering 30 days.")]
+    public async Task UnsupportedAndCrossSessionReferencesAskWithoutWriting(string reply)
+    {
+        var model = new CompactionModel { ToolAnswer = reply };
+        var (host, session, _) = await StartChatAsync(new CompactionConfiguration(), model,
+            AIFunctionFactory.Create((string key) => "The supplier is offering 30 days.", "lookup"));
+        await using var fixture = host;
+        var store = fixture.Services.GetRequiredService<IGatewaySessionStore>();
+        await SendTurnAsync(fixture.Services, session, "lookup value for payment terms");
+        await SendTurnAsync(fixture.Services, session, "Remember that payment term.");
+        Assert.True(store.TryGetSession(session.Id, out var current));
+        Assert.StartsWith("Which detail should I remember?", current!.Messages[^1].Content, StringComparison.Ordinal);
+        var other = store.CreateSession("agent", session.TargetId, session.OwnerUserId);
+        await SendTurnAsync(fixture.Services, other, "Remember that payment term.");
+        var state = fixture.Services.GetRequiredService<GatewayState>();
         Assert.Empty(state.AgentMemoryFactRepository.ListMemoryFacts(state.AgentStorageLocators[session.TargetId]));
     }
 

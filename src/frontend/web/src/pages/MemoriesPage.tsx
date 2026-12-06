@@ -47,7 +47,7 @@ export const MemoriesPage: React.FC = () => {
       <PageIntro
         kicker="Memory Workspace"
         title="Memories"
-        description="See what each helper remembers. To save a note in chat, say 'Remember that...' followed by the detail."
+        description="See what each helper remembers. In chat, say 'Remember that…' to save a fact, or 'Remember this' after a lookup."
       />
 
       <div className="workspace-grid-fill grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)]">
