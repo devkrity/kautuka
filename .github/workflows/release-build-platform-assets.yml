@@ -56,8 +56,8 @@ jobs:
     if: ${{ inputs.target == 'all' || inputs.target == 'platform' }}
     runs-on: ubuntu-latest
     env:
-      # Fedora 45 minimal, pinned to the upstream multi-architecture image index.
-      APPLIANCE_RUNTIME_BASE: quay.io/fedora/fedora-minimal@sha256:350db589a5b60b1851bffe3a4c9ef6b2dd95aebbad3c2315737e9ad8dfbbc423
+      # Fedora's versioned x86_64 release archive retains this manifest across daily registry rebuilds.
+      APPLIANCE_RUNTIME_BASE: localhost/fedora-minimal@sha256:167898c92d28fd8874929c2d99bb0ac2c8ca00036ceb0def4afb7c4c95fd4f53
     environment:
       name: ${{ inputs.channel }}
     permissions:
@@ -167,9 +167,18 @@ jobs:
       - name: Install OCI archive tooling
         run: sudo apt-get update && sudo apt-get install -y podman skopeo
 
+      - name: Load the checksum-pinned Fedora 45 release archive
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=Fedora-Container-Base-Generic-Minimal-45-1.4.x86_64.oci.tar.xz
+          curl --fail --location --retry 3 --output "$archive" "https://mirrors.kernel.org/fedora/releases/45/Container/x86_64/images/$archive"
+          echo "6cb5046c15bb3cada2a5ed76f86d8ee273b42bc99dbcd74d88c837788788a95d  $archive" | sha256sum --check
+          xz --decompress "$archive"
+          podman load --input "${archive%.xz}"
+          podman image inspect "$APPLIANCE_RUNTIME_BASE" >/dev/null
+
       - name: Verify rootless OCI export with the pinned appliance base
         run: |
-          podman pull "$APPLIANCE_RUNTIME_BASE"
           archive="$RUNNER_TEMP/appliance-export-smoke.tar"
           trap 'rm -f -- "$archive"' EXIT
           podman push --format oci "$APPLIANCE_RUNTIME_BASE" "oci-archive:$archive:localhost/appliance-export-smoke:test"
