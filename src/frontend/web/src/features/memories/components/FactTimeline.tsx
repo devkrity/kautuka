@@ -31,6 +31,16 @@ interface FactTimelineProps {
   onOpenSession: (sessionId: string) => void;
 }
 
+function observationLabel(source: string) {
+  const corrected = source.startsWith('Owner correction · ');
+  const [kind, tool, observedAt, , document] = source.replace(/^Owner correction · /, '').split(' · ');
+  if (kind !== 'Tool observation' || !tool || !observedAt) return null;
+  const date = new Date(observedAt);
+  const label = document || tool.replace(/_/g, ' ');
+  if (corrected) return 'Edited by you · Original source: ' + label;
+  return Number.isNaN(date.getTime()) ? label : `Observed in ${label} on ${date.toLocaleDateString()}`;
+}
+
 export function FactTimeline({
   selectedName,
   facts,
@@ -60,7 +70,7 @@ export function FactTimeline({
 
       {facts.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          No durable facts captured yet. Use explicit memory statements.
+          No saved notes yet. Tell your helper, “Remember that my usual lunch is soup or salad.”
         </p>
       ) : (
         <div className="space-y-3">
@@ -106,7 +116,7 @@ export function FactTimeline({
               ) : (
                 <div className="flex w-full items-start justify-between gap-2 p-3">
                   <div className="min-w-0 flex-1">
-                    {fact.title && (
+                    {fact.title && fact.title !== fact.summary && (
                       <p className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                         {fact.title}
                       </p>
@@ -115,7 +125,7 @@ export function FactTimeline({
                       {fact.summary}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      [{fact.category}] · source: {fact.source}
+                      {observationLabel(fact.source) ?? `[${fact.category}] · source: ${fact.source}`}
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-2 shrink-0">
@@ -147,7 +157,7 @@ export function FactTimeline({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-2">
-                      {fact.confidence !== null && (
+                      {fact.confidence !== null && !observationLabel(fact.source) && (
                         <Badge variant="muted">
                           {(fact.confidence * 100).toFixed(0)}% confidence
                         </Badge>

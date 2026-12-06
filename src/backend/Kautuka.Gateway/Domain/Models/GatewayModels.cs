@@ -187,7 +187,8 @@ internal sealed record GatewayMessage(
     string? TraceId = null,
     GatewayRunState? Run = null,
     IReadOnlyList<GatewayExecutedAction>? ExecutedActions = null,
-    IReadOnlyList<GatewayActivityEntry>? ActivityEntries = null);
+    IReadOnlyList<GatewayActivityEntry>? ActivityEntries = null,
+    string? EvidenceRunId = null);
 
 internal sealed record GatewayMetrics(
     int TokenIn,
@@ -320,7 +321,10 @@ internal sealed record GatewayMemoryFact(
     double Confidence,
     string CreatedAt,
     string UpdatedAt,
-    string? SessionId = null);
+    string? SessionId = null)
+{
+    internal string? EvidenceFingerprint { get; init; }
+}
 
 internal sealed record GatewayChatResult(
     string TargetType,
@@ -338,7 +342,8 @@ internal sealed record GatewayChatResult(
     GatewayRunState? Run = null,
     IReadOnlyList<GatewayExecutedAction>? ExecutedActions = null,
     IReadOnlyList<GatewayActivityEntry>? ActivityEntries = null,
-    IReadOnlyList<GatewayUsageTurn>? UsageTurns = null);
+    IReadOnlyList<GatewayUsageTurn>? UsageTurns = null,
+    string? EvidenceRunId = null);
 
 internal abstract record GatewayChatStreamEvent;
 

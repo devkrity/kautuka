@@ -8,6 +8,18 @@ namespace Kautuka.IntegrationTests;
 public sealed class NativeSqliteAssetTests
 {
     [Fact]
+    public void BundledSqliteExecutesFts5Match()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "CREATE VIRTUAL TABLE notes USING fts5(body); INSERT INTO notes VALUES ('lunch');";
+        command.ExecuteNonQuery();
+        command.CommandText = "SELECT count(*) FROM notes WHERE notes MATCH 'lunch'";
+        Assert.Equal(1L, command.ExecuteScalar());
+    }
+
+    [Fact]
     public void DefaultAssetLoadsOnTheNativePlatformWithoutChangingTheDatabaseFormat()
     {
         var method = typeof(SqliteAgentDefinitionStore).GetMethod("GetDefaultSqliteVecPaths", BindingFlags.NonPublic | BindingFlags.Static)!;

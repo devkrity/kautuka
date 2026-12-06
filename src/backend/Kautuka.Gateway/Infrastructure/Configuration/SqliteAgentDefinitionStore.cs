@@ -450,6 +450,12 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
 
         foreach (AgentMemoryEmbeddingRecord embedding in embeddings)
         {
+            using var current = connection.CreateCommand();
+            current.Transaction = transaction;
+            current.CommandText = "SELECT 1 FROM runtime_memory_facts WHERE id=$id AND updated_at=$updated";
+            current.Parameters.AddWithValue("$id", embedding.FactId);
+            current.Parameters.AddWithValue("$updated", embedding.UpdatedAt);
+            if (current.ExecuteScalar() is null) continue;
             ExistingEmbeddingEntry? existing = TryGetExistingEmbeddingEntry(connection, transaction, embedding.FactId);
             long embeddingId;
             if (existing is null)
@@ -546,7 +552,7 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
                 ON metadata.embedding_id = vectors.rowid
             WHERE vectors.model_key = $modelKey
               AND vectors.rowid IN (SELECT e.embedding_id FROM runtime_memory_embeddings e
-                  JOIN runtime_memory_facts f ON f.id = e.fact_id WHERE $owner IS NULL OR f.owner_user_id = $owner)
+                  JOIN runtime_memory_facts f ON f.id = e.fact_id WHERE f.updated_at=e.updated_at AND ($owner IS NULL OR f.owner_user_id = $owner))
               AND vectors.embedding MATCH $queryVector
               AND vectors.k = $limit
             ORDER BY vectors.distance ASC, metadata.updated_at DESC

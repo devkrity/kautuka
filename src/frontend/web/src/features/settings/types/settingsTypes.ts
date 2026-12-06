@@ -115,6 +115,8 @@ export interface MemorySettingsEntry {
   noteLength?: number | null;
   noteCategories?: string | null;
   embeddingsEnabled: boolean;
+  embeddingModelId?: string | null;
+  embeddingStatus?: string;
   factPersistThreshold: number;
   factInjectThreshold: number;
   maxInjectedFacts: number;
