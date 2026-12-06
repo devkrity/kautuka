@@ -103,6 +103,27 @@ Keep Linux-only build artifacts private for verification. Published Preview rele
 
 On a fresh signed Linux appliance, pass `--web-port 23084` to publish WebHost on a different localhost port. Manager saves the port in its systemd user unit. The default is `20229`. The container listener and its egress rules stay the same.
 
+### Open the Linux web UI from another device
+
+On a trusted private network, answer **yes** when the installer asks whether other devices should be able to open the web UI. It prints the LAN URL to open on your laptop. Pressing Enter keeps the UI on the Linux host. For unattended installation, add `--allow-lan` to your normal install command.
+
+For an **already installed** signed appliance, download the installer containing the LAN option and run the following on the Linux server. This only changes network access and needs no reinstall or data migration.
+
+```bash
+sudo bash ./kautuka-install-linux.sh --configure-lan auto
+```
+
+Use the printed URL, for example `http://192.168.1.20:20229`. The installer detects a custom published port. On a machine with several interfaces, replace `auto` with the server's private IPv4 address. Rerun the command if DHCP changes that address. To return to local-only access:
+
+```bash
+sudo bash ./kautuka-install-linux.sh --configure-lan off
+```
+
+WebHost uses HTTP in this configuration. Choose LAN access only on a trusted network. The installer starts a systemd socket on the selected address and forwards connections to the existing loopback publication. It adds a subnet-scoped rule when firewalld or UFW is active. With a custom firewall, allow the printed source subnet and destination address/port in that firewall. The local UI, readiness probes and updates continue to use loopback.
+
+For immediate access with an older installer, run `ssh -N -L 23084:127.0.0.1:20229 user@linux-server` on your laptop and open `http://127.0.0.1:23084` there. Substitute the server's published port if it differs.
+
+
 The host recovery helper sets `KAUTUKA_APPLIANCE_VERIFY=1` when booting a candidate for verification. This holds the existing admission and worker fences for the lifetime of the process while leaving health checks available. Gateway's readiness check can still call CredentialsHost's authenticated health RPC.
 
 The recovery helper accepts `--layout appliance` for capture, verification, and restore. It records the layout in the snapshot manifest and checks it before restoring. The appliance layout locates Gateway's databases, keys, and per-agent databases under `gateway/` within the state root. Existing snapshots without a layout field are read as host-service snapshots. During maintenance, Manager lists and stops its managed service containers by ID, including containers left running after a Manager restart. Manager and the containerized database writers share the root-owned `/run/kautuka-db-writer.lock`. On SELinux hosts, the installer registers its shared file context for boot and Manager mounts it read-only. The host helper takes the exclusive writer lease for snapshot capture and restoration.
