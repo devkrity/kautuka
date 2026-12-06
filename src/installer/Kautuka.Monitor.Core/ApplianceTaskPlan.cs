@@ -9,6 +9,7 @@ public sealed record ApplianceTaskPlan
     public const string TaskFolder = @"\Kautuka\";
 
     public const string TaskName = "Appliance";
+    public const string PowerTaskName = "KeepAwake";
 
     public const string MonitorFileName = "Kautuka.Monitor.exe";
 
@@ -80,12 +81,17 @@ public sealed record ApplianceTaskPlan
             $principal = New-ScheduledTaskPrincipal -UserId {Ps(UserId)} -LogonType {LogonType} -RunLevel {RunLevel}
             $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
             Register-ScheduledTask -TaskName {Ps(TaskName)} -TaskPath {Ps(TaskFolder)} -Action $action -Trigger $boot,$repeat -Principal $principal -Settings $settings -Force | Out-Null
+            $power = New-ScheduledTaskAction -Execute {Ps(ExecutablePath)} -Argument '--watch-power'
+            $powerSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)
+            Register-ScheduledTask -TaskName {Ps(PowerTaskName)} -TaskPath {Ps(TaskFolder)} -Action $power -Trigger $boot,$repeat -Principal $principal -Settings $powerSettings -Force | Out-Null
             """;
 
     public static string ToRemovalScript()
         => $"""
             $ErrorActionPreference = 'Stop'
             Unregister-ScheduledTask -TaskName {Ps(TaskName)} -TaskPath {Ps(TaskFolder)} -Confirm:$false -ErrorAction SilentlyContinue
+            Stop-ScheduledTask -TaskName {Ps(PowerTaskName)} -TaskPath {Ps(TaskFolder)} -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskName {Ps(PowerTaskName)} -TaskPath {Ps(TaskFolder)} -Confirm:$false -ErrorAction SilentlyContinue
             """;
 
     public string ToShortcutScript(string shortcutPath)

@@ -24,6 +24,7 @@ usage() {
 Usage: sudo ./kautuka-install-linux.sh --artifact <path> --version <version> [options]
 
     or: sudo ./kautuka-install-linux.sh --uninstall [options]
+    or: sudo ./kautuka-install-linux.sh --keep-awake on|off|status
 
 Options:
     --artifact <path>         Path to kautuka-linux-amd64.tar.gz
@@ -3037,7 +3038,73 @@ resolve_web_ui_port() {
     printf '20229\n'
 }
 
+configure_keep_awake() {
+    local unit=kautuka-keep-awake.service path=/etc/systemd/system/kautuka-keep-awake.service
+    local marker='# Managed by the Kautuka installer'
+    if [[ -e "$path" || -L "$path" ]]; then
+        if [[ -L "$path" ]] || ! grep -Fxq "$marker" "$path"; then
+            if [[ "$1" == off ]]; then echo "Keeping the independently managed $path."; return; fi
+            fail "An independently managed $path exists."
+        fi
+    fi
+    case "$1" in
+        status)
+            if systemctl is-active --quiet "$unit"; then echo 'Keep awake while plugged in: on'; else echo 'Keep awake while plugged in: off'; fi
+            ;;
+        on)
+            if systemd-detect-virt --container --quiet || [[ -n "${WSL_INTEROP:-}" ]]; then
+                fail 'Configure keep-awake on the physical host. On Windows, use the Kautuka tray menu.'
+            fi
+            require_command systemd-inhibit
+            local probe tmp
+            if command -v systemd-ac-power >/dev/null; then probe=systemd-ac-power
+            elif command -v on_ac_power >/dev/null; then probe=on_ac_power
+            else fail 'Install systemd-ac-power or the acpi-support on_ac_power utility before enabling keep-awake.'; fi
+            tmp="$(mktemp "${path}.XXXXXX")"
+            cat > "$tmp" <<EOF
+$marker
+[Unit]
+Description=Keep the Kautuka host awake while plugged in
+After=systemd-logind.service
+
+[Service]
+Type=simple
+# Recheck the power source on battery and while holding the AC sleep inhibitor.
+ExecStart=/bin/sh -ec 'while :; do if $probe; then systemd-inhibit --what=sleep --who=Kautuka --why="Keep awake while plugged in" sh -c "while $probe; do sleep 5; done"; else sleep 5; fi; done'
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+            chmod 0644 "$tmp"
+            mv -f "$tmp" "$path"
+            systemctl daemon-reload
+            systemctl enable --now "$unit"
+            echo 'Keep awake while plugged in: on'
+            ;;
+        off)
+            if [[ -f "$path" ]]; then
+                systemctl disable --now "$unit"
+                rm -f "$path"
+                systemctl daemon-reload
+            fi
+            echo 'Keep awake while plugged in: off'
+            ;;
+        *) fail 'Choose --keep-awake on, off, or status.' ;;
+    esac
+}
+
 main() {
+    if [[ "${1:-}" == --keep-awake ]]; then
+        [[ $# == 2 ]] || fail 'Choose --keep-awake on, off, or status.'
+        require_root
+        configure_keep_awake "$2"
+        return
+    fi
     local artifact=""
     local artifact_url=""
     local feed_base_url=""
@@ -3176,6 +3243,7 @@ main() {
         fi
 
         configure_lan_access off ""
+        configure_keep_awake off
         uninstall_release "$install_root" "$internal_state_root" "$visible_root" "$unit_name" "$service_user" "$delete_data"
         exit 0
     fi
@@ -3730,6 +3798,9 @@ PY
     wait_for_web_ui "$service_user" "http://127.0.0.1:$web_port" '' "$appliance_image_payload" "$version_root/kautuka-manager" "$defer_admin_setup" "$first_install_checkpoint" "$setup_browser_url"
 
     echo "Installed Manager version '$version'."
+    if [[ "$defer_admin_setup" != true ]] && ! systemd-detect-virt --container --quiet; then
+        echo "To keep this host awake when plugged in, rerun this installer with --keep-awake on."
+    fi
     echo "Current symlink: $current_link -> $(readlink -f "$current_link")"
     echo "Systemd unit: $unit_path"
     echo "Rootless Podman runtime: $xdg_runtime_dir"

@@ -59,12 +59,15 @@ public sealed class ApplianceMonitorContractTests
         Assert.Contains("Appliance", script, StringComparison.Ordinal);
         Assert.Contains(@"C:\Kautuka\Kautuka.Monitor.exe", script, StringComparison.Ordinal);
         Assert.Contains("--supervise", script, StringComparison.Ordinal);
+        Assert.Contains("--watch-power", script, StringComparison.Ordinal);
+        Assert.Contains(ApplianceTaskPlan.PowerTaskName, script, StringComparison.Ordinal);
         Assert.Contains("--distro-name kautuka", script, StringComparison.Ordinal);
         Assert.Contains("--install-dir", script, StringComparison.Ordinal);
         Assert.DoesNotContain("Highest", script, StringComparison.Ordinal);
 
         string removal = ApplianceTaskPlan.ToRemovalScript();
         Assert.Contains("Appliance", removal, StringComparison.Ordinal);
+        Assert.Contains(ApplianceTaskPlan.PowerTaskName, removal, StringComparison.Ordinal);
         Assert.Contains(@"\Kautuka\", removal, StringComparison.Ordinal);
         Assert.Contains("--supervise", plan.Arguments, StringComparison.Ordinal);
         Assert.DoesNotContain("--supervise", plan.TrayArguments, StringComparison.Ordinal);
