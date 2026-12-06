@@ -56,7 +56,8 @@ jobs:
     if: ${{ inputs.target == 'all' || inputs.target == 'platform' }}
     runs-on: ubuntu-latest
     env:
-      APPLIANCE_RUNTIME_BASE: quay.io/fedora/fedora-minimal@sha256:446938fafe01d488133cf91a23bf8959796927a105307c3584c36d002a25d8fe
+      # Fedora 45 minimal, pinned to the upstream multi-architecture image index.
+      APPLIANCE_RUNTIME_BASE: quay.io/fedora/fedora-minimal@sha256:350db589a5b60b1851bffe3a4c9ef6b2dd95aebbad3c2315737e9ad8dfbbc423
     environment:
       name: ${{ inputs.channel }}
     permissions:
