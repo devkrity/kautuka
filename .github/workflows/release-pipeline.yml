@@ -740,6 +740,9 @@ jobs:
     permissions:
       contents: read
       packages: read
+      # GitHub validates every job in the reusable workflow before evaluating its target.
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release-build-platform-assets.yml
     with:
       target: platform
@@ -766,6 +769,7 @@ jobs:
     if: ${{ always() && needs.resolve-channel.result == 'success' && needs.validate-release.result == 'success' && needs.resolve-release-image-inputs.result == 'success' && (needs.authorize-release-branch.result == 'success' || (needs.authorize-release-branch.result == 'skipped' && needs.resolve-channel.outputs.source_branch == 'main')) }}
     permissions:
       contents: read
+      packages: read
       id-token: write
       attestations: write
     uses: ./.github/workflows/release-build-platform-assets.yml
