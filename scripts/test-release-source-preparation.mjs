@@ -244,6 +244,14 @@ try {
   const platformCaller = releasePipeline.match(/^  build-platform-assets:\r?\n([\s\S]*?)(?=^  build-installer-assets:)/mu)?.[1];
   const installerCaller = releasePipeline.match(/^  build-installer-assets:\r?\n([\s\S]*?)(?=^  publish-assets:)/mu)?.[1];
   assert.ok(platformCaller && installerCaller, 'release pipeline must separate platform signing and installer caller jobs');
+  for (const caller of [platformCaller, installerCaller]) {
+    const permissions = caller.match(/^    permissions:\r?\n([\s\S]*?)(?=^    uses:)/mu)?.[1];
+    assert.ok(permissions, 'each reusable build call must declare its permission ceiling');
+    for (const permission of ['contents: read', 'packages: read', 'id-token: write', 'attestations: write']) {
+      assert.ok(permissions.split(/\r?\n/u).some(line => line.trim() === permission),
+        `GitHub validates both build targets at startup. Each caller needs ${permission}.`);
+    }
+  }
   assert.match(platformCaller, /target:\s*platform[\s\S]*?secrets:\s*\r?\n\s+release_manifest_private_key:\s*\$\{\{\s*secrets\.RELEASE_MANIFEST_PRIVATE_KEY\s*\}\}/u);
   assert.match(installerCaller, /target:\s*installers/u);
   assert.doesNotMatch(installerCaller, /secrets:/iu,
