@@ -9,6 +9,10 @@ upgrade path.
 
 ## [Unreleased]
 
+### Linux installation
+
+- Enable web access from a trusted LAN during installation, or use `--configure-lan` to turn it on or off for an existing appliance. The setup page shows the address to open on another device.
+
 ### Agent memory
 
 - Helpers now search saved facts by words in their title, category, or content. They can leave the memory section empty for unrelated requests. A question phrased with different words can still miss the fact.
