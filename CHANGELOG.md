@@ -11,6 +11,8 @@ upgrade path.
 
 ### Linux installation
 
+- The five appliance service containers now run on Fedora 45 minimal with the OpenSSL 3 libraries required by the service binaries.
+
 - Enable web access from a trusted LAN during installation, or use `--configure-lan` to turn it on or off for an existing appliance. The setup page shows the address to open on another device.
 
 ### Agent memory
