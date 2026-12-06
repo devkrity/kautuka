@@ -4,6 +4,14 @@
 
 Use [Development workflow](../development/workflow.md) for a source checkout. Development state is user-scoped and separate from production appliance state.
 
+## Keep the host awake while plugged in
+
+This optional setting lets the screen turn off while Kautuka stays available. Battery power follows the host's normal sleep policy. Choose the setting on the physical host.
+
+- **Windows** — Right-click the Kautuka tray icon and select **Keep awake while plugged in**. Select it again to turn it off. The installer registers a background task so the setting also works after the tray closes and across restarts.
+- **Linux** — Run `sudo bash ./kautuka-install-linux.sh --keep-awake on`. Use `off` to remove it or `status` to see whether it is enabled. The setting survives reboot. While plugged in, systemd shows Kautuka as a sleep inhibitor and may ask you to override it when you manually suspend.
+- **macOS source launcher** — Start with `npm run launch -- --keep-awake`. For future launches, set `KAUTUKA_KEEP_AWAKE_ON_POWER=1` in the launch environment. Stop the launcher to release its request. Omit the flag and unset the variable to return to normal sleep.
+
 ## Windows appliance
 
 `Kautuka.Installer.exe` is the supported Windows entry point. It checks/enables WSL prerequisites, preserves reboot-resume state, resolves a release, imports the appliance into the selected Windows directory, starts the appliance, and waits for `http://localhost:20229` before reporting success.

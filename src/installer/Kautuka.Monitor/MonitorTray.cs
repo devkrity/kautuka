@@ -42,6 +42,7 @@ internal static class MonitorTray
     private const int idRestart = 2;
     private const int idQuit = 3;
     private const int idShow = 5;
+    private const int idKeepAwake = 6;
     private const int dtWordBreak = 0x10;
     private const int dtNoPrefix = 0x800;
     private const int dtCenter = 0x01;
@@ -58,6 +59,7 @@ internal static class MonitorTray
     private static int fontDpi;
     private static string distroName = AppliancePaths.DefaultDistroName;
     private static string installDir = string.Empty;
+    private static bool keepAwakeEnabled;
     private static string heading = "Checking";
     private static string detail = "Looking for the appliance.";
     private static string note = string.Empty;
@@ -75,6 +77,14 @@ internal static class MonitorTray
         distroName = distro;
         installDir = applianceInstallDir;
         lightTheme = ReadLightTheme();
+        try
+        {
+            keepAwakeEnabled = HostPower.Enabled;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            note = $"Could not read the keep-awake setting: {ex.Message}";
+        }
 
         Mutex mutex;
         bool created;
@@ -132,6 +142,7 @@ internal static class MonitorTray
             var notify = NotifyIcon();
             ShellNotifyIcon(nimAdd, ref notify);
             SetTimer(hwnd, 1, 5000, IntPtr.Zero);
+            UpdateSleepRequest();
             _ = RefreshAsync();
 
             while (GetMessage(out Msg message, IntPtr.Zero, 0, 0) > 0)
@@ -164,10 +175,16 @@ internal static class MonitorTray
             return IntPtr.Zero;
         }
 
+        if (message == 0x0218) // WM_POWERBROADCAST
+            UpdateSleepRequest();
+
         if (message == wmAppRefresh || message == wmTimer)
         {
             if (message == wmTimer)
+            {
+                UpdateSleepRequest();
                 _ = RefreshAsync();
+            }
             InvalidateRect(window, IntPtr.Zero, false);
             var notify = NotifyIcon();
             ShellNotifyIcon(nimModify, ref notify);
@@ -245,6 +262,9 @@ internal static class MonitorTray
                 case idRestart:
                     Restart();
                     break;
+                case idKeepAwake:
+                    ToggleKeepAwake();
+                    break;
                 case idQuit:
                     DestroyWindow(window);
                     break;
@@ -261,6 +281,7 @@ internal static class MonitorTray
 
         if (message == wmDestroy)
         {
+            _ = HostPower.Apply(false);
             PostQuitMessage(0);
             return IntPtr.Zero;
         }
@@ -573,12 +594,34 @@ internal static class MonitorTray
         AppendMenu(menu, mfString, idShow, "Status");
         AppendMenu(menu, mfString, idOpen, "Open Kautuka");
         AppendMenu(menu, mfString, idRestart, "Restart appliance");
+        AppendMenu(menu, keepAwakeEnabled ? 0x0008 : mfString, idKeepAwake, "Keep awake while plugged in");
         AppendMenu(menu, mfSeparator, 0, null);
         AppendMenu(menu, mfString, idQuit, "Quit");
         GetCursorPos(out Point point);
         SetForegroundWindow(hwnd);
         TrackPopupMenu(menu, tpmRightbutton, point.X, point.Y, 0, hwnd, IntPtr.Zero);
         DestroyMenu(menu);
+    }
+
+    private static void ToggleKeepAwake()
+    {
+        try
+        {
+            HostPower.SetEnabled(!keepAwakeEnabled);
+            keepAwakeEnabled = !keepAwakeEnabled;
+            UpdateSleepRequest();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            note = $"Could not change the power setting: {ex.Message}";
+            Show();
+        }
+    }
+
+    private static void UpdateSleepRequest()
+    {
+        if (!HostPower.Apply(keepAwakeEnabled))
+            note = "Windows could not update the keep-awake request.";
     }
 
     private static void OpenAppliance()
