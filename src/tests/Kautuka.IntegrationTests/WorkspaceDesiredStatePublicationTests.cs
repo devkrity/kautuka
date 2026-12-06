@@ -3771,8 +3771,14 @@ public sealed class WorkspaceDesiredStatePublicationTests
         public IReadOnlyList<GatewayMemoryFact> ListMemoryFacts(string storageLocatorKey)
             => ((IAgentMemoryFactRepository)innerStore).ListMemoryFacts(storageLocatorKey);
 
-        public void UpsertMemoryFacts(string storageLocatorKey, IReadOnlyList<GatewayMemoryFact> facts)
-            => ((IAgentMemoryFactRepository)innerStore).UpsertMemoryFacts(storageLocatorKey, facts);
+        public IReadOnlyList<GatewayMemoryFact> UpsertMemoryFacts(string storageLocatorKey, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null, bool explicitCommand = false)
+            => ((IAgentMemoryFactRepository)innerStore).UpsertMemoryFacts(storageLocatorKey, facts, queuedAt, explicitCommand);
+
+        public IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query, double confidence, int limit, IReadOnlyList<string> hitIds)
+            => ((IAgentMemoryFactRepository)innerStore).Search(locator, targetId, owner, query, confidence, limit, hitIds);
+
+        public SkippedMemoryExtraction[] ListSkippedExtractions(string locator, string owner)
+            => ((IAgentMemoryFactRepository)innerStore).ListSkippedExtractions(locator, owner);
 
         public bool DeleteMemoryFact(string storageLocatorKey, string factId)
             => ((IAgentMemoryFactRepository)innerStore).DeleteMemoryFact(storageLocatorKey, factId);

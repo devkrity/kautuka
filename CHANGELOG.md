@@ -13,6 +13,15 @@ upgrade path.
 
 - Enable web access from a trusted LAN during installation, or use `--configure-lan` to turn it on or off for an existing appliance. The setup page shows the address to open on another device.
 
+### Agent memory
+
+- Helpers now search saved facts by words in their title, category, or content. They can leave the memory section empty for unrelated requests. A question phrased with different words can still miss the fact.
+- Resuming an approval reuses the notes saved for that run, including an empty set.
+- Say “Remember that my usual lunch is soup or salad” to save those words immediately. Open **Memories** to edit or delete the note.
+- After a lookup, say “Remember that payment term” to save the detail with its source. If several details fit, the helper lets you pick one.
+- Administrators can turn on **Search notes by meaning** under **Settings → Advanced → Memory** and choose one model for the installation. Word search works while the model is preparing, unavailable or off.
+- Deleting a note now checks pending suggestions individually against the deleted note's identity, wording and available source evidence. Unrelated suggestions from the same job can still be saved. Older deletions made before this upgrade retain their original whole-batch protection.
+
 ### Security
 
 - Sandbox proxy settings are now ignored because all outbound traffic goes through Kautuka's network access control. Admins can remove them from Sandbox environment settings on the Workspace tab in Advanced.

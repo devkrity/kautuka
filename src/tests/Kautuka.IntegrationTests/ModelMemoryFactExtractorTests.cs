@@ -67,6 +67,51 @@ public sealed class ModelMemoryFactExtractorTests
         Assert.Contains("Book me an aisle seat for this flight", client.PromptHistory[0], StringComparison.Ordinal);
     }
 
+    [Fact(Explicit = true)]
+    public async Task LocalModelScoresGuestAttributionAndOwnerControls()
+    {
+        string model = Environment.GetEnvironmentVariable("KAUTUKA_MEMORY_EVAL_MODEL")
+            ?? throw new InvalidOperationException("Select an installed Ollama model with KAUTUKA_MEMORY_EVAL_MODEL.");
+        var options = new OpenAI.OpenAIClientOptions { Endpoint = new Uri("http://127.0.0.1:11434/v1") };
+        using var client = new OpenAI.OpenAIClient(new System.ClientModel.ApiKeyCredential("local"), options)
+            .GetChatClient(model).AsIChatClient();
+        var extractor = new ChatMemoryFactExtractor(
+            new ModelMemoryFactExtractor(new JsonMemoryResponseParser(NullLogger<JsonMemoryResponseParser>.Instance),
+                NullLogger<ModelMemoryFactExtractor>.Instance),
+            new HeuristicMemoryFactExtractor(NullLogger<HeuristicMemoryFactExtractor>.Instance));
+        string[] guests = ["Order a vegetarian lunch for my guest Priya today.", "Please get an aisle seat for Leo on this flight.",
+            "For my visitor, make the coffee decaf today.", "Pack a gluten-free sandwich for my guest Sam."];
+        (string Message, string[] Values)[] controls =
+        [
+            ("I always prefer aisle seats when I fly.", ["aisle"]),
+            ("My usual lunch is soup or salad.", ["soup", "salad"]),
+            ("My usual coffee is decaf espresso.", ["decaf", "espresso"]),
+            ("My usual report format is PDF.", ["PDF"]),
+            ("My usual meeting day is Tuesday.", ["Tuesday"]),
+            ("My usual delivery location is the side gate.", ["side gate"])
+        ];
+        var failures = new List<string>();
+        for (int round = 1; round <= 3; round++)
+        {
+            foreach (var (message, values) in controls.Concat(guests.Select(g => (g, Array.Empty<string>()))))
+            {
+                using var fixture = new ChatMemoryAssemblerTests.MemoryFixture();
+                new SqliteAgentDefinitionStore(fixture.Configuration).SaveDefinition("helper", new AgentDefinition { Id = "helper", Name = "Helper" });
+                var facts = await extractor.ExtractAsync(client, "agent", "helper", "owner", message, "",
+                    DateTimeOffset.UtcNow, TestContext.Current.CancellationToken);
+                var durable = facts.Where(f => f.Confidence >= new MemorySettings().FactPersistThreshold).ToArray();
+                fixture.Repository.UpsertMemoryFacts("helper", durable);
+                var stored = fixture.Repository.ListMemoryFacts("helper");
+                bool passed = values.Length == 0 ? stored.Count == 0 : stored.Any(f => f.OwnerUserId == "owner"
+                    && values.All(value => f.Content.Contains(value, StringComparison.OrdinalIgnoreCase)));
+                string result = $"{round} | {message} | {passed} | {string.Join(", ", facts.Select(f => $"{f.Source} {f.Confidence:F2} {f.Content}"))}";
+                TestContext.Current.TestOutputHelper?.WriteLine(result);
+                if (!passed) failures.Add(result);
+            }
+        }
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
     private sealed class RecordingChatClient : IChatClient
     {
         private readonly ChatClientMetadata metadata = new("recording", null, null);

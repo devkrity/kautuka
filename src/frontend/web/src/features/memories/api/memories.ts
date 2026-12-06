@@ -3,9 +3,7 @@
  */
 import { apiClient } from '@/lib/apiClient';
 import {
-  memoryFactSchema,
   memoriesBundleSchema,
-  type MemoryFact,
   type MemoriesBundle,
 } from '../schemas/memorySchema';
 
@@ -21,9 +19,8 @@ export async function deleteFact(factId: string): Promise<void> {
 export async function updateFact(
   factId: string,
   patch: { title: string; content: string; category: string }
-): Promise<MemoryFact> {
-  const response = await apiClient.patch(`/memories/${factId}`, patch);
-  return memoryFactSchema.parse(response.data);
+): Promise<void> {
+  await apiClient.patch(`/memories/${factId}`, patch);
 }
 
 export async function deleteMemorySession(sessionId: string): Promise<void> {
