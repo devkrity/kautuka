@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { createClientUuid } from '@/lib/utils';
 import {
   cancelRemoteMcpDraft,
   createRemoteMcpDraft,
@@ -89,7 +90,7 @@ export function RemoteMcpConnectionDialog({
     if (handle.current) return handle.current;
     if (!identity.current)
       identity.current = existingIds?.has(draft.id)
-        ? `${draft.id}-${crypto.randomUUID().slice(0, 8)}`
+        ? `${draft.id}-${createClientUuid().slice(0, 8)}`
         : draft.id;
     const version = revision.current;
     const created = await createRemoteMcpDraft({

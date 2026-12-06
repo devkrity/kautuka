@@ -9,6 +9,10 @@ upgrade path.
 
 ## [Unreleased]
 
+### Linux installation
+
+- Enable web access from a trusted LAN during installation, or use `--configure-lan` to turn it on or off for an existing appliance. The setup page shows the address to open on another device.
+
 ### Security
 
 - Sandbox proxy settings are now ignored because all outbound traffic goes through Kautuka's network access control. Admins can remove them from Sandbox environment settings on the Workspace tab in Advanced.

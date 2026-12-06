@@ -118,6 +118,9 @@ jobs:
       - name: Test Linux installer readiness wait
         run: bash ./scripts/test-linux-installer-readiness.sh
 
+      - name: Test Linux web access from a separate network namespace
+        run: sudo bash ./scripts/test-linux-installer-lan.sh
+
       - name: Test Linux installer uninstall confirmation
         run: bash ./scripts/test-linux-installer-uninstall.sh
 
