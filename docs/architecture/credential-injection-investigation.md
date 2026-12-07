@@ -21,3 +21,19 @@ Proceed only if this removes a demonstrated exposure for an existing CLI without
 ## Priority relative to existing isolation
 
 Start by inventorying real credentialed skills and connectors and their effective execution context, including new, imported and upgraded attachments. Cross-tool access in a deliberately shared workspace is a different risk from an individual isolated tool receiving its own reusable provider key. Check whether existing placement, credential binding, network policy and provider-side scopes already meet the owner's needs. Investigate injection further only for an actual workflow where the owner needs to authorize a tool to use an account while withholding the reusable key from that tool itself. Otherwise defer it. The Settings editor uses OwnContext when a skill has no selected context, while the backend attachment initializer names AgentSandbox. Verify the creation paths before claiming all sharing requires an explicit owner choice.
+
+## Findings on main at 61c87f3
+
+| Workflow | Effective boundary | Credential consequence |
+| --- | --- | --- |
+| Attach a new skill in Settings or through the normal settings API | Defaults to OwnContext. Its workspace identity includes the user, agent and skill. An explicitly shared attachment runs in the agent workspace. | A skill can receive the eligible credential values declared for it. Its own script can read those values even in OwnContext. |
+| Load a credentialed MCP connector | Gateway rejects AgentContext at configuration and invocation. On load it migrates old shared bindings to an isolated context and queues an owner notice. | This prevents ordinary shared placement for connectors whose credential requirements are known to Gateway. |
+| Use brokered Gmail or Microsoft 365 mail | Gateway obtains an access token and passes it to the isolated connector process. The mail client sends it as a bearer token. | The connector can read its own access token. The brokered handoff removes refresh credentials from the connector environment. |
+
+The Settings reader has one inconsistent fallback. In src/frontend/web/src/features/skills/schemas/skillSchema.ts both the schema and normalizeAgentSkillAttachments select AgentContext for absent context (the normalizer also does this for invalid input). The normal API emits an explicit context. Align the reader with the isolated creation default and cover incomplete records before claiming every shared placement requires an explicit choice.
+
+The shipped mail connectors establish a concrete case of a credential entering an isolated tool. They use scoped OAuth access tokens. The investigation did not identify a shipped third-party CLI requiring a long-lived static key, or evidence that a sibling workload received a mail token. Defer general TLS interception. Revisit an opt-in for a specific unchanged CLI when an owner needs to withhold a reusable provider key from that CLI itself. NAC workload identity can be reused for that decision.
+
+### Verification
+
+The skill Settings UI suite passed 7 tests. The skill endpoint, tooling fingerprint, skill provider, desired-state publication and two mail connector suites passed 192 .NET tests in total. One additional Podman test skipped because the local base image was unavailable. The mail suites use fixtures. Source tracing and these tests establish the intended handoff, with live appliance isolation and provider traffic outside this run.
