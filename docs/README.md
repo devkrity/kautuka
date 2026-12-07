@@ -43,6 +43,7 @@ Each concern has one canonical explanation. Other pages link to it rather than r
 | Runs, events, HITL, AAAT | [Execution model](architecture/execution.md) | `Domain/Execution`, `Domain/Hitl`, `RuntimePlane` |
 | Storage and transactions | [Data model](architecture/data.md) | SQLite baselines and repositories |
 | Authentication, authorization, credentials, containment | [Security model](architecture/security.md) | auth endpoints, CredentialsHost, Manager runtime |
+| Credential injection feasibility | [Investigation](architecture/credential-injection-investigation.md) | Existing CLI compatibility and owner account isolation |
 | Browser and Narad ownership | [Frontend architecture](architecture/frontend.md) | `AppRoutes`, `AgentPageV2` (workspace), Narad endpoint mappings |
 | Agent workspace session list | [Agent workspace](operations/agent-workspace.md) | `AgentPageV2`, `SessionTitleService` |
 | Visual identity and branded assets | [Brand system](architecture/branding.md) | `BrandMark`, canonical SVG/PNG/ICO, installer, Windows Monitor tray, sites project |
