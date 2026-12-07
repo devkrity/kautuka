@@ -4,10 +4,12 @@ import { ownershipScopeSchema } from '@/features/connectors';
 export const skillAttachmentModeSchema = z.enum(['disabled', 'trusted', 'require_approval']);
 export const skillExecutionContextSchema = z.enum(['OwnContext', 'OwnContextWithAgentFiles', 'AgentContext']);
 
+const defaultSkillExecutionContext = 'OwnContext';
+
 export const agentSkillAttachmentSchema = z.object({
   skillId: z.string(),
   mode: skillAttachmentModeSchema,
-  context: skillExecutionContextSchema.default('AgentContext'),
+  context: skillExecutionContextSchema.default(defaultSkillExecutionContext),
 });
 
 export const skillSchema = z.object({
@@ -93,7 +95,7 @@ export const normalizeAgentSkillAttachments = (value: unknown): AgentSkillAttach
       return {
         skillId,
         mode: normalizeSkillAttachmentMode(record.mode),
-        context: skillExecutionContextSchema.safeParse(record.context).data ?? 'AgentContext',
+        context: skillExecutionContextSchema.safeParse(record.context).data ?? defaultSkillExecutionContext,
       };
     })
     .filter((entry): entry is AgentSkillAttachment => entry !== null);
