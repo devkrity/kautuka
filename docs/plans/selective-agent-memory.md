@@ -12,6 +12,12 @@ Implementation baseline: c62deb6, 4 December 2026.
 
 An owner can ask the helper to remember a detail from its last answer. The helper checks the visible answer against completed tool results for that turn. If several details match, the owner chooses which one to save. The Memories page shows the source and observation date so the owner can review, correct, or delete the note.
 
+## Updating a fact in conversation
+
+With automatic extraction enabled, a helper can save an ordinary statement such as “Nia drives.” If the owner later says “Nia takes the bus now,” the helper can update Nia’s existing fact while keeping the driving statement, its original quote, and its source chat in revision history. A separate fact about the owner’s travel stays intact. When “she” has no identifiable subject, the extractor skips that assertion.
+
+Extraction runs after the chat turn in a short-lived worker. Gateway supplies candidate facts scoped to the same helper and owner, handles the authorized model call, and checks the proposed replacement against the current SQLite row. The write transaction records the revision and a job receipt together so replaying a completed job cannot apply the change twice.
+
 ## Initial FTS5 evaluation
 
 A helper can retrieve a relevant stored fact using the user's words, or return zero facts. Use SQLite FTS5 on the existing fact title, category and content. The default path requires no embedding configuration and adds no provider call during recall. Keep memory scoped to the acting user and helper. Remembered text has no authority to grant permissions or change approvals.

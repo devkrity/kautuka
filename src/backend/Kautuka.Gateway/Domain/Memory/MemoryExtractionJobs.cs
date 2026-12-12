@@ -23,6 +23,13 @@ internal sealed record MemoryExtractionJob(
     bool CaptureMessageContent = false,
     string QueuedAt = "");
 
+internal sealed class MemoryExtractionDisabledException : Exception
+{
+    public MemoryExtractionDisabledException() { }
+    public MemoryExtractionDisabledException(string message) : base(message) { }
+    public MemoryExtractionDisabledException(string message, Exception innerException) : base(message, innerException) { }
+}
+
 internal interface IMemoryExtractionProcessor
 {
     Task<bool> ProcessMemoryExtractionAsync(MemoryExtractionJob job, CancellationToken cancellationToken);
@@ -60,10 +67,15 @@ internal sealed class MemoryExtractionJobStore(KautukaDatabase database, TimePro
         string leaseExpires = Timestamp(timeProvider.GetUtcNow().Add(lease));
         string? id = connection.QueryFirstOrDefault<string>(
             """
-            SELECT id FROM memory_extraction_jobs
-            WHERE (status='pending' AND next_attempt_at<=@now)
-               OR (status='leased' AND lease_expires_at<=@now)
-            ORDER BY created_at,id LIMIT 1
+            SELECT job.id FROM memory_extraction_jobs job
+            WHERE ((job.status='pending' AND job.next_attempt_at<=@now)
+                OR (job.status='leased' AND job.lease_expires_at<=@now))
+              AND NOT EXISTS (
+                  SELECT 1 FROM memory_extraction_jobs prior
+                  WHERE prior.target_type=job.target_type AND prior.target_id=job.target_id
+                    AND prior.status IN ('pending','leased')
+                    AND (prior.created_at,prior.rowid)<(job.created_at,job.rowid))
+            ORDER BY job.created_at,job.rowid LIMIT 1
             """, new { now }, transaction);
         if (id is null)
         {
@@ -103,19 +115,19 @@ internal sealed class MemoryExtractionJobStore(KautukaDatabase database, TimePro
             new { id, owner, leaseExpires, now }) == 1;
     }
 
-    public void Complete(string id)
+    public void Complete(string id, string? owner = null, string? skipReason = null)
     {
         using var connection = OpenConnection();
         string now = Timestamp(timeProvider.GetUtcNow());
         connection.Execute(
             """
             UPDATE memory_extraction_jobs
-            SET status='completed',user_message='',assistant_message='',lease_owner=NULL,lease_expires_at=NULL,last_error=NULL,updated_at=@now
-            WHERE id=@id
-            """, new { id, now });
+            SET status='completed',user_message='',assistant_message='',lease_owner=NULL,lease_expires_at=NULL,last_error=@skipReason,updated_at=@now
+            WHERE id=@id AND (@owner IS NULL OR lease_owner=@owner)
+            """, new { id, now, owner, skipReason });
     }
 
-    public void Retry(MemoryExtractionJob job, string safeError)
+    public void Retry(MemoryExtractionJob job, string safeError, string? owner = null)
     {
         using var connection = OpenConnection();
         string now = Timestamp(timeProvider.GetUtcNow());
@@ -126,8 +138,8 @@ internal sealed class MemoryExtractionJobStore(KautukaDatabase database, TimePro
             """
             UPDATE memory_extraction_jobs
             SET status=@status,next_attempt_at=@next,lease_owner=NULL,lease_expires_at=NULL,last_error=@safeError,updated_at=@now
-            WHERE id=@id
-            """, new { id = job.Id, status, next, safeError, now });
+            WHERE id=@id AND (@owner IS NULL OR lease_owner=@owner)
+            """, new { id = job.Id, status, next, safeError, now, owner });
     }
 
     private SqliteConnection OpenConnection()
@@ -177,11 +189,11 @@ internal sealed class MemoryExtractionDispatcherService(
                 {
                     if (await processor.ProcessMemoryExtractionAsync(job, stoppingToken).ConfigureAwait(false))
                     {
-                        jobs.Complete(job.Id);
+                        jobs.Complete(job.Id, owner);
                     }
                     else
                     {
-                        jobs.Retry(job, "processing_failed");
+                        jobs.Retry(job, "processing_failed", owner);
                     }
                 }
                 finally
@@ -191,13 +203,17 @@ internal sealed class MemoryExtractionDispatcherService(
                     catch (OperationCanceledException) when (renewalStop.IsCancellationRequested) { }
                 }
             }
+            catch (MemoryExtractionDisabledException)
+            {
+                jobs.Complete(job.Id, owner, "skipped_extraction_disabled");
+            }
             catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 // HttpClient.Timeout surfaces as TaskCanceledException (an OCE). Catch those when the
                 // host is not shutting down so StopHost cannot tear down Gateway on slow Ollama.
                 try
                 {
-                    jobs.Retry(job, ex.GetType().Name);
+                    jobs.Retry(job, FactWorkerErrors.Reason(ex)?.ToString() ?? ex.GetType().Name, owner);
                 }
                 catch (Exception retryEx) when (retryEx is not OperationCanceledException)
                 {

@@ -27,7 +27,7 @@ public sealed class MemorySearchWordsComparisonTests
         foreach (var label in labels)
         {
             var facts = await extractor.ExtractAsync(client, "agent", "helper", "owner", label.Content, "",
-                DateTimeOffset.UtcNow, TestContext.Current.CancellationToken);
+                DateTimeOffset.UtcNow, null, TestContext.Current.CancellationToken);
             var accepted = facts.Where(f => f.Confidence >= new MemorySettings().FactPersistThreshold).ToList();
             for (int i = 0; i < accepted.Count; i++)
             {

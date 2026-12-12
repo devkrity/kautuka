@@ -293,12 +293,16 @@ internal sealed partial class ChatGatewayService
         string targetType = job.TargetType;
         string targetId = job.TargetId;
         string sessionId = job.SessionId;
+        if (!IsFactExtractionEnabledForTarget(targetType, targetId)) throw new MemoryExtractionDisabledException();
         using IDisposable failureCapture = GatewayFailureDiagnostics.BeginCapture(job.CaptureMessageContent
             && GatewayFailureDiagnostics.CaptureEnabled(state.SystemSettings.CaptureMessageContent));
         try
         {
-            state.Sessions.TryGetValue(sessionId, out GatewaySession? session);
-            string ownerUserId = session?.OwnerUserId ?? string.Empty;
+            if (!state.Sessions.TryGetValue(sessionId, out GatewaySession? session) || string.IsNullOrWhiteSpace(session.OwnerUserId)
+                || session.TargetType != targetType || session.TargetId != targetId)
+                throw new MemoryExtractionDisabledException();
+            if (state.WasExtractionApplied(targetType, targetId, job.Id)) return true;
+            string ownerUserId = session.OwnerUserId;
             using IDisposable nacScope = NetworkAccessContext.BeginScope(
                 userId: ownerUserId,
                 agentId: string.Equals(session?.TargetType, "agent", StringComparison.OrdinalIgnoreCase) ? session?.TargetId : null,
@@ -306,41 +310,30 @@ internal sealed partial class ChatGatewayService
             IChatClient? client = await ResolveExtractionClientAsync(targetType, targetId, ct).ConfigureAwait(false);
             ChatGatewayServiceLog.FactExtractionClientResolved(logger, client is null ? "null" : "resolved", targetType, targetId);
 
-            DateTimeOffset timestamp = DateTimeOffset.UtcNow;
+            DateTimeOffset timestamp = DateTimeOffset.TryParse(job.QueuedAt, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.RoundtripKind, out var queuedAt) ? queuedAt : DateTimeOffset.UtcNow;
+            var priorFacts = state.FindPriorMemoryFacts(targetType, targetId, ownerUserId, job.UserMessage, 8);
             IReadOnlyList<GatewayMemoryFact> facts = await factExtractor.ExtractAsync(
-                client, targetType, targetId, ownerUserId, job.UserMessage, job.AssistantMessage, timestamp, ct).ConfigureAwait(false);
+                client, targetType, targetId, ownerUserId, job.UserMessage, job.AssistantMessage, timestamp, priorFacts, ct).ConfigureAwait(false);
 
             ChatGatewayServiceLog.FactExtractionCompleted(logger, facts.Count, targetType, targetId);
 
-            if (facts.Count > 0)
-            {
-                double persistThreshold = configProvider.GetCurrent().Memory.FactPersistThreshold;
-                List<GatewayMemoryFact> toStore = facts
-                    .Where(f => f.Confidence >= persistThreshold)
-                    .ToList();
-
-                ChatGatewayServiceLog.FactExtractionThresholdApplied(logger, toStore.Count, facts.Count, persistThreshold);
-
-                if (toStore.Count > 0)
+            double persistThreshold = configProvider.GetCurrent().Memory.FactPersistThreshold;
+            List<GatewayMemoryFact> stamped = facts.Where(f => f.Confidence >= persistThreshold)
+                .Select((f, index) => f with
                 {
-                    List<GatewayMemoryFact> stamped = toStore
-                        .Select((f, index) => f with
-                        {
-                            Id = $"{job.Id}-{index}",
-                            OwnerUserId = ownerUserId,
-                            SessionId = sessionId,
-                            EvidenceFingerprint = MemoryClaimEvidence.Identify(job.UserMessage, f, facts.Count)
-                        })
-                        .Where(f => !state.MemoryStore.TryGet(f.Id, out _))
-                        .ToList();
-                    if (stamped.Count == 0) return true;
-                    var saved = state.UpsertAgentMemoryFacts(targetType, targetId, stamped, job.QueuedAt);
-                    if (saved.Count != stamped.Count)
-                        ChatGatewayServiceLog.PreDeletionExtractionSkipped(logger, stamped.Count - saved.Count, targetId);
-                    ChatGatewayServiceLog.FactExtractionPersisted(logger, saved.Count);
-                    _ = memoryEmbeddingService.EnqueuePersistFacts(targetType, targetId, saved);
-                }
-            }
+                    Id = $"{job.Id}-{index}",
+                    OwnerUserId = ownerUserId,
+                    SessionId = sessionId,
+                    EvidenceFingerprint = MemoryClaimEvidence.Identify(job.UserMessage, f, facts.Count)
+                })
+                .ToList();
+            ChatGatewayServiceLog.FactExtractionThresholdApplied(logger, stamped.Count, facts.Count, persistThreshold);
+            var saved = state.UpsertAgentMemoryFacts(targetType, targetId, stamped, job.QueuedAt, extractionJobId: job.Id);
+            if (saved.Count != stamped.Count)
+                ChatGatewayServiceLog.ExtractionClaimsSkipped(logger, stamped.Count - saved.Count, targetId);
+            ChatGatewayServiceLog.FactExtractionPersisted(logger, saved.Count);
+            if (saved.Count > 0) _ = memoryEmbeddingService.EnqueuePersistFacts(targetType, targetId, saved);
             return true;
         }
         catch (InvalidOperationException ex)
@@ -383,7 +376,7 @@ internal sealed partial class ChatGatewayService
             return true;
         }
 
-        return agent.Session.GetBoolNodeValue("memoryFactExtractionEnabled", true);
+        return Kautuka.Gateway.Domain.Stores.GatewayAgentSettingsMapper.NormalizeSession(null, agent.Session).MemoryFactExtractionEnabled;
     }
 
     private static IEnumerable<string> ChunkText(string text, int chunkSize)
@@ -431,6 +424,6 @@ internal static partial class ChatGatewayServiceLog
     public static partial void FactExtractionEnqueueFailed(ILogger logger, string targetType, string targetId, string sessionId);
 
 
-    [LoggerMessage(EventId = 801, Level = LogLevel.Information, Message = "Skipped {Count} extracted facts from work queued before a memory deletion for {TargetId}")]
-    public static partial void PreDeletionExtractionSkipped(ILogger logger, int count, string targetId);
+    [LoggerMessage(EventId = 13, Level = LogLevel.Information, Message = "Skipped {Count} extracted claim(s) during reconciliation for {TargetId}.")]
+    public static partial void ExtractionClaimsSkipped(ILogger logger, int count, string targetId);
 }

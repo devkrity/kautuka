@@ -3768,14 +3768,17 @@ public sealed class WorkspaceDesiredStatePublicationTests
         public void UpdateRuntimeRun(string storageLocatorKey, GatewayRun run)
             => ((IAgentRuntimeRunRepository)innerStore).UpdateRuntimeRun(storageLocatorKey, run);
 
+        public bool WasExtractionApplied(string storageLocatorKey, string jobId)
+            => ((IAgentMemoryFactRepository)innerStore).WasExtractionApplied(storageLocatorKey, jobId);
+
         public IReadOnlyList<GatewayMemoryFact> ListMemoryFacts(string storageLocatorKey)
             => ((IAgentMemoryFactRepository)innerStore).ListMemoryFacts(storageLocatorKey);
 
-        public IReadOnlyList<GatewayMemoryFact> UpsertMemoryFacts(string storageLocatorKey, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null, bool explicitCommand = false)
-            => ((IAgentMemoryFactRepository)innerStore).UpsertMemoryFacts(storageLocatorKey, facts, queuedAt, explicitCommand);
+        public IReadOnlyList<GatewayMemoryFact> UpsertMemoryFacts(string storageLocatorKey, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null, bool explicitCommand = false, string? extractionJobId = null)
+            => ((IAgentMemoryFactRepository)innerStore).UpsertMemoryFacts(storageLocatorKey, facts, queuedAt, explicitCommand, extractionJobId);
 
-        public IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query, double confidence, int limit, IReadOnlyList<string> hitIds)
-            => ((IAgentMemoryFactRepository)innerStore).Search(locator, targetId, owner, query, confidence, limit, hitIds);
+        public IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query, double confidence, int limit, IReadOnlyList<string> hitIds, bool extractedOnly = false)
+            => ((IAgentMemoryFactRepository)innerStore).Search(locator, targetId, owner, query, confidence, limit, hitIds, extractedOnly);
 
         public SkippedMemoryExtraction[] ListSkippedExtractions(string locator, string owner)
             => ((IAgentMemoryFactRepository)innerStore).ListSkippedExtractions(locator, owner);

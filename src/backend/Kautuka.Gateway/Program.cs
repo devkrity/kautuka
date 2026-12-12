@@ -3,6 +3,12 @@ using System.Reflection;
 
 using Kautuka.Gateway.Infrastructure.Egress;
 
+if (args is [Kautuka.Gateway.Domain.Memory.FactWorkerExtractor.Mode])
+{
+    Environment.ExitCode = await Kautuka.Gateway.Domain.Memory.FactWorkerExtractor.RunWorkerAsync().ConfigureAwait(false);
+    return;
+}
+
 using var databaseWriterLease = KautukaDatabaseWriterLease.AcquireForMode(
     Environment.GetEnvironmentVariable("Kautuka__Mode"));
 

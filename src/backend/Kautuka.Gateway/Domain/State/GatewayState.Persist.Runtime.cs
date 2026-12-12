@@ -22,12 +22,19 @@ internal sealed partial class GatewayState
 
     private readonly object memoryWriteLock = new();
 
-    internal IReadOnlyList<GatewayMemoryFact> UpsertAgentMemoryFacts(string targetType, string targetId, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null)
+    internal bool WasExtractionApplied(string targetType, string targetId, string jobId)
+        => agentMemoryFactRepository.WasExtractionApplied(ResolveAgentRuntimeStorageLocator(targetType, targetId), jobId);
+
+    internal IReadOnlyList<GatewayMemoryFact> FindPriorMemoryFacts(string targetType, string targetId, string ownerUserId, string query, int limit)
+        => agentMemoryFactRepository.Search(ResolveAgentRuntimeStorageLocator(targetType, targetId),
+            targetId, ownerUserId, query, 0, limit, [], extractedOnly: true);
+
+    internal IReadOnlyList<GatewayMemoryFact> UpsertAgentMemoryFacts(string targetType, string targetId, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null, string? extractionJobId = null)
     {
         string storageLocatorKey = ResolveAgentRuntimeStorageLocator(targetType, targetId);
         lock (memoryWriteLock)
         {
-            var saved = agentMemoryFactRepository.UpsertMemoryFacts(storageLocatorKey, facts, queuedAt);
+            var saved = agentMemoryFactRepository.UpsertMemoryFacts(storageLocatorKey, facts, queuedAt, extractionJobId: extractionJobId);
             memoryStore.AddRange(targetType, targetId, saved);
             return saved;
         }

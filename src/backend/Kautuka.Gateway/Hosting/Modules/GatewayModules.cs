@@ -353,7 +353,7 @@ internal static class GatewayMemoryModule
         builder.Services.AddSingleton<JsonMemoryResponseParser>();
         builder.Services.AddSingleton<ModelMemoryFactExtractor>();
         builder.Services.AddSingleton<HeuristicMemoryFactExtractor>();
-        builder.Services.AddSingleton<IMemoryFactExtractor, ChatMemoryFactExtractor>();
+        builder.Services.AddSingleton<IMemoryFactExtractor, FactWorkerExtractor>();
         builder.Services.AddSingleton<IMemoryScopePolicy, DefaultMemoryScopePolicy>();
         builder.Services.AddSingleton<IChatMemoryAssembler, ChatMemoryAssembler>();
     }

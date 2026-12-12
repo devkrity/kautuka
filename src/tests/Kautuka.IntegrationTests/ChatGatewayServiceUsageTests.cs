@@ -40,7 +40,7 @@ public sealed class ChatGatewayServiceUsageTests
         public NetworkAccessScope? Scope { get; private set; }
         public Task<IReadOnlyList<GatewayMemoryFact>> ExtractAsync(Microsoft.Extensions.AI.IChatClient? client,
             string targetType, string targetId, string ownerUserId, string userMessage, string assistantMessage,
-            DateTimeOffset timestamp, CancellationToken cancellationToken = default)
+            DateTimeOffset timestamp, IReadOnlyList<GatewayMemoryFact>? priorFacts = null, CancellationToken cancellationToken = default)
         {
             Scope = NetworkAccessContext.Current;
             return Task.FromResult<IReadOnlyList<GatewayMemoryFact>>([]);
@@ -1818,6 +1818,7 @@ public sealed class ChatGatewayServiceUsageTests
             string userMessage,
             string assistantMessage,
             DateTimeOffset timestamp,
+            IReadOnlyList<GatewayMemoryFact>? priorFacts = null,
             CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<GatewayMemoryFact>>([]);
     }

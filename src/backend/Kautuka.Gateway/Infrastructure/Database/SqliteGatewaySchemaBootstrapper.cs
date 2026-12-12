@@ -244,6 +244,10 @@ internal static class SqliteGatewaySchemaBootstrapper
     private static void ApplyCompatibleUpgrades(SqliteConnection connection)
     {
         UpgradeMcpServers(connection);
+        EnsureObject(connection, "index", "idx_memory_extraction_jobs_active_target", """
+            CREATE INDEX idx_memory_extraction_jobs_active_target
+                ON memory_extraction_jobs(target_type,target_id,created_at) WHERE status IN ('pending','leased')
+            """);
         EnsureObject(connection, "table", "memory_extraction_raw_capture", """
             CREATE TABLE memory_extraction_raw_capture (
                 job_id TEXT PRIMARY KEY REFERENCES memory_extraction_jobs(id) ON DELETE CASCADE
