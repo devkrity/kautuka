@@ -18,10 +18,11 @@ public sealed class OrdinaryChatRecallTests
                 CASE id WHEN 'old' THEN 'I get to my Thursday pottery class by tram. My friend Nia drives to hers. The studio keeps spare aprons in the teal cupboard by reception. We did first aid training. My kit needs repairs. I store spare batteries in the yellow drawer.'
                 ELSE 'The first-aid kit at the studio is in a red cupboard.' END, 'timestamp','2026-01-01T12:00:00Z')
             FROM runtime_sessions WHERE id IN ('old','other');
+            INSERT INTO history_shared_chats(session_id) VALUES('old');
             """;
         cmd.ExecuteNonQuery();
-        IReadOnlyList<InjectedMemoryFact> Search(string query, bool automatic)
-            => fixture.Repository.SearchHistory("studio", "studio", "owner", "dest", query, automatic);
+        IReadOnlyList<InjectedMemoryFact> Search(string query, bool automatic, bool shared = false)
+            => fixture.Repository.SearchHistory("studio", "studio", "owner", "dest", query, automatic, sharedOnly: shared);
         foreach (bool automatic in new[] { true, false })
         {
             var apron = Assert.Single(Search("Where can I find a spare apron at the studio?", automatic));
@@ -32,6 +33,13 @@ public sealed class OrdinaryChatRecallTests
             Assert.Contains("I store spare batteries", Assert.Single(Search("Where is a spare battery?", automatic)).Content, StringComparison.Ordinal);
             Assert.Contains("Nia drives", Assert.Single(Search("How does Nia get to her pottery class?", automatic)).Content, StringComparison.Ordinal);
         }
+        Assert.Equal("The studio keeps spare aprons in the teal cupboard by reception.",
+            Assert.Single(Search("Where can I find a spare apron at the studio?", automatic: true, shared: true)).Content);
+        Assert.Empty(fixture.Repository.SearchHistory("studio", "studio", "owner", "dest", "studio",
+            automatic: false, sharedOnly: true, originalQuestion: "Where is the first-aid kit at the studio?"));
+        cmd.CommandText = "DELETE FROM history_shared_chats WHERE session_id='old'";
+        cmd.ExecuteNonQuery();
+        Assert.Empty(Search("Where can I find a spare apron at the studio?", automatic: true, shared: true));
         Assert.Empty(Search("How do I usually get to the violin class these days?", automatic: true));
         Assert.Contains("by tram", Assert.Single(Search("How do I usually get to pottery class these days?", automatic: true)).Content, StringComparison.Ordinal);
     }

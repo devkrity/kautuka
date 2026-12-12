@@ -57,6 +57,12 @@ internal sealed partial class GatewayState
     internal SkippedMemoryExtraction[] ListSkippedMemoryExtractions(string agentId, string ownerUserId)
         => agentMemoryFactRepository.ListSkippedExtractions(ResolveAgentRuntimeStorageLocator("agent", agentId), ownerUserId);
 
+    internal string[] ListSharedChats(string agentId, string owner)
+        => agentMemoryFactRepository.ListSharedChats(ResolveAgentRuntimeStorageLocator("agent", agentId), agentId, owner);
+
+    internal bool SetHistorySharing(GatewaySession session, bool shared)
+        => agentMemoryFactRepository.SetHistorySharing(ResolveAgentRuntimeStorageLocator(session), session.TargetId, session.OwnerUserId, session.Id, shared);
+
     internal bool DeleteAgentMemoryFact(GatewayMemoryFact fact)
     {
         lock (memoryWriteLock)

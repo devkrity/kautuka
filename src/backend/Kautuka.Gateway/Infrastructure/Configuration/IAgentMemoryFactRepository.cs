@@ -18,9 +18,13 @@ internal interface IAgentMemoryFactRepository
 
     IReadOnlyList<InjectedMemoryFact> PriorVersions(string locator, string agent, string owner, IReadOnlyList<string> activeIds, double confidence, int limit);
 
-    IReadOnlyList<InjectedMemoryFact> SearchHistory(string locator, string agent, string owner, string session, string query, bool automatic, string? originalQuestion = null);
+    IReadOnlyList<InjectedMemoryFact> SearchHistory(string locator, string agent, string owner, string session, string query, bool automatic, bool sharedOnly = false, string? originalQuestion = null);
 
     bool IsPrivateChat(string locator, string agent, string owner, string session);
+
+    bool SetHistorySharing(string locator, string agent, string owner, string session, bool shared);
+
+    string[] ListSharedChats(string locator, string agent, string owner);
 
     SkippedMemoryExtraction[] ListSkippedExtractions(string locator, string owner);
 

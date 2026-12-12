@@ -369,7 +369,8 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
                 item.CreatedAt,
                 item.UpdatedAt,
                 item.SessionId))],
-            targetType == "agent" ? state.ListSkippedMemoryExtractions(targetId, ownerUserId) : []);
+            targetType == "agent" ? state.ListSkippedMemoryExtractions(targetId, ownerUserId) : [],
+            targetType == "agent" ? state.ListSharedChats(targetId, ownerUserId) : []);
     }
 
     public bool DeleteMemoryFact(string factId)

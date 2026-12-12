@@ -27,6 +27,8 @@ export const MemoriesPage: React.FC = () => {
     savingFactId,
     deletingFactId,
     deletingSessionId,
+    savingShare,
+    handleShare,
     factsTimeline,
     sessionIdSet,
     setExpandedSession,
@@ -133,6 +135,9 @@ export const MemoriesPage: React.FC = () => {
                 <SessionHistory
                   sessions={memoriesData.sessions}
                   expandedSession={expandedSession}
+                  sharedIds={memoriesData.sharedSessionIds ?? []}
+                  savingShare={savingShare}
+                  onShare={handleShare}
                   deletingSessionId={deletingSessionId}
                   onToggle={(sessionId) =>
                     setExpandedSession(expandedSession === sessionId ? null : sessionId)
@@ -148,8 +153,7 @@ export const MemoriesPage: React.FC = () => {
                 {factsTimeline.length === 0 && memoriesData.sessions.length > 0 && (
                   <div className="workspace-block">
                     <p className="text-sm text-muted-foreground">
-                      No durable fact timeline yet. Use explicit facts in conversation to avoid
-                      relying on full transcript memory.
+                      No saved facts yet. Your helper can still find details in retained chats.
                     </p>
                   </div>
                 )}

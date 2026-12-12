@@ -38,6 +38,106 @@ public sealed class RetainedChatAudienceTests
     }
 
     [Fact]
+    public async Task AutomaticAndExistingToolRespectOwnerGrantAudienceAndRevocation()
+    {
+        using var fixture = new ChatMemoryAssemblerTests.MemoryFixture();
+        var definitions = new SqliteAgentDefinitionStore(fixture.Configuration);
+        var state = GatewayState.Create(new KautukaDatabase(fixture.Configuration), NullLogger<GatewayState>.Instance,
+            definitions, new SqliteAgentRuntimeSessionRepository(fixture.Database), new SqliteAgentRuntimeRunRepository(fixture.Database),
+            fixture.Repository, new GatewayMemoryStore());
+        var channels = new ChannelAttachmentRegistry(state, null!, null!, NullLogger<ChannelAttachmentRegistry>.Instance);
+        var source = new AgentDefinition { Id = "source", OwnerUserId = "alice" };
+        var target = new AgentDefinition { Id = "target", Scope = "system" };
+        var config = new Config(new PlatformConfiguration { Agents = [source, target] });
+        state.AgentStorageLocators["source"] = "source-store";
+        state.AgentStorageLocators["target"] = "target-store";
+        using var src = fixture.Database.OpenCurrentConnection("source-store");
+        using var dest = fixture.Database.OpenCurrentConnection("target-store");
+        using var rows = src.CreateCommand();
+        rows.CommandText = """
+            INSERT INTO runtime_sessions(id,target_type,target_id,owner_user_id,originator,created_at,updated_at)
+            VALUES ('granted','agent','source','alice','chat','2026-01-01','2026-01-02'),
+                   ('unshared','agent','source','alice','chat','2026-01-01','2026-01-02');
+            WITH turns(session,seq,role,source,body) AS (VALUES
+                ('granted',1,'user','narad','Copper Finch opens in January.'),
+                ('granted',2,'assistant','narad','Copper Finch private proposal from an unavailable tool.'),
+                ('granted',3,'user','narad','Yes, do that.'),
+                ('granted',4,'user','slack','Copper Finch channel secret.'),
+                ('granted',5,'user','narad','Wattle Reed opens in February.'),
+                ('unshared',1,'user','narad','Copper Finch private in March.'))
+            INSERT INTO runtime_session_messages(session_id,sequence,message_id,message_json)
+            SELECT session,seq,'m'||seq,json_object('role',role,'source',source,'internal',0,'compact',0,'content',body,'timestamp','2026-01-01T12:00:00Z') FROM turns;
+            """;
+        await rows.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        using var chats = dest.CreateCommand();
+        chats.CommandText = """
+            INSERT INTO runtime_sessions(id,target_type,target_id,owner_user_id,originator,created_at,updated_at)
+            VALUES ('direct','agent','target','alice','chat','2026-01-01','2026-01-02'),
+                   ('bob','agent','target','bob','chat','2026-01-01','2026-01-02'),
+                   ('flow','agent','target','alice','workflow','2026-01-01','2026-01-02'),
+                   ('questions','agent','target','alice','chat','2026-01-01','2026-01-02');
+            WITH previous(seq,body) AS (VALUES
+                (1,'Which opening date did we announce to the Copper Finch team in February?'),
+                (2,'Should we move it back by a week?'),
+                (3,'If Copper Finch opened in February, who would we invite?'),
+                (4,'Priya asked whether Copper Finch opens in February.'),
+                (5,'When will Birch Vale open? We agreed on Friday.'),
+                (6,'Given that we open Hazel Creek on Friday, who needs to know?'),
+                (7,'What is the Wattle Reed opening date?'),
+                (8,'Make me a short PowerPoint for Copper Finch about our opening. Include the date and send me the deck.'))
+            INSERT INTO runtime_session_messages(session_id,sequence,message_id,message_json)
+            SELECT 'questions',seq,'q'||seq,json_object('role','user','source','narad','internal',0,'compact',0,
+                'content',body,'timestamp','2026-01-01T12:00:00Z') FROM previous;
+            """;
+        await chats.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        IReadOnlyList<InjectedMemoryFact> Auto(string owner, string session, bool direct)
+            => RetainedChatSearch.Search(fixture.Repository, state, channels, config.GetCurrent(), target.Id, owner, session,
+                "Copper Finch", automatic: true, privateReply: direct);
+        Assert.Empty(Auto("alice", "direct", true));
+        Assert.False(fixture.Repository.SetHistorySharing("source-store", "source", "bob", "granted", true));
+        Assert.True(fixture.Repository.SetHistorySharing("source-store", "source", "alice", "granted", true));
+        Assert.Equal("Copper Finch opens in January.", Assert.Single(Auto("alice", "direct", true)).Content);
+        Assert.Empty(Auto("alice", "direct", false));
+        Assert.Empty(Auto("bob", "bob", true));
+        Assert.Empty(Auto("alice", "bob", true));
+        Assert.Empty(Auto("alice", "flow", true));
+
+        var assembler = new ChatMemoryAssembler(fixture.Repository, new DefaultMemoryScopePolicy(), config, state,
+            new KautukaAiClientFactory([], null!), definitions, NullLogger<ChatMemoryAssembler>.Instance, channels);
+        var cancellation = TestContext.Current.CancellationToken;
+        var injected = await assembler.AssembleAsync("agent", target.Id, "Copper Finch", "alice", "direct",
+            privateReply: true, cancellationToken: cancellation);
+        Assert.Equal("Copper Finch opens in January.", Assert.Single(injected).Content);
+        Assert.Empty(await assembler.AssembleAsync("agent", target.Id, "Copper Finch", "alice", "direct",
+            privateReply: false, cancellationToken: cancellation));
+
+        var provider = new ChatHistoryToolProvider(fixture.Repository, state, config, channels);
+        var context = new AgentToolContext(target, target.Id, "alice", null!, null!, SessionId: "direct", PrivateReply: true);
+        var tool = Assert.Single(await provider.BuildToolsAsync(context, cancellation));
+        async Task<string> Lookup(AIFunction function, string query)
+            => (await function.InvokeAsync(new AIFunctionArguments { ["query"] = query }, cancellation))!.ToString()!;
+        var blocked = Assert.Single(await provider.BuildToolsAsync(context with { PrivateReply = false }, cancellation));
+        Assert.DoesNotContain("January", await Lookup(blocked, "Copper Finch"), StringComparison.Ordinal);
+        string answer = await Lookup(tool, "Copper Finch");
+        Assert.Contains("January", answer, StringComparison.Ordinal);
+        Assert.DoesNotContain("private", answer, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", answer, StringComparison.Ordinal);
+        Assert.StartsWith("All available matching excerpts", await Lookup(tool, "Copper Finch"), StringComparison.Ordinal);
+        Assert.StartsWith("No matching evidence", await Lookup(tool, "locker nickname"), StringComparison.Ordinal);
+        var almostFull = Assert.Single(await provider.BuildToolsAsync(context with { IncludedMemoryTokens = config.GetCurrent().Memory.InjectionTokenBudget - 1 }, cancellation));
+        Assert.StartsWith("The remaining history allowance", await Lookup(almostFull, "Copper Finch"), StringComparison.Ordinal);
+        Assert.True(fixture.Repository.SetHistorySharing("source-store", "source", "alice", "granted", false));
+        Assert.Empty(Auto("alice", "direct", true));
+        Assert.StartsWith("No matching evidence", await Lookup(tool, "Wattle Reed"), StringComparison.Ordinal);
+        Assert.StartsWith("No matching evidence", await Lookup(tool, "Copper Finch"), StringComparison.Ordinal);
+        var questions = await Lookup(tool, "my past questions about Copper Finch");
+        Assert.Contains("Owner question or request", questions, StringComparison.Ordinal);
+        Assert.Contains("in February", questions, StringComparison.Ordinal);
+        Assert.Contains("We agreed on Friday", await Lookup(tool, "Birch Vale"), StringComparison.Ordinal);
+        Assert.Contains("open Hazel Creek on Friday", await Lookup(tool, "Hazel Creek"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ReformulatedPrivateLookupDistinguishesCurrentNotesFromRetainedMessages()
     {
         using var fixture = new ChatMemoryAssemblerTests.MemoryFixture();

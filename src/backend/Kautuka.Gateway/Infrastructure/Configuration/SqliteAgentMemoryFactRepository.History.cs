@@ -6,7 +6,7 @@ namespace Kautuka.Gateway.Infrastructure.Configuration;
 
 internal sealed partial class SqliteAgentMemoryFactRepository
 {
-    public IReadOnlyList<InjectedMemoryFact> SearchHistory(string locator, string agent, string owner, string session, string query, bool automatic, string? originalQuestion = null)
+    public IReadOnlyList<InjectedMemoryFact> SearchHistory(string locator, string agent, string owner, string session, string query, bool automatic, bool sharedOnly = false, string? originalQuestion = null)
     {
         if (string.IsNullOrWhiteSpace(session) || string.IsNullOrWhiteSpace(query) || !database.Exists(locator)) return [];
         query = query[..Math.Min(query.Length, 1024)];
@@ -22,8 +22,8 @@ internal sealed partial class SqliteAgentMemoryFactRepository
             ? string.Join(" OR ", lookupPairs.Select(pair => $"\"{pair}\""))
             : string.Join(" AND ", words.Where(w => w.Length is > 0 and <= 64 && (!searchingForRequests || Meaningful(w))).Distinct(StringComparer.OrdinalIgnoreCase)
                 .Take(8).Select(w => $"\"{w}\""));
-        // Plain-language lookup is local to the same helper. Every identifying word must
-        // match, so a shared setting such as "studio" cannot stand in for a missing object.
+        // Apply the owner's object constraints to both local and shared excerpts.
+        // A setting such as "studio" cannot stand in for a missing object.
         string? original = !automatic && !string.IsNullOrWhiteSpace(originalQuestion)
             ? originalQuestion[..Math.Min(originalQuestion.Length, 1024)] : null;
         var locationTerms = !searchingForRequests ? LocationQueryTerms(original ?? query) : null;
@@ -60,8 +60,9 @@ internal sealed partial class SqliteAgentMemoryFactRepository
                 AND (fence.changed_at IS NULL OR julianday(json_extract(n.message_json,'$.timestamp'))>julianday(fence.changed_at))
             WHERE history_search MATCH $match AND s.target_type='agent' AND s.target_id=$agent
               AND s.owner_user_id=$owner AND s.archived_at IS NULL AND s.originator='chat' AND s.id<>$current
-              AND EXISTS (SELECT 1 FROM runtime_sessions dest WHERE dest.id=$current
-                     AND dest.owner_user_id=$owner AND dest.target_id=$agent AND dest.originator='chat' AND dest.archived_at IS NULL)
+              AND (($shared=1 AND EXISTS (SELECT 1 FROM history_shared_chats grant_row WHERE grant_row.session_id=s.id))
+                OR ($shared=0 AND EXISTS (SELECT 1 FROM runtime_sessions dest WHERE dest.id=$current
+                     AND dest.owner_user_id=$owner AND dest.target_id=$agent AND dest.originator='chat' AND dest.archived_at IS NULL)))
               AND (fence.changed_at IS NULL OR julianday(json_extract(m.message_json,'$.timestamp'))>julianday(fence.changed_at))
             ORDER BY rank,m.rowid DESC LIMIT $limit
             """;
@@ -69,6 +70,7 @@ internal sealed partial class SqliteAgentMemoryFactRepository
         command.Parameters.AddWithValue("$agent", agent);
         command.Parameters.AddWithValue("$owner", owner);
         command.Parameters.AddWithValue("$current", session);
+        command.Parameters.AddWithValue("$shared", sharedOnly);
         command.Parameters.AddWithValue("$limit", 12);
         using var reader = command.ExecuteReader();
         var excerpts = new List<InjectedMemoryFact>();
@@ -147,6 +149,52 @@ internal sealed partial class SqliteAgentMemoryFactRepository
         command.Parameters.AddWithValue("$owner", owner);
         command.Parameters.AddWithValue("$agent", agent);
         return (long)command.ExecuteScalar()! == 1;
+    }
+
+    public string[] ListSharedChats(string locator, string agent, string owner)
+    {
+        if (!database.Exists(locator)) return [];
+        using var connection = database.OpenCurrentConnection(locator);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT s.id FROM history_shared_chats g JOIN runtime_sessions s ON s.id=g.session_id
+            WHERE s.owner_user_id=$owner AND s.target_id=$agent AND s.target_type='agent'
+                AND s.archived_at IS NULL AND s.originator='chat'
+            """;
+        command.Parameters.AddWithValue("$owner", owner);
+        command.Parameters.AddWithValue("$agent", agent);
+        using var reader = command.ExecuteReader();
+        var result = new List<string>();
+        while (reader.Read()) result.Add(reader.GetString(0));
+        return [.. result];
+    }
+
+    public bool SetHistorySharing(string locator, string agent, string owner, string session, bool shared)
+    {
+        if (!IsPrivateChat(locator, agent, owner, session)) return false;
+        using var connection = database.OpenCurrentConnection(locator);
+        using var command = connection.CreateCommand();
+        if (shared)
+        {
+            command.CommandText = """
+              INSERT INTO history_shared_chats(session_id)
+              SELECT id FROM runtime_sessions WHERE id=$session AND owner_user_id=$owner AND target_id=$agent
+                  AND target_type='agent' AND archived_at IS NULL AND originator='chat'
+              ON CONFLICT(session_id) DO NOTHING
+              """;
+        }
+        else
+        {
+            command.CommandText = """
+              DELETE FROM history_shared_chats WHERE session_id IN
+              (SELECT id FROM runtime_sessions WHERE id=$session AND owner_user_id=$owner AND target_id=$agent)
+              """;
+        }
+        command.Parameters.AddWithValue("$session", session);
+        command.Parameters.AddWithValue("$owner", owner);
+        command.Parameters.AddWithValue("$agent", agent);
+        command.ExecuteNonQuery();
+        return true;
     }
 
     private static string[] HistoryWords(string text)

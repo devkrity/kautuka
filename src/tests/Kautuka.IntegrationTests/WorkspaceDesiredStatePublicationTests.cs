@@ -3779,8 +3779,13 @@ public sealed class WorkspaceDesiredStatePublicationTests
 
         public bool IsPrivateChat(string locator, string agent, string owner, string session)
             => ((IAgentMemoryFactRepository)innerStore).IsPrivateChat(locator, agent, owner, session);
-        public IReadOnlyList<Kautuka.Gateway.Infrastructure.AI.InjectedMemoryFact> SearchHistory(string locator, string agent, string owner, string session, string query, bool automatic, string? originalQuestion = null)
-            => ((IAgentMemoryFactRepository)innerStore).SearchHistory(locator, agent, owner, session, query, automatic, originalQuestion);
+        public string[] ListSharedChats(string locator, string agent, string owner)
+            => ((IAgentMemoryFactRepository)innerStore).ListSharedChats(locator, agent, owner);
+        public bool SetHistorySharing(string locator, string agent, string owner, string session, bool shared)
+            => ((IAgentMemoryFactRepository)innerStore).SetHistorySharing(locator, agent, owner, session, shared);
+
+        public IReadOnlyList<Kautuka.Gateway.Infrastructure.AI.InjectedMemoryFact> SearchHistory(string locator, string agent, string owner, string session, string query, bool automatic, bool sharedOnly = false, string? originalQuestion = null)
+            => ((IAgentMemoryFactRepository)innerStore).SearchHistory(locator, agent, owner, session, query, automatic, sharedOnly, originalQuestion);
 
         public IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query, double confidence, int limit, IReadOnlyList<string> hitIds, bool extractedOnly = false, bool selfOnly = false, bool includeSourceQuotes = false)
             => ((IAgentMemoryFactRepository)innerStore).Search(locator, targetId, owner, query, confidence, limit, hitIds, extractedOnly, selfOnly, includeSourceQuotes);

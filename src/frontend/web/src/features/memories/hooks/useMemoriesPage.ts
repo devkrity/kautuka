@@ -1,3 +1,4 @@
+import { setChatSharing } from '../api/memories';
 import { useState } from 'react';
 import {
   deleteFact,
@@ -91,6 +92,25 @@ export function useMemoriesPage() {
     }
   };
 
+  const [savingShare, setSavingShare] = useState<string | null>(null);
+  const handleShare = async (sessionId: string, shared: boolean) => {
+    setSavingShare(sessionId);
+    try {
+      await setChatSharing(sessionId, shared);
+      setMemoriesData(prev => {
+        if (!prev?.sessions.some(s => s.id === sessionId)) return prev;
+        const ids = new Set(prev.sharedSessionIds);
+        if (shared) ids.add(sessionId);
+        else ids.delete(sessionId);
+        return { ...prev, sharedSessionIds: [...ids] };
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update sharing.');
+    } finally {
+      setSavingShare(null);
+    }
+  };
+
   const factsTimeline = (memoriesData?.facts ?? []).map((fact) => {
     const summary = fact.content;
 
@@ -120,6 +140,8 @@ export function useMemoriesPage() {
     savingFactId,
     deletingFactId,
     deletingSessionId,
+    savingShare,
+    handleShare,
     factsTimeline,
     sessionIdSet,
     setExpandedSession,

@@ -37,6 +37,17 @@ internal static partial class RetainedChatSearch
     {
         if (!CanReadInSession(repository, state, channels, configuration, agentId, owner, session, privateReply)) return [];
         string destination = state.ResolveAgentRuntimeStorageLocator("agent", agentId);
-        return repository.SearchHistory(destination, agentId, owner, session, query, automatic, originalQuestion: ownerQuestion);
+        var results = repository.SearchHistory(destination, agentId, owner, session, query, automatic, originalQuestion: ownerQuestion).ToList();
+        foreach (var source in configuration.Agents)
+        {
+            if (source.Id == agentId || !source.Enabled || !source.Session.HistoryEnabled
+                || !GatewayOwnershipAccess.CallerCanUse(owner, source.Scope, source.OwnerUserId)) continue;
+            results.AddRange(repository.SearchHistory(state.ResolveAgentRuntimeStorageLocator("agent", source.Id),
+                source.Id, owner, session, query, automatic, sharedOnly: true, originalQuestion: ownerQuestion));
+        }
+        // A current owner correction from a shared source has the same precedence as a local one.
+        // Leave all remaining quotations in the repositories' relevance order.
+        return [.. results.Where(hit => hit.IsConversationUpdate).OrderByDescending(hit => hit.UpdatedAt, StringComparer.Ordinal),
+            .. results.Where(hit => !hit.IsConversationUpdate)];
     }
 }

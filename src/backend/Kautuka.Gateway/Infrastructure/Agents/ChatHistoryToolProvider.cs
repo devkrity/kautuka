@@ -40,7 +40,7 @@ internal sealed class ChatHistoryToolProvider(IAgentMemoryFactRepository reposit
             }
         },
             "search_past_chats",
-            "Find previous discussions in retained chats with this helper. A private search with this helper can also return its current saved notes. Use when a request depends on earlier discussions, including when preparing files. Search for a distinctive project, person or phrase. For a personal topic you can give alternative terms separated by commas. To look up what the owner asked, search for their past questions or requests about that topic. An earlier question does not confirm its answer.");
+            "Find previous discussions in retained chats with this helper or chats the user shared with their helpers. A private search with this helper can also return its current saved notes. Use when a request depends on earlier discussions, including when preparing files. Search for a distinctive project, person or phrase. For a personal topic you can give alternative terms separated by commas. To look up what the owner asked, search for their past questions or requests about that topic. An earlier question does not confirm its answer.");
         return ValueTask.FromResult<IEnumerable<AIFunction>>([search]);
     }
 

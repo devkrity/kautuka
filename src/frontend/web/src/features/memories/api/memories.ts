@@ -26,3 +26,7 @@ export async function updateFact(
 export async function deleteMemorySession(sessionId: string): Promise<void> {
   await apiClient.delete(`/sessions/${sessionId}`);
 }
+
+export async function setChatSharing(sessionId: string, shared: boolean): Promise<void> {
+  await apiClient.put(`/sessions/${encodeURIComponent(sessionId)}/history-sharing`, null, { params: { shared } });
+}

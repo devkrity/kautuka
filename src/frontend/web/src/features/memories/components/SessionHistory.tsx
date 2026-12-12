@@ -9,6 +9,9 @@ interface SessionHistoryProps {
   sessions: MemoriesSession[];
   expandedSession: string | null;
   deletingSessionId: string | null;
+  sharedIds: string[];
+  savingShare: string | null;
+  onShare: (id: string, shared: boolean) => void;
   onToggle: (sessionId: string) => void;
   onOpen: (sessionId: string) => void;
   onDelete: (sessionId: string) => void;
@@ -18,6 +21,7 @@ export function SessionHistory({
   sessions,
   expandedSession,
   deletingSessionId,
+  sharedIds, savingShare, onShare,
   onToggle,
   onOpen,
   onDelete,
@@ -92,6 +96,18 @@ export function SessionHistory({
 
               {expandedSession === s.id && (
                 <div className="space-y-2 border-t border-border/70 bg-muted/35 p-3">
+                  {s.originator === 'chat' && !s.archivedAt && (
+                    <label className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={sharedIds.includes(s.id)} disabled={savingShare !== null}
+                        onChange={e => onShare(s.id, e.target.checked)} />
+                      <span>
+                        Use this chat across my helpers
+                        <span className="block text-xs text-muted-foreground">
+                          Your other helpers can look up what you said here when replying privately to you.
+                        </span>
+                      </span>
+                    </label>
+                  )}
                   {(s.messages ?? []).slice(-4).map((msg) => (
                     <div
                       key={msg.id}

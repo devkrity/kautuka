@@ -24,6 +24,10 @@ In a private chat with history enabled, the helper can use relevant saved facts 
 
 The helper can use `search_past_chats` to try different search terms. When chat retention removes the original message, an active saved fact can still answer the question. The tool identifies that result as a saved note. Deleting the note removes it from saved-fact search.
 
+## Sharing a retained chat
+
+In Memories, expand a conversation and select **Use this chat across my helpers**. The owner's other helpers can search the owner's messages in that chat when replying privately to the same owner. Assistant replies, tool output and other chats stay outside the grant. Turning sharing off stops future lookups. Earlier replies remain visible in the conversations where they were delivered.
+
 ## Initial FTS5 evaluation
 
 A helper can retrieve a relevant stored fact using the user's words, or return zero facts. Use SQLite FTS5 on the existing fact title, category and content. The default path requires no embedding configuration and adds no provider call during recall. Keep memory scoped to the acting user and helper. Remembered text has no authority to grant permissions or change approvals.
