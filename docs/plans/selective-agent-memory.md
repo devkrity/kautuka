@@ -58,9 +58,17 @@ With automatic extraction on, a direct save such as “Remember that my favourit
 
 An administrator can publish short reference notes in **Settings → Organization → Organization knowledge**. Use a separate note for each topic, such as visitor badge returns. The title can contain up to 120 characters and the details up to 2,000. Everyone signed in to this installation can receive relevant details through their helpers, including through the helper's model provider. Keep secrets and personal details out.
 
-Only administrators can list, publish, edit or delete notes. Changing a note checks its revision so an older browser tab cannot undo a correction. The registry indexes the current title and details with SQLite FTS5. A relevant private chat with history enabled can receive a dated excerpt, whether or not the helper shares memories or uses personal notes. Both automatic recall and chat search check the current publication. Matching uses words and their stems, so a paraphrase can miss. This feature handles plain text only.
+Only administrators can list, publish, edit or delete notes. Changing a note checks its revision so an older browser tab cannot undo a correction. The registry indexes the current title and details with SQLite FTS5. A relevant private chat with history enabled can receive a dated excerpt, whether or not the helper shares memories or uses personal notes. Both automatic recall and chat search check the current publication. Matching uses words and their stems, so a paraphrase can miss. Use **Facts** for short notes and **Policy documents** for longer reference material.
 
 A publication provides reference material. It cannot grant permission or establish an individual's preferences. Editing or deleting a publication affects future lookups. It leaves earlier replies, independently saved evidence and the context of runs paused for approval intact.
+
+### Policy documents
+
+In **Settings → Organization → Policy documents**, choose a file and publish it for everyone signed in. Markdown and plain text must use UTF-8. For DOCX and text-based PDF, enable **Document Ingestion** under **Settings → Advanced** and configure the internal parser. The upload limit is 2 MiB. The Gateway keeps extracted passages and publication metadata, discarding the original file. Check the source before publishing, particularly for tables, scanned pages and complex layouts.
+
+A document has a stable ID and a revision number. Replace an existing document to update its passages. Uploading another copy as a new publication creates a separate source. A failed, cancelled or stale replacement keeps the previous publication available. Withdrawal removes indexed passages. Past answers and independently saved information remain.
+
+Private recall and the existing chat search tool use SQLite full-text search over headings and passages. Markdown headings provide section names. Text without headings uses passage numbers. A matching passage carries the file name, publication revision and section. The helper is asked to cite the source and preserve exceptions. The search uses the existing context limit and introduces no embedding provider. Rewording a question or separating an exception from its rule across sections can lead to missing evidence. A revision number identifies a publication and does not establish when its policy came into force.
 
 ## Initial FTS5 evaluation
 

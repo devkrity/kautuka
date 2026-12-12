@@ -6,6 +6,9 @@ import { OrganizationTab } from '@/features/settings/components/OrganizationTab'
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() }));
 vi.mock('@/lib/apiClient', () => ({ apiClient: api }));
 vi.mock('@/features/settings/components/RegionalPicker', () => ({ RegionalPicker: () => null }));
+vi.mock('@/features/settings/components/OrganizationDocuments', () => ({
+  OrganizationDocuments: () => null,
+}));
 
 const profile = '/settings/organization';
 const path = profile + '/knowledge';

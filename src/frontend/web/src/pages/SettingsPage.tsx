@@ -89,7 +89,7 @@ export const SettingsPage: React.FC = () => {
       label: 'Organization',
       description: 'Company name and industry',
       summary:
-        'Set your organization profile and publish facts that helpers can use for everyone.',
+        'Set your organization profile and publish policies and facts that helpers can use for everyone.',
       impact:
         'Changing these updates the default context injected into agent personas that have no explicit override.',
       icon: Building2,

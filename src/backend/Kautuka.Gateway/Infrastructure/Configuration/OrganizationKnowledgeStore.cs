@@ -6,7 +6,7 @@ internal sealed record OrganizationNote(string Id, string Title, string Content,
 internal sealed record OrganizationNoteDraft(string? Title, string? Content, int? Revision = null);
 
 // A publication is installation-wide. No chat turn, extraction job or helper owns it.
-internal sealed class OrganizationKnowledgeStore(KautukaDatabase database)
+internal sealed partial class OrganizationKnowledgeStore(KautukaDatabase database)
 {
     internal OrganizationNote[] List()
     {
@@ -35,8 +35,9 @@ internal sealed class OrganizationKnowledgeStore(KautukaDatabase database)
             """;
         command.Parameters.AddWithValue("$match", match);
         command.Parameters.AddWithValue("$limit", Math.Min(100, limit));
-        return [.. Read(command).Select(n => new InjectedMemoryFact("organization", n.Id, n.Title,
-            n.Content, "organization knowledge", n.UpdatedAt))];
+        var notes = Read(command).Select(n => new InjectedMemoryFact("organization", n.Id, n.Title,
+            n.Content, "organization knowledge", n.UpdatedAt));
+        return [.. SearchDocuments(connection, match, limit).Concat(notes).Take(Math.Min(limit, 100))];
     }
 
     internal OrganizationNote? Publish(string actor, string? id, string title, string content, int? revision)

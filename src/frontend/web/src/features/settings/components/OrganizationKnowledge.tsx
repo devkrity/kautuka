@@ -3,6 +3,7 @@ import { isAxiosError } from 'axios';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { OrganizationDocuments } from './OrganizationDocuments';
 import {
   contentLimit,
   organizationKnowledge,
@@ -163,6 +164,8 @@ export default function OrganizationKnowledge() {
       <h3 id="organization-knowledge" className="text-base font-semibold">
         Organization knowledge
       </h3>
+      <OrganizationDocuments />
+      <h4 className="border-t pt-3 text-sm font-semibold">Facts</h4>
       <p className="text-sm text-muted-foreground">
         Anyone signed in can get these facts in a private chat with history turned on.
         Relevant details may be sent to the helper’s model provider. Leave out passwords
@@ -170,7 +173,7 @@ export default function OrganizationKnowledge() {
       </p>
       {error === 'load' ? (
         <>
-          <p role="alert">Couldn’t load organization knowledge.</p>
+          <p role="alert">Couldn’t load organization facts.</p>
           <Button variant="outline" onClick={() => reset(true)}>
             Try again
           </Button>
@@ -191,7 +194,7 @@ export default function OrganizationKnowledge() {
                 editor
               ) : (
                 <>
-                  <h4 className="break-words text-sm font-semibold">{fact.title}</h4>
+                  <h5 className="break-words text-sm font-semibold">{fact.title}</h5>
                   <p className="whitespace-pre-wrap break-words text-sm">{fact.content}</p>
                   {!draft && (
                     <div className="flex gap-2">

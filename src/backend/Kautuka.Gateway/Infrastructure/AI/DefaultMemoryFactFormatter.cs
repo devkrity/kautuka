@@ -34,6 +34,10 @@ internal sealed partial class DefaultMemoryFactFormatter(IPlatformConfigurationP
                 ? instant.UtcDateTime.ToString("u", CultureInfo.InvariantCulture) : Clean(fact.UpdatedAt);
             prefix = $"- {timestamp} | {Clean(fact.SourceId)} | {Clean(fact.Title)}: ";
         }
+        // Pass the complete indexed passage through the existing overall context limit.
+        // Truncating it to a short note could silently drop a policy exception.
+        if (fact.SourceScope == "organization" && fact.Category == "organization document")
+            return $"- Organization document, updated {date}. Source [{Clean(fact.Title)}]. Passage: {Clean(fact.Content)}";
         if (settings.NoteLength <= prefix.Length) return string.Empty;
         string body = fact.EvidenceSession is not null || fact.ReplacedAt is not null
             ? $"{Clean(fact.Title)}. Owner said “{Clean(fact.Content)}”"

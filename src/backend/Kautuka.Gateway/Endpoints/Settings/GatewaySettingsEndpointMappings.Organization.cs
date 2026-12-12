@@ -8,6 +8,7 @@ internal static partial class GatewaySettingsEndpointMappings
 {
     private static void MapOrganizationEndpoints(WebApplication app)
     {
+        MapOrganizationDocuments(app);
         const string knowledge = "/api/settings/organization/knowledge";
         app.MapGet(knowledge, (GatewayState state, IGatewayAuthGuard auth, HttpContext context) =>
         {

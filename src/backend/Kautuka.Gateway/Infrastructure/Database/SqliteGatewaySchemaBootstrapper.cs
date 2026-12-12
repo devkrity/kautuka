@@ -28,9 +28,11 @@ internal static class SqliteGatewaySchemaBootstrapper
         beforePersonalSchemaId,
         beforePreferencesSchemaId,
         beforeKnowledgeSchemaId,
+        beforeDocumentsSchemaId,
     };
     private const string beforeKnowledgeSchemaId = "gateway-2026-12-12.2";
-    public const string SchemaId = "gateway-2026-12-12.3";
+    private const string beforeDocumentsSchemaId = "gateway-2026-12-12.3";
+    public const string SchemaId = "gateway-2026-12-12.4";
 
     public static void EnsureCurrent(SqliteConnection connection)
     {
@@ -91,6 +93,7 @@ internal static class SqliteGatewaySchemaBootstrapper
     {
         IReadOnlyDictionary<SchemaObjectKey, string> expected = CreateExpectedSchema();
         return MatchesSchemaWithoutMarker(connection, expected)
+            || MatchesSchemaWithoutMarker(connection, CreateExpectedSchema(SqliteEmbeddedSql.GatewayBeforeDocuments))
             || MatchesSchemaWithoutMarker(connection, CreateExpectedSchema(SqliteEmbeddedSql.GatewayBeforeKnowledge))
             || MatchesSchemaWithoutMarker(connection, CreateExpectedSchema(SqliteEmbeddedSql.GatewayBeforePreferences))
             || MatchesSchemaWithoutMarker(connection, CreateExpectedSchema(SqliteEmbeddedSql.GatewayBeforePersonal));
@@ -269,6 +272,7 @@ internal static class SqliteGatewaySchemaBootstrapper
         EnsureSearchStore(connection, "personal_memory", SqliteEmbeddedSql.PersonalMemory);
         EnsureObject(connection, "table", "helper_memory_preferences", SqliteEmbeddedSql.HelperMemoryPreferences);
         EnsureSearchStore(connection, "organization_knowledge", SqliteEmbeddedSql.OrganizationKnowledge);
+        EnsureSearchStore(connection, "organization_documents", SqliteEmbeddedSql.OrganizationDocuments);
         EnsureObject(connection, "index", "idx_memory_extraction_jobs_active_target", """
             CREATE INDEX idx_memory_extraction_jobs_active_target
                 ON memory_extraction_jobs(target_type,target_id,created_at) WHERE status IN ('pending','leased')
@@ -320,7 +324,7 @@ internal static class SqliteGatewaySchemaBootstrapper
     private static void UpgradeMcpServers(SqliteConnection connection)
     {
         string? sourceSchemaId = ReadGatewaySchemaId(connection);
-        if (sourceSchemaId is null or beforePersonalSchemaId or beforePreferencesSchemaId or beforeKnowledgeSchemaId || !priorSupportedSchemaIds.Contains(sourceSchemaId)) return;
+        if (sourceSchemaId is null or beforePersonalSchemaId or beforePreferencesSchemaId or beforeKnowledgeSchemaId or beforeDocumentsSchemaId || !priorSupportedSchemaIds.Contains(sourceSchemaId)) return;
         if (ReadObjectSql(connection, "table", "mcp_servers") is null) return;
         IReadOnlyDictionary<SchemaObjectKey, string> expected = CreateExpectedSchema();
         if (!expected.TryGetValue(new SchemaObjectKey("table", "mcp_servers"), out string? definition))

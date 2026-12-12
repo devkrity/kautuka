@@ -199,12 +199,15 @@ internal sealed class MarkItDownMcpClient(
         };
     }
 
-    private static string? TryExtractMarkdown(string resultJson)
+    internal static string? TryExtractMarkdown(string resultJson)
     {
         try
         {
             JsonNode? node = JsonNode.Parse(resultJson);
-            if (node is null)
+            // The Manager can successfully transport an MCP tool error. Its diagnostic
+            // text is not document content and must never be indexed or attached.
+            if (node is not JsonObject obj || obj["is_error"]?.GetValueKind() == JsonValueKind.True
+                || obj["isError"]?.GetValueKind() == JsonValueKind.True)
             {
                 return null;
             }
