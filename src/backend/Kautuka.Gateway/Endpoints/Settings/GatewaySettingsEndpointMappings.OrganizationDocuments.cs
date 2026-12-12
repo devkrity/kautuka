@@ -2,7 +2,7 @@ using System.IO.Compression;
 using System.Text;
 
 using Kautuka.Gateway.Domain.Assets;
-using Kautuka.Gateway.Domain.Memory;
+using Kautuka.Gateway.Domain.Stores;
 
 namespace Kautuka.Gateway.Endpoints.Settings;
 
@@ -13,28 +13,27 @@ internal static partial class GatewaySettingsEndpointMappings
     private static void MapOrganizationDocuments(WebApplication app)
     {
         const string path = "/api/settings/organization/documents";
-        app.MapGet(path, (GatewayState state, IGatewayAuthGuard auth, HttpContext context) =>
+        app.MapGet(path, (MemoryManagementService memory, IGatewayAuthGuard auth, HttpContext context) =>
         {
             var denied = auth.RequireAdmin(context, out _);
             if (denied is not null) return denied;
             context.Response.Headers.CacheControl = "private, no-store";
-            return Results.Json(state.OrganizationKnowledge.Documents(), KautukaJsonContext.Default.OrganizationDocumentArray);
+            return Results.Json(memory.Documents(), KautukaJsonContext.Default.OrganizationDocumentArray);
         });
-        app.MapPost(path, (GatewayState state, IGatewayAuthGuard auth, IDocumentParsingClient parser, HttpContext context) =>
-            PublishDocument(null, 0, state, auth, parser, context));
-        app.MapPut(path + "/{id}", (string id, int revision, GatewayState state, IGatewayAuthGuard auth,
-            IDocumentParsingClient parser, HttpContext context) => PublishDocument(id, revision, state, auth, parser, context));
-        app.MapDelete(path + "/{id}", (string id, int revision, GatewayState state, IGatewayAuthGuard auth, HttpContext context) =>
+        app.MapPost(path, (MemoryManagementService memory, IGatewayAuthGuard auth, IDocumentParsingClient parser, HttpContext context) =>
+            PublishDocument(null, 0, memory, auth, parser, context));
+        app.MapPut(path + "/{id}", (string id, int revision, MemoryManagementService memory, IGatewayAuthGuard auth,
+            IDocumentParsingClient parser, HttpContext context) => PublishDocument(id, revision, memory, auth, parser, context));
+        app.MapDelete(path + "/{id}", (string id, int revision, MemoryManagementService memory, IGatewayAuthGuard auth, HttpContext context) =>
         {
             var denied = auth.RequireAdmin(context, out _);
             if (denied is not null) return denied;
-            if (!state.OrganizationKnowledge.WithdrawDocument(id, revision)) return Results.Conflict();
-            context.RequestServices.GetService<OrganizationDocumentIndex>()?.Invalidate();
+            if (!memory.WithdrawDocument(id, revision)) return Results.Conflict();
             return Results.NoContent();
         });
     }
 
-    private static async Task<IResult> PublishDocument(string? id, int revision, GatewayState state,
+    private static async Task<IResult> PublishDocument(string? id, int revision, MemoryManagementService memory,
         IGatewayAuthGuard auth, IDocumentParsingClient parser, HttpContext context)
     {
         var denied = auth.RequireAdmin(context, out var admin);
@@ -67,10 +66,7 @@ internal static partial class GatewaySettingsEndpointMappings
             }
             else
             {
-                var settings = state.SystemSettings;
-                if (!settings.DocumentIngestionEnabled || !settings.DocumentIngestionParseRequiredExtensions
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Any(e => e.TrimStart('.').Equals(extension[1..], StringComparison.OrdinalIgnoreCase)))
+                if (!memory.CanParse(extension))
                     return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
                 using var buffer = new MemoryStream((int)file.Length);
                 await stream.CopyToAsync(buffer, ct).ConfigureAwait(false);
@@ -93,8 +89,7 @@ internal static partial class GatewaySettingsEndpointMappings
             if (text.Length > maxDocumentBytes) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
             var sections = OrganizationSection.Split(text);
             if (sections.Count == 0) return Results.UnprocessableEntity();
-            var saved = state.OrganizationKnowledge.PublishDocument(admin!.Id, id, revision, name, sections, ct);
-            if (saved is not null) context.RequestServices.GetService<OrganizationDocumentIndex>()?.Invalidate();
+            var saved = memory.PublishDocument(admin!.Id, id, revision, name, sections, ct);
             return saved is null ? Results.Conflict() : Results.Json(saved, KautukaJsonContext.Default.OrganizationDocument);
         }
         catch (DecoderFallbackException) { return Results.UnprocessableEntity(); }

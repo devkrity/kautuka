@@ -124,7 +124,7 @@ public sealed partial class NativeToolApprovalTests
                 logs.Messages.Clear();
                 var job = new MemoryExtractionJob("queued-reply", "agent", "capture-helper", session.Id,
                     "queued-memory-private-marker", "assistant", 1, originCapture);
-                await memoryProcessor.ProcessMemoryExtractionAsync(job, TestContext.Current.CancellationToken);
+                Assert.False(await memoryProcessor.ProcessMemoryExtractionAsync(job, TestContext.Current.CancellationToken));
                 Activity failure = Assert.Single(exported, span => Equals(span.GetTagItem("kautuka.failure.operation"), "memory.extract"));
                 Assert.Equal(originCapture, failure.StatusDescription?.Contains("queued-memory-private-marker", StringComparison.Ordinal) == true);
                 string log = Assert.Single(logs.Messages, entry => entry.Contains("Gateway failure in memory.extract", StringComparison.Ordinal));

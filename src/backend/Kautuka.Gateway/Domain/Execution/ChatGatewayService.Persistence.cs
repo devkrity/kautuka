@@ -315,8 +315,18 @@ internal sealed partial class ChatGatewayService
             DateTimeOffset timestamp = DateTimeOffset.TryParse(job.QueuedAt, System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.RoundtripKind, out var queuedAt) ? queuedAt : DateTimeOffset.UtcNow;
             var priorFacts = state.FindPriorMemoryFacts(targetType, targetId, ownerUserId, job.UserMessage, 8);
-            IReadOnlyList<GatewayMemoryFact> facts = await factExtractor.ExtractAsync(
-                client, targetType, targetId, ownerUserId, job.UserMessage, job.AssistantMessage, timestamp, priorFacts, ct).ConfigureAwait(false);
+            IReadOnlyList<GatewayMemoryFact> facts;
+            try
+            {
+                facts = await factExtractor.ExtractAsync(
+                    client, targetType, targetId, ownerUserId, job.UserMessage, job.AssistantMessage, timestamp, priorFacts, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+            {
+                // Record provider failures under the originating turn's privacy setting and retry the job.
+                GatewayFailureDiagnostics.Record(logger, "memory.extract", ex, targetId);
+                return false;
+            }
 
             ChatGatewayServiceLog.FactExtractionCompleted(logger, facts.Count, targetType, targetId);
 

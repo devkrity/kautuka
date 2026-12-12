@@ -89,6 +89,8 @@ internal static class SqliteAgentStoreSchema
                 if (TryReadSchemaMarker(connection) is "agent-store-2026-12-12.2" or "agent-store-2026-12-12.3")
                 {
                     using var upgrade = connection.BeginTransaction(deferred: false);
+                    // Individual grants never imply consent to share all current and future notes.
+                    Execute(connection, upgrade, "DROP TABLE IF EXISTS memory_shared_facts");
                     Execute(connection, upgrade, SqliteEmbeddedSql.RetireFactSharing);
                     upgrade.Commit();
                 }

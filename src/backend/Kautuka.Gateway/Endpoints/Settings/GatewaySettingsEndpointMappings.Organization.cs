@@ -10,22 +10,22 @@ internal static partial class GatewaySettingsEndpointMappings
     {
         MapOrganizationDocuments(app);
         const string knowledge = "/api/settings/organization/knowledge";
-        app.MapGet(knowledge, (GatewayState state, IGatewayAuthGuard auth, HttpContext context) =>
+        app.MapGet(knowledge, (MemoryManagementService memory, IGatewayAuthGuard auth, HttpContext context) =>
         {
             var denied = auth.RequireAdmin(context, out _);
             if (denied is not null) return denied;
             context.Response.Headers.CacheControl = "private, no-store";
-            return Results.Json(state.OrganizationKnowledge.List(), KautukaJsonContext.Default.OrganizationNoteArray);
+            return Results.Json(memory.ListNotes(), KautukaJsonContext.Default.OrganizationNoteArray);
         });
-        app.MapPost(knowledge, (GatewayState state, IGatewayAuthGuard auth, HttpContext context) =>
-            PublishOrganizationNote(null, state, auth, context));
-        app.MapPut(knowledge + "/{id}", (string id, GatewayState state, IGatewayAuthGuard auth, HttpContext context) =>
-            PublishOrganizationNote(id, state, auth, context));
-        app.MapDelete(knowledge + "/{id}", (string id, int revision, GatewayState state, IGatewayAuthGuard auth, HttpContext context) =>
+        app.MapPost(knowledge, (MemoryManagementService memory, IGatewayAuthGuard auth, HttpContext context) =>
+            PublishOrganizationNote(null, memory, auth, context));
+        app.MapPut(knowledge + "/{id}", (string id, MemoryManagementService memory, IGatewayAuthGuard auth, HttpContext context) =>
+            PublishOrganizationNote(id, memory, auth, context));
+        app.MapDelete(knowledge + "/{id}", (string id, int revision, MemoryManagementService memory, IGatewayAuthGuard auth, HttpContext context) =>
         {
             var denied = auth.RequireAdmin(context, out _);
             if (denied is not null) return denied;
-            return state.OrganizationKnowledge.Delete(id, revision) ? Results.NoContent() : Results.Conflict();
+            return memory.DeleteNote(id, revision) ? Results.NoContent() : Results.Conflict();
         });
 
         app.MapGet("/api/settings/organization", (IGatewaySettingsStore settings, IGatewayAuthGuard auth, HttpContext context) =>
@@ -52,7 +52,7 @@ internal static partial class GatewaySettingsEndpointMappings
         });
     }
 
-    private static async Task<IResult> PublishOrganizationNote(string? id, GatewayState state, IGatewayAuthGuard auth, HttpContext context)
+    private static async Task<IResult> PublishOrganizationNote(string? id, MemoryManagementService memory, IGatewayAuthGuard auth, HttpContext context)
     {
         var denied = auth.RequireAdmin(context, out var admin);
         if (denied is not null) return denied;
@@ -69,7 +69,7 @@ internal static partial class GatewaySettingsEndpointMappings
         if (title is not { Length: > 0 and <= 120 } || content is not { Length: > 0 and <= 2000 }
             || title.Contains('\0', StringComparison.Ordinal) || content.Contains('\0', StringComparison.Ordinal) || (id is not null && draft?.Revision is not > 0))
             return Results.BadRequest();
-        var saved = state.OrganizationKnowledge.Publish(admin!.Id, id, title, content, draft?.Revision);
+        var saved = memory.PublishNote(admin!.Id, id, title, content, draft?.Revision);
         return saved is null ? Results.Conflict() : Results.Json(saved, KautukaJsonContext.Default.OrganizationNote);
     }
 }
