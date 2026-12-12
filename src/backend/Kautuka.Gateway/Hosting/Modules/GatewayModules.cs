@@ -347,6 +347,8 @@ internal static class GatewayMemoryModule
     {
         builder.Services.AddHostedService<AgentMemoryEmbeddingDispatcherService>();
         builder.Services.AddHostedService<AgentMemoryEmbeddingReconciliationService>();
+        builder.Services.AddSingleton<OrganizationDocumentIndex>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<OrganizationDocumentIndex>());
         builder.Services.AddSingleton<IGatewayMemoryStore, GatewayMemoryStore>();
         builder.Services.AddSingleton<MemoryExtractionJobStore>();
         builder.Services.AddHostedService<MemoryExtractionDispatcherService>();

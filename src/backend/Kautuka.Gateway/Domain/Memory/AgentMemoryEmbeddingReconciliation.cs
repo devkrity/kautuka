@@ -72,7 +72,7 @@ internal sealed partial class AgentMemoryEmbeddingReconciliationService(
 
     internal async Task ReconcileAsync(CancellationToken cancellationToken)
     {
-        var settings = configProvider.GetCurrent().Memory;
+        var settings = configProvider.GetMemorySettings();
         var profile = MemorySearchModel.Resolve(state, settings);
         if (profile is null) return;
         bool sameProfile = settings.EmbeddingIndexKey == profile.Key;
@@ -106,7 +106,7 @@ internal sealed partial class AgentMemoryEmbeddingReconciliationService(
                     || indexed.ModelKey != profile.Key || indexed.UpdatedAt != f.UpdatedAt).ToArray();
                 foreach (var batch in stale.Chunk(32))
                 {
-                    if (MemorySearchModel.Resolve(state, configProvider.GetCurrent().Memory)?.Key != profile.Key) return;
+                    if (MemorySearchModel.Resolve(state, configProvider.GetMemorySettings())?.Key != profile.Key) return;
                     await embeddingService.PersistFactsAsync("agent", agent, batch, timeout.Token).ConfigureAwait(false);
                     var written = agentDefinitionStore.ListMemoryEmbeddingStates(locator);
                     if (batch.Any(f => !written.TryGetValue(f.Id, out var entry) || entry.ModelKey != profile.Key))
@@ -114,13 +114,13 @@ internal sealed partial class AgentMemoryEmbeddingReconciliationService(
                 }
                 LogReconciled(logger, agent, facts.Count, stale.Length);
             }
-            if (MemorySearchModel.Resolve(state, configProvider.GetCurrent().Memory)?.Key == profile.Key)
+            if (MemorySearchModel.Resolve(state, configProvider.GetMemorySettings())?.Key == profile.Key)
                 profile.Publish(state, "ready", cutoff);
             lastSweep = DateTimeOffset.UtcNow;
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            if (MemorySearchModel.Resolve(state, configProvider.GetCurrent().Memory)?.Key == profile.Key)
+            if (MemorySearchModel.Resolve(state, configProvider.GetMemorySettings())?.Key == profile.Key)
                 profile.Publish(state, "unavailable", cutoff);
             GatewayFailureDiagnostics.Record(logger, "memory.index", ex, profile.Model.Id);
         }

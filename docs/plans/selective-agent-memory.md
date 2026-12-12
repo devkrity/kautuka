@@ -68,7 +68,17 @@ In **Settings → Organization → Policy documents**, choose a file and publish
 
 A document has a stable ID and a revision number. Replace an existing document to update its passages. Uploading another copy as a new publication creates a separate source. A failed, cancelled or stale replacement keeps the previous publication available. Withdrawal removes indexed passages. Past answers and independently saved information remain.
 
-Private recall and the existing chat search tool use SQLite full-text search over headings and passages. Markdown headings provide section names. Text without headings uses passage numbers. A matching passage carries the file name, publication revision and section. The helper is asked to cite the source and preserve exceptions. The search uses the existing context limit and introduces no embedding provider. Rewording a question or separating an exception from its rule across sections can lead to missing evidence. A revision number identifies a publication and does not establish when its policy came into force.
+In a private workspace chat, the helper can find passages by their words. SQLite first tries all significant words together. For a longer question with no match it tries sections containing at least two search terms and discounts repeated wording. When a single passage matches, the search may include a related section from the same revision, such as an exception. The helper receives the file name, revision and heading or passage number. It should cite the source, explain disagreements and say which details are missing. Check the cited sections for decisions that depend on a specific exception. Sections can be missed, and a publication revision does not establish when a rule came into force.
+
+#### Optional search by meaning
+
+Word search works without an embedding model. An administrator who wants to add search by meaning can register `embeddinggemma:300m` on Ollama and select it under **Settings → Advanced → Memory → Search notes by meaning**. Save the model first. Review the destination, select **Also search organization policies by meaning** and choose **Save All Changes**. Enabling note search alone leaves this option off.
+
+Enabling the option sends the text of every published policy section to the selected embedding provider for indexing. When word search finds no organization evidence, a private chat question may also go to that provider. As with word search, selected passages can go to the helper's chat provider. The existing chat history search tool uses word search. The helper cannot treat a reference as a personal preference, an instruction or an approval.
+
+Clear the checkbox and save to stop further policy indexing and semantic policy lookups. This does not recall data already sent or remove earlier answers. Changing the model or provider destination requires a fresh choice. The optional index lives in memory and rebuilds after restart or publication changes. Helpers keep word search while the index is being prepared, when the model is unavailable or when the library exceeds 4,096 sections.
+
+The [organization document retrieval experiments](../development/organization-document-retrieval.md) record the evidence delivered to the model and the accuracy of its answers separately.
 
 ## Initial FTS5 evaluation
 

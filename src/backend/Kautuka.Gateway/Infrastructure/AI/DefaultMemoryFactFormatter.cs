@@ -7,7 +7,7 @@ internal sealed partial class DefaultMemoryFactFormatter(IPlatformConfigurationP
 {
     public string Format(InjectedMemoryFact fact, MemorySettings? settings = null)
     {
-        settings ??= configuration?.GetCurrent().Memory ?? new MemorySettings();
+        settings ??= configuration?.GetMemorySettings() ?? new MemorySettings();
         string[] categories = settings.NoteCategories.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         string category = categories.FirstOrDefault(item => string.Equals(item, fact.Category, StringComparison.OrdinalIgnoreCase)) ?? categories.FirstOrDefault() ?? "general";
         string date = DateTimeOffset.TryParse(fact.ObservedAt ?? fact.UpdatedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset updated)

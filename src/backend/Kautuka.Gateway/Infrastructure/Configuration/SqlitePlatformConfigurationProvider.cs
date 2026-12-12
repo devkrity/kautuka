@@ -15,6 +15,13 @@ internal partial class SqlitePlatformConfigurationProvider(
 {
     private static readonly PlatformConfigurationJsonContext jsonContext = PlatformConfigurationJsonContext.Default;
 
+    public MemorySettings GetMemorySettings()
+    {
+        using var connection = new SqliteConnection(database.ConnectionString);
+        connection.Open();
+        return LoadMemorySettings(connection);
+    }
+
     public PlatformConfiguration GetCurrent()
     {
         if (!database.IsInitialized())

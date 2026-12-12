@@ -6,12 +6,24 @@ namespace Kautuka.Gateway.Domain.Memory;
 
 internal static partial class RetainedChatSearch
 {
+    // Possession in a permission question ("Can I bring my own ...?") and acting
+    // independently ("on my own") do not by themselves express a personal preference.
+    internal static bool CanSearchOrganization(string question)
+        => !PersonalPreference().IsMatch(question)
+            && (!PersonalPossession().IsMatch(question) || PermissionQuestion().IsMatch(question));
+
+    [GeneratedRegex(@"(?<!on )\bmy own\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex PersonalPossession();
+
+    [GeneratedRegex(@"\b(?:(?:can|may|could|must|should) (?:I|we)|(?:do I|do we) (?:have|need) to|(?:am I|are we) (?:allowed|permitted|required))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex PermissionQuestion();
+
     internal static bool IsSelfQuestion(string question) => SelfQuestion().IsMatch(question);
 
     [GeneratedRegex(@"\b(?:how (?:do|did|would) I|(?:what|which)(?: [\p{L}-]+){0,5} (?:do|did|would) I|what(?: is| was|['\u2019]s) my|about (?:me|mine))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
     private static partial Regex SelfQuestion();
 
-    [GeneratedRegex(@"\b(?:my (?:favo[u]?rite|preferred|usual|personal|own)|I (?:prefer|like|usually)|about (?:me|mine))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex(@"\b(?:my (?:favo[u]?rite|preferred|usual|personal)|I (?:prefer|like|usually)|about (?:me|mine))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
     private static partial Regex PersonalPreference();
 
     // The authenticated workspace message endpoint sets this value itself. Channel,
@@ -48,7 +60,7 @@ internal static partial class RetainedChatSearch
         string factQuery = question.TrimStart().StartsWith("where ", StringComparison.OrdinalIgnoreCase) ? question : query;
         // The same private audience guard applies to published knowledge, independently of
         // the caller's sharing choices. A workplace rule cannot establish a personal preference.
-        var organization = PersonalPreference().IsMatch(question) ? []
+        var organization = !CanSearchOrganization(question) ? []
             : state.OrganizationKnowledge.Search(factQuery, limits.MaxInjectedFacts);
         var access = state.MemoryPreferences.ForRecall(owner, agentId);
         InjectedMemoryFact[] personal = !access.UsePersonal ? [] : state.PersonalMemory.Search(owner, factQuery, IsSelfQuestion(question), limits.MaxInjectedFacts)

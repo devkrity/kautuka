@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 
 using Kautuka.Gateway.Domain.Assets;
+using Kautuka.Gateway.Domain.Memory;
 
 namespace Kautuka.Gateway.Endpoints.Settings;
 
@@ -27,7 +28,9 @@ internal static partial class GatewaySettingsEndpointMappings
         {
             var denied = auth.RequireAdmin(context, out _);
             if (denied is not null) return denied;
-            return state.OrganizationKnowledge.WithdrawDocument(id, revision) ? Results.NoContent() : Results.Conflict();
+            if (!state.OrganizationKnowledge.WithdrawDocument(id, revision)) return Results.Conflict();
+            context.RequestServices.GetService<OrganizationDocumentIndex>()?.Invalidate();
+            return Results.NoContent();
         });
     }
 
@@ -91,6 +94,7 @@ internal static partial class GatewaySettingsEndpointMappings
             var sections = OrganizationSection.Split(text);
             if (sections.Count == 0) return Results.UnprocessableEntity();
             var saved = state.OrganizationKnowledge.PublishDocument(admin!.Id, id, revision, name, sections, ct);
+            if (saved is not null) context.RequestServices.GetService<OrganizationDocumentIndex>()?.Invalidate();
             return saved is null ? Results.Conflict() : Results.Json(saved, KautukaJsonContext.Default.OrganizationDocument);
         }
         catch (DecoderFallbackException) { return Results.UnprocessableEntity(); }

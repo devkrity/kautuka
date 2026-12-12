@@ -795,6 +795,7 @@ public sealed class ChannelRuntimeEventProjectorTests
         public Task SaveAdvancedSettingsAsync(JsonElement body, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public void SaveProviderPathPolicySettings(JsonElement body) => throw new NotSupportedException();
         public GatewayProviderPathPolicySettingsResponse GetProviderPathPolicyPayload() => throw new NotSupportedException();
+        public void RevokeDocumentConsent(string? modelId, string? providerId) { }
         public GatewayMemorySettingsResponse GetMemorySettingsPayload() => throw new NotSupportedException();
         public GatewayPersonaDefinitionsResponse GetPersonaDefinitionsPayload() => throw new NotSupportedException();
         public void SavePersonaDefinitions(JsonElement body) => throw new NotSupportedException();

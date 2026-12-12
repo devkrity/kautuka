@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 using Grpc.Core;
 
 using MemorySearchModel = Kautuka.Gateway.Domain.Memory.MemorySearchModel;
+using MemoryClaimEvidence = Kautuka.Gateway.Domain.Memory.MemoryClaimEvidence;
+using OrganizationDocumentIndex = Kautuka.Gateway.Domain.Memory.OrganizationDocumentIndex;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Infrastructure.Updates;
 using Kautuka.UpdateService.Protos;
@@ -18,6 +20,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
 {
     private const string personaDefinitionsKey = "agent.persona.definitions";
     private readonly GatewayState state;
+    private readonly OrganizationDocumentIndex? documentIndex;
     private readonly KautukaLogLevelSwitch logLevelSwitch;
     private readonly IWorkspaceDesiredStatePublisher desiredStatePublisher;
     private readonly IUpdateServiceGrpcService updateServiceGrpcService;
@@ -37,8 +40,9 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
     {
     }
 
-    public GatewaySettingsStore(GatewayState state, KautukaLogLevelSwitch logLevelSwitch, IWorkspaceDesiredStatePublisher desiredStatePublisher, IUpdateServiceGrpcService updateServiceGrpcService, IConfiguration configuration, IPlatformConfigurationProvider configurationProvider, Kautuka.Gateway.Infrastructure.AI.IProviderTypeCatalog providerTypeCatalog)
+    public GatewaySettingsStore(GatewayState state, KautukaLogLevelSwitch logLevelSwitch, IWorkspaceDesiredStatePublisher desiredStatePublisher, IUpdateServiceGrpcService updateServiceGrpcService, IConfiguration configuration, IPlatformConfigurationProvider configurationProvider, Kautuka.Gateway.Infrastructure.AI.IProviderTypeCatalog providerTypeCatalog, OrganizationDocumentIndex? documentIndex = null)
     {
+        this.documentIndex = documentIndex;
         this.state = state;
         this.logLevelSwitch = logLevelSwitch;
         this.desiredStatePublisher = desiredStatePublisher;
@@ -390,11 +394,9 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             AppendRawSettings(rawSettings, BuildProviderPathPolicyRawSettings(providerPathPolicy));
         }
 
-        if (body.TryGetProperty("memory", out JsonElement memory)
-            && memory.ValueKind == JsonValueKind.Object)
-        {
-            AppendRawSettings(rawSettings, BuildMemoryRawSettings(memory));
-        }
+        bool hasMemory = body.TryGetProperty("memory", out JsonElement memory)
+            && memory.ValueKind == JsonValueKind.Object;
+        if (hasMemory) _ = BuildMemoryRawSettings(memory);
 
         if (body.TryGetProperty("providerTypeCatalog", out JsonElement providerTypeCatalogElement)
             && providerTypeCatalogElement.ValueKind == JsonValueKind.Array)
@@ -415,9 +417,16 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             SaveRawJsonSetting(personaDefinitionsKey, normalizedPersonaDefinitions.ToJsonString());
         }
 
-        if (rawSettings.Count > 0)
+        if (hasMemory || rawSettings.Count > 0)
         {
-            state.PersistRawSettingsAuthoritatively(rawSettings);
+            lock (state.SettingsWriteSyncRoot)
+            {
+                // Revalidate consent after asynchronous saves, against the current destination.
+                if (hasMemory) AppendRawSettings(rawSettings, BuildMemoryRawSettings(memory));
+                state.PersistRawSettingsAuthoritatively(rawSettings);
+            }
+            if (rawSettings.ContainsKey("memory.organization_embedding_generation"))
+                documentIndex?.Invalidate();
         }
     }
 
@@ -494,9 +503,23 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             settings.ResponseCompatibilityEnabled);
     }
 
+    // Serialized with model/provider edits so deleting and re-adding a destination cannot restore consent.
+    public void RevokeDocumentConsent(string? modelId, string? providerId)
+    {
+        var settings = configurationProvider.GetMemorySettings();
+        if (settings.EmbeddingModelId is not { } selected
+            || (selected != modelId && (!state.Models.TryGetValue(selected, out var model) || model.ProviderId != providerId))) return;
+        state.PersistRawSettingsAuthoritatively(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["memory.organization_embedding_profile"] = string.Empty,
+            ["memory.organization_embedding_generation"] = Guid.NewGuid().ToString("N"),
+        });
+        documentIndex?.Invalidate();
+    }
+
     public GatewayMemorySettingsResponse GetMemorySettingsPayload()
     {
-        MemorySettings settings = configurationProvider.GetCurrent().Memory;
+        MemorySettings settings = configurationProvider.GetMemorySettings();
         var profile = MemorySearchModel.Resolve(state, settings);
         string status = (settings.EmbeddingsEnabled, profile) switch
         {
@@ -505,6 +528,11 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             _ when profile.Key != settings.EmbeddingIndexKey => "building",
             _ => settings.EmbeddingStatus,
         };
+        string? offer = DocumentOffer(profile, settings);
+        string? destination = offer is not null && Uri.TryCreate(profile!.Provider.Settings["base_url"]?.ToString(), UriKind.Absolute, out var uri)
+            ? uri.Authority : null;
+        string documentStatus = offer is null || settings.OrganizationEmbeddingProfileKey != profile?.Key
+            ? "off" : documentIndex?.Status ?? "unavailable";
         return new GatewayMemorySettingsResponse(
             settings.EmbeddingsEnabled,
             settings.FactPersistThreshold,
@@ -519,8 +547,13 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             settings.CompactionRecentExchanges,
             settings.CompactionSummaryTokens,
             settings.SessionCompactionModelId, settings.NoteLength, settings.NoteCategories, settings.EmbeddingModelId,
-            status);
+            status, offer, destination, documentStatus);
     }
+
+    private static string? DocumentOffer(MemorySearchModel? profile, MemorySettings settings)
+        => profile is not null && OrganizationDocumentIndex.Supports(profile)
+            ? MemoryClaimEvidence.Hash(profile.Key + "|" + settings.OrganizationEmbeddingGeneration)
+            : null;
 
     private static string NormalizeReleaseChannel(string? candidate, string fallback)
         => string.Equals(candidate?.Trim(), "stable", StringComparison.OrdinalIgnoreCase)
@@ -729,7 +762,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
 
     private Dictionary<string, string> BuildMemoryRawSettings(JsonElement body)
     {
-        var defaults = configurationProvider.GetCurrent().Memory;
+        var defaults = configurationProvider.GetMemorySettings();
 
         bool embeddingsEnabled = body.GetBoolProperty(
             "embeddingsEnabled",
@@ -772,6 +805,22 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
                 result["memory.embedding_cutoff"] = "2";
             }
         }
+        bool changed = !embeddingsEnabled || result.ContainsKey("memory.embedding_index_key");
+        if (body.TryGetProperty("organizationEmbeddingConsent", out var consent))
+        {
+            var profile = MemorySearchModel.Resolve(state, defaults);
+            if (consent.ValueKind != JsonValueKind.Null && (changed || consent.ValueKind != JsonValueKind.String
+                || string.IsNullOrEmpty(consent.GetString()) || DocumentOffer(profile, defaults) != consent.GetString()))
+                throw new ArgumentException("The search model changed. Reload settings and review the destination before sharing policy documents.");
+            result["memory.organization_embedding_profile"] = consent.ValueKind == JsonValueKind.Null ? string.Empty : profile!.Key;
+        }
+        else if (changed && defaults.OrganizationEmbeddingProfileKey is not null)
+        {
+            result["memory.organization_embedding_profile"] = string.Empty;
+        }
+        if (result.ContainsKey("memory.organization_embedding_profile") || result.ContainsKey("memory.embedding_index_key"))
+            result["memory.organization_embedding_generation"] = Guid.NewGuid().ToString("N");
+
         if (body.TryGetProperty("compactionImageTokens", out JsonElement compactionImageTokens))
         {
             if (compactionImageTokens.ValueKind != JsonValueKind.Number || !compactionImageTokens.TryGetInt32(out int value) || value <= 0)

@@ -16,7 +16,7 @@ internal sealed partial class AgentMemoryEmbeddingService(
 {
     public bool EnqueuePersistFacts(string targetType, string targetId, IReadOnlyList<GatewayMemoryFact> facts)
     {
-        if (!configProvider.GetCurrent().Memory.EmbeddingsEnabled
+        if (!configProvider.GetMemorySettings().EmbeddingsEnabled
             || !string.Equals(targetType, "agent", StringComparison.OrdinalIgnoreCase)
             || facts.Count == 0)
         {
@@ -34,7 +34,7 @@ internal sealed partial class AgentMemoryEmbeddingService(
 
     public async Task PersistFactsAsync(string targetType, string targetId, IReadOnlyList<GatewayMemoryFact> facts, CancellationToken cancellationToken = default)
     {
-        if (!configProvider.GetCurrent().Memory.EmbeddingsEnabled)
+        if (!configProvider.GetMemorySettings().EmbeddingsEnabled)
         {
             return;
         }
@@ -69,7 +69,7 @@ internal sealed partial class AgentMemoryEmbeddingService(
             var records = new List<AgentMemoryEmbeddingRecord>(facts.Count);
             foreach (GatewayMemoryFact fact in facts)
             {
-                if (MemorySearchModel.Resolve(state, configProvider.GetCurrent().Memory)?.Key != modelKey) return;
+                if (MemorySearchModel.Resolve(state, configProvider.GetMemorySettings())?.Key != modelKey) return;
                 using var scope = Kautuka.NetworkAccess.Client.NetworkAccessContext.BeginScope(
                     userId: fact.OwnerUserId, agentId: targetId, purpose: "memory-embedding", service: "ai-model");
                 string sourceText = profile.Document(fact.Title, fact.Category, fact.Content);
@@ -139,7 +139,7 @@ internal sealed partial class AgentMemoryEmbeddingService(
     private bool TryResolveAgentRuntime(string agentId, out GatewayAgent? agent, out GatewayModel? model, out GatewayProvider? provider, out string? storageLocatorKey)
     {
         if (!state.Agents.TryGetValue(agentId, out agent)
-            || !state.Models.TryGetValue(configProvider.GetCurrent().Memory.EmbeddingModelId ?? string.Empty, out model)
+            || !state.Models.TryGetValue(configProvider.GetMemorySettings().EmbeddingModelId ?? string.Empty, out model)
             || !state.Providers.TryGetValue(model.ProviderId, out provider)
             || !state.AgentStorageLocators.TryGetValue(agentId, out storageLocatorKey))
         {

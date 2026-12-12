@@ -117,23 +117,33 @@ internal sealed partial class GatewayCatalogStore : IGatewayCatalogStore
             throw new ProviderConfigurationException(validationError);
         }
 
-        topologyWriter.SaveProvider(new ProviderDefinition
+        lock (state.SettingsWriteSyncRoot)
         {
-            Id = id,
-            Type = type,
-            Settings = ToSettingsDictionary(settings),
-        });
+            if (state.Providers.TryGetValue(id, out existingProvider) && (existingProvider.Type != type
+                || existingProvider.Settings["base_url"]?.ToString() != settings["base_url"]?.ToString()))
+                settingsStore?.RevokeDocumentConsent(null, id);
+            topologyWriter.SaveProvider(new ProviderDefinition
+            {
+                Id = id,
+                Type = type,
+                Settings = ToSettingsDictionary(settings),
+            });
 
-        var provider = new GatewayProvider(id, id, type, settings, Timestamp());
-        state.Providers[id] = provider;
-        return provider;
+            var provider = new GatewayProvider(id, id, type, settings, Timestamp());
+            state.Providers[id] = provider;
+            return provider;
+        }
     }
 
     public bool DeleteProvider(string id)
     {
-        topologyWriter.DeleteProvider(id);
-        bool removed = state.Providers.TryRemove(id, out _);
-        return removed;
+        lock (state.SettingsWriteSyncRoot)
+        {
+            settingsStore?.RevokeDocumentConsent(null, id);
+            topologyWriter.DeleteProvider(id);
+            bool removed = state.Providers.TryRemove(id, out _);
+            return removed;
+        }
     }
 
     public bool TryGetModel(string id, out GatewayModel? model) =>
@@ -158,18 +168,23 @@ internal sealed partial class GatewayCatalogStore : IGatewayCatalogStore
                 ? existing?.Capabilities
                 : null);
 
-        topologyWriter.SaveModel(new ModelDefinition
+        lock (state.SettingsWriteSyncRoot)
         {
-            Id = id,
-            ProviderId = providerId,
-            ModelName = modelName,
-            Settings = ToSettingsDictionary(settings),
-            Capabilities = capabilities,
-        });
+            if (state.Models.TryGetValue(id, out var previous) && (previous.ModelName != modelName || previous.ProviderId != providerId))
+                settingsStore?.RevokeDocumentConsent(id, null);
+            topologyWriter.SaveModel(new ModelDefinition
+            {
+                Id = id,
+                ProviderId = providerId,
+                ModelName = modelName,
+                Settings = ToSettingsDictionary(settings),
+                Capabilities = capabilities,
+            });
 
-        var model = new GatewayModel(id, providerId, modelName, settings, capabilities, Timestamp());
-        state.Models[id] = model;
-        return model;
+            var model = new GatewayModel(id, providerId, modelName, settings, capabilities, Timestamp());
+            state.Models[id] = model;
+            return model;
+        }
     }
 
     public void UpdateModelCapabilities(string modelId, GatewayModelCapabilities capabilities)
@@ -190,9 +205,13 @@ internal sealed partial class GatewayCatalogStore : IGatewayCatalogStore
 
     public bool DeleteModel(string id)
     {
-        topologyWriter.DeleteModel(id);
-        bool removed = state.Models.TryRemove(id, out _);
-        return removed;
+        lock (state.SettingsWriteSyncRoot)
+        {
+            settingsStore?.RevokeDocumentConsent(id, null);
+            topologyWriter.DeleteModel(id);
+            bool removed = state.Models.TryRemove(id, out _);
+            return removed;
+        }
     }
 
     private void RebuildAgentWorkspacesForAllUsers(string agentId)

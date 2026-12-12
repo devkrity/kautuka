@@ -117,6 +117,10 @@ export interface MemorySettingsEntry {
   embeddingsEnabled: boolean;
   embeddingModelId?: string | null;
   embeddingStatus?: string;
+  organizationEmbeddingStatus?: string;
+  organizationEmbeddingOffer?: string | null;
+  organizationEmbeddingDestination?: string | null;
+  organizationEmbeddingConsent?: string | null;
   factPersistThreshold: number;
   factInjectThreshold: number;
   maxInjectedFacts: number;
