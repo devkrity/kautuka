@@ -96,7 +96,7 @@ Return one JSON object. For a new fact use {"title":"...","content":"...","subje
         try
         {
             var candidates = (priorFacts ?? []).Where(f => f.TargetType == targetType && f.TargetId == targetId
-                && f.OwnerUserId == ownerUserId && f.Source == modelSource && f.Content.Length <= 512)
+                && f.OwnerUserId == ownerUserId && (f.Source == modelSource || ExplicitMemory.CanCorrect(f, userMessage)) && f.Content.Length <= 512)
                 .Take(8).ToArray();
             var records = candidates.Select((f, index) => $"{index + 1}. [{f.SubjectKey ?? "unverified"}] {JsonSerializer.Serialize(f.Content, KautukaJsonContext.Default.String)}");
             string prompt = candidates.Length == 0

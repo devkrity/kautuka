@@ -19,8 +19,6 @@ public sealed class SharedFactStorageTests
             SubjectKey = "named:Nia"
         };
         repo.UpsertMemoryFacts("store", [direct, sister, named]);
-        foreach (var note in new[] { direct, sister, named })
-            Assert.True(repo.SetFactSharing("store", "diary", "alice", note.Id, true));
         IReadOnlyList<GatewayMemoryFact> Search(string query)
             => repo.Search("store", "diary", "alice", query, 0.6, 5, [], selfOnly: true, sharedOnly: true);
         Assert.Equal(direct.Id, Assert.Single(Search("commute")).Id);
@@ -31,7 +29,7 @@ public sealed class SharedFactStorageTests
     }
 
     [Fact]
-    public void GrantsLimitSearchToTheCurrentValueBeforeRankingAndNeverExposeTheSource()
+    public void SharedProjectionReturnsOnlyCurrentValuesForThisHelperAndOwner()
     {
         using var fixture = new ChatMemoryAssemblerTests.MemoryFixture();
         var repo = fixture.Repository;
@@ -45,21 +43,14 @@ public sealed class SharedFactStorageTests
         IReadOnlyList<GatewayMemoryFact> Search(string query, bool self = false)
             => repo.Search("store", "diary", "alice", query, 0.6, 1, [], selfOnly: self, includeSourceQuotes: true, sharedOnly: true);
 
-        Assert.Empty(Search("ceramics"));
-        Assert.False(repo.SetFactSharing("store", "diary", "bob", own.Id, true));
-        Assert.False(repo.SetFactSharing("store", "other", "alice", own.Id, true));
-        Assert.True(repo.SetFactSharing("store", "diary", "alice", own.Id, true));
-        Assert.True(repo.SetFactSharing("store", "diary", "alice", own.Id, true));
-        Assert.Equal([own.Id], repo.ListSharedFacts("store", "diary", "alice"));
-        Assert.Empty(repo.ListSharedFacts("store", "diary", "bob"));
-        Assert.Empty(repo.ListSharedFacts("store", "other", "alice"));
+        Assert.Equal(hidden.Id, Assert.Single(Search("ceramics")).Id);
         Assert.Empty(repo.Search("store", "diary", "bob", "ceramics", 0.6, 1, [], sharedOnly: true));
         Assert.Empty(repo.Search("store", "other", "alice", "ceramics", 0.6, 1, [], sharedOnly: true));
         Assert.Empty(repo.Search("store", "diary", "alice", "irrelevant", 0.6, 1, [own.Id], sharedOnly: true));
         Assert.Empty(Search("Hawthorn"));
         Assert.Empty(Search("routine"));
         Assert.Empty(Search("What do I normally use?"));
-        Assert.True(repo.SetFactSharing("store", "diary", "alice", guest.Id, true));
+        Assert.True(repo.DeleteMemoryFact("store", hidden.Id));
         var found = Assert.Single(Search("ceramics", self: true));
         Assert.Equal(own.Id, found.Id);
         Assert.Equal(own.Content, found.Content);
@@ -78,20 +69,17 @@ public sealed class SharedFactStorageTests
         repo.UpsertMemoryFacts("store", [changed], extractionJobId: "change");
         Assert.Empty(Search("train"));
         Assert.Equal(changed.Content, Assert.Single(Search("cycles")).Content);
-        Assert.False(repo.SetFactSharing("store", "diary", "bob", own.Id, false));
-        Assert.True(repo.SetFactSharing("store", "diary", "alice", own.Id, false));
-        Assert.Empty(Search("cycles"));
+
     }
 
     [Fact]
-    public void GrantFollowsOwnerEditsAndEndsOnDeletionEvenIfTheIdIsReused()
+    public void SharedProjectionFollowsEditsAndDoesNotMatchDeletedContent()
     {
         using var fixture = new ChatMemoryAssemblerTests.MemoryFixture();
         var repo = fixture.Repository;
         var fact = new GatewayMemoryFact("place", "agent", "diary", "alice", "Studio inventory",
             "The studio keeps aprons in the red cupboard.", "general", "owner", 1, "2026-04-01", "2026-04-01");
         repo.UpsertMemoryFacts("store", [fact]);
-        Assert.True(repo.SetFactSharing("store", "diary", "alice", fact.Id, true));
         var edited = fact with { Content = "The studio keeps aprons in the blue cupboard." };
         repo.UpsertMemoryFacts("store", [edited]);
         IReadOnlyList<GatewayMemoryFact> Search(string query)
@@ -100,9 +88,7 @@ public sealed class SharedFactStorageTests
         Assert.Empty(Search("Where does the studio keep its first-aid kit?"));
         Assert.Equal(edited.Content, Assert.Single(Search("Where can I find an apron?")).Content);
         Assert.True(repo.DeleteMemoryFact("store", fact.Id));
-        repo.UpsertMemoryFacts("store", [edited]);
-        Assert.Single(repo.ListMemoryFacts("store"));
-        Assert.Empty(repo.ListSharedFacts("store", "diary", "alice"));
+        Assert.Empty(repo.ListMemoryFacts("store"));
         Assert.Empty(Search("blue"));
     }
 }

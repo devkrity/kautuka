@@ -27,8 +27,8 @@ public sealed class FactCandidateLookupTests
             command.ExecuteNonQuery();
             SqliteAgentStoreSchema.EnsureCurrent(connection);
             command.CommandText = "SELECT schema_id FROM agent_store_schema";
-            Assert.Equal("agent-store-2026-12-12.3", command.ExecuteScalar());
-            command.CommandText = "SELECT COUNT(*) FROM memory_shared_facts";
+            Assert.Equal("agent-store-2026-12-12.4", command.ExecuteScalar());
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_schema WHERE name='memory_shared_facts'";
             Assert.Equal(0L, command.ExecuteScalar());
             command.CommandText = "SELECT id FROM memory_search JOIN runtime_memory_facts f ON memory_search.rowid=f.rowid WHERE memory_search MATCH 'ferry'";
             Assert.Equal("old", command.ExecuteScalar());

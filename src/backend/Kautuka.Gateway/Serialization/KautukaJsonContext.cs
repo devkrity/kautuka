@@ -124,6 +124,7 @@ namespace Kautuka.Gateway.Serialization;
 [JsonSerializable(typeof(GatewayChatTurnView[]))]
 [JsonSerializable(typeof(GatewayChatTurnMessageView))]
 [JsonSerializable(typeof(GatewayMemoryFact))]
+[JsonSerializable(typeof(HelperMemoryPreferences))]
 [JsonSerializable(typeof(GatewayMemoryFact[]))]
 [JsonSerializable(typeof(GatewayToolApprovalRequest))]
 [JsonSerializable(typeof(GatewayToolApprovalRequest[]))]

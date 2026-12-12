@@ -50,7 +50,7 @@ internal sealed partial class ChatGatewayService
         {
             var fact = ExplicitMemory.CreateFact(session.TargetId, session.OwnerUserId, session.Id, userMessageId, note);
             if (resolution?.Selected is { } observation)
-                fact = fact with { Source = observation.Source, Title = observation.Label };
+                fact = fact with { Source = observation.Source, Title = observation.Label, SubjectKey = null, SourceQuote = null };
             if (state.SaveExplicitNote(fact))
             {
                 response = "Saved. You can edit or delete this note in Memories.";

@@ -18,13 +18,17 @@ internal static class SqliteGatewaySchemaBootstrapper
         telegramEraSchemaId,
     };
     private const string previousCurrentSchemaId = "gateway-2026-10-23.2";
+    private const string beforePreferencesSchemaId = "gateway-2026-12-12.1";
+    private const string beforePersonalSchemaId = "gateway-2026-11-06.1";
     private const string previousRemoteMcpSchemaId = "gateway-2026-10-26.1";
     private static readonly HashSet<string> priorSupportedSchemaIds = new(priorTelegramSchemaIds, StringComparer.Ordinal)
     {
         previousCurrentSchemaId,
         previousRemoteMcpSchemaId,
+        beforePersonalSchemaId,
+        beforePreferencesSchemaId,
     };
-    public const string SchemaId = "gateway-2026-11-06.1";
+    public const string SchemaId = "gateway-2026-12-12.2";
 
     public static void EnsureCurrent(SqliteConnection connection)
     {
@@ -84,7 +88,9 @@ internal static class SqliteGatewaySchemaBootstrapper
     private static bool HasExactCurrentSchemaWithoutMarker(SqliteConnection connection)
     {
         IReadOnlyDictionary<SchemaObjectKey, string> expected = CreateExpectedSchema();
-        return MatchesSchemaWithoutMarker(connection, expected);
+        return MatchesSchemaWithoutMarker(connection, expected)
+            || MatchesSchemaWithoutMarker(connection, CreateExpectedSchema(SqliteEmbeddedSql.GatewayBeforePreferences))
+            || MatchesSchemaWithoutMarker(connection, CreateExpectedSchema(SqliteEmbeddedSql.GatewayBeforePersonal));
     }
 
     private static bool HasExactLegacySchemaWithoutMarker(SqliteConnection connection)
@@ -244,6 +250,18 @@ internal static class SqliteGatewaySchemaBootstrapper
     private static void ApplyCompatibleUpgrades(SqliteConnection connection)
     {
         UpgradeMcpServers(connection);
+        if (ReadObjectSql(connection, "table", "personal_memory") is null)
+        {
+            using var transaction = connection.BeginTransaction();
+            using var create = connection.CreateCommand();
+            create.Transaction = transaction;
+#pragma warning disable CA2100 // Embedded DDL only.
+            create.CommandText = SqliteEmbeddedSql.PersonalMemory;
+#pragma warning restore CA2100
+            create.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        EnsureObject(connection, "table", "helper_memory_preferences", SqliteEmbeddedSql.HelperMemoryPreferences);
         EnsureObject(connection, "index", "idx_memory_extraction_jobs_active_target", """
             CREATE INDEX idx_memory_extraction_jobs_active_target
                 ON memory_extraction_jobs(target_type,target_id,created_at) WHERE status IN ('pending','leased')
@@ -295,7 +313,7 @@ internal static class SqliteGatewaySchemaBootstrapper
     private static void UpgradeMcpServers(SqliteConnection connection)
     {
         string? sourceSchemaId = ReadGatewaySchemaId(connection);
-        if (sourceSchemaId is null || !priorSupportedSchemaIds.Contains(sourceSchemaId)) return;
+        if (sourceSchemaId is null or beforePersonalSchemaId or beforePreferencesSchemaId || !priorSupportedSchemaIds.Contains(sourceSchemaId)) return;
         if (ReadObjectSql(connection, "table", "mcp_servers") is null) return;
         IReadOnlyDictionary<SchemaObjectKey, string> expected = CreateExpectedSchema();
         if (!expected.TryGetValue(new SchemaObjectKey("table", "mcp_servers"), out string? definition))
@@ -1103,13 +1121,13 @@ internal static class SqliteGatewaySchemaBootstrapper
         return command.ExecuteScalar() as string;
     }
 
-    private static Dictionary<SchemaObjectKey, string> CreateExpectedSchema()
+    private static Dictionary<SchemaObjectKey, string> CreateExpectedSchema(string? priorSchema = null)
     {
         using var expected = new SqliteConnection("Data Source=:memory:");
         expected.Open();
         using var command = expected.CreateCommand();
 #pragma warning disable CA2100 // Versioned embedded SQL; never contains external input.
-        command.CommandText = SqliteEmbeddedSql.GatewayCurrent;
+        command.CommandText = priorSchema ?? SqliteEmbeddedSql.GatewayCurrent;
 #pragma warning restore CA2100
         command.ExecuteNonQuery();
         return ReadSchema(expected);

@@ -73,6 +73,7 @@ internal sealed class ChatHistoryToolProvider(IAgentMemoryFactRepository reposit
         {
             string line = hit.Category switch
             {
+                "personal memory" => $"Personal note updated {hit.UpdatedAt}, {hit.Title}: {hit.Content}",
                 "shared memory" => $"Shared note updated {hit.UpdatedAt}, {hit.Title}: {hit.Content}",
                 _ when savedNotes => $"Saved note updated {hit.UpdatedAt}, {hit.Title}: {hit.Content}",
                 _ => $"Said {hit.UpdatedAt} in {hit.SourceId}, {hit.Title}: {hit.Content}"

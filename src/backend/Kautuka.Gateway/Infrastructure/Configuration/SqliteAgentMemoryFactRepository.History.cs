@@ -1,5 +1,7 @@
 using System.Text.RegularExpressions;
 
+using Microsoft.Data.Sqlite;
+
 using Kautuka.Gateway.Domain.Memory;
 
 namespace Kautuka.Gateway.Infrastructure.Configuration;
@@ -9,6 +11,28 @@ internal sealed partial class SqliteAgentMemoryFactRepository
     public IReadOnlyList<InjectedMemoryFact> SearchHistory(string locator, string agent, string owner, string session, string query, bool automatic, bool sharedOnly = false, string? originalQuestion = null)
     {
         if (string.IsNullOrWhiteSpace(session) || string.IsNullOrWhiteSpace(query) || !database.Exists(locator)) return [];
+        using var connection = database.OpenCurrentConnection(locator);
+        return SearchHistory(connection, agent, owner, session, query, automatic, sharedOnly, originalQuestion);
+    }
+
+    // Read both kinds of evidence through a single, short-lived handle per source.
+    // A zero note limit allows individually granted chats alone.
+    public (IReadOnlyList<InjectedMemoryFact> Chats, IReadOnlyList<GatewayMemoryFact> Notes) SearchShared(
+        string locator, string agent, string owner, string session, string query, bool automatic, string? originalQuestion,
+        string factQuery, double confidence, int noteLimit, bool selfOnly)
+    {
+        if (string.IsNullOrWhiteSpace(session) || string.IsNullOrWhiteSpace(owner) || string.IsNullOrWhiteSpace(query)
+            || !database.Exists(locator)) return ([], []);
+        using var connection = database.OpenCurrentConnection(locator);
+        var chats = SearchHistory(connection, agent, owner, session, query, automatic, true, originalQuestion);
+        var notes = noteLimit > 0 ? Search(connection, agent, owner, factQuery, confidence, noteLimit, [],
+            extractedOnly: false, selfOnly: selfOnly, includeSourceQuotes: false, sharedOnly: true) : [];
+        return (chats, notes);
+    }
+
+    private static IReadOnlyList<InjectedMemoryFact> SearchHistory(SqliteConnection connection, string agent, string owner,
+        string session, string query, bool automatic, bool sharedOnly, string? originalQuestion)
+    {
         query = query[..Math.Min(query.Length, 1024)];
         bool searchingForRequests = PastRequestIntent().IsMatch(query);
         var words = Regex.Matches(searchingForRequests ? PastRequestIntent().Replace(query, " ") : query, @"[\p{L}\p{N}]+")
@@ -42,7 +66,6 @@ internal sealed partial class SqliteAgentMemoryFactRepository
                 "(" + string.Join(" OR ", forms.Select(form => $"\"{form}\"")) + ")"));
         }
         if (match.Length == 0) return [];
-        using var connection = database.OpenCurrentConnection(locator);
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT s.id,m.sequence,snippet(history_search,0,'','',' … ',48),json_extract(m.message_json,'$.timestamp'),
@@ -293,6 +316,19 @@ internal sealed partial class SqliteAgentMemoryFactRepository
     private static string[][] OriginalQuestionTerms(string question)
         => OrdinaryTerms(question, location: false).Where(forms => !temporalQueryWords.Contains(forms[0])
             && !searchQuestionScaffolding.Contains(forms[0])).ToArray();
+
+    // In a storage update the object identifies the earlier fact. The place,
+    // organization and verb can also occur in unrelated storage records.
+    [GeneratedRegex(@"\b(?:keeps?|stores?|puts?)\s+([\p{L}\p{N} -]{1,96}?)\s+(?:in|on|by|near|at|inside|under|beside)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex StorageStatement();
+
+    private static string[][]? StoredObjectTerms(string query)
+    {
+        var match = StorageStatement().Match(query);
+        if (!match.Success || match.NextMatch().Success) return null;
+        var terms = OrdinaryTerms(match.Groups[1].Value, location: true);
+        return terms.Length == 0 ? null : terms;
+    }
 
     internal static string[][]? LocationQueryTerms(string query)
         => Regex.IsMatch(query, @"^\s*where\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)

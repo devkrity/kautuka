@@ -45,6 +45,7 @@ public sealed class RetainedChatAudienceTests
         var state = GatewayState.Create(new KautukaDatabase(fixture.Configuration), NullLogger<GatewayState>.Instance,
             definitions, new SqliteAgentRuntimeSessionRepository(fixture.Database), new SqliteAgentRuntimeRunRepository(fixture.Database),
             fixture.Repository, new GatewayMemoryStore());
+        state.Database.EnsureReady();
         var channels = new ChannelAttachmentRegistry(state, null!, null!, NullLogger<ChannelAttachmentRegistry>.Instance);
         var source = new AgentDefinition { Id = "source", OwnerUserId = "alice" };
         var target = new AgentDefinition { Id = "target", Scope = "system" };
@@ -94,8 +95,30 @@ public sealed class RetainedChatAudienceTests
             => RetainedChatSearch.Search(fixture.Repository, state, channels, config.GetCurrent(), target.Id, owner, session,
                 "Copper Finch", automatic: true, privateReply: direct);
         Assert.Empty(Auto("alice", "direct", true));
+        using (var registry = new Microsoft.Data.Sqlite.SqliteConnection(state.Database.ConnectionString))
+        {
+            await registry.OpenAsync(TestContext.Current.CancellationToken);
+            using var insert = registry.CreateCommand();
+            insert.CommandText = "INSERT INTO runtime_users(username,user_id,created_at,updated_at) VALUES ('alice','alice','now','now')";
+            await insert.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+        var tea = ExplicitMemory.CreateFact("source", "alice", "granted", "a", "My favourite tea is jasmine.");
+        Assert.True(state.PersonalMemory.Save(tea));
+        Assert.True(state.PersonalMemory.Save(tea with { Id = "relative", SubjectKey = "named:Nia", Content = "Nia prefers green tea." }));
+        IReadOnlyList<InjectedMemoryFact> Personal(string owner, string session, bool direct)
+            => RetainedChatSearch.Search(fixture.Repository, state, channels, config.GetCurrent(), target.Id, owner, session,
+                "What tea do I prefer?", automatic: true, privateReply: direct);
+        Assert.Equal(tea.Content, Assert.Single(Personal("alice", "direct", true)).Content);
+        Assert.Empty(Personal("alice", "direct", false));
+        Assert.Empty(Personal("bob", "bob", true));
+        Assert.Empty(Personal("alice", "bob", true));
+        Assert.Empty(Personal("alice", "flow", true));
         Assert.False(fixture.Repository.SetHistorySharing("source-store", "source", "bob", "granted", true));
         Assert.True(fixture.Repository.SetHistorySharing("source-store", "source", "alice", "granted", true));
+        Assert.Empty(Auto("alice", "direct", true));
+        await RegisterHelpers(state, token: TestContext.Current.CancellationToken);
+        Assert.True(state.MemoryPreferences.Save("alice", "target", new(false, false, true)));
+        Assert.Empty(Personal("alice", "direct", true));
         Assert.Equal("Copper Finch opens in January.", Assert.Single(Auto("alice", "direct", true)).Content);
         Assert.Empty(Auto("alice", "direct", false));
         Assert.Empty(Auto("bob", "bob", true));
@@ -146,6 +169,7 @@ public sealed class RetainedChatAudienceTests
         var state = GatewayState.Create(new KautukaDatabase(fixture.Configuration), NullLogger<GatewayState>.Instance,
             definitions, new SqliteAgentRuntimeSessionRepository(fixture.Database), new SqliteAgentRuntimeRunRepository(fixture.Database),
             repo, new GatewayMemoryStore());
+        state.Database.EnsureReady();
         var channels = new ChannelAttachmentRegistry(state, null!, null!, NullLogger<ChannelAttachmentRegistry>.Instance);
         var agent = new AgentDefinition { Id = "local", OwnerUserId = "alice" };
         var config = new Config(new PlatformConfiguration { Agents = [agent] });
@@ -205,7 +229,7 @@ public sealed class RetainedChatAudienceTests
     }
 
     [Fact]
-    public async Task FactGrantIsReadLiveByPrivateRecallAndAnAlreadyCreatedSearchTool()
+    public async Task HelperPreferencesAreReadLiveByPrivateRecallAndAnAlreadyCreatedSearchTool()
     {
         using var fixture = new ChatMemoryAssemblerTests.MemoryFixture();
         var repo = fixture.Repository;
@@ -213,6 +237,7 @@ public sealed class RetainedChatAudienceTests
         var state = GatewayState.Create(new KautukaDatabase(fixture.Configuration), NullLogger<GatewayState>.Instance,
             definitions, new SqliteAgentRuntimeSessionRepository(fixture.Database), new SqliteAgentRuntimeRunRepository(fixture.Database),
             repo, new GatewayMemoryStore());
+        state.Database.EnsureReady();
         var channels = new ChannelAttachmentRegistry(state, null!, null!, NullLogger<ChannelAttachmentRegistry>.Instance);
         var source = new AgentDefinition { Id = "north", Scope = "system" };
         var destination = new AgentDefinition { Id = "south", Scope = "system" };
@@ -243,8 +268,14 @@ public sealed class RetainedChatAudienceTests
 
         Assert.Empty(Recall());
         Assert.StartsWith("No matching evidence", await Lookup(), StringComparison.Ordinal);
-        Assert.False(state.SetFactSharing("north", "bob", fact.Id, true));
-        Assert.True(state.SetFactSharing("north", "alice", fact.Id, true));
+        await RegisterHelpers(state, token);
+        var choices = state.MemoryPreferences;
+        Assert.Equal(HelperMemoryPreferences.Default, choices.Get("alice", "north"));
+        Assert.True(choices.Save("alice", "north", new(true, true, false)));
+        Assert.Empty(Recall());
+        Assert.True(choices.Save("alice", "south", new(true, false, true)));
+        Assert.True(choices.Save("bob", "south", new(true, false, true)));
+        Assert.Equal(HelperMemoryPreferences.Default, choices.Get("bob", "north"));
         Assert.Equal(fact.Content, Assert.Single(Recall()).Content);
         Assert.Contains(fact.Content, await Lookup(), StringComparison.Ordinal);
         Assert.Empty(Recall("bob"));
@@ -254,10 +285,28 @@ public sealed class RetainedChatAudienceTests
         state.UpsertAgentMemoryFacts("agent", "north", [next]);
         Assert.Equal(next.Content, Assert.Single(Recall()).Content);
         Assert.Contains(next.Content, await Lookup(), StringComparison.Ordinal);
-        Assert.True(state.SetFactSharing("north", "alice", fact.Id, false));
+        Assert.True(choices.Save("alice", "south", HelperMemoryPreferences.Default));
+        Assert.Empty(Recall());
+        Assert.StartsWith("No matching evidence", await Lookup(), StringComparison.Ordinal);
+        Assert.True(choices.Save("alice", "north", HelperMemoryPreferences.Default));
+        Assert.True(choices.Save("alice", "south", new(true, false, true)));
         Assert.Empty(Recall());
         Assert.StartsWith("No matching evidence", await Lookup(), StringComparison.Ordinal);
         Assert.Empty(repo.ListMemoryFacts("south-store"));
+    }
+
+    private static async Task RegisterHelpers(GatewayState state, CancellationToken token)
+    {
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection(state.Database.ConnectionString);
+        await connection.OpenAsync(token);
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT OR IGNORE INTO runtime_users(username,user_id,created_at,updated_at)
+                VALUES ('alice','alice','now','now'), ('bob','bob','now','now');
+            INSERT INTO agents(id,scope,created_at,updated_at)
+                VALUES ('north','system','now','now'), ('south','system','now','now'), ('target','system','now','now');
+            """;
+        await cmd.ExecuteNonQueryAsync(token);
     }
 
     private sealed class Config(PlatformConfiguration value) : IPlatformConfigurationProvider

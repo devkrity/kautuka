@@ -100,6 +100,14 @@ describe('useOnboardingGuard', () => {
     expect(navigateSpy).not.toHaveBeenCalled();
   });
 
+  it('keeps personal memories accessible after the last helper is removed', () => {
+    statusOverride.data = { providersCount: 1, hasProviders: true, hasConfiguredHelper: false };
+    statusOverride.isLoading = false;
+    statusOverride.isFetching = false;
+    setup('/memories');
+    expect(navigateSpy).not.toHaveBeenCalled();
+  });
+
   it('returns to onboarding after a provider was saved without a helper', async () => {
     statusOverride.data = { providersCount: 1, hasProviders: true, hasConfiguredHelper: false };
     statusOverride.isLoading = false;

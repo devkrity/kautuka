@@ -1,3 +1,4 @@
+import { ExternalLink } from 'lucide-react';
 import { Alert } from '@/components/ui/alert';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -273,6 +274,13 @@ export function AgentForm({
                 this agent in Settings and turn on the skills it should use.
               </div>
             </Alert>
+            <Alert variant="info" className="p-3">
+              <div className="text-sm font-medium">Memory</div>
+              <div className="mt-0.5 text-xs">
+                Your helper can use your personal memories. Sharing between helpers starts off.
+                You can change both in Memories after setup.
+              </div>
+            </Alert>
           </div>
         </>
       )}
@@ -280,7 +288,7 @@ export function AgentForm({
       {variant === 'settings' && (
         <>
           <Tabs defaultValue="main" className="mt-1">
-            <TabsList className="mb-3">
+            <TabsList className="mb-3 h-auto max-w-full flex-wrap justify-start">
               <TabsTrigger value="main">Main</TabsTrigger>
               <TabsTrigger value="persona">Persona</TabsTrigger>
               <TabsTrigger value="connectors">Connectors</TabsTrigger>
@@ -503,8 +511,8 @@ export function AgentForm({
                     }
                   />
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Current-session context is always preserved. This controls how many older
-                    sessions are retained after a new session starts.
+                    This limit includes your current chat. Starting a new chat can remove older
+                    chats and their searchable history. Separately saved memories remain available.
                   </p>
                 </div>
                 <div>
@@ -564,7 +572,7 @@ export function AgentForm({
                             : 'text-foreground',
                         ].join(' ')}
                       >
-                        Extract and persist memory facts after each run
+                        Automatically save useful facts
                       </div>
                       <div
                         className={[
@@ -575,12 +583,29 @@ export function AgentForm({
                         ].join(' ')}
                       >
                         {agent.session.memoryFactExtractionEnabled
-                          ? 'Completed turns can extract and persist memory facts for this agent.'
-                          : 'No post-run memory facts will be extracted or persisted for this agent.'}
+                          ? 'This helper can save useful details from your messages as notes in Memories.'
+                          : 'This helper can still search your saved chats when automatic saving is off.'}
                       </div>
                     </div>
                   </div>
                 </div>
+                {agent.id ? (
+                  <a
+                    href={`/memories?agentId=${encodeURIComponent(agent.id)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+                  >
+                    Manage my memory settings
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="sr-only"> (opens in a new tab)</span>
+                  </a>
+                ) : (
+                  <p className="mt-3 text-xs text-muted-foreground">
+                    Personal memories are on by default. Sharing between helpers starts off.
+                    After saving, you can change these settings in Memories.
+                  </p>
+                )}
               </div>
             </TabsContent>
 

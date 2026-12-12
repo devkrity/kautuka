@@ -370,8 +370,7 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
                 item.UpdatedAt,
                 item.SessionId))],
             targetType == "agent" ? state.ListSkippedMemoryExtractions(targetId, ownerUserId) : [],
-            targetType == "agent" ? state.ListSharedChats(targetId, ownerUserId) : [],
-            targetType == "agent" ? state.ListSharedFacts(targetId, ownerUserId) : []);
+            targetType == "agent" ? state.ListSharedChats(targetId, ownerUserId) : []);
     }
 
     public bool DeleteMemoryFact(string factId)
@@ -397,11 +396,14 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
             return false;
         }
 
+        string? directSubject = existing.Source == "owner" && existing.Id.StartsWith("explicit-", StringComparison.Ordinal)
+            ? ExplicitMemory.Subject(content) : null;
         GatewayMemoryFact updated = existing with
         {
             Title = title,
             Content = content,
-            SourceQuote = null,
+            SourceQuote = directSubject is null ? null : content,
+            SubjectKey = content == existing.Content ? existing.SubjectKey : directSubject,
             Source = content != existing.Content && existing.Source.StartsWith(ReferencedMemory.SourcePrefix, StringComparison.Ordinal)
                 ? ReferencedMemory.EditedSourcePrefix + existing.Source : existing.Source,
             Category = category,

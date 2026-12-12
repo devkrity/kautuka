@@ -16,6 +16,7 @@ public sealed class DurableFactRecallTests
         var state = GatewayState.Create(new KautukaDatabase(fixture.Configuration), NullLogger<GatewayState>.Instance,
             definitions, new SqliteAgentRuntimeSessionRepository(fixture.Database), new SqliteAgentRuntimeRunRepository(fixture.Database),
             repo, new GatewayMemoryStore());
+        state.Database.EnsureReady();
         var channels = new ChannelAttachmentRegistry(state, null!, null!, NullLogger<ChannelAttachmentRegistry>.Instance);
         var helper = new AgentDefinition { Id = "diary", OwnerUserId = "alice" };
         var config = new Config(new PlatformConfiguration { Agents = [helper] });

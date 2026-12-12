@@ -69,7 +69,7 @@ function hookValue(overrides: Record<string, unknown> = {}) {
     loading: false,
     editingId: userAgent.id,
     savingId: null,
-    draftAgent: null,
+    draftAgent: userAgent,
     personaDefinitions: { styles: [], tones: [], verbosity_levels: [] },
     organizationDefaults: null,
     patchAgent: vi.fn(),

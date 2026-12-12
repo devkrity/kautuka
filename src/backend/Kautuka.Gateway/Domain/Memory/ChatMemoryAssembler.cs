@@ -65,8 +65,14 @@ internal sealed partial class ChatMemoryAssembler(
             if (eligiblePrivateSession && HistoricalFactRequest().IsMatch(searchText))
                 facts.AddRange(repository.PriorVersions(locator, targetId, actingUserId, candidates.Select(f => f.Id).ToArray(),
                     limits.FactInjectThreshold, limit));
+            IReadOnlyList<InjectedMemoryFact> retained = followUp is null && eligiblePrivateSession && limit > 0
+                ? RetainedChatSearch.Search(repository, state, channels, configProvider.GetCurrent(), targetId, actingUserId,
+                    currentSession!, queryText, automatic: true, privateReply: privateReply) : [];
+            var personal = retained.Where(hit => hit.SourceScope == "user").ToArray();
+            facts.AddRange(personal);
             foreach (GatewayMemoryFact fact in candidates)
             {
+                if (personal.Any(p => p.SourceId == PersonalMemoryStore.IdFor(fact))) continue;
                 facts.Add(new InjectedMemoryFact(
                     SourceScope: fact.TargetType,
                     SourceId: fact.TargetId,
@@ -77,10 +83,7 @@ internal sealed partial class ChatMemoryAssembler(
                     ObservedAt: ReferencedMemory.ObservationDate(fact.Source),
                     EvidenceSession: fact.SourceQuote is null ? null : fact.SessionId));
             }
-            if (followUp is null && privateReply && currentSession is not null && limit > 0 && scope.TargetId == targetId)
-            {
-                facts.AddRange(RetainedChatSearch.Search(repository, state, channels, configProvider.GetCurrent(), targetId, actingUserId, currentSession, queryText, automatic: true, privateReply: privateReply));
-            }
+            facts.AddRange(retained.Where(hit => hit.SourceScope != "user"));
         }
 
         return [.. facts.DistinctBy(BuildDedupeKey, StringComparer.OrdinalIgnoreCase)];

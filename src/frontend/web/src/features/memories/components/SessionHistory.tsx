@@ -10,7 +10,8 @@ interface SessionHistoryProps {
   expandedSession: string | null;
   deletingSessionId: string | null;
   sharedIds: string[];
-  savingShare: string | null;
+  chatSave: { id: string; status: 'saving' | 'saved' | 'error' } | null;
+  onReload: () => void;
   onShare: (id: string, shared: boolean) => void;
   onToggle: (sessionId: string) => void;
   onOpen: (sessionId: string) => void;
@@ -21,7 +22,7 @@ export function SessionHistory({
   sessions,
   expandedSession,
   deletingSessionId,
-  sharedIds, savingShare, onShare,
+  sharedIds, chatSave, onShare, onReload,
   onToggle,
   onOpen,
   onDelete,
@@ -30,7 +31,7 @@ export function SessionHistory({
     <div className="workspace-block">
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-base font-semibold">
-          Session History
+          Chat history
           <span className="ml-2 text-sm font-normal text-muted-foreground">
             ({sessions.length})
           </span>
@@ -38,7 +39,7 @@ export function SessionHistory({
       </div>
 
       {sessions.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No session history yet.</p>
+        <p className="text-sm text-muted-foreground">No chats yet.</p>
       ) : (
         <div className="space-y-3">
           {sessions.map((s) => (
@@ -98,16 +99,27 @@ export function SessionHistory({
                 <div className="space-y-2 border-t border-border/70 bg-muted/35 p-3">
                   {s.originator === 'chat' && !s.archivedAt && (
                     <label className="flex items-center gap-2 text-sm">
-                      <input type="checkbox" checked={sharedIds.includes(s.id)} disabled={savingShare !== null}
+                      <input type="checkbox" checked={sharedIds.includes(s.id)} disabled={chatSave?.status === 'saving' || (chatSave?.id === s.id && chatSave.status === 'error')}
                         onChange={e => onShare(s.id, e.target.checked)} />
                       <span>
-                        Use this chat across my helpers
+                        Share this chat with other helpers
                         <span className="block text-xs text-muted-foreground">
-                          Your other helpers can look up what you said here when replying privately to you.
+                          Helpers you allow can use your past and future messages in this chat,
+                          even when note sharing is off. Earlier replies stay visible if you stop sharing.
                         </span>
                       </span>
                     </label>
                   )}
+                  {chatSave?.id === s.id && (chatSave.status === 'error' ? (
+                    <p role="alert" className="text-sm text-destructive">
+                      Couldn’t confirm your change. Reload to check what was saved.{' '}
+                      <Button type="button" size="xs" variant="link" onClick={onReload}>Reload</Button>
+                    </p>
+                  ) : (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      {chatSave.status === 'saving' ? 'Saving…' : 'Changes saved.'}
+                    </p>
+                  ))}
                   {(s.messages ?? []).slice(-4).map((msg) => (
                     <div
                       key={msg.id}

@@ -18,7 +18,7 @@ internal sealed class SourceAwareMemoryContextBuilder(IMemoryFactFormatter forma
             introduction += "\nSome excerpts include a later reply from the same chat. Use a change only when the speaker makes clear what changed and how. Ask if the evidence leaves more than one interpretation.";
         int remaining = limits.InjectionTokenBudget - SessionContextEstimator.EstimateTextTokens(introduction + "\n");
         var selected = new List<(string Line, string? ConversationTime)>();
-        foreach (InjectedMemoryFact fact in facts.Where(fact => fact.SourceScope == "agent" && !string.IsNullOrWhiteSpace(fact.Content)))
+        foreach (InjectedMemoryFact fact in facts.Where(fact => (fact.SourceScope is "agent" or "user") && !string.IsNullOrWhiteSpace(fact.Content)))
         {
             if (selected.Count >= limits.MaxInjectedFacts || remaining <= 0) break;
             string line = formatter.Format(fact, limits);

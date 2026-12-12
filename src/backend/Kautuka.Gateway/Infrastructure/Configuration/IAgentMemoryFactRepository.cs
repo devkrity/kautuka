@@ -13,16 +13,16 @@ internal interface IAgentMemoryFactRepository
 
     IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query, double confidence, int limit, IReadOnlyList<string> hitIds, bool extractedOnly = false, bool selfOnly = false, bool includeSourceQuotes = false, bool sharedOnly = false);
 
-    bool SetFactSharing(string locator, string agent, string owner, string factId, bool shared);
-
-    string[] ListSharedFacts(string locator, string agent, string owner);
-
     IReadOnlyList<InjectedMemoryFact> SearchSavedFacts(string locator, string agent, string owner, string session,
         string query, string originalQuestion, double confidence, int limit, bool selfOnly);
 
     IReadOnlyList<InjectedMemoryFact> PriorVersions(string locator, string agent, string owner, IReadOnlyList<string> activeIds, double confidence, int limit);
 
     IReadOnlyList<InjectedMemoryFact> SearchHistory(string locator, string agent, string owner, string session, string query, bool automatic, bool sharedOnly = false, string? originalQuestion = null);
+
+    (IReadOnlyList<InjectedMemoryFact> Chats, IReadOnlyList<GatewayMemoryFact> Notes) SearchShared(
+        string locator, string agent, string owner, string session, string query, bool automatic, string? originalQuestion,
+        string factQuery, double confidence, int noteLimit, bool selfOnly);
 
     bool IsPrivateChat(string locator, string agent, string owner, string session);
 

@@ -24,15 +24,35 @@ In a private chat with history enabled, the helper can use relevant saved facts 
 
 The helper can use `search_past_chats` to try different search terms. When chat retention removes the original message, an active saved fact can still answer the question. The tool identifies that result as a saved note. Deleting the note removes it from saved-fact search.
 
+## Choosing which memories a helper can use
+
+Select a helper in **Memories**. The **Manage my memory settings** link in the helper editor opens the same page in a new tab. Changes to sharing and personal access save automatically for the signed-in account, even on a system helper. **Save changes** and **Cancel** in the helper editor apply only to the helper configuration.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| **Use my personal memories** | On | This helper can use relevant personal copies in private chats. |
+| **Share memories with other helpers** | Off | Other helpers that accept shared notes can look up this account's current and future saved notes from this helper. |
+| **Use memories from other helpers** | Off | This helper can look up relevant notes from sharing helpers and messages in individually shared chats. |
+
+For example, turn on sharing on North and turn on receiving on South. South can now use North's notes. North still cannot use South's notes unless you enable the reverse direction. Both helpers must be enabled, accessible to the same account and have history on. Cross-helper recall is limited to private replies. A channel, workflow or delegated run cannot request it.
+
+Each lookup checks the settings again. After North saves a correction, South can use the new value. The lookup gives South the current note without its source quote, original chat or past versions. South does not save a copy or gain the ability to share North's note onward. Turning off either switch stops future lookups of those notes. Deleting the source helper also ends access. Earlier replies remain visible in their chats and can appear in context when those chats resume.
+
+Upgrading retires individual note grants. The notes stay with their original helpers. The owner must explicitly enable sharing to make the full set available. Existing chat grants remain stored and take effect again when a receiving helper opts in.
+
 ## Sharing a retained chat
 
-In Memories, expand a conversation and select **Use this chat across my helpers**. The owner's other helpers can search the owner's messages in that chat when replying privately to the same owner. Assistant replies, tool output and other chats stay outside the grant. Turning sharing off stops future lookups. Earlier replies remain visible in the conversations where they were delivered.
+In **Memories**, expand a conversation and select **Share this chat with other helpers**. Receiving helpers can search the owner's past and future messages in that chat while those messages are retained. Assistant replies, tool output and other conversations stay outside the grant. Chat grants work independently of outgoing note sharing. To stop both routes from a source, turn off note sharing and revoke any chat grants. Turning off **Use memories from other helpers** on the receiving helper blocks both routes there.
 
-## Sharing a single saved fact
+## Personal memories
 
-Saved facts start private to the owner and the helper that saved them. In **Memories**, select **Share with my other helpers** on a fact to let the owner's other helpers use its current value in private replies. Both helpers need history enabled. The source chat, original quotation, other facts and earlier versions stay private unless shared separately.
+In **Memories**, select a helper and choose **Save a personal copy** on one note. The owner keeps this snapshot even after deleting that helper. Ordinary extraction continues to write to the original helper. Edit the snapshot in **Personal memories** to change it. A matching personal copy takes precedence over the corresponding shared note.
 
-The grant follows the fact ID. A correction to that fact becomes available on the next lookup once extraction finishes. Turning off the checkbox or deleting the fact ends that grant. Existing replies remain visible, and a separately shared conversation can still supply its own evidence.
+Removing a personal copy stops future lookups through that copy. The original note, separately shared evidence and earlier replies remain available under their own permissions.
+
+Gateway stores the owner ID, a stable derived ID, title, content, category, subject and timestamps in the registry. No helper database, session or original quote is needed to retrieve a personal note. A version check rejects stale saves and edits. The same private audience checks apply to automatic recall and the chat search tool. FTS5 indexes the current text. Deleting the account cascades to its personal notes.
+
+With automatic extraction on, a direct save such as “Remember that my favourite colour is lavender” can be corrected by a later first-person statement about the same preference. This path requires a single matching attribute and verified owner evidence. A relative's preference cannot replace it. Other direct notes can be changed manually in **Memories**.
 
 ## Initial FTS5 evaluation
 

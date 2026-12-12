@@ -8,7 +8,7 @@ internal static partial class RetainedChatSearch
 {
     internal static bool IsSelfQuestion(string question) => SelfQuestion().IsMatch(question);
 
-    [GeneratedRegex(@"\b(?:how (?:do|did|would) I|what (?:do|did|would) I|what(?: is| was|['\u2019]s) my|about (?:me|mine))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex(@"\b(?:how (?:do|did|would) I|(?:what|which)(?: [\p{L}-]+){0,5} (?:do|did|would) I|what(?: is| was|['\u2019]s) my|about (?:me|mine))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
     private static partial Regex SelfQuestion();
 
     // The authenticated workspace message endpoint sets this value itself. Channel,
@@ -43,24 +43,30 @@ internal static partial class RetainedChatSearch
         string question = string.IsNullOrWhiteSpace(ownerQuestion) ? query : ownerQuestion;
         // A broad tool search must still identify the object the owner asked about.
         string factQuery = question.TrimStart().StartsWith("where ", StringComparison.OrdinalIgnoreCase) ? question : query;
-        foreach (var source in configuration.Agents)
+        var access = state.MemoryPreferences.ForRecall(owner, agentId);
+        InjectedMemoryFact[] personal = !access.UsePersonal ? [] : state.PersonalMemory.Search(owner, factQuery, IsSelfQuestion(question), limits.MaxInjectedFacts)
+            .Select(f => new InjectedMemoryFact("user", f.Id, f.Title, f.Content, "personal memory", f.UpdatedAt)).ToArray();
+        var sources = access.Consume ? configuration.Agents : [];
+        foreach (var source in sources)
         {
             if (source.Id == agentId || !source.Enabled || !source.Session.HistoryEnabled
                 || !GatewayOwnershipAccess.CallerCanUse(owner, source.Scope, source.OwnerUserId)) continue;
             string locator = state.ResolveAgentRuntimeStorageLocator("agent", source.Id);
-            results.AddRange(repository.SearchHistory(locator,
-                source.Id, owner, session, query, automatic, sharedOnly: true, originalQuestion: ownerQuestion));
-            var current = repository.Search(locator, source.Id, owner, factQuery, limits.FactInjectThreshold,
-                Math.Clamp(limits.MaxInjectedFacts, 0, 100), [], selfOnly: IsSelfQuestion(question), sharedOnly: true);
+            // An individually shared chat is independent of broad sharing of saved notes.
+            int noteLimit = access.Sources.Contains(source.Id) ? Math.Clamp(limits.MaxInjectedFacts, 0, 100) : 0;
+            var (chats, current) = repository.SearchShared(locator, source.Id, owner, session, query, automatic, ownerQuestion,
+                factQuery, limits.FactInjectThreshold, noteLimit, IsSelfQuestion(question));
+            results.AddRange(chats);
             foreach (var fact in current)
             {
+                if (personal.Any(p => p.SourceId == PersonalMemoryStore.IdFor(fact))) continue;
                 sharedFacts.Add(new InjectedMemoryFact("agent", source.Id, fact.Title, fact.Content,
                     "shared memory", fact.UpdatedAt, ObservedAt: ReferencedMemory.ObservationDate(fact.Source)));
             }
         }
         // A current owner correction from a shared source has the same precedence as a local one.
         // Leave all remaining quotations in the repositories' relevance order.
-        return [.. sharedFacts.OrderByDescending(f => f.UpdatedAt, StringComparer.Ordinal),
+        return [.. personal, .. sharedFacts.OrderByDescending(f => f.UpdatedAt, StringComparer.Ordinal),
             .. results.Where(hit => hit.IsConversationUpdate).OrderByDescending(hit => hit.UpdatedAt, StringComparer.Ordinal),
             .. results.Where(hit => !hit.IsConversationUpdate)];
     }

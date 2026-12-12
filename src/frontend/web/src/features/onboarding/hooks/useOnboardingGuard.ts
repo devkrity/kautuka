@@ -26,6 +26,8 @@ export function useOnboardingGuard(authenticated: boolean, isAdmin: boolean) {
     }
 
     const isSystemEmpty = status.providersCount === 0 || status.hasConfiguredHelper === false;
+    // Personal copies remain available after the last helper is deleted.
+    if (location.pathname === '/memories') return;
     const isSetupCapableRoute =
       location.pathname === '/onboarding' || location.pathname === '/settings';
 

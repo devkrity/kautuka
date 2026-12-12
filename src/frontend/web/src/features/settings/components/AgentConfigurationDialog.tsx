@@ -47,9 +47,8 @@ export function AgentConfigurationDialog({
     mcpServers,
     skills,
     loading,
-    editingId,
     savingId,
-    draftAgent,
+    draftAgent: configuredAgent,
     personaDefinitions,
     organizationDefaults,
     platformRuntime,
@@ -89,16 +88,6 @@ export function AgentConfigurationDialog({
       startEdit(requestedAgentId);
     }
   }, [agents, loading, mode, open, requestKey, requestedAgentId, startCreate, startEdit]);
-
-  const configuredAgent = React.useMemo(() => {
-    if (editingId === '') {
-      return draftAgent;
-    }
-    if (!editingId) {
-      return null;
-    }
-    return agents.find((agent) => agent.id === editingId) ?? null;
-  }, [agents, draftAgent, editingId]);
 
   const activePolicyAgentId = configuredAgent?.id || null;
   const { data: activeAgentToolPolicy } = useAgentToolPolicy(activePolicyAgentId);

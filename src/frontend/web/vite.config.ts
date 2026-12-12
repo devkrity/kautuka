@@ -182,7 +182,8 @@ export default defineConfig({
             id.includes('/react/') ||
             id.includes('/react-dom/') ||
             id.includes('/scheduler/') ||
-            id.includes('@tanstack/react-query')
+            id.includes('@tanstack/react-query') ||
+            id.includes('@tanstack/query-core')
           ) {
             return 'react-vendor';
           }

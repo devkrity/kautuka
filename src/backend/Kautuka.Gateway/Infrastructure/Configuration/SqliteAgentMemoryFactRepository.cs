@@ -43,15 +43,28 @@ internal sealed partial class SqliteAgentMemoryFactRepository(SqliteAgentStoreDa
     {
         if (limit <= 0 || string.IsNullOrWhiteSpace(owner) || !database.Exists(locator)) return [];
         if (sharedOnly && hitIds.Count > 0) return [];
-        var location = sharedOnly || (includeSourceQuotes && !extractedOnly) ? LocationQueryTerms(query[..Math.Min(1024, query.Length)]) : null;
-        if (location is { Length: 0 or > 16 }) return [];
         using var connection = database.OpenCurrentConnection(locator);
+        return Search(connection, targetId, owner, query, confidence, limit, hitIds, extractedOnly, selfOnly, includeSourceQuotes, sharedOnly);
+    }
+
+    private static List<GatewayMemoryFact> Search(SqliteConnection connection, string targetId, string owner,
+        string query, double confidence, int limit, IReadOnlyList<string> hitIds, bool extractedOnly, bool selfOnly,
+        bool includeSourceQuotes, bool sharedOnly)
+    {
+        string bounded = query[..Math.Min(1024, query.Length)];
+        var location = sharedOnly || includeSourceQuotes ? LocationQueryTerms(bounded) : null;
+        if (location is null && (extractedOnly || includeSourceQuotes || sharedOnly))
+            location = StoredObjectTerms(bounded);
+        if (location is { Length: 0 or > 16 }) return [];
         using var command = connection.CreateCommand();
         const string factColumns = "f.id, f.target_type, f.target_id, f.owner_user_id, f.title, f.content, f.category, f.source, f.confidence, f.created_at, f.updated_at";
         string columns = sharedOnly ? factColumns + ", NULL, NULL, NULL"
             : factColumns + ", f.session_id, (SELECT subject_key FROM memory_fact_quotes WHERE fact_id=f.id), CASE WHEN $includeQuotes THEN (SELECT source_quote FROM memory_fact_quotes WHERE fact_id=f.id) END";
         string eligible = "f.target_type='agent' AND f.target_id=$target AND f.owner_user_id=$owner AND f.confidence >= $confidence";
-        if (extractedOnly) eligible += " AND f.source='model-extraction'";
+        if (extractedOnly) eligible += """
+             AND (f.source='model-extraction' OR (f.source='owner' AND f.id LIKE 'explicit-%'
+                  AND EXISTS (SELECT 1 FROM memory_fact_quotes q WHERE q.fact_id=f.id AND q.subject_key='self')))
+            """;
         if (selfOnly && sharedOnly)
         {
             // Direct saves and owner edits can lack extraction metadata. A possessive
@@ -60,12 +73,16 @@ internal sealed partial class SqliteAgentMemoryFactRepository(SqliteAgentStoreDa
                  AND (EXISTS (SELECT 1 FROM memory_fact_quotes q WHERE q.fact_id=f.id AND q.subject_key='self')
                       OR (f.source IN ('owner','model-extraction')
                           AND NOT EXISTS (SELECT 1 FROM memory_fact_quotes q WHERE q.fact_id=f.id)
-                          AND lower(trim(f.content)) LIKE 'i %'))
+                          AND (lower(trim(f.content)) LIKE 'i %'
+                               OR lower(trim(f.content)) LIKE 'my favourite %'
+                               OR lower(trim(f.content)) LIKE 'my favorite %'
+                               OR lower(trim(f.content)) LIKE 'my preferred %'
+                               OR lower(trim(f.content)) LIKE 'my usual %'
+                               OR lower(trim(f.content)) LIKE 'my regular %')))
                 """;
         }
         else if (selfOnly) eligible += " AND EXISTS (SELECT 1 FROM memory_fact_quotes q WHERE q.fact_id=f.id AND q.subject_key='self')";
-        if (sharedOnly) eligible += " AND EXISTS (SELECT 1 FROM memory_shared_facts g WHERE g.fact_id=f.id)";
-        else command.Parameters.AddWithValue("$includeQuotes", includeSourceQuotes);
+        if (!sharedOnly) command.Parameters.AddWithValue("$includeQuotes", includeSourceQuotes);
         if (hitIds.Count > 0)
         {
 #pragma warning disable CA2100 // Only fixed column and predicate fragments are interpolated. IDs and filters use parameters.
@@ -75,7 +92,7 @@ internal sealed partial class SqliteAgentMemoryFactRepository(SqliteAgentStoreDa
         }
         else
         {
-            string match = location is null ? BuildMatch(query, sharedOnly || (includeSourceQuotes && !extractedOnly), sharedOnly)
+            string match = location is null ? BuildMatch(query, sharedOnly || includeSourceQuotes || extractedOnly, sharedOnly)
                 : string.Join(" AND ", location.Select(forms => "(" + string.Join(" OR ", forms.Select(term => $"\"{term}\"")) + ")"));
             if (match.Length == 0) return [];
             if (sharedOnly) match = "{title content}:(" + match + ")";
@@ -110,7 +127,8 @@ internal sealed partial class SqliteAgentMemoryFactRepository(SqliteAgentStoreDa
         command.Parameters.AddWithValue("$confidence", confidence);
         command.Parameters.AddWithValue("$limit", limit);
         var found = ReadFacts(command);
-        if (location is null) return found;
+        if (extractedOnly) found.RemoveAll(f => f.Source == "owner" && !ExplicitMemory.CanCorrect(f, query));
+        if (location is null || extractedOnly) return found;
         var grounded = new List<GatewayMemoryFact>();
         foreach (var fact in found)
         {
@@ -135,12 +153,28 @@ internal sealed partial class SqliteAgentMemoryFactRepository(SqliteAgentStoreDa
         "was", "were", "used", "use", "prior", "past", "changed", "get", "usually", "typically", "about"
     };
 
+    internal static string PersonalMatch(string question)
+    {
+        string query = question[..Math.Min(question.Length, 1024)];
+        var location = LocationQueryTerms(query) ?? StoredObjectTerms(query);
+        var terms = location ?? OriginalQuestionTerms(query)
+            .Where(forms => !preferenceWords.Contains(forms[0])).ToArray();
+        if (terms.Length is 0 or > 16) return string.Empty;
+        return string.Join(location is null ? " OR " : " AND ", terms.Select(forms =>
+            "(" + string.Join(" OR ", forms.Select(term => $"\"{term}\"")) + ")"));
+    }
+
+    private static readonly HashSet<string> preferenceWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "favourite", "favorite", "prefer", "preferred", "preference", "preferences", "like"
+    };
+
     private static string BuildMatch(string query, bool temporalRecall = false, bool sharedOnly = false)
     {
         var terms = System.Text.RegularExpressions.Regex.Matches(query, @"[\p{L}\p{N}]+")
             .Select(match => match.Value)
             .Where(term => term.Length <= 128 && !stopWords.Contains(term) && (!temporalRecall || !temporalQueryWords.Contains(term)))
-            .Where(term => !sharedOnly || (!searchQuestionScaffolding.Contains(term) && !ordinaryQuestionWords.Contains(term)))
+            .Where(term => !sharedOnly || (!searchQuestionScaffolding.Contains(term) && !ordinaryQuestionWords.Contains(term) && !preferenceWords.Contains(term)))
             .Distinct(StringComparer.OrdinalIgnoreCase).Take(32);
         return string.Join(" OR ", terms.Select(term => $"\"{term}\""));
     }
@@ -346,11 +380,13 @@ internal sealed partial class SqliteAgentMemoryFactRepository(SqliteAgentStoreDa
                    (SELECT fingerprint FROM memory_fact_evidence WHERE fact_id=$previous),
                    (SELECT source_quote FROM memory_fact_quotes WHERE fact_id=$previous),$subject,updated_at,$now
             FROM runtime_memory_facts WHERE id=$previous AND target_type=$type AND target_id=$target AND owner_user_id=$owner
-              AND source='model-extraction' AND updated_at=$expected AND content=$content
+              AND (source='model-extraction' OR (source='owner' AND $explicit=1))
+              AND updated_at=$expected AND content=$content
               AND julianday(updated_at)<=julianday($now)
               AND EXISTS (SELECT 1 FROM memory_fact_quotes WHERE fact_id=$previous AND subject_key=$subject)
             """;
         command.Parameters.AddWithValue("$previous", previous.Id);
+        command.Parameters.AddWithValue("$explicit", ExplicitMemory.CanCorrect(previous, replacement.SourceQuote ?? ""));
         command.Parameters.AddWithValue("$replacement", replacement.Id);
         command.Parameters.AddWithValue("$subject", (object?)replacement.SubjectKey ?? DBNull.Value);
         command.Parameters.AddWithValue("$type", replacement.TargetType);

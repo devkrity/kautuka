@@ -63,11 +63,15 @@ internal sealed partial class GatewayState
     internal bool SetHistorySharing(GatewaySession session, bool shared)
         => agentMemoryFactRepository.SetHistorySharing(ResolveAgentRuntimeStorageLocator(session), session.TargetId, session.OwnerUserId, session.Id, shared);
 
-    internal string[] ListSharedFacts(string agentId, string owner)
-        => agentMemoryFactRepository.ListSharedFacts(ResolveAgentRuntimeStorageLocator("agent", agentId), agentId, owner);
-
-    internal bool SetFactSharing(string agentId, string owner, string factId, bool shared)
-        => agentMemoryFactRepository.SetFactSharing(ResolveAgentRuntimeStorageLocator("agent", agentId), agentId, owner, factId, shared);
+    internal bool? SavePersonalMemory(string agent, string owner, string id, string expected)
+    {
+        lock (memoryWriteLock)
+        {
+            if (!memoryStore.TryGet(id, out var fact) || fact is null || fact.TargetType != "agent"
+                || fact.TargetId != agent || fact.OwnerUserId != owner) return null;
+            return fact.UpdatedAt == expected && PersonalMemory.Save(fact);
+        }
+    }
 
     internal bool DeleteAgentMemoryFact(GatewayMemoryFact fact)
     {
