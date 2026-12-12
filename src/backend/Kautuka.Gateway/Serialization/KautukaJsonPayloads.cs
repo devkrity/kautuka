@@ -981,7 +981,8 @@ internal sealed record GatewayMemoryFactPayload(
     string? SessionId);
 
 internal sealed record SkippedMemoryExtraction(string? SessionId, int Count);
-internal sealed record GatewayMemoriesResponse(GatewaySession[] Sessions, GatewayMemoryFactPayload[] Facts, SkippedMemoryExtraction[]? SkippedExtractions = null, string[]? SharedSessionIds = null);
+internal sealed record GatewayMemoriesResponse(GatewaySession[] Sessions, GatewayMemoryFactPayload[] Facts,
+    SkippedMemoryExtraction[]? SkippedExtractions = null, string[]? SharedSessionIds = null, string[]? SharedFactIds = null);
 
 internal sealed record GatewayChatRunResponse(
     string Response,

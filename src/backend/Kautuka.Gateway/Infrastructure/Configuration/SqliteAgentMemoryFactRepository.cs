@@ -38,30 +38,49 @@ internal sealed partial class SqliteAgentMemoryFactRepository(SqliteAgentStoreDa
     }
 
     public IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query,
-        double confidence, int limit, IReadOnlyList<string> hitIds, bool extractedOnly = false, bool selfOnly = false, bool includeSourceQuotes = false)
+        double confidence, int limit, IReadOnlyList<string> hitIds, bool extractedOnly = false, bool selfOnly = false, bool includeSourceQuotes = false,
+        bool sharedOnly = false)
     {
         if (limit <= 0 || string.IsNullOrWhiteSpace(owner) || !database.Exists(locator)) return [];
-        var location = includeSourceQuotes && !extractedOnly ? LocationQueryTerms(query[..Math.Min(1024, query.Length)]) : null;
+        if (sharedOnly && hitIds.Count > 0) return [];
+        var location = sharedOnly || (includeSourceQuotes && !extractedOnly) ? LocationQueryTerms(query[..Math.Min(1024, query.Length)]) : null;
         if (location is { Length: 0 or > 16 }) return [];
         using var connection = database.OpenCurrentConnection(locator);
         using var command = connection.CreateCommand();
-        const string columns = "f.id, f.target_type, f.target_id, f.owner_user_id, f.title, f.content, f.category, f.source, f.confidence, f.created_at, f.updated_at, f.session_id, (SELECT subject_key FROM memory_fact_quotes WHERE fact_id=f.id), CASE WHEN $includeQuotes THEN (SELECT source_quote FROM memory_fact_quotes WHERE fact_id=f.id) END";
+        const string factColumns = "f.id, f.target_type, f.target_id, f.owner_user_id, f.title, f.content, f.category, f.source, f.confidence, f.created_at, f.updated_at";
+        string columns = sharedOnly ? factColumns + ", NULL, NULL, NULL"
+            : factColumns + ", f.session_id, (SELECT subject_key FROM memory_fact_quotes WHERE fact_id=f.id), CASE WHEN $includeQuotes THEN (SELECT source_quote FROM memory_fact_quotes WHERE fact_id=f.id) END";
         string eligible = "f.target_type='agent' AND f.target_id=$target AND f.owner_user_id=$owner AND f.confidence >= $confidence";
         if (extractedOnly) eligible += " AND f.source='model-extraction'";
-        if (selfOnly) eligible += " AND EXISTS (SELECT 1 FROM memory_fact_quotes q WHERE q.fact_id=f.id AND q.subject_key='self')";
-        command.Parameters.AddWithValue("$includeQuotes", includeSourceQuotes);
+        if (selfOnly && sharedOnly)
+        {
+            // Direct saves and owner edits can lack extraction metadata. A possessive
+            // like "my sister" alone cannot establish that this is an owner fact.
+            eligible += """
+                 AND (EXISTS (SELECT 1 FROM memory_fact_quotes q WHERE q.fact_id=f.id AND q.subject_key='self')
+                      OR (f.source IN ('owner','model-extraction')
+                          AND NOT EXISTS (SELECT 1 FROM memory_fact_quotes q WHERE q.fact_id=f.id)
+                          AND lower(trim(f.content)) LIKE 'i %'))
+                """;
+        }
+        else if (selfOnly) eligible += " AND EXISTS (SELECT 1 FROM memory_fact_quotes q WHERE q.fact_id=f.id AND q.subject_key='self')";
+        if (sharedOnly) eligible += " AND EXISTS (SELECT 1 FROM memory_shared_facts g WHERE g.fact_id=f.id)";
+        else command.Parameters.AddWithValue("$includeQuotes", includeSourceQuotes);
         if (hitIds.Count > 0)
         {
+#pragma warning disable CA2100 // Only fixed column and predicate fragments are interpolated. IDs and filters use parameters.
             command.CommandText = $"SELECT {columns} FROM json_each($ids) h JOIN runtime_memory_facts f ON f.id=h.value WHERE {eligible} ORDER BY h.key LIMIT $limit";
+#pragma warning restore CA2100
             command.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(hitIds.ToArray(), KautukaJsonContext.Default.StringArray));
         }
         else
         {
-            string match = location is null ? BuildMatch(query, includeSourceQuotes && !extractedOnly)
+            string match = location is null ? BuildMatch(query, sharedOnly || (includeSourceQuotes && !extractedOnly), sharedOnly)
                 : string.Join(" AND ", location.Select(forms => "(" + string.Join(" OR ", forms.Select(term => $"\"{term}\"")) + ")"));
             if (match.Length == 0) return [];
+            if (sharedOnly) match = "{title content}:(" + match + ")";
 #pragma warning disable CA2100 // Projection and predicates are fixed application SQL. All user and MATCH values are bound parameters.
-            command.CommandText = extractedOnly || includeSourceQuotes ? $"""
+            command.CommandText = !sharedOnly && (extractedOnly || includeSourceQuotes) ? $"""
                 WITH normalized AS MATERIALIZED (
                     SELECT f.rowid AS fact, rank AS relevance FROM memory_search
                     JOIN runtime_memory_facts f ON f.rowid=memory_search.rowid
@@ -116,11 +135,12 @@ internal sealed partial class SqliteAgentMemoryFactRepository(SqliteAgentStoreDa
         "was", "were", "used", "use", "prior", "past", "changed", "get", "usually", "typically", "about"
     };
 
-    private static string BuildMatch(string query, bool temporalRecall = false)
+    private static string BuildMatch(string query, bool temporalRecall = false, bool sharedOnly = false)
     {
         var terms = System.Text.RegularExpressions.Regex.Matches(query, @"[\p{L}\p{N}]+")
             .Select(match => match.Value)
             .Where(term => term.Length <= 128 && !stopWords.Contains(term) && (!temporalRecall || !temporalQueryWords.Contains(term)))
+            .Where(term => !sharedOnly || (!searchQuestionScaffolding.Contains(term) && !ordinaryQuestionWords.Contains(term)))
             .Distinct(StringComparer.OrdinalIgnoreCase).Take(32);
         return string.Join(" OR ", terms.Select(term => $"\"{term}\""));
     }

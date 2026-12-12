@@ -35,6 +35,18 @@ public sealed class ChatGatewayServiceUsageTests
         Assert.Equal("agent-a", extractor.Scope?.AgentId);
     }
 
+    [Fact]
+    public async Task DelegatedTasksCannotTeachTheReceivingHelperAnOwnerFact()
+    {
+        var extractor = new ScopeCapturingFactExtractor();
+        var service = CreateService(new CapturingUsageQueue(), factExtractor: extractor,
+            configureState: state => state.Sessions["child"] = CreateSession("child", 0) with { Originator = "agent_tool" });
+        var job = new MemoryExtractionJob("job", "agent", "agent-a", "child", "I keep aprons by reception.", "OK", 0);
+        await Assert.ThrowsAsync<MemoryExtractionDisabledException>(() =>
+            service.ProcessMemoryExtractionAsync(job, TestContext.Current.CancellationToken));
+        Assert.Null(extractor.Scope);
+    }
+
     private sealed class ScopeCapturingFactExtractor : IMemoryFactExtractor
     {
         public NetworkAccessScope? Scope { get; private set; }

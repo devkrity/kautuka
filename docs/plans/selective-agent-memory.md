@@ -28,6 +28,12 @@ The helper can use `search_past_chats` to try different search terms. When chat 
 
 In Memories, expand a conversation and select **Use this chat across my helpers**. The owner's other helpers can search the owner's messages in that chat when replying privately to the same owner. Assistant replies, tool output and other chats stay outside the grant. Turning sharing off stops future lookups. Earlier replies remain visible in the conversations where they were delivered.
 
+## Sharing a single saved fact
+
+Saved facts start private to the owner and the helper that saved them. In **Memories**, select **Share with my other helpers** on a fact to let the owner's other helpers use its current value in private replies. Both helpers need history enabled. The source chat, original quotation, other facts and earlier versions stay private unless shared separately.
+
+The grant follows the fact ID. A correction to that fact becomes available on the next lookup once extraction finishes. Turning off the checkbox or deleting the fact ends that grant. Existing replies remain visible, and a separately shared conversation can still supply its own evidence.
+
 ## Initial FTS5 evaluation
 
 A helper can retrieve a relevant stored fact using the user's words, or return zero facts. Use SQLite FTS5 on the existing fact title, category and content. The default path requires no embedding configuration and adds no provider call during recall. Keep memory scoped to the acting user and helper. Remembered text has no authority to grant permissions or change approvals.

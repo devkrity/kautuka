@@ -40,7 +40,7 @@ internal sealed class ChatHistoryToolProvider(IAgentMemoryFactRepository reposit
             }
         },
             "search_past_chats",
-            "Find previous discussions in retained chats with this helper or chats the user shared with their helpers. A private search with this helper can also return its current saved notes. Use when a request depends on earlier discussions, including when preparing files. Search for a distinctive project, person or phrase. For a personal topic you can give alternative terms separated by commas. To look up what the owner asked, search for their past questions or requests about that topic. An earlier question does not confirm its answer.");
+            "Find previous discussions in retained chats with this helper or chats the user shared with their helpers. A private search can also return current saved notes and notes the user shared across helpers. Use when a request depends on earlier discussions, including when preparing files. Search for a distinctive project, person or phrase. For a personal topic you can give alternative terms separated by commas. To look up what the owner asked, search for their past questions or requests about that topic. An earlier question does not confirm its answer.");
         return ValueTask.FromResult<IEnumerable<AIFunction>>([search]);
     }
 
@@ -71,8 +71,12 @@ internal sealed class ChatHistoryToolProvider(IAgentMemoryFactRepository reposit
         var excerpts = new List<string>();
         foreach (var hit in hits.Take(config.Memory.MaxInjectedFacts))
         {
-            string line = savedNotes ? $"Saved note updated {hit.UpdatedAt}, {hit.Title}: {hit.Content}"
-                : $"Said {hit.UpdatedAt} in {hit.SourceId}, {hit.Title}: {hit.Content}";
+            string line = hit.Category switch
+            {
+                "shared memory" => $"Shared note updated {hit.UpdatedAt}, {hit.Title}: {hit.Content}",
+                _ when savedNotes => $"Saved note updated {hit.UpdatedAt}, {hit.Title}: {hit.Content}",
+                _ => $"Said {hit.UpdatedAt} in {hit.SourceId}, {hit.Title}: {hit.Content}"
+            };
             if (shown.Contains(line)) continue;
             hasUnseen = true;
             int cost = SessionContextEstimator.EstimateTextTokens(line + "\n");

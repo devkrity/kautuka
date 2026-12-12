@@ -12,7 +12,8 @@ internal static class SqliteEmbeddedSql
     public static readonly string AgentChatHistory = Load("agent-chat-history.sql");
     public static readonly string AgentHistorySharing = Load("agent-history-sharing.sql");
     public static readonly string AgentMemoryRevisions = Load("agent-memory-revisions.sql");
-    public static readonly string AgentStoreCurrent = Load("baseline.agent.current.sql") + "\n" + AgentMemorySearch + "\n" + AgentMemorySkipped + "\n" + AgentMemoryDeletedClaims + "\n" + AgentChatHistory + "\n" + AgentHistorySharing + "\n" + AgentMemoryRevisions;
+    public static readonly string AgentFactSharing = Load("agent-fact-sharing.sql");
+    public static readonly string AgentStoreCurrent = Load("baseline.agent.current.sql") + "\n" + AgentMemorySearch + "\n" + AgentMemorySkipped + "\n" + AgentMemoryDeletedClaims + "\n" + AgentChatHistory + "\n" + AgentHistorySharing + "\n" + AgentMemoryRevisions + "\n" + AgentFactSharing;
     public static readonly string BaselineUsageV1 = Load("baseline.usage.v1.sql");
 
     private static string Load(string fileName)

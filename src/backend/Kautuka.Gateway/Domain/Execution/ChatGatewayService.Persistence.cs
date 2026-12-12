@@ -270,7 +270,9 @@ internal sealed partial class ChatGatewayService
 
     private void QueueFactExtraction(string targetType, string targetId, string sessionId, string userMessage, string assistantMessage, bool captureMessageContent, string? runId)
     {
-        if (!IsFactExtractionEnabledForTarget(targetType, targetId))
+        // A delegated task can repeat shared material. Its author is the calling helper.
+        if (!IsFactExtractionEnabledForTarget(targetType, targetId)
+            || (state.Sessions.TryGetValue(sessionId, out var session) && session.Originator == "agent_tool"))
         {
             ChatGatewayServiceLog.FactExtractionSkipped(logger, targetType, targetId);
             return;
@@ -299,7 +301,7 @@ internal sealed partial class ChatGatewayService
         try
         {
             if (!state.Sessions.TryGetValue(sessionId, out GatewaySession? session) || string.IsNullOrWhiteSpace(session.OwnerUserId)
-                || session.TargetType != targetType || session.TargetId != targetId)
+                || session.TargetType != targetType || session.TargetId != targetId || session.Originator == "agent_tool")
                 throw new MemoryExtractionDisabledException();
             if (state.WasExtractionApplied(targetType, targetId, job.Id)) return true;
             string ownerUserId = session.OwnerUserId;

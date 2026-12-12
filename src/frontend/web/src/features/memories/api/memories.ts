@@ -8,8 +8,16 @@ import {
 } from '../schemas/memorySchema';
 
 export async function fetchMemoriesForAgent(agentId: string): Promise<MemoriesBundle> {
-  const response = await apiClient.get(`/memories/agents/${agentId}`);
+  const response = await apiClient.get(`/memories/agents/${encodeURIComponent(agentId)}`);
   return memoriesBundleSchema.parse(response.data);
+}
+
+export async function setFactSharing(agentId: string, factId: string, shared: boolean): Promise<void> {
+  await apiClient.put(
+    `/memories/agents/${encodeURIComponent(agentId)}/facts/${encodeURIComponent(factId)}/sharing`,
+    null,
+    { params: { shared } }
+  );
 }
 
 export async function deleteFact(factId: string): Promise<void> {

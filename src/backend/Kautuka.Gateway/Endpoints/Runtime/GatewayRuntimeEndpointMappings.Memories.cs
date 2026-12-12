@@ -23,6 +23,15 @@ internal static partial class GatewayRuntimeEndpointMappings
             return Results.Json(sessions.GetMemories("agent", agentId, user.Id), KautukaJsonContext.Default.GatewayMemoriesResponse);
         });
 
+        app.MapPut("/api/memories/agents/{agentId}/facts/{factId}/sharing", (string agentId, string factId, bool shared,
+            IGatewayCatalogStore catalog, GatewayState state, IGatewayAuthGuard auth, HttpContext context) =>
+        {
+            if (!auth.TryAuthorize(context, out GatewayUser? user) || user is null) return Results.Unauthorized();
+            if (!catalog.TryGetAgent(agentId, out var agent) || !GatewayOwnershipAccess.CanAccessAgent(user, agent))
+                return Results.NotFound();
+            return state.SetFactSharing(agentId, user.Id, factId, shared) ? Results.NoContent() : Results.NotFound();
+        });
+
         app.MapPut("/api/sessions/{sessionId}/history-sharing", (string sessionId, bool shared, IGatewaySessionStore sessions,
             IGatewayCatalogStore catalog, GatewayState state,
             IGatewayAuthGuard auth, HttpContext context) =>

@@ -1,5 +1,5 @@
-import { setChatSharing } from '../api/memories';
-import { useState } from 'react';
+import { setChatSharing, setFactSharing } from '../api/memories';
+import { useRef, useState } from 'react';
 import {
   deleteFact,
   deleteMemorySession,
@@ -15,6 +15,9 @@ export function useMemoriesPage() {
   const [expandedSession, setExpandedSession] = useState<string | null>(null);
   const [memoriesLoading, setMemoriesLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const loadVersion = useRef(0);
+  const [sharingFactId, setSharingFactId] = useState<string | null>(null);
+  const [shareErrorFactId, setShareErrorFactId] = useState<string | null>(null);
 
   const [editingFactId, setEditingFactId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<{
@@ -27,7 +30,10 @@ export function useMemoriesPage() {
   const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
 
   const loadMemories = async (id: string) => {
+    const version = ++loadVersion.current;
     setMemoriesLoading(true);
+    setShareErrorFactId(null);
+    setSharingFactId(null);
     setMemoriesData(null);
     setExpandedSession(null);
     setEditingFactId(null);
@@ -35,11 +41,13 @@ export function useMemoriesPage() {
 
     try {
       const data = await fetchMemoriesForAgent(id);
-      setMemoriesData(data);
+      if (version === loadVersion.current) setMemoriesData(data);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load memories');
+      if (version === loadVersion.current) {
+        setError(e instanceof Error ? e.message : 'Failed to load memories');
+      }
     } finally {
-      setMemoriesLoading(false);
+      if (version === loadVersion.current) setMemoriesLoading(false);
     }
   };
 
@@ -56,14 +64,38 @@ export function useMemoriesPage() {
 
   const handleSaveFact = async (factId: string) => {
     if (!editDraft) return;
+    const version = loadVersion.current;
     setSavingFactId(factId);
     try {
       await updateFact(factId, editDraft);
+      if (version !== loadVersion.current) return;
       setEditingFactId(null);
       setEditDraft(null);
       if (selectedId) void loadMemories(selectedId);
     } finally {
       setSavingFactId(null);
+    }
+  };
+
+  const handleShareFact = async (factId: string, shared: boolean) => {
+    if (!selectedId || sharingFactId !== null) return;
+    const version = loadVersion.current;
+    setSharingFactId(factId);
+    setShareErrorFactId(null);
+    try {
+      await setFactSharing(selectedId, factId, shared);
+      if (version !== loadVersion.current) return;
+      setMemoriesData(prev => {
+        if (!prev?.facts.some(fact => fact.id === factId)) return prev;
+        const ids = new Set(prev.sharedFactIds);
+        if (shared) ids.add(factId);
+        else ids.delete(factId);
+        return { ...prev, sharedFactIds: [...ids] };
+      });
+    } catch {
+      if (version === loadVersion.current) setShareErrorFactId(factId);
+    } finally {
+      if (version === loadVersion.current) setSharingFactId(null);
     }
   };
 
@@ -111,12 +143,14 @@ export function useMemoriesPage() {
     }
   };
 
+  const sharedFacts = new Set(memoriesData?.sharedFactIds);
   const factsTimeline = (memoriesData?.facts ?? []).map((fact) => {
     const summary = fact.content;
 
     return {
       key: fact.id,
       id: fact.id,
+      shared: sharedFacts.has(fact.id),
       title: fact.title,
       summary,
       category: fact.category,
@@ -142,6 +176,9 @@ export function useMemoriesPage() {
     deletingSessionId,
     savingShare,
     handleShare,
+    sharingFactId,
+    shareErrorFactId,
+    handleShareFact,
     factsTimeline,
     sessionIdSet,
     setExpandedSession,

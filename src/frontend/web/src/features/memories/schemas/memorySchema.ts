@@ -43,6 +43,7 @@ export const memoriesSessionSchema = z.object({
 export type MemoriesSession = z.infer<typeof memoriesSessionSchema>;
 
 export const memoriesBundleSchema = z.object({
+  sharedFactIds: z.array(z.string()).nullish(),
   sharedSessionIds: z.array(z.string()).nullish(),
   skippedExtractions: z.array(z.object({ sessionId: z.string().nullable().optional(), count: z.number() })).nullish(),
   sessions: z.array(memoriesSessionSchema).optional().default([]),

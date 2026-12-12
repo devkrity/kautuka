@@ -6,6 +6,7 @@ import { Clock3, ExternalLink, MemoryStick, Pencil, Trash2 } from 'lucide-react'
 interface TimelineFact {
   key: string;
   id: string | null;
+  shared: boolean;
   title: string;
   summary: string;
   category: string;
@@ -22,6 +23,9 @@ interface FactTimelineProps {
   editDraft: { title: string; content: string; category: string } | null;
   savingFactId: string | null;
   deletingFactId: string | null;
+  sharingFactId: string | null;
+  shareErrorFactId: string | null;
+  onShareFact: (factId: string, shared: boolean) => void;
   sessionIdSet: Set<string>;
   onEditDraftChange: (next: { title: string; content: string; category: string } | null) => void;
   onStartEdit: (fact: TimelineFact) => void;
@@ -48,6 +52,9 @@ export function FactTimeline({
   editDraft,
   savingFactId,
   deletingFactId,
+  sharingFactId,
+  shareErrorFactId,
+  onShareFact,
   sessionIdSet,
   onEditDraftChange,
   onStartEdit,
@@ -74,6 +81,10 @@ export function FactTimeline({
         </p>
       ) : (
         <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            Your other helpers can use shared facts and future updates in private replies to you.
+            Chat sharing is separate. Turning off sharing keeps earlier replies.
+          </p>
           {facts.map((fact) => (
             <div key={fact.key} className="overflow-hidden rounded-xl border border-border/80">
               {editingFactId === fact.key && editDraft ? (
@@ -127,6 +138,26 @@ export function FactTimeline({
                     <p className="mt-1 text-xs text-muted-foreground">
                       {observationLabel(fact.source) ?? `[${fact.category}] · source: ${fact.source}`}
                     </p>
+                    {fact.id && (
+                      <label className="mt-2 flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={fact.shared}
+                          disabled={sharingFactId !== null || deletingFactId === fact.id || savingFactId !== null}
+                          onChange={event => fact.id && onShareFact(fact.id, event.target.checked)}
+                        />
+                        <span>
+                          Share with my other helpers
+                          <span className="sr-only"> — {fact.title || fact.summary}</span>
+                        </span>
+                      </label>
+                    )}
+                    {sharingFactId === fact.key && <p role="status" className="text-xs">Saving…</p>}
+                    {shareErrorFactId === fact.key && (
+                      <p role="alert" className="mt-1 text-sm text-destructive">
+                        Couldn’t update sharing for this fact. Try again.
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-col items-end gap-2 shrink-0">
                     <div className="flex items-center gap-2">
@@ -137,6 +168,7 @@ export function FactTimeline({
                             variant="ghost"
                             size="icon-sm"
                             title="Edit fact"
+                            disabled={sharingFactId !== null}
                             onClick={() => onStartEdit(fact)}
                             className="text-muted-foreground"
                           >
@@ -147,7 +179,7 @@ export function FactTimeline({
                             variant="ghost"
                             size="icon-sm"
                             title="Delete fact"
-                            disabled={deletingFactId === fact.id}
+                            disabled={deletingFactId === fact.id || sharingFactId === fact.id}
                             onClick={() => fact.id && onDeleteFact(fact.id)}
                             className="text-muted-foreground hover:text-destructive"
                           >

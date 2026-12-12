@@ -38,16 +38,30 @@ internal static partial class RetainedChatSearch
         if (!CanReadInSession(repository, state, channels, configuration, agentId, owner, session, privateReply)) return [];
         string destination = state.ResolveAgentRuntimeStorageLocator("agent", agentId);
         var results = repository.SearchHistory(destination, agentId, owner, session, query, automatic, originalQuestion: ownerQuestion).ToList();
+        var sharedFacts = new List<InjectedMemoryFact>();
+        var limits = configuration.Memory;
+        string question = string.IsNullOrWhiteSpace(ownerQuestion) ? query : ownerQuestion;
+        // A broad tool search must still identify the object the owner asked about.
+        string factQuery = question.TrimStart().StartsWith("where ", StringComparison.OrdinalIgnoreCase) ? question : query;
         foreach (var source in configuration.Agents)
         {
             if (source.Id == agentId || !source.Enabled || !source.Session.HistoryEnabled
                 || !GatewayOwnershipAccess.CallerCanUse(owner, source.Scope, source.OwnerUserId)) continue;
-            results.AddRange(repository.SearchHistory(state.ResolveAgentRuntimeStorageLocator("agent", source.Id),
+            string locator = state.ResolveAgentRuntimeStorageLocator("agent", source.Id);
+            results.AddRange(repository.SearchHistory(locator,
                 source.Id, owner, session, query, automatic, sharedOnly: true, originalQuestion: ownerQuestion));
+            var current = repository.Search(locator, source.Id, owner, factQuery, limits.FactInjectThreshold,
+                Math.Clamp(limits.MaxInjectedFacts, 0, 100), [], selfOnly: IsSelfQuestion(question), sharedOnly: true);
+            foreach (var fact in current)
+            {
+                sharedFacts.Add(new InjectedMemoryFact("agent", source.Id, fact.Title, fact.Content,
+                    "shared memory", fact.UpdatedAt, ObservedAt: ReferencedMemory.ObservationDate(fact.Source)));
+            }
         }
         // A current owner correction from a shared source has the same precedence as a local one.
         // Leave all remaining quotations in the repositories' relevance order.
-        return [.. results.Where(hit => hit.IsConversationUpdate).OrderByDescending(hit => hit.UpdatedAt, StringComparer.Ordinal),
+        return [.. sharedFacts.OrderByDescending(f => f.UpdatedAt, StringComparer.Ordinal),
+            .. results.Where(hit => hit.IsConversationUpdate).OrderByDescending(hit => hit.UpdatedAt, StringComparer.Ordinal),
             .. results.Where(hit => !hit.IsConversationUpdate)];
     }
 }

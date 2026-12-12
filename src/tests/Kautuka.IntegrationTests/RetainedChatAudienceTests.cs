@@ -204,6 +204,62 @@ public sealed class RetainedChatAudienceTests
         Assert.StartsWith("No matching evidence", await Ask("How do I usually get around?"), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task FactGrantIsReadLiveByPrivateRecallAndAnAlreadyCreatedSearchTool()
+    {
+        using var fixture = new ChatMemoryAssemblerTests.MemoryFixture();
+        var repo = fixture.Repository;
+        var definitions = new SqliteAgentDefinitionStore(fixture.Configuration);
+        var state = GatewayState.Create(new KautukaDatabase(fixture.Configuration), NullLogger<GatewayState>.Instance,
+            definitions, new SqliteAgentRuntimeSessionRepository(fixture.Database), new SqliteAgentRuntimeRunRepository(fixture.Database),
+            repo, new GatewayMemoryStore());
+        var channels = new ChannelAttachmentRegistry(state, null!, null!, NullLogger<ChannelAttachmentRegistry>.Instance);
+        var source = new AgentDefinition { Id = "north", Scope = "system" };
+        var destination = new AgentDefinition { Id = "south", Scope = "system" };
+        var config = new Config(new PlatformConfiguration { Agents = [source, destination] });
+        state.AgentStorageLocators[source.Id] = "north-store";
+        state.AgentStorageLocators[destination.Id] = "south-store";
+        var token = TestContext.Current.CancellationToken;
+        using var db = fixture.Database.OpenCurrentConnection("south-store");
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO runtime_sessions(id,target_type,target_id,owner_user_id,originator,created_at,updated_at)
+            VALUES ('alice-chat','agent','south','alice','chat','2026-01-01','2026-01-01'),
+                   ('bob-chat','agent','south','bob','chat','2026-01-01','2026-01-01');
+            """;
+        await cmd.ExecuteNonQueryAsync(token);
+        var fact = new GatewayMemoryFact("locker", "agent", "north", "alice", "Studio equipment",
+            "The tripods are in the west cupboard.", "general", "owner", 1, "2026-01-01", "2026-01-01");
+        state.UpsertAgentMemoryFacts("agent", "north", [fact]);
+        const string question = "Where are the tripods?";
+        IReadOnlyList<InjectedMemoryFact> Recall(string owner = "alice", bool direct = true)
+            => RetainedChatSearch.Search(repo, state, channels, config.Current, "south", owner,
+                owner + "-chat", question, automatic: true, privateReply: direct);
+        var provider = new ChatHistoryToolProvider(repo, state, config, channels);
+        var tool = Assert.Single(await provider.BuildToolsAsync(new AgentToolContext(destination, destination.Id,
+            "alice", null!, null!, SessionId: "alice-chat", PrivateReply: true, OwnerQuestion: question), token));
+        async Task<string> Lookup()
+            => (await tool.InvokeAsync(new AIFunctionArguments { ["query"] = "tripods" }, token))!.ToString()!;
+
+        Assert.Empty(Recall());
+        Assert.StartsWith("No matching evidence", await Lookup(), StringComparison.Ordinal);
+        Assert.False(state.SetFactSharing("north", "bob", fact.Id, true));
+        Assert.True(state.SetFactSharing("north", "alice", fact.Id, true));
+        Assert.Equal(fact.Content, Assert.Single(Recall()).Content);
+        Assert.Contains(fact.Content, await Lookup(), StringComparison.Ordinal);
+        Assert.Empty(Recall("bob"));
+        Assert.Empty(Recall(direct: false));
+        Assert.Empty(state.ListSharedChats("north", "alice"));
+        var next = fact with { Content = "The tripods are in the east locker.", UpdatedAt = "2026-02-01" };
+        state.UpsertAgentMemoryFacts("agent", "north", [next]);
+        Assert.Equal(next.Content, Assert.Single(Recall()).Content);
+        Assert.Contains(next.Content, await Lookup(), StringComparison.Ordinal);
+        Assert.True(state.SetFactSharing("north", "alice", fact.Id, false));
+        Assert.Empty(Recall());
+        Assert.StartsWith("No matching evidence", await Lookup(), StringComparison.Ordinal);
+        Assert.Empty(repo.ListMemoryFacts("south-store"));
+    }
+
     private sealed class Config(PlatformConfiguration value) : IPlatformConfigurationProvider
     {
         public PlatformConfiguration Current { get; set; } = value;

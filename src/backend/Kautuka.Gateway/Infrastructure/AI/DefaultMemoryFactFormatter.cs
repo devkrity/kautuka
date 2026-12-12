@@ -21,6 +21,8 @@ internal sealed partial class DefaultMemoryFactFormatter(IPlatformConfigurationP
         }
         else if (fact.EvidenceSession is not null)
             prefix = $"- Current, recorded {date} [{Clean(category)}] ";
+        else if (fact.Category == "shared memory")
+            prefix = fact.ObservedAt is null ? $"- Shared note, updated {date}: " : $"- Shared lookup on {date}: ";
         if (fact.Category == "conversation")
         {
             string timestamp = DateTimeOffset.TryParse(fact.UpdatedAt, CultureInfo.InvariantCulture,

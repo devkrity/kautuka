@@ -3787,8 +3787,14 @@ public sealed class WorkspaceDesiredStatePublicationTests
         public IReadOnlyList<Kautuka.Gateway.Infrastructure.AI.InjectedMemoryFact> SearchHistory(string locator, string agent, string owner, string session, string query, bool automatic, bool sharedOnly = false, string? originalQuestion = null)
             => ((IAgentMemoryFactRepository)innerStore).SearchHistory(locator, agent, owner, session, query, automatic, sharedOnly, originalQuestion);
 
-        public IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query, double confidence, int limit, IReadOnlyList<string> hitIds, bool extractedOnly = false, bool selfOnly = false, bool includeSourceQuotes = false)
-            => ((IAgentMemoryFactRepository)innerStore).Search(locator, targetId, owner, query, confidence, limit, hitIds, extractedOnly, selfOnly, includeSourceQuotes);
+        public IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query, double confidence, int limit, IReadOnlyList<string> hitIds, bool extractedOnly = false, bool selfOnly = false, bool includeSourceQuotes = false, bool sharedOnly = false)
+            => ((IAgentMemoryFactRepository)innerStore).Search(locator, targetId, owner, query, confidence, limit, hitIds, extractedOnly, selfOnly, includeSourceQuotes, sharedOnly);
+
+        public bool SetFactSharing(string locator, string agent, string owner, string factId, bool shared)
+            => ((IAgentMemoryFactRepository)innerStore).SetFactSharing(locator, agent, owner, factId, shared);
+
+        public string[] ListSharedFacts(string locator, string agent, string owner)
+            => ((IAgentMemoryFactRepository)innerStore).ListSharedFacts(locator, agent, owner);
 
         public IReadOnlyList<Kautuka.Gateway.Infrastructure.AI.InjectedMemoryFact> SearchSavedFacts(string locator, string agent, string owner,
             string session, string query, string originalQuestion, double confidence, int limit, bool selfOnly)

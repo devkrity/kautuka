@@ -29,6 +29,9 @@ export const MemoriesPage: React.FC = () => {
     deletingSessionId,
     savingShare,
     handleShare,
+    sharingFactId,
+    shareErrorFactId,
+    handleShareFact,
     factsTimeline,
     sessionIdSet,
     setExpandedSession,
@@ -114,6 +117,9 @@ export const MemoriesPage: React.FC = () => {
                   editDraft={editDraft}
                   savingFactId={savingFactId}
                   deletingFactId={deletingFactId}
+                  sharingFactId={sharingFactId}
+                  shareErrorFactId={shareErrorFactId}
+                  onShareFact={handleShareFact}
                   sessionIdSet={sessionIdSet}
                   onEditDraftChange={setEditDraft}
                   onStartEdit={(fact) =>

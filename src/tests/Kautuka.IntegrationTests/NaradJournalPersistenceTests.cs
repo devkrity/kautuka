@@ -65,7 +65,7 @@ public sealed class NaradJournalPersistenceTests
         using SqliteConnection connection = temp.OpenAgentStore("agent-1");
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT schema_id FROM agent_store_schema;";
-        Assert.Equal("agent-store-2026-12-12.2", command.ExecuteScalar()?.ToString());
+        Assert.Equal("agent-store-2026-12-12.3", command.ExecuteScalar()?.ToString());
     }
 
     [Fact]
@@ -177,7 +177,7 @@ public sealed class NaradJournalPersistenceTests
         using SqliteConnection connection = temp.OpenAgentStore("agent-1");
         using SqliteCommand marker = connection.CreateCommand();
         marker.CommandText = "SELECT schema_id FROM agent_store_schema;";
-        Assert.Equal("agent-store-2026-12-12.2", marker.ExecuteScalar()?.ToString());
+        Assert.Equal("agent-store-2026-12-12.3", marker.ExecuteScalar()?.ToString());
         using SqliteCommand surface = connection.CreateCommand();
         surface.CommandText = """
             SELECT COUNT(*) FROM sqlite_schema
