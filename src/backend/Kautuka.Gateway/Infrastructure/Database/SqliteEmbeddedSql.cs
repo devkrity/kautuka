@@ -8,7 +8,9 @@ internal static class SqliteEmbeddedSql
     public static readonly string GatewayBeforePersonal = Load("baseline.current.sql");
     public static readonly string GatewayBeforePreferences = GatewayBeforePersonal + "\n" + PersonalMemory;
     public static readonly string HelperMemoryPreferences = Load("helper-memory-preferences.sql");
-    public static readonly string GatewayCurrent = GatewayBeforePreferences + "\n" + HelperMemoryPreferences;
+    public static readonly string GatewayBeforeKnowledge = GatewayBeforePreferences + "\n" + HelperMemoryPreferences;
+    public static readonly string OrganizationKnowledge = Load("organization-knowledge.sql");
+    public static readonly string GatewayCurrent = GatewayBeforeKnowledge + "\n" + OrganizationKnowledge;
     public static readonly string GatewayLegacy20261010 = Load("gateway-2026-10-10.1.sql");
     public static readonly string AgentMemorySearch = Load("agent-memory-search.sql");
     public static readonly string AgentMemorySkipped = Load("agent-memory-skipped.sql");

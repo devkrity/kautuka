@@ -27,8 +27,10 @@ internal static class SqliteGatewaySchemaBootstrapper
         previousRemoteMcpSchemaId,
         beforePersonalSchemaId,
         beforePreferencesSchemaId,
+        beforeKnowledgeSchemaId,
     };
-    public const string SchemaId = "gateway-2026-12-12.2";
+    private const string beforeKnowledgeSchemaId = "gateway-2026-12-12.2";
+    public const string SchemaId = "gateway-2026-12-12.3";
 
     public static void EnsureCurrent(SqliteConnection connection)
     {
@@ -89,6 +91,7 @@ internal static class SqliteGatewaySchemaBootstrapper
     {
         IReadOnlyDictionary<SchemaObjectKey, string> expected = CreateExpectedSchema();
         return MatchesSchemaWithoutMarker(connection, expected)
+            || MatchesSchemaWithoutMarker(connection, CreateExpectedSchema(SqliteEmbeddedSql.GatewayBeforeKnowledge))
             || MatchesSchemaWithoutMarker(connection, CreateExpectedSchema(SqliteEmbeddedSql.GatewayBeforePreferences))
             || MatchesSchemaWithoutMarker(connection, CreateExpectedSchema(SqliteEmbeddedSql.GatewayBeforePersonal));
     }
@@ -247,21 +250,25 @@ internal static class SqliteGatewaySchemaBootstrapper
         return expected.Length > 0 && expected.SequenceEqual(Parts(actualSql), StringComparer.Ordinal);
     }
 
+    private static void EnsureSearchStore(SqliteConnection connection, string table, string schema)
+    {
+        if (ReadObjectSql(connection, "table", table) is not null) return;
+        using var transaction = connection.BeginTransaction();
+        using var create = connection.CreateCommand();
+        create.Transaction = transaction;
+#pragma warning disable CA2100 // Embedded versioned DDL only.
+        create.CommandText = schema;
+#pragma warning restore CA2100
+        create.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
     private static void ApplyCompatibleUpgrades(SqliteConnection connection)
     {
         UpgradeMcpServers(connection);
-        if (ReadObjectSql(connection, "table", "personal_memory") is null)
-        {
-            using var transaction = connection.BeginTransaction();
-            using var create = connection.CreateCommand();
-            create.Transaction = transaction;
-#pragma warning disable CA2100 // Embedded DDL only.
-            create.CommandText = SqliteEmbeddedSql.PersonalMemory;
-#pragma warning restore CA2100
-            create.ExecuteNonQuery();
-            transaction.Commit();
-        }
+        EnsureSearchStore(connection, "personal_memory", SqliteEmbeddedSql.PersonalMemory);
         EnsureObject(connection, "table", "helper_memory_preferences", SqliteEmbeddedSql.HelperMemoryPreferences);
+        EnsureSearchStore(connection, "organization_knowledge", SqliteEmbeddedSql.OrganizationKnowledge);
         EnsureObject(connection, "index", "idx_memory_extraction_jobs_active_target", """
             CREATE INDEX idx_memory_extraction_jobs_active_target
                 ON memory_extraction_jobs(target_type,target_id,created_at) WHERE status IN ('pending','leased')
@@ -313,7 +320,7 @@ internal static class SqliteGatewaySchemaBootstrapper
     private static void UpgradeMcpServers(SqliteConnection connection)
     {
         string? sourceSchemaId = ReadGatewaySchemaId(connection);
-        if (sourceSchemaId is null or beforePersonalSchemaId or beforePreferencesSchemaId || !priorSupportedSchemaIds.Contains(sourceSchemaId)) return;
+        if (sourceSchemaId is null or beforePersonalSchemaId or beforePreferencesSchemaId or beforeKnowledgeSchemaId || !priorSupportedSchemaIds.Contains(sourceSchemaId)) return;
         if (ReadObjectSql(connection, "table", "mcp_servers") is null) return;
         IReadOnlyDictionary<SchemaObjectKey, string> expected = CreateExpectedSchema();
         if (!expected.TryGetValue(new SchemaObjectKey("table", "mcp_servers"), out string? definition))

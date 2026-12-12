@@ -8,6 +8,25 @@ internal static partial class GatewaySettingsEndpointMappings
 {
     private static void MapOrganizationEndpoints(WebApplication app)
     {
+        const string knowledge = "/api/settings/organization/knowledge";
+        app.MapGet(knowledge, (GatewayState state, IGatewayAuthGuard auth, HttpContext context) =>
+        {
+            var denied = auth.RequireAdmin(context, out _);
+            if (denied is not null) return denied;
+            context.Response.Headers.CacheControl = "private, no-store";
+            return Results.Json(state.OrganizationKnowledge.List(), KautukaJsonContext.Default.OrganizationNoteArray);
+        });
+        app.MapPost(knowledge, (GatewayState state, IGatewayAuthGuard auth, HttpContext context) =>
+            PublishOrganizationNote(null, state, auth, context));
+        app.MapPut(knowledge + "/{id}", (string id, GatewayState state, IGatewayAuthGuard auth, HttpContext context) =>
+            PublishOrganizationNote(id, state, auth, context));
+        app.MapDelete(knowledge + "/{id}", (string id, int revision, GatewayState state, IGatewayAuthGuard auth, HttpContext context) =>
+        {
+            var denied = auth.RequireAdmin(context, out _);
+            if (denied is not null) return denied;
+            return state.OrganizationKnowledge.Delete(id, revision) ? Results.NoContent() : Results.Conflict();
+        });
+
         app.MapGet("/api/settings/organization", (IGatewaySettingsStore settings, IGatewayAuthGuard auth, HttpContext context) =>
         {
             if (!auth.TryAuthorize(context, out _))
@@ -30,5 +49,26 @@ internal static partial class GatewaySettingsEndpointMappings
             catch (InvalidOperationException ex) { return Results.Json(new GatewayErrorResponse(ex.Message), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: 400); }
             return Results.Json(settings.GetOrganizationPayload(), KautukaJsonContext.Default.GatewayOrganizationSettingsResponse);
         });
+    }
+
+    private static async Task<IResult> PublishOrganizationNote(string? id, GatewayState state, IGatewayAuthGuard auth, HttpContext context)
+    {
+        var denied = auth.RequireAdmin(context, out var admin);
+        if (denied is not null) return denied;
+        if (!context.Request.HasJsonContentType()) return Results.BadRequest();
+        OrganizationNoteDraft? draft;
+        try
+        {
+            draft = await context.Request.ReadFromJsonAsync(KautukaJsonContext.Default.OrganizationNoteDraft,
+                context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (JsonException) { return Results.BadRequest(); }
+        var title = draft?.Title?.Trim();
+        var content = draft?.Content?.Trim();
+        if (title is not { Length: > 0 and <= 120 } || content is not { Length: > 0 and <= 2000 }
+            || title.Contains('\0', StringComparison.Ordinal) || content.Contains('\0', StringComparison.Ordinal) || (id is not null && draft?.Revision is not > 0))
+            return Results.BadRequest();
+        var saved = state.OrganizationKnowledge.Publish(admin!.Id, id, title, content, draft?.Revision);
+        return saved is null ? Results.Conflict() : Results.Json(saved, KautukaJsonContext.Default.OrganizationNote);
     }
 }

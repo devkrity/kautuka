@@ -11,6 +11,9 @@ internal static partial class RetainedChatSearch
     [GeneratedRegex(@"\b(?:how (?:do|did|would) I|(?:what|which)(?: [\p{L}-]+){0,5} (?:do|did|would) I|what(?: is| was|['\u2019]s) my|about (?:me|mine))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
     private static partial Regex SelfQuestion();
 
+    [GeneratedRegex(@"\b(?:my (?:favo[u]?rite|preferred|usual|personal|own)|I (?:prefer|like|usually)|about (?:me|mine))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex PersonalPreference();
+
     // The authenticated workspace message endpoint sets this value itself. Channel,
     // workflow, delegated and unknown callers cannot establish a private reply.
     internal static bool IsPrivateReply(string? executionSource, string? stageTransitionId)
@@ -43,6 +46,10 @@ internal static partial class RetainedChatSearch
         string question = string.IsNullOrWhiteSpace(ownerQuestion) ? query : ownerQuestion;
         // A broad tool search must still identify the object the owner asked about.
         string factQuery = question.TrimStart().StartsWith("where ", StringComparison.OrdinalIgnoreCase) ? question : query;
+        // The same private audience guard applies to published knowledge, independently of
+        // the caller's sharing choices. A workplace rule cannot establish a personal preference.
+        var organization = PersonalPreference().IsMatch(question) ? []
+            : state.OrganizationKnowledge.Search(factQuery, limits.MaxInjectedFacts);
         var access = state.MemoryPreferences.ForRecall(owner, agentId);
         InjectedMemoryFact[] personal = !access.UsePersonal ? [] : state.PersonalMemory.Search(owner, factQuery, IsSelfQuestion(question), limits.MaxInjectedFacts)
             .Select(f => new InjectedMemoryFact("user", f.Id, f.Title, f.Content, "personal memory", f.UpdatedAt)).ToArray();
@@ -66,7 +73,7 @@ internal static partial class RetainedChatSearch
         }
         // A current owner correction from a shared source has the same precedence as a local one.
         // Leave all remaining quotations in the repositories' relevance order.
-        return [.. personal, .. sharedFacts.OrderByDescending(f => f.UpdatedAt, StringComparer.Ordinal),
+        return [.. personal, .. organization, .. sharedFacts.OrderByDescending(f => f.UpdatedAt, StringComparer.Ordinal),
             .. results.Where(hit => hit.IsConversationUpdate).OrderByDescending(hit => hit.UpdatedAt, StringComparer.Ordinal),
             .. results.Where(hit => !hit.IsConversationUpdate)];
     }

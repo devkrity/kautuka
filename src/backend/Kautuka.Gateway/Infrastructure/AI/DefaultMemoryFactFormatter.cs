@@ -21,6 +21,8 @@ internal sealed partial class DefaultMemoryFactFormatter(IPlatformConfigurationP
         }
         else if (fact.EvidenceSession is not null)
             prefix = $"- Current, recorded {date} [{Clean(category)}] ";
+        else if (fact.SourceScope == "organization")
+            prefix = $"- Organization note, updated {date}: ";
         else if (fact.SourceScope == "user")
             prefix = $"- Personal note, updated {date}: ";
         else if (fact.Category == "shared memory")

@@ -54,6 +54,14 @@ Gateway stores the owner ID, a stable derived ID, title, content, category, subj
 
 With automatic extraction on, a direct save such as “Remember that my favourite colour is lavender” can be corrected by a later first-person statement about the same preference. This path requires a single matching attribute and verified owner evidence. A relative's preference cannot replace it. Other direct notes can be changed manually in **Memories**.
 
+## Organization knowledge
+
+An administrator can publish short reference notes in **Settings → Organization → Organization knowledge**. Use a separate note for each topic, such as visitor badge returns. The title can contain up to 120 characters and the details up to 2,000. Everyone signed in to this installation can receive relevant details through their helpers, including through the helper's model provider. Keep secrets and personal details out.
+
+Only administrators can list, publish, edit or delete notes. Changing a note checks its revision so an older browser tab cannot undo a correction. The registry indexes the current title and details with SQLite FTS5. A relevant private chat with history enabled can receive a dated excerpt, whether or not the helper shares memories or uses personal notes. Both automatic recall and chat search check the current publication. Matching uses words and their stems, so a paraphrase can miss. This feature handles plain text only.
+
+A publication provides reference material. It cannot grant permission or establish an individual's preferences. Editing or deleting a publication affects future lookups. It leaves earlier replies, independently saved evidence and the context of runs paused for approval intact.
+
 ## Initial FTS5 evaluation
 
 A helper can retrieve a relevant stored fact using the user's words, or return zero facts. Use SQLite FTS5 on the existing fact title, category and content. The default path requires no embedding configuration and adds no provider call during recall. Keep memory scoped to the acting user and helper. Remembered text has no authority to grant permissions or change approvals.

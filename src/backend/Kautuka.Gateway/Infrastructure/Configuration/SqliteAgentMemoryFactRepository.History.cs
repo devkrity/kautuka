@@ -330,6 +330,17 @@ internal sealed partial class SqliteAgentMemoryFactRepository
         return terms.Length == 0 ? null : terms;
     }
 
+    // FTS5 handles inflection in the organization index. Require every substantive
+    // term so a shared word such as "visitor" alone cannot match an unrelated policy.
+    internal static string OrganizationMatch(string question)
+    {
+        var text = question[..Math.Min(1024, question.Length)];
+        bool location = text.TrimStart().StartsWith("where ", StringComparison.OrdinalIgnoreCase);
+        var terms = OriginalQuestionTerms(text).Select(forms => forms[0])
+            .Where(word => !location || !locationQuestionWords.Contains(word)).ToArray();
+        return terms.Length is 0 or > 16 ? string.Empty : string.Join(" AND ", terms.Select(term => $"\"{term}\""));
+    }
+
     internal static string[][]? LocationQueryTerms(string query)
         => Regex.IsMatch(query, @"^\s*where\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
             ? OrdinaryTerms(query, location: true) : null;
