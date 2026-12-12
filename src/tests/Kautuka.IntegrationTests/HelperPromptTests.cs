@@ -160,6 +160,23 @@ public sealed class HelperPromptTests
     }
 
     [Fact]
+    public void SelectedOwnerQuotationsArePresentedInTimeOrderAndTruncationIsVisible()
+    {
+        var latest = new InjectedMemoryFact("agent", "new-chat", "Owner, message 1", "New decision",
+            "conversation", "2026-05-10T00:00:00Z");
+        var earlier = latest with
+        {
+            SourceId = "old-chat",
+            Content = "Original announcement " + new string('x', 500),
+            UpdatedAt = "2026-02-01T00:00:00Z"
+        };
+        string prompt = new SourceAwareMemoryContextBuilder(new DefaultMemoryFactFormatter()).Build([latest, earlier]);
+        Assert.True(prompt.IndexOf("old-chat", StringComparison.Ordinal) < prompt.IndexOf("new-chat", StringComparison.Ordinal));
+        Assert.Contains("Original announcement…", prompt, StringComparison.Ordinal);
+        Assert.Contains("New decision", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void HundredRankedNotesYieldFirstTenCleanBoundedDatedLines()
     {
         var facts = Enumerable.Range(0, 100).Reverse().Select(index => new InjectedMemoryFact("agent", "a", "## Title\n\0", $"Fact {index:D3} " + new string('x', 500), "bad\ncategory", DateTimeOffset.UnixEpoch.AddDays(index).ToString("O"))).ToArray();

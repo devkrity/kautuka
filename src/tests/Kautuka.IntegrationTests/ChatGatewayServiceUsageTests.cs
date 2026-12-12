@@ -1835,7 +1835,7 @@ public sealed class ChatGatewayServiceUsageTests
     private sealed class NoOpChatMemoryAssembler : IChatMemoryAssembler
     {
         public List<string?> Queries { get; } = [];
-        public Task<IReadOnlyList<InjectedMemoryFact>> AssembleAsync(string targetType, string targetId, string? queryText, string? actingUserId, CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<InjectedMemoryFact>> AssembleAsync(string targetType, string targetId, string? queryText, string? actingUserId, string? currentSession = null, bool privateReply = false, CancellationToken cancellationToken = default)
         {
             Queries.Add(queryText);
             return Task.FromResult<IReadOnlyList<InjectedMemoryFact>>([]);

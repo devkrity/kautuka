@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 using Kautuka.Gateway.Domain.Observability;
 
 namespace Kautuka.Gateway.Domain.Memory;
@@ -5,7 +7,7 @@ namespace Kautuka.Gateway.Domain.Memory;
 
 internal interface IChatMemoryAssembler
 {
-    Task<IReadOnlyList<InjectedMemoryFact>> AssembleAsync(string targetType, string targetId, string? queryText, string? actingUserId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<InjectedMemoryFact>> AssembleAsync(string targetType, string targetId, string? queryText, string? actingUserId, string? currentSession = null, bool privateReply = false, CancellationToken cancellationToken = default);
 }
 
 internal sealed partial class ChatMemoryAssembler(
@@ -15,11 +17,12 @@ internal sealed partial class ChatMemoryAssembler(
     GatewayState state,
     KautukaAiClientFactory aiClientFactory,
     IAgentDefinitionStore agentDefinitionStore,
-    ILogger<ChatMemoryAssembler> logger) : IChatMemoryAssembler
+    ILogger<ChatMemoryAssembler> logger,
+    Kautuka.Gateway.Domain.Channels.IChannelAttachmentRegistry? channels = null) : IChatMemoryAssembler
 {
 
 
-    public async Task<IReadOnlyList<InjectedMemoryFact>> AssembleAsync(string targetType, string targetId, string? queryText, string? actingUserId, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<InjectedMemoryFact>> AssembleAsync(string targetType, string targetId, string? queryText, string? actingUserId, string? currentSession = null, bool privateReply = false, CancellationToken cancellationToken = default)
     {
         IReadOnlyList<GatewayMemoryScope> scopes = scopePolicy.GetReadScopes(targetType, targetId);
         if (string.IsNullOrWhiteSpace(actingUserId) || string.IsNullOrWhiteSpace(queryText)) return [];
@@ -30,9 +33,16 @@ internal sealed partial class ChatMemoryAssembler(
             string locator = state.AgentStorageLocators.TryGetValue(scope.TargetId, out string? registered)
                 ? registered : agentDefinitionStore.GetStorageLocatorKey(scope.TargetId);
             int limit = Math.Clamp(limits.MaxInjectedFacts, 0, 100);
-            var candidates = repository.Search(locator, scope.TargetId, actingUserId, queryText, limits.FactInjectThreshold, limit, []);
+            bool eligiblePrivateSession = scope.TargetId == targetId && currentSession is not null && RetainedChatSearch.CanReadInSession(
+                repository, state, channels, configProvider.GetCurrent(), targetId, actingUserId, currentSession, privateReply);
+            string? followUp = eligiblePrivateSession
+                ? ResolveSelfFollowUp(locator, targetId, actingUserId, currentSession!, queryText, limits.FactInjectThreshold, limit) : null;
+            if (followUp is { Length: 0 }) continue;
+            string searchText = followUp ?? queryText;
+            var candidates = repository.Search(locator, scope.TargetId, actingUserId, searchText, limits.FactInjectThreshold, limit, [],
+                selfOnly: followUp is not null, includeSourceQuotes: eligiblePrivateSession);
             var profile = MemorySearchModel.Resolve(state, limits);
-            if (limit > 0 && candidates.Count == 0 && profile is not null && limits.EmbeddingStatus == "ready"
+            if (followUp is null && limit > 0 && candidates.Count == 0 && profile is not null && limits.EmbeddingStatus == "ready"
                 && profile.Key == limits.EmbeddingIndexKey)
             {
                 try
@@ -43,7 +53,7 @@ internal sealed partial class ChatMemoryAssembler(
                     timeout.CancelAfter(TimeSpan.FromMilliseconds(800));
                     var hits = await FindMemoryHitsAsync(profile, scope.TargetId, locator, queryText, actingUserId, limits.EmbeddingCutoff, timeout.Token).ConfigureAwait(false);
                     if (hits.Count > 0 && MemorySearchModel.Resolve(state, configProvider.GetCurrent().Memory)?.Key == profile.Key)
-                        candidates = repository.Search(locator, scope.TargetId, actingUserId, queryText, limits.FactInjectThreshold, 1, hits);
+                        candidates = repository.Search(locator, scope.TargetId, actingUserId, queryText, limits.FactInjectThreshold, 1, hits, includeSourceQuotes: eligiblePrivateSession);
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested && (IsRecoverableEmbeddingFailure(ex, cancellationToken)
                     || ex is System.ClientModel.ClientResultException or IOException or InvalidOperationException))
@@ -52,21 +62,32 @@ internal sealed partial class ChatMemoryAssembler(
                     GatewayFailureDiagnostics.Record(logger, "memory.retrieve", ex, scope.TargetId);
                 }
             }
+            if (eligiblePrivateSession && HistoricalFactRequest().IsMatch(searchText))
+                facts.AddRange(repository.PriorVersions(locator, targetId, actingUserId, candidates.Select(f => f.Id).ToArray(),
+                    limits.FactInjectThreshold, limit));
             foreach (GatewayMemoryFact fact in candidates)
             {
                 facts.Add(new InjectedMemoryFact(
                     SourceScope: fact.TargetType,
                     SourceId: fact.TargetId,
                     Title: fact.Title,
-                    Content: fact.Content,
+                    Content: fact.SourceQuote ?? fact.Content,
                     Category: fact.Category,
                     UpdatedAt: fact.UpdatedAt,
-                    ObservedAt: ReferencedMemory.ObservationDate(fact.Source)));
+                    ObservedAt: ReferencedMemory.ObservationDate(fact.Source),
+                    EvidenceSession: fact.SourceQuote is null ? null : fact.SessionId));
+            }
+            if (followUp is null && privateReply && currentSession is not null && limit > 0 && scope.TargetId == targetId)
+            {
+                facts.AddRange(RetainedChatSearch.Search(repository, state, channels, configProvider.GetCurrent(), targetId, actingUserId, currentSession, queryText, automatic: true, privateReply: privateReply));
             }
         }
 
         return [.. facts.DistinctBy(BuildDedupeKey, StringComparer.OrdinalIgnoreCase)];
     }
+
+    [GeneratedRegex(@"\b(?:before|previously|previous|originally|original|formerly|earlier|at first|used to|use to|in the past|back then|prior to|what changed|has changed)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HistoricalFactRequest();
 
     private async Task<IReadOnlyList<string>> FindMemoryHitsAsync(MemorySearchModel profile, string targetId, string locator,
         string query, string owner, double cutoff, CancellationToken ct)
@@ -111,7 +132,8 @@ internal sealed partial class ChatMemoryAssembler(
             fact.SourceId,
             fact.Category,
             fact.Title,
-            fact.Content);
+            fact.Content,
+            fact.ReplacedAt);
 
     [LoggerMessage(EventId = 163, Level = LogLevel.Debug, Message = "Embedding retrieval unavailable for agent {AgentId} using model {ModelName}; falling back to non-vector memory injection")]
     private static partial void LogEmbeddingRetrievalUnavailable(ILogger logger, string agentId, string modelName);

@@ -11,7 +11,16 @@ internal interface IAgentMemoryFactRepository
 
     IReadOnlyList<GatewayMemoryFact> UpsertMemoryFacts(string storageLocatorKey, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null, bool explicitCommand = false, string? extractionJobId = null);
 
-    IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query, double confidence, int limit, IReadOnlyList<string> hitIds, bool extractedOnly = false);
+    IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query, double confidence, int limit, IReadOnlyList<string> hitIds, bool extractedOnly = false, bool selfOnly = false, bool includeSourceQuotes = false);
+
+    IReadOnlyList<InjectedMemoryFact> SearchSavedFacts(string locator, string agent, string owner, string session,
+        string query, string originalQuestion, double confidence, int limit, bool selfOnly);
+
+    IReadOnlyList<InjectedMemoryFact> PriorVersions(string locator, string agent, string owner, IReadOnlyList<string> activeIds, double confidence, int limit);
+
+    IReadOnlyList<InjectedMemoryFact> SearchHistory(string locator, string agent, string owner, string session, string query, bool automatic, string? originalQuestion = null);
+
+    bool IsPrivateChat(string locator, string agent, string owner, string session);
 
     SkippedMemoryExtraction[] ListSkippedExtractions(string locator, string owner);
 

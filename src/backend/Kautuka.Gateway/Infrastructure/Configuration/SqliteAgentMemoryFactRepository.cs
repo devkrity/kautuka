@@ -30,7 +30,7 @@ internal sealed partial class SqliteAgentMemoryFactRepository(SqliteAgentStoreDa
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, target_type, target_id, owner_user_id, title, content, category, source, confidence, created_at, updated_at, session_id,
-                   (SELECT subject_key FROM memory_fact_quotes WHERE fact_id=runtime_memory_facts.id)
+                   (SELECT subject_key FROM memory_fact_quotes WHERE fact_id=runtime_memory_facts.id), NULL
             FROM runtime_memory_facts
             ORDER BY updated_at DESC;
             """;
@@ -38,14 +38,18 @@ internal sealed partial class SqliteAgentMemoryFactRepository(SqliteAgentStoreDa
     }
 
     public IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query,
-        double confidence, int limit, IReadOnlyList<string> hitIds, bool extractedOnly = false)
+        double confidence, int limit, IReadOnlyList<string> hitIds, bool extractedOnly = false, bool selfOnly = false, bool includeSourceQuotes = false)
     {
         if (limit <= 0 || string.IsNullOrWhiteSpace(owner) || !database.Exists(locator)) return [];
+        var location = includeSourceQuotes && !extractedOnly ? LocationQueryTerms(query[..Math.Min(1024, query.Length)]) : null;
+        if (location is { Length: 0 or > 16 }) return [];
         using var connection = database.OpenCurrentConnection(locator);
         using var command = connection.CreateCommand();
-        const string columns = "f.id, f.target_type, f.target_id, f.owner_user_id, f.title, f.content, f.category, f.source, f.confidence, f.created_at, f.updated_at, f.session_id, (SELECT subject_key FROM memory_fact_quotes WHERE fact_id=f.id)";
+        const string columns = "f.id, f.target_type, f.target_id, f.owner_user_id, f.title, f.content, f.category, f.source, f.confidence, f.created_at, f.updated_at, f.session_id, (SELECT subject_key FROM memory_fact_quotes WHERE fact_id=f.id), CASE WHEN $includeQuotes THEN (SELECT source_quote FROM memory_fact_quotes WHERE fact_id=f.id) END";
         string eligible = "f.target_type='agent' AND f.target_id=$target AND f.owner_user_id=$owner AND f.confidence >= $confidence";
         if (extractedOnly) eligible += " AND f.source='model-extraction'";
+        if (selfOnly) eligible += " AND EXISTS (SELECT 1 FROM memory_fact_quotes q WHERE q.fact_id=f.id AND q.subject_key='self')";
+        command.Parameters.AddWithValue("$includeQuotes", includeSourceQuotes);
         if (hitIds.Count > 0)
         {
             command.CommandText = $"SELECT {columns} FROM json_each($ids) h JOIN runtime_memory_facts f ON f.id=h.value WHERE {eligible} ORDER BY h.key LIMIT $limit";
@@ -53,10 +57,11 @@ internal sealed partial class SqliteAgentMemoryFactRepository(SqliteAgentStoreDa
         }
         else
         {
-            string match = BuildMatch(query);
+            string match = location is null ? BuildMatch(query, includeSourceQuotes && !extractedOnly)
+                : string.Join(" AND ", location.Select(forms => "(" + string.Join(" OR ", forms.Select(term => $"\"{term}\"")) + ")"));
             if (match.Length == 0) return [];
 #pragma warning disable CA2100 // Projection and predicates are fixed application SQL. All user and MATCH values are bound parameters.
-            command.CommandText = extractedOnly ? $"""
+            command.CommandText = extractedOnly || includeSourceQuotes ? $"""
                 WITH normalized AS MATERIALIZED (
                     SELECT f.rowid AS fact, rank AS relevance FROM memory_search
                     JOIN runtime_memory_facts f ON f.rowid=memory_search.rowid
@@ -85,7 +90,17 @@ internal sealed partial class SqliteAgentMemoryFactRepository(SqliteAgentStoreDa
         command.Parameters.AddWithValue("$owner", owner);
         command.Parameters.AddWithValue("$confidence", confidence);
         command.Parameters.AddWithValue("$limit", limit);
-        return ReadFacts(command);
+        var found = ReadFacts(command);
+        if (location is null) return found;
+        var grounded = new List<GatewayMemoryFact>();
+        foreach (var fact in found)
+        {
+            string? quote = fact.SourceQuote is null ? null : FindLocationEvidence(fact.SourceQuote, location);
+            string? normalized = FindLocationEvidence(fact.Content, location);
+            if (quote is not null || normalized is not null)
+                grounded.Add(fact with { Content = normalized ?? fact.Content, SourceQuote = quote });
+        }
+        return grounded;
     }
 
     private static readonly HashSet<string> stopWords = new(StringComparer.OrdinalIgnoreCase)
@@ -95,11 +110,17 @@ internal sealed partial class SqliteAgentMemoryFactRepository(SqliteAgentStoreDa
         "should", "would", "could", "are", "be", "please", "this", "that", "you", "with", "have"
     };
 
-    private static string BuildMatch(string query)
+    private static readonly HashSet<string> temporalQueryWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "before", "previous", "previously", "originally", "formerly", "earlier", "now", "currently", "these", "days", "then",
+        "was", "were", "used", "use", "prior", "past", "changed", "get", "usually", "typically", "about"
+    };
+
+    private static string BuildMatch(string query, bool temporalRecall = false)
     {
         var terms = System.Text.RegularExpressions.Regex.Matches(query, @"[\p{L}\p{N}]+")
             .Select(match => match.Value)
-            .Where(term => term.Length <= 128 && !stopWords.Contains(term))
+            .Where(term => term.Length <= 128 && !stopWords.Contains(term) && (!temporalRecall || !temporalQueryWords.Contains(term)))
             .Distinct(StringComparer.OrdinalIgnoreCase).Take(32);
         return string.Join(" OR ", terms.Select(term => $"\"{term}\""));
     }
@@ -123,7 +144,7 @@ internal sealed partial class SqliteAgentMemoryFactRepository(SqliteAgentStoreDa
                 reader.GetString(9),
                 reader.GetString(10),
                 reader.IsDBNull(11) ? null : reader.GetString(11))
-            { SubjectKey = reader.IsDBNull(12) ? null : reader.GetString(12) });
+            { SubjectKey = reader.IsDBNull(12) ? null : reader.GetString(12), SourceQuote = reader.IsDBNull(13) ? null : reader.GetString(13) });
         }
 
         return facts;

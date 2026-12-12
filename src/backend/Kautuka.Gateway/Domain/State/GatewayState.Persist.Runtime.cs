@@ -70,7 +70,7 @@ internal sealed partial class GatewayState
     private string ResolveAgentRuntimeStorageLocator(GatewaySession session)
         => ResolveAgentRuntimeStorageLocator(session.TargetType, session.TargetId);
 
-    private string ResolveAgentRuntimeStorageLocator(string targetType, string targetId)
+    internal string ResolveAgentRuntimeStorageLocator(string targetType, string targetId)
     {
         if (!string.Equals(targetType, "agent", StringComparison.OrdinalIgnoreCase))
         {

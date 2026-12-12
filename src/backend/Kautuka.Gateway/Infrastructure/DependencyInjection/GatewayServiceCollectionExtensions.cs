@@ -66,6 +66,7 @@ internal static class GatewayServiceCollectionExtensions
         services.AddSingleton<IMcpbPackageService, McpbPackageService>();
         services.AddSingleton<MailImageHandoff>();
         services.AddSingleton<IAgentToolProvider, RunShellAgentToolProvider>();
+        services.AddSingleton<IAgentToolProvider, ChatHistoryToolProvider>();
         services.AddSingleton<IAgentToolProvider, McpAgentToolProvider>();
         services.AddSingleton<IAgentToolProvider, SkillAgentToolProvider>();
         services.AddSingleton<Lazy<IAgentChatService>>(sp => new Lazy<IAgentChatService>(sp.GetRequiredService<IAgentChatService>));

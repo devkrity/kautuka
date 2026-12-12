@@ -18,6 +18,12 @@ With automatic extraction enabled, a helper can save an ordinary statement such 
 
 Extraction runs after the chat turn in a short-lived worker. Gateway supplies candidate facts scoped to the same helper and owner, handles the authorized model call, and checks the proposed replacement against the current SQLite row. The write transaction records the revision and a job receipt together so replaying a completed job cannot apply the change twice.
 
+## Recall across chats with the same helper
+
+In a private chat with history enabled, the helper can use relevant saved facts and excerpts from the owner's retained chats. A question about an earlier state can also bring in the previous value, labeled with its replacement date. A follow-up such as “What about me?” uses the previous question to identify the topic and looks for a fact about the owner.
+
+The helper can use `search_past_chats` to try different search terms. When chat retention removes the original message, an active saved fact can still answer the question. The tool identifies that result as a saved note. Deleting the note removes it from saved-fact search.
+
 ## Initial FTS5 evaluation
 
 A helper can retrieve a relevant stored fact using the user's words, or return zero facts. Use SQLite FTS5 on the existing fact title, category and content. The default path requires no embedding configuration and adds no provider call during recall. Keep memory scoped to the acting user and helper. Remembered text has no authority to grant permissions or change approvals.

@@ -216,7 +216,8 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
                 inputAssets, workspaceFiles, cancellationToken).ConfigureAwait(false);
             automaticCompaction = await TryAutoCompactSessionAsync(session, targetType, targetId, userMessage, cancellationToken).ConfigureAwait(false);
             session = automaticCompaction?.Session ?? session;
-            memoryFacts = await memoryAssembler.AssembleAsync(targetType, targetId, message, userId, cancellationToken).ConfigureAwait(false);
+            memoryFacts = await memoryAssembler.AssembleAsync(targetType, targetId, message, userId, session.Id,
+                privateReply: RetainedChatSearch.IsPrivateReply(source, stageTransitionId), cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
         ChatGatewayServiceLog.ExecutingStreamChat(logger, memoryFacts.Count, targetType, targetId);
@@ -363,7 +364,7 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         if ((savedBehavior?.PromptSnapshot?.Notes ?? savedBehavior?.MemoryContext) is null && originalUserMessage.Length > 0)
         {
             using var capture = GatewayFailureDiagnostics.BeginCapture(captureMessageContent);
-            memoryFacts = await memoryAssembler.AssembleAsync(targetType, targetId, originalUserMessage, userId, cancellationToken).ConfigureAwait(false);
+            memoryFacts = await memoryAssembler.AssembleAsync(targetType, targetId, originalUserMessage, userId, sessionId, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         IAsyncEnumerable<NaradPersistedEvent> stream =
             agentChatService.StreamAsync(targetId, sessionId, userId, "hitl", originalUserMessage, null, [], [], memoryFacts, continuationApprovalResponse, continuationRequest, requestContext, cancellationToken);

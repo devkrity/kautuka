@@ -106,25 +106,7 @@ internal sealed partial class ChannelRuntimeEventProjector(
         }
 
         string? eventAgentId = NaradPersistedEventReader.String(persistedEvent, "agentId");
-        List<(GatewayChannelRegistration Registration, string ChatId)> destinations = [];
-        foreach (GatewayChannelRegistration linked in attachments.GetActiveChatRegistrations(userId))
-        {
-            string? chatId = string.Equals(linked.ChannelType, "slack", StringComparison.OrdinalIgnoreCase)
-                ? linked.Settings.GetStringNodeValue("slack_dm_channel_id")
-                : linked.Settings.GetStringNodeValue("channel_device_id");
-            if (!string.IsNullOrWhiteSpace(chatId)) destinations.Add((linked, chatId));
-        }
-        if (!string.IsNullOrWhiteSpace(eventAgentId)
-            && attachments.TryResolveAgentBot(userId, eventAgentId, out string? agentRegistrationId, out string? agentChatId)
-            && !string.IsNullOrWhiteSpace(agentRegistrationId)
-            && !string.IsNullOrWhiteSpace(agentChatId)
-            && attachments.TryGetRegistration(agentRegistrationId, out GatewayChannelRegistration? agentRegistration)
-            && agentRegistration is { IsActive: true }
-            && destinations.All(item => item.Registration.Id != agentRegistration.Id))
-        {
-            destinations.RemoveAll(item => string.Equals(item.Registration.ChannelType, agentRegistration.ChannelType, StringComparison.OrdinalIgnoreCase));
-            destinations.Add((agentRegistration, agentChatId));
-        }
+        var destinations = ChannelOutboundDestinations.OwnerMirrors(attachments, userId, eventAgentId);
         if (destinations.Count == 0) return;
 
         string? admittedSource = NaradPersistedEventReader.String(persistedEvent, "sourceChannel");

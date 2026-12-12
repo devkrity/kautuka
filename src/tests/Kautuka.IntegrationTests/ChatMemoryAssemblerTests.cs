@@ -163,7 +163,7 @@ public sealed class ChatMemoryAssemblerTests
             .Concat(labels.Select(item => (item.Natural, item.Content, "natural")))
             .Concat(empty.Select(query => (query, "", "empty"))))
         {
-            var actual = await assembler.AssembleAsync("agent", helper, query, "owner", TestContext.Current.CancellationToken);
+            var actual = await assembler.AssembleAsync("agent", helper, query, "owner", cancellationToken: TestContext.Current.CancellationToken);
             var baseline = saved.OrderByDescending(f => f.UpdatedAt, StringComparer.Ordinal)
                 .Select(f => new InjectedMemoryFact(f.TargetType, f.TargetId, f.Title, f.Content, f.Category, f.UpdatedAt)).ToArray();
             string prompt = builder.Build(actual);
@@ -239,6 +239,123 @@ public sealed class ChatMemoryAssemblerTests
                 TestContext.Current.TestOutputHelper?.WriteLine($"distractors={size} query={query} rows={materialized} p50={milliseconds[12]:F2}ms p95={milliseconds[23]:F2}ms");
             }
         }
+    }
+
+    [Fact]
+    public void PastChatSearchScopesQuotesAndHonoursDeletion()
+    {
+        using var fixture = new MemoryFixture();
+        const string locator = "shared-agent";
+        using var connection = fixture.Database.OpenCurrentConnection(locator);
+        using var insert = connection.CreateCommand();
+        insert.CommandText = """
+            INSERT INTO runtime_sessions(id,target_type,target_id,owner_user_id,originator,created_at,updated_at)
+            VALUES ('old','agent','shared-agent','owner','chat','2025-01-01','2025-01-01'),
+                   ('current','agent','shared-agent','owner','chat','2025-02-01','2025-02-01'),
+                   ('foreign','agent','shared-agent','other','chat','2025-01-01','2025-01-01');
+            INSERT INTO runtime_session_messages(session_id,sequence,message_id,message_json)
+            SELECT id,1,'msg',json_object('role','user','source','narad','internal',0,'compact',0,
+                'content','Harbour Finch sold twelve cobalt cups. Which line earned more? Priya handles the library pop-up. What would be worth discussing before we open?','timestamp','2025-01-01T12:00:00Z') FROM runtime_sessions;
+            """;
+        insert.ExecuteNonQuery();
+        var result = fixture.Repository.SearchHistory(locator, locator, "owner", "current", "Make a workbook for Harbour Finch.", true);
+        Assert.Equal("old", Assert.Single(result).SourceId);
+        Assert.Equal("old", Assert.Single(fixture.Repository.SearchHistory(locator, locator, "owner", "current",
+            "make a workbook for harbour finch", true)).SourceId);
+        string[] otherProjectQueries = [
+            "Who handles the display for our Copper Heron library pop-up?",
+            "Which line earned more at the Copper Heron shop?",
+            "What would be worth discussing before we open Copper Heron?",
+            "who handles the display for our copper heron library pop-up?",
+            "which line earned more at the copper heron shop?",
+            "what would be worth discussing before we open copper heron?"
+        ];
+        foreach (var query in otherProjectQueries)
+        {
+            Assert.Empty(fixture.Repository.SearchHistory(locator, locator, "owner", "current", query, true));
+        }
+        Assert.Equal("old", Assert.Single(fixture.Repository.SearchHistory(locator, locator, "owner", "current",
+            "cobalt", false)).SourceId);
+        Assert.Empty(fixture.Repository.SearchHistory(locator, locator, "owner", "foreign", "Harbour Finch", false));
+        Assert.Empty(fixture.Repository.SearchHistory(locator, locator, "owner", "current", "Wattle Cove", true));
+        fixture.Repository.UpsertMemoryFacts(locator, [Fact("cups", "owner", "Harbour Finch sold twelve cobalt cups.")]);
+        Assert.True(fixture.Repository.DeleteMemoryFact(locator, "cups"));
+        Assert.Empty(fixture.Repository.SearchHistory(locator, locator, "owner", "current", "Harbour Finch", false));
+    }
+
+    [Fact]
+    public void PastChatSearchIncludesScopedCorrectionWithoutCrossingTopicChanges()
+    {
+        using var fixture = new MemoryFixture();
+        const string locator = "shared-agent";
+        using var connection = fixture.Database.OpenCurrentConnection(locator);
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO runtime_sessions(id,target_type,target_id,owner_user_id,originator,created_at,updated_at)
+            VALUES ('initial','agent','shared-agent','owner','chat','2025-01-01','2025-01-01'),
+                   ('edit','agent','shared-agent','owner','chat','2025-02-01','2025-02-01'),
+                   ('event','agent','shared-agent','owner','chat','2025-01-01','2025-01-01'),
+                   ('switch','agent','shared-agent','owner','chat','2025-02-10','2025-02-10'),
+                     ('receipt','agent','shared-agent','owner','chat','2025-02-10','2025-02-10'),
+                     ('different','agent','shared-agent','owner','chat','2025-02-11','2025-02-11'),
+                   ('unrelated','agent','shared-agent','owner','chat','2025-02-12','2025-02-12'),
+                   ('current','agent','shared-agent','owner','chat','2025-03-01','2025-03-01');
+            WITH messages(session_id,seq,day,text) AS (VALUES
+                ('initial',1,'2025-01-01','Harbour Finch sold 12 cobalt cups at $9 each.'),
+                ('edit',1,'2025-02-01','Make me a workbook for Harbour Finch.'),
+                ('edit',3,'2025-02-02','We actually sold 15 cups. Could you update the workbook?'),
+                ('event',1,'2025-01-01','The Harbour Finch library pop-up opens on 22 January.'),
+                ('event',3,'2025-01-02','The library event moved to 24 February.'),
+                ('switch',1,'2025-02-10','Make me a workbook for Harbour Finch.'),
+                ('switch',3,'2025-02-11','copper heron actually sold 99 cups.'),
+                ('switch',5,'2025-02-12','We actually sold 88 cups.'),
+                  ('receipt',1,'2025-02-10','Make me a workbook for Harbour Finch.'),
+                  ('receipt',3,'2025-02-11','Actually, the till slip shows 16 cobalt cups. The basket count was right.'),
+                  ('different',1,'2025-02-11','Make me a workbook for Harbour Finch.'),
+                  ('different',3,'2025-02-12','Actually, the till slip shows copper heron sold 55 cups.'),
+                ('unrelated',1,'2025-02-12','Make me a workbook for Harbour Finch.'),
+                ('unrelated',3,'2025-02-12','We actually sold 77 umbrellas.'))
+            INSERT INTO runtime_session_messages(session_id,sequence,message_id,message_json)
+              SELECT session_id,seq,'msg-'||seq,json_object('role','user','source','narad','internal',0,'compact',0,
+                  'content',text,'timestamp',day||'T12:00:00Z') FROM messages;
+            """;
+        cmd.ExecuteNonQuery();
+        var hits = fixture.Repository.SearchHistory(locator, locator, "owner", "current", "Brief me on Harbour Finch.", true);
+        Assert.Contains("16 cobalt cups", hits[0].Content, StringComparison.Ordinal);
+        Assert.Equal("receipt", hits[0].SourceId);
+        Assert.Contains(hits, h => h.SourceId == "edit" && h.Content.Contains("15 cups", StringComparison.Ordinal));
+        Assert.Contains(hits, h => h.Content.Contains("12 cobalt cups", StringComparison.Ordinal));
+        Assert.Contains(hits, h => h.Content.Contains("24 February", StringComparison.Ordinal));
+        Assert.DoesNotContain(hits, h => h.Content.Contains("99 cups", StringComparison.Ordinal)
+            || h.Content.Contains("88 cups", StringComparison.Ordinal) || h.Content.Contains("77 umbrellas", StringComparison.Ordinal)
+            || h.Content.Contains("55 cups", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RelativeScheduleChangeTravelsWithItsOriginalSubjectAndSource()
+    {
+        using var fixture = new MemoryFixture();
+        const string locator = "shared-agent";
+        using var connection = fixture.Database.OpenCurrentConnection(locator);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO runtime_sessions(id,target_type,target_id,owner_user_id,originator,created_at,updated_at)
+            VALUES ('old','agent','shared-agent','owner','chat','2026-03-01','2026-03-01'),
+                   ('current','agent','shared-agent','owner','chat','2026-04-01','2026-04-01');
+            WITH turns(seq,utterance) AS (VALUES
+                (1,'We are discussing the Green Pavilion rehearsal.'),
+                (3,'We moved it forward by two days.'))
+            INSERT INTO runtime_session_messages(session_id,sequence,message_id,message_json)
+            SELECT 'old',seq,'msg-'||seq,json_object('role','user','source','narad','internal',0,'compact',0,
+              'content',utterance,'timestamp','2026-03-01T12:00:00Z') FROM turns;
+            """;
+        command.ExecuteNonQuery();
+        var quote = Assert.Single(fixture.Repository.SearchHistory(locator, locator, "owner", "current",
+            "When is the Green Pavilion rehearsal?", true));
+        Assert.Contains("Green Pavilion", quote.Content, StringComparison.Ordinal);
+        Assert.Contains("moved it forward by two days", quote.Content, StringComparison.Ordinal);
+        Assert.Equal("old", quote.SourceId);
+        Assert.Empty(fixture.Repository.SearchHistory(locator, locator, "owner", "current", "Amber Studio", true));
     }
 
     internal sealed class MemoryFixture : IDisposable

@@ -13,10 +13,33 @@ internal sealed partial class DefaultMemoryFactFormatter(IPlatformConfigurationP
         string date = DateTimeOffset.TryParse(fact.ObservedAt ?? fact.UpdatedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset updated)
             ? updated.ToUniversalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "date unknown";
         string prefix = fact.ObservedAt is null ? $"- {date} [{Clean(category)}] " : $"- Lookup on {date} [{Clean(category)}] ";
+        if (fact.ReplacedAt is not null)
+        {
+            string replaced = DateTimeOffset.TryParse(fact.ReplacedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var ended)
+                ? ended.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "date unknown";
+            prefix = $"- Previous, recorded {date}, replaced {replaced} [{Clean(category)}] ";
+        }
+        else if (fact.EvidenceSession is not null)
+            prefix = $"- Current, recorded {date} [{Clean(category)}] ";
+        if (fact.Category == "conversation")
+        {
+            string timestamp = DateTimeOffset.TryParse(fact.UpdatedAt, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal, out var instant)
+                ? instant.UtcDateTime.ToString("u", CultureInfo.InvariantCulture) : Clean(fact.UpdatedAt);
+            prefix = $"- {timestamp} | {Clean(fact.SourceId)} | {Clean(fact.Title)}: ";
+        }
         if (settings.NoteLength <= prefix.Length) return string.Empty;
-        string line = prefix + $"{Clean(fact.Title)}: {Clean(fact.Content)}";
+        string body = fact.EvidenceSession is not null || fact.ReplacedAt is not null
+            ? $"{Clean(fact.Title)}. Owner said “{Clean(fact.Content)}”"
+            : $"{Clean(fact.Title)}: {Clean(fact.Content)}";
+        string line = prefix + (fact.Category == "conversation" ? Clean(fact.Content) : body);
         int length = Math.Clamp(settings.NoteLength, 0, line.Length);
         if (length > 0 && char.IsHighSurrogate(line[length - 1])) length--;
+        if ((fact.Category == "conversation" || fact.EvidenceSession is not null || fact.ReplacedAt is not null) && length < line.Length && length > prefix.Length)
+        {
+            int stop = line.LastIndexOf(' ', length - 1);
+            return line[..(stop > prefix.Length ? stop : length - 1)] + "…";
+        }
         return line[..length];
     }
 
