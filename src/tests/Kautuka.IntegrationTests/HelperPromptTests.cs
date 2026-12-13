@@ -149,6 +149,17 @@ public sealed class HelperPromptTests
     }
 
     [Fact]
+    public void RecalledLookupUsesItsOriginalDateAndDirectsCurrentQuestionsBackToTheSource()
+    {
+        var fact = new InjectedMemoryFact("agent", "helper", "Acme agreement", "Net 30", "general",
+            "2026-12-05T10:00:00Z", ObservedAt: "2026-11-01T10:00:00Z");
+        var text = new SourceAwareMemoryContextBuilder(new DefaultMemoryFactFormatter()).Build([fact]);
+        Assert.Contains("check the source again", text, StringComparison.Ordinal);
+        Assert.Contains("Lookup on 2026-11-01", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("2026-12-05", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void HundredRankedNotesYieldFirstTenCleanBoundedDatedLines()
     {
         var facts = Enumerable.Range(0, 100).Reverse().Select(index => new InjectedMemoryFact("agent", "a", "## Title\n\0", $"Fact {index:D3} " + new string('x', 500), "bad\ncategory", DateTimeOffset.UnixEpoch.AddDays(index).ToString("O"))).ToArray();
@@ -177,8 +188,10 @@ public sealed class HelperPromptTests
             new("old", "agent", "helper", "owner", "Invoice reference", exact, "general", "model", 0.9,
                 "2025-01-01T00:00:00Z", "2025-01-01T00:00:00Z"),
         ];
-        AgentMemorySearchHit[] matches = [new("new", 0.1, ""), new("old", 1.0, "")];
-        var ranked = ChatMemoryAssembler.OrderFacts(facts, matches).Select(fact => new InjectedMemoryFact(
+        using var fixture = new ChatMemoryAssemblerTests.MemoryFixture();
+        fixture.Repository.UpsertMemoryFacts("helper", facts);
+        var ranked = fixture.Repository.Search("helper", "helper", "owner", "invoice reference", 0.6, 10, [])
+            .Select(fact => new InjectedMemoryFact(
             fact.TargetType, fact.TargetId, fact.Title, fact.Content, fact.Category, fact.UpdatedAt)).ToArray();
         var config = new FixedConfiguration(new MemorySettings { MaxInjectedFacts = 1 });
         string notes = new SourceAwareMemoryContextBuilder(new DefaultMemoryFactFormatter(config), config).Build(ranked);

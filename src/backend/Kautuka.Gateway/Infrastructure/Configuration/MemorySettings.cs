@@ -10,6 +10,11 @@ internal sealed class MemorySettings
     /// Enables experimental embedding generation for persisted memory facts.
     /// When false, facts are still extracted and stored, but vectors are not generated.
     /// </summary>
+    public string? EmbeddingModelId { get; init; }
+    public string? EmbeddingIndexKey { get; init; }
+    public string EmbeddingStatus { get; init; } = "building";
+    public double EmbeddingCutoff { get; init; } = 2;
+
     public bool EmbeddingsEnabled { get; init; }
 
     /// <summary>

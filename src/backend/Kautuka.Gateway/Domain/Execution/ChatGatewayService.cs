@@ -40,6 +40,7 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
     private readonly ISessionCompactionService sessionCompactionService;
     private readonly IRuntimeEventPublisher runtimeEventPublisher;
     private readonly IGatewayApprovalStore approvalStore;
+    private readonly IRuntimeEventHistoryReader eventHistory;
     private readonly MemoryExtractionJobStore memoryExtractionJobs;
 
     public ChatGatewayService(
@@ -62,7 +63,8 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         IRunWaitStateStore runWaitStateStore,
         ISessionCompactionService sessionCompactionService,
         IRuntimeEventPublisher runtimeEventPublisher,
-        IGatewayApprovalStore approvalStore)
+        IGatewayApprovalStore approvalStore,
+        IRuntimeEventHistoryReader eventHistory)
     {
         this.sessions = sessions;
         this.sessionLifecycleService = sessionLifecycleService;
@@ -84,6 +86,7 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         this.sessionCompactionService = sessionCompactionService;
         this.runtimeEventPublisher = runtimeEventPublisher;
         this.approvalStore = approvalStore;
+        this.eventHistory = eventHistory;
         memoryExtractionJobs = new MemoryExtractionJobStore(state.Database, TimeProvider.System);
     }
 
@@ -139,6 +142,18 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         GatewaySession session = string.IsNullOrWhiteSpace(sessionId)
             ? await sessionLifecycleService.CreateSessionAsync(targetType, targetId, userId ?? string.Empty, cancellationToken, source).ConfigureAwait(false)
             : await sessionLifecycleService.EnsureSessionAsync(targetType, targetId, sessionId, userId ?? string.Empty, cancellationToken, source).ConfigureAwait(false);
+        string? note = ExplicitMemory.ReadCommand(message);
+        string? choiceMessageId = requestedUserMessageId ?? (requestedRunId is null ? null : NaradEventBodies.BuildUserMessageId(requestedRunId, requestedRunId));
+        if (allowMemoryWrites && targetType == "agent"
+            && !string.IsNullOrWhiteSpace(userId) && session.OwnerUserId == userId
+            && assetIds.Count == 0 && workspaceFilePaths.Count == 0
+            && (source?.ToUpperInvariant() is null or "CHAT" or "WEB" or "BROWSER" or "SLACK" or "TELEGRAM" or "CHANNEL" or "NARAD")
+            && (note is not null || ReferencedMemory.HasChoice(session, message, choiceMessageId)))
+        {
+            var events = await SaveExplicitMemoryAsync(session, message, note, requestedRunId, requestedUserMessageId, source, cancellationToken).ConfigureAwait(false);
+            foreach (var item in events) yield return item;
+            yield break;
+        }
         // /compact shortcut: inline the response without entering the agent loop
         if (SessionCompactionService.IsCommand(message))
         {
@@ -305,11 +320,6 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         };
 
         bool captureMessageContent = state.SystemSettings.CaptureMessageContent;
-        IReadOnlyList<InjectedMemoryFact> memoryFacts;
-        using (GatewayFailureDiagnostics.BeginCapture(captureMessageContent))
-        {
-            memoryFacts = await memoryAssembler.AssembleAsync(targetType, targetId, continuationApprovalResponse.Reason, userId, cancellationToken).ConfigureAwait(false);
-        }
         sessions.TryGetSession(sessionId, out GatewaySession? continuationSession);
 
         AgentContinuationRequest? continuationRequest = null;
@@ -348,6 +358,13 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         requestContext = (requestContext ?? new AgentRequestContext()) with { CaptureMessageContent = captureMessageContent };
         string originalUserMessage = RunUserMessageResolver.Resolve(state.AgentDefinitionStore, sessions,
             targetId, sessionId, waitState?.RunId ?? continuationApprovalResponse.RunId, continuationApprovalResponse.ToolCallId) ?? string.Empty;
+        var savedBehavior = AgentRuntimeFactory.DeserializeEffectiveBehavior(continuationRequest?.EffectiveBehaviorJson);
+        IReadOnlyList<InjectedMemoryFact> memoryFacts = [];
+        if ((savedBehavior?.PromptSnapshot?.Notes ?? savedBehavior?.MemoryContext) is null && originalUserMessage.Length > 0)
+        {
+            using var capture = GatewayFailureDiagnostics.BeginCapture(captureMessageContent);
+            memoryFacts = await memoryAssembler.AssembleAsync(targetType, targetId, originalUserMessage, userId, cancellationToken).ConfigureAwait(false);
+        }
         IAsyncEnumerable<NaradPersistedEvent> stream =
             agentChatService.StreamAsync(targetId, sessionId, userId, "hitl", originalUserMessage, null, [], [], memoryFacts, continuationApprovalResponse, continuationRequest, requestContext, cancellationToken);
 
@@ -397,7 +414,7 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
                         sessionId,
                         originalUserMessage,
                         done.Result.Response,
-                        captureMessageContent);
+                        captureMessageContent, waitState?.RunId ?? continuationApprovalResponse.RunId ?? continuationRun.Id);
                 }
 
                 if (waitState is not null)
@@ -562,7 +579,7 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         if (queueFacts)
         {
             QueueFactExtraction(result.TargetType, result.TargetId, sessionId, userMessage, result.Response,
-                captureMessageContent ?? GatewayFailureDiagnostics.CaptureEnabled(state.SystemSettings.CaptureMessageContent));
+                captureMessageContent ?? GatewayFailureDiagnostics.CaptureEnabled(state.SystemSettings.CaptureMessageContent), run.Id);
         }
     }
 

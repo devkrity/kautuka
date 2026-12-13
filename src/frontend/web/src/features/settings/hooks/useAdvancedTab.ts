@@ -79,6 +79,7 @@ type AdvancedSettingsDraft = {
   noteLength: string;
   noteCategories: string;
   compaction: Partial<Record<CompactionField, string>>;
+  embeddingModelId: string;
   sessionCompactionModelId: string;
 };
 
@@ -187,6 +188,7 @@ function buildDraft(settings: AdvancedSettingsEntry): AdvancedSettingsDraft {
     noteLength: String(settings.memory.noteLength ?? ''),
     noteCategories: settings.memory.noteCategories ?? '',
     compaction: Object.fromEntries(compactionFields.map(([key, , fallback]) => [key, String(settings.memory[key] ?? fallback)])),
+    embeddingModelId: settings.memory.embeddingModelId ?? '',
     sessionCompactionModelId: settings.memory.sessionCompactionModelId ?? '',
   };
 }
@@ -259,6 +261,7 @@ export function useAdvancedTab() {
   const [noteLength, setNoteLength] = useState('');
   const [noteCategories, setNoteCategories] = useState('');
   const [compaction, setCompaction] = useState<Partial<Record<CompactionField, string>>>({});
+  const [embeddingModelId, setEmbeddingModelId] = useState('');
   const [sessionCompactionModelId, setSessionCompactionModelId] = useState('');
   const [baselineDraft, setBaselineDraft] = useState<AdvancedSettingsDraft | null>(null);
 
@@ -307,6 +310,7 @@ export function useAdvancedTab() {
     setNoteLength(draft.noteLength);
     setNoteCategories(draft.noteCategories);
     setCompaction(draft.compaction);
+    setEmbeddingModelId(draft.embeddingModelId);
     setSessionCompactionModelId(draft.sessionCompactionModelId);
   };
 
@@ -368,7 +372,8 @@ export function useAdvancedTab() {
       noteLength,
       noteCategories,
       compaction,
-      sessionCompactionModelId,
+      embeddingModelId,
+    sessionCompactionModelId,
     }),
     [
       captureMessageContent,
@@ -409,6 +414,7 @@ export function useAdvancedTab() {
       noteLength,
       noteCategories,
       compaction,
+      embeddingModelId,
       sessionCompactionModelId,
       structuredJsonMinObservations,
       structuredJsonStrictPromotionThreshold,
@@ -482,6 +488,7 @@ export function useAdvancedTab() {
         'injectionTokenBudget',
         'noteLength',
         'noteCategories',
+        'embeddingModelId',
         'sessionCompactionModelId',
       ]) || (baselineDraft !== null && JSON.stringify(baselineDraft.compaction) !== JSON.stringify(currentDraft.compaction)),
     }),
@@ -566,6 +573,7 @@ export function useAdvancedTab() {
       ...((noteLength || baselineDraft?.noteLength) ? { noteLength: Number.parseInt(noteLength, 10) } : {}),
       ...((noteCategories || baselineDraft?.noteCategories) ? { noteCategories } : {}),
       ...Object.fromEntries(compactionFields.map(([key]) => [key, Number(compaction[key])])),
+      embeddingModelId: embeddingModelId.trim() || null,
       sessionCompactionModelId: sessionCompactionModelId.trim() || null,
     },
   });
@@ -678,6 +686,7 @@ export function useAdvancedTab() {
       result?.message,
       noteLength,
       noteCategories,
+      embeddingModelId,
       sessionCompactionModelId,
     ]
   );
@@ -729,6 +738,7 @@ export function useAdvancedTab() {
     maxInjectedFacts,
     injectionTokenBudget,
     compaction,
+    embeddingModelId,
     sessionCompactionModelId,
     systemSettings,
     kautukaSettings,
@@ -779,6 +789,7 @@ export function useAdvancedTab() {
     setMaxInjectedFacts,
     setInjectionTokenBudget,
     setCompaction,
+    setEmbeddingModelId,
     setSessionCompactionModelId,
     save,
     noteLength,

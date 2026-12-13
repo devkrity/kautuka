@@ -4,6 +4,14 @@
 
 Use [Development workflow](../development/workflow.md) for a source checkout. Development state is user-scoped and separate from production appliance state.
 
+## Keep the host awake while plugged in
+
+This optional setting lets the screen turn off while Kautuka stays available. Battery power follows the host's normal sleep policy. Choose the setting on the physical host.
+
+- **Windows** — Right-click the Kautuka tray icon and select **Keep awake while plugged in**. Select it again to turn it off. The installer registers a background task so the setting also works after the tray closes and across restarts.
+- **Linux** — Run `sudo bash ./kautuka-install-linux.sh --keep-awake on`. Use `off` to remove it or `status` to see whether it is enabled. The setting survives reboot. While plugged in, systemd shows Kautuka as a sleep inhibitor and may ask you to override it when you manually suspend.
+- **macOS source launcher** — Start with `npm run launch -- --keep-awake`. For future launches, set `KAUTUKA_KEEP_AWAKE_ON_POWER=1` in the launch environment. Stop the launcher to release its request. Omit the flag and unset the variable to return to normal sleep.
+
 ## Windows appliance
 
 `Kautuka.Installer.exe` is the supported Windows entry point. It checks/enables WSL prerequisites, preserves reboot-resume state, resolves a release, imports the appliance into the selected Windows directory, starts the appliance, and waits for `http://localhost:20229` before reporting success.
@@ -94,6 +102,27 @@ Build a Linux-only signed preview with `scripts/build-release-assets.sh --linux-
 Keep Linux-only build artifacts private for verification. Published Preview releases include both Linux and Windows install assets under the same release tag.
 
 On a fresh signed Linux appliance, pass `--web-port 23084` to publish WebHost on a different localhost port. Manager saves the port in its systemd user unit. The default is `20229`. The container listener and its egress rules stay the same.
+
+### Open the Linux web UI from another device
+
+On a trusted private network, answer **yes** when the installer asks whether other devices should be able to open the web UI. It prints the LAN URL to open on your laptop. Pressing Enter keeps the UI on the Linux host. For unattended installation, add `--allow-lan` to your normal install command.
+
+For an **already installed** signed appliance, download the installer containing the LAN option and run the following on the Linux server. This only changes network access and needs no reinstall or data migration.
+
+```bash
+sudo bash ./kautuka-install-linux.sh --configure-lan auto
+```
+
+Use the printed URL, for example `http://192.168.1.20:20229`. The installer detects a custom published port. On a machine with several interfaces, replace `auto` with the server's private IPv4 address. Rerun the command if DHCP changes that address. To return to local-only access:
+
+```bash
+sudo bash ./kautuka-install-linux.sh --configure-lan off
+```
+
+WebHost uses HTTP in this configuration. Choose LAN access only on a trusted network. The installer starts a systemd socket on the selected address and forwards connections to the existing loopback publication. It adds a subnet-scoped rule when firewalld or UFW is active. With a custom firewall, allow the printed source subnet and destination address/port in that firewall. The local UI, readiness probes and updates continue to use loopback.
+
+For immediate access with an older installer, run `ssh -N -L 23084:127.0.0.1:20229 user@linux-server` on your laptop and open `http://127.0.0.1:23084` there. Substitute the server's published port if it differs.
+
 
 The host recovery helper sets `KAUTUKA_APPLIANCE_VERIFY=1` when booting a candidate for verification. This holds the existing admission and worker fences for the lifetime of the process while leaving health checks available. Gateway's readiness check can still call CredentialsHost's authenticated health RPC.
 

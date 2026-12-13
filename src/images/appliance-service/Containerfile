@@ -1,7 +1,8 @@
 ARG RUNTIME_BASE
 FROM ${RUNTIME_BASE}
 
-RUN microdnf -y install ca-certificates libatomic libicu openssl-libs tzdata zlib \
+# The Native AOT services use the OpenSSL 3 ABI. Fedora 45 defaults to OpenSSL 4.
+RUN microdnf -y install ca-certificates libatomic libicu 'libssl.so.3()(64bit)' tzdata zlib \
     && microdnf clean all
 
 ARG SERVICE_ROLE

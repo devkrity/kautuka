@@ -27,6 +27,24 @@ internal sealed partial class GatewayState
         }
     }
 
+    internal void PersistMemorySearchState(string modelId, IReadOnlyDictionary<string, string> values)
+    {
+        lock (settingsWriteLock)
+        {
+            using var connection = new SqliteConnection(database.ConnectionString);
+            connection.Open();
+            using var transaction = connection.BeginTransaction(deferred: false);
+            var active = connection.ExecuteScalar<long>("""
+                SELECT COUNT(*) FROM system_settings WHERE
+                  (key='memory.embedding_model_id' AND json_extract(value_json,'$')=@modelId)
+                  OR (key='memory.embeddings_enabled' AND json_extract(value_json,'$')='true')
+                """, new { modelId }, transaction);
+            if (active != 2) return;
+            foreach (var setting in values) UpsertSetting(connection, transaction, setting.Key, setting.Value);
+            transaction.Commit();
+        }
+    }
+
     internal static string GetAgentOwnerNoticesSettingKey(string agentId) => "agent.owner_notices." + agentId;
 
     internal void ClearAgentOwnerNotices(string agentId)

@@ -276,6 +276,10 @@ internal partial class SqlitePlatformConfigurationProvider
         var defaults = new MemorySettings();
         return new MemorySettings
         {
+            EmbeddingModelId = NormalizeOptionalSetting(LoadSetting(connection, "memory.embedding_model_id")),
+            EmbeddingIndexKey = LoadSetting(connection, "memory.embedding_index_key"),
+            EmbeddingStatus = LoadSetting(connection, "memory.embedding_status") ?? "building",
+            EmbeddingCutoff = LoadDouble(connection, "memory.embedding_cutoff", 2),
             EmbeddingsEnabled = string.Equals(
                 LoadSetting(connection, "memory.embeddings_enabled"),
                 "true",

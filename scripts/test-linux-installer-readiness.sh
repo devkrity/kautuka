@@ -46,6 +46,7 @@ if ! KAUTUKA_INSTALL_MANAGER_RELEASE_SOURCE_ONLY=1 bash -c '
         shift
       fi
     done
+    [[ "$target" == http://127.0.0.1:20229/* ]] || return 1
     if [[ "$target" == */api/auth/setup/status ]]; then
       printf "%s\\n" "{\"needsSetup\":true}" > "$output_path"
       printf "200"
@@ -63,7 +64,7 @@ if ! KAUTUKA_INSTALL_MANAGER_RELEASE_SOURCE_ONLY=1 bash -c '
   }
   sleep() { :; }
 
-  wait_for_web_ui kautuka http://127.0.0.1:20229 20
+  wait_for_web_ui kautuka http://127.0.0.1:20229 20 false "" false "" http://192.168.1.11:20229
   polls="$(cat "$polls_file")"
   [[ "$polls" -eq 3 ]] || { echo "expected to poll readiness until every service was active, got $polls polls" >&2; exit 1; }
 
@@ -86,5 +87,6 @@ grep -Fq 'Preparing first-use connector runtime (an image may need to download):
 grep -Fq 'Core runtime is ready (lifecycle=agents_pending; manager=healthy).' "$output"
 grep -Fq 'Verified web UI at: http://127.0.0.1:20229' "$output"
 grep -Fq 'FIRST-RUN SETUP acknowledgement requested for http://127.0.0.1:20229' "$output"
+grep -Fq 'FIRST-RUN SETUP acknowledgement requested for http://192.168.1.11:20229' "$output"
 
 echo 'Linux installer readiness wait passed (HTTP availability did not bypass core readiness).'

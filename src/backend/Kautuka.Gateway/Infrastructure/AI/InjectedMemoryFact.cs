@@ -6,4 +6,5 @@ internal sealed record InjectedMemoryFact(
     string Title,
     string Content,
     string Category,
-    string UpdatedAt);
+    string UpdatedAt,
+    string? ObservedAt = null);

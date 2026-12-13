@@ -758,7 +758,7 @@ internal sealed record GatewayMemorySettingsResponse(
     int CompactionRecentExchanges,
     int CompactionSummaryTokens,
     string? SessionCompactionModelId,
-    int? NoteLength = null, string? NoteCategories = null);
+    int? NoteLength = null, string? NoteCategories = null, string? EmbeddingModelId = null, string? EmbeddingStatus = null);
 
 internal sealed record GatewayProviderCatalogItem(
     string Type,
@@ -980,7 +980,8 @@ internal sealed record GatewayMemoryFactPayload(
     string UpdatedAt,
     string? SessionId);
 
-internal sealed record GatewayMemoriesResponse(GatewaySession[] Sessions, GatewayMemoryFactPayload[] Facts);
+internal sealed record SkippedMemoryExtraction(string? SessionId, int Count);
+internal sealed record GatewayMemoriesResponse(GatewaySession[] Sessions, GatewayMemoryFactPayload[] Facts, SkippedMemoryExtraction[]? SkippedExtractions = null);
 
 internal sealed record GatewayChatRunResponse(
     string Response,

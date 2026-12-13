@@ -371,6 +371,15 @@ async function main() {
   }
 
   process.stdout.write("[launch-kautuka] starting services...\n");
+  if (process.platform === "darwin" &&
+      (process.argv.includes("--keep-awake") || process.env.KAUTUKA_KEEP_AWAKE_ON_POWER === "1")) {
+    const assertion = spawn("/usr/bin/caffeinate", ["-s", "-w", String(process.pid)], { stdio: "inherit" });
+    assertion.on("error", error => process.stderr.write(`Could not enable keep-awake: ${error.message}\n`));
+    assertion.on("exit", code => {
+      if (!shuttingDown && code !== 0) process.stderr.write("The macOS keep-awake request ended early.\n");
+    });
+    assertion.unref();
+  }
   if (process.platform === "linux") {
     linuxNacHookStage = stageLinuxDevelopmentNacHook(repoRoot, process.env);
     process.stdout.write("[launch-kautuka] staged isolated Linux development NAC OCI hook for Manager.\n");

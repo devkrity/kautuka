@@ -47,7 +47,7 @@ export const MemoriesPage: React.FC = () => {
       <PageIntro
         kicker="Memory Workspace"
         title="Memories"
-        description="Search through past conversations and view long-term facts that agents remember between sessions."
+        description="See what each helper remembers. In chat, say 'Remember that…' to save a fact, or 'Remember this' after a lookup."
       />
 
       <div className="workspace-grid-fill grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)]">
@@ -86,6 +86,25 @@ export const MemoriesPage: React.FC = () => {
 
             return (
               <>
+                {!!memoriesData.skippedExtractions?.length && (
+                  <Alert>
+                    <p>After you deleted a note, this helper skipped older suggestions to keep it from coming back. Open the conversation to review them.</p>
+                    <ul>
+                      {memoriesData.skippedExtractions.map(({ sessionId, count }) => {
+                        const session = memoriesData.sessions.find(item => item.id === sessionId);
+                        return (
+                          <li key={sessionId ?? 'unknown'}>
+                            {count} {count === 1 ? 'note' : 'notes'} · {session ? (
+                              <button type="button" className="underline" onClick={() =>
+                                navigate(`/workspace/${encodeURIComponent(selectedId)}?sessionId=${encodeURIComponent(session.id)}`)
+                              }>{session.title || 'Open conversation'}</button>
+                            ) : 'Source conversation unavailable'}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </Alert>
+                )}
                 <FactTimeline
                   selectedName={selectedName}
                   facts={factsTimeline}

@@ -368,7 +368,8 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
                 item.Confidence,
                 item.CreatedAt,
                 item.UpdatedAt,
-                item.SessionId))]);
+                item.SessionId))],
+            targetType == "agent" ? state.ListSkippedMemoryExtractions(targetId, ownerUserId) : []);
     }
 
     public bool DeleteMemoryFact(string factId)
@@ -383,7 +384,6 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
             return false;
         }
 
-        _ = state.MemoryStore.Remove(factId);
         EnqueueEmbeddingReconciliation(AgentMemoryEmbeddingOperation.Delete, existingFact);
         return true;
     }
@@ -399,6 +399,8 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
         {
             Title = title,
             Content = content,
+            Source = content != existing.Content && existing.Source.StartsWith(ReferencedMemory.SourcePrefix, StringComparison.Ordinal)
+                ? ReferencedMemory.EditedSourcePrefix + existing.Source : existing.Source,
             Category = category,
             UpdatedAt = Timestamp(),
         };

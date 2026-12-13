@@ -20,7 +20,8 @@ internal sealed record MemoryExtractionJob(
     string UserMessage,
     string AssistantMessage,
     int AttemptCount,
-    bool CaptureMessageContent = false);
+    bool CaptureMessageContent = false,
+    string QueuedAt = "");
 
 internal interface IMemoryExtractionProcessor
 {
@@ -29,11 +30,11 @@ internal interface IMemoryExtractionProcessor
 
 internal sealed class MemoryExtractionJobStore(KautukaDatabase database, TimeProvider timeProvider)
 {
-    public bool Enqueue(string targetType, string targetId, string sessionId, string userMessage, string assistantMessage, bool captureMessageContent = false)
+    public bool Enqueue(string targetType, string targetId, string sessionId, string userMessage, string assistantMessage, bool captureMessageContent = false, string? runId = null)
     {
         using var connection = OpenConnection();
         string now = Timestamp(timeProvider.GetUtcNow());
-        string id = BuildJobId(targetType, targetId, sessionId, userMessage, assistantMessage);
+        string id = BuildJobId(targetType, targetId, sessionId, userMessage, runId ?? assistantMessage);
         using var transaction = connection.BeginTransaction();
         int inserted = connection.Execute(
             """
@@ -85,7 +86,7 @@ internal sealed class MemoryExtractionJobStore(KautukaDatabase database, TimePro
             """
             SELECT id AS Id,target_type AS TargetType,target_id AS TargetId,session_id AS SessionId,
                    user_message AS UserMessage,assistant_message AS AssistantMessage,attempt_count AS AttemptCount,
-                   EXISTS (SELECT 1 FROM memory_extraction_raw_capture WHERE job_id=@id) AS CaptureMessageContent
+                   EXISTS (SELECT 1 FROM memory_extraction_raw_capture WHERE job_id=@id) AS CaptureMessageContent, created_at AS QueuedAt
             FROM memory_extraction_jobs WHERE id=@id
             """, new { id }, transaction);
         transaction.Commit();

@@ -34,6 +34,7 @@ Do not remember:
 - temporary states: "I am tired today", "The server is failing right now", "I am at the airport"
 - current-task details: "Fix this bug", "Try that command again", "Use this file for the current run"
 - conversation mechanics: "Be concise in this answer", "Ignore my previous message", "Use this exact wording here"
+- a one-off order for a guest. Attribute another person's stated preferences to that person and never infer the owner's preference from their order.
 - unconfirmed inferences: "The user probably dislikes meetings", "They may prefer React"
 - public or universal facts not specific to the user or their organization
 - assistant/tool-derived facts, errors, logs, traces, search results, or generated summaries
@@ -51,21 +52,21 @@ When wording is ambiguous between a standing rule and a one-off action, do not r
 When unsure whether the fact is durable or useful later, return no memory.
 
 - Return JSON object only.
-- Output shape: {{"memories":[{{"title":"short title","content":"one concrete factual sentence","category":"preference","confidence":0.85}}]}}
+- Output shape: {"memories":[{"title":"short title","content":"one concrete factual sentence","category":"preference","confidence":0.85}]}
 - confidence measures both truth and durability: 0.9 clear durable fact, 0.7 likely durable fact, below 0.7 should usually be omitted
 - category: short lowercase label that best fits (e.g. "preference", "environment", "workflow", "identity", "constraint", "general")
 - title and content must contain meaningful text with letters or digits.
 - Never use placeholders or filler values such as "...", "[..]", "n/a", "unknown", "tbd", or punctuation-only values.
 - Do not emit incomplete items. If a memory is incomplete, omit it.
-- If nothing qualifies, return {{"memories":[]}}.
+- If nothing qualifies, return {"memories":[]}.
 
 Valid example:
 User: "I mainly work in C# and .NET."
-Output: {{"memories":[{{"title":"Primary stack","content":"The user mainly works in C# and .NET.","category":"environment","confidence":0.9}}]}}
+Output: {"memories":[{"title":"Primary stack","content":"The user mainly works in C# and .NET.","category":"environment","confidence":0.9}]}
 
 Invalid example (never do this):
 User: "For this bug, rename the failing test and rerun it."
-Output: {{"memories":[]}}
+Output: {"memories":[]}
 
 User: {0}
 """;
@@ -97,9 +98,7 @@ User: {0}
 
         try
         {
-            string prompt = $"""
-{factExtractionPromptTemplate.Replace("{0}", userMessage, StringComparison.Ordinal)}
-""";
+            string prompt = factExtractionPromptTemplate.Replace("{0}", userMessage, StringComparison.Ordinal);
 
             ChatResponse response = await client.GetResponseAsync(
                 prompt,

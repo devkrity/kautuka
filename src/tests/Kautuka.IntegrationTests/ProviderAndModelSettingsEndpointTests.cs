@@ -1400,6 +1400,7 @@ internal sealed class ProviderModelFixture : IAsyncDisposable
             if (Unavailable) throw new RpcException(new Status(StatusCode.Unavailable, "Manager unavailable."));
             object response = request switch
             {
+                NetworkAccessCheckOutboundRequest check => CheckOutbound(check),
                 NetworkAccessProviderPermissionRequest permission => EnsurePermission(permission),
                 NetworkAccessProviderTestRequest begin => Begin(begin),
                 NetworkAccessProviderTestEndRequest end => End(end),
@@ -1407,6 +1408,19 @@ internal sealed class ProviderModelFixture : IAsyncDisposable
             };
             return new(Task.FromResult((TResponse)response), Task.FromResult(new Metadata()), () => Status.DefaultSuccess, () => new Metadata(), () => { });
         }
+        private NetworkAccessCheckOutboundResponse CheckOutbound(NetworkAccessCheckOutboundRequest request)
+        {
+            var decision = controller.EvaluateOutboundCheck(new(request.UserId, request.AgentId, request.ConnectorId,
+                request.Host, request.Port, request.Purpose, request.CorrelationId));
+            return new()
+            {
+                Allowed = decision.Allowed,
+                Reason = decision.Reason,
+                RequestId = decision.RequestId ?? string.Empty,
+                OpenInternetBadge = decision.OpenInternetBadge
+            };
+        }
+
         private NetworkAccessProviderTestResponse Begin(NetworkAccessProviderTestRequest request)
         {
             testUser = request.Actor.UserId;

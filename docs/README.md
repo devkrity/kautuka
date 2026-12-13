@@ -90,6 +90,7 @@ Each concern has one canonical explanation. Other pages link to it rather than r
 - [Narad as one protocol (Kautuka-first, extractable)](plans/narad-one-protocol.md)
 - [Governed workflow platform (SMB leader)](plans/governed-workflow-platform.md)
 - [Business-process orchestration backlog](plans/business-process-orchestration-backlog.md)
+- [Selective agent memory](plans/selective-agent-memory.md) and [embedding comparison](development/memory-embedding-comparison.md)
 - [Memory governance backlog](plans/memory-governance-backlog.md)
 - [Update orchestration hardening backlog](plans/update-orchestration-hardening.md)
 - [Windows appliance residency](plans/appliance-residency.md)

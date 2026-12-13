@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+
 import { PageState } from '@/components/layout/PageState';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -16,6 +17,7 @@ import { NetworkAccessLimitsSection } from './NetworkAccessLimitsSection';
 import { ChannelPublicAddressSection } from './ChannelPublicAddressSection';
 import { ChannelSettingsSection } from './ChannelSettingsSection';
 
+const MemorySearchSection = lazy(() => import('./MemorySearchSection'));
 const NotePresentationSection = lazy(() => import('./NotePresentationSection').then(module => ({ default: module.NotePresentationSection })));
 const HelperSetupSection = lazy(() => import('./HelperSetupSection').then(module => ({ default: module.HelperSetupSection })));
 
@@ -76,7 +78,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     visionEnableThreshold,
     observationDecayWindowDays,
     responseCompatibilityEnabled,
-    embeddingsEnabled,
+    embeddingsEnabled, embeddingModelId, setEmbeddingModelId,
     factPersistThreshold,
     factInjectThreshold,
     maxInjectedFacts,
@@ -139,6 +141,8 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     resetNoteLimits,
     resetChanges,
   } = useAdvancedTab();
+
+
 
   const runAsync = (action: () => Promise<unknown>) => {
     action().catch((error) => {
@@ -592,29 +596,14 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
             </TabsContent>
 
             <TabsContent value="memory" className="space-y-4">
+              <Suspense fallback={<PageState message="Loading memory search settings..." />}>
+                <MemorySearchSection enabled={embeddingsEnabled} modelId={embeddingModelId} saving={saving}
+                  onSelect={id => { setEmbeddingModelId(id); setEmbeddingsEnabled(Boolean(id)); }} />
+              </Suspense>
               <Suspense fallback={<PageState message="Loading note settings…" />}><NotePresentationSection noteLength={noteLength} noteCategories={noteCategories} onLengthChange={setNoteLength} onCategoriesChange={setNoteCategories} maximumNotes={maxInjectedFacts} tokenBudget={memoryInjectionBudget} onMaximumChange={setMaxInjectedFacts} onBudgetChange={setMemoryInjectionBudget} onRestore={() => void resetNoteLimits()} /></Suspense>
               <details className="rounded border border-border p-4">
                 <summary className="cursor-pointer text-sm font-medium">Advanced memory processing</summary>
                 <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                  <div className="rounded border border-border/70 p-3 md:col-span-2 xl:col-span-4">
-                    <label
-                      className="flex items-center gap-2 text-sm font-medium"
-                      htmlFor="embeddings-enabled"
-                    >
-                      <input
-                        id="embeddings-enabled"
-                        type="checkbox"
-                        checked={embeddingsEnabled}
-                        onChange={(e) => setEmbeddingsEnabled(e.target.checked)}
-                      />
-                      Experimental embeddings
-                    </label>
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      When turned on, saved memory facts also get background vector embeddings for
-                      experimental retrieval features. Turning this off still keeps normal fact
-                      extraction and storage working.
-                    </p>
-                  </div>
                   <Field label="Fact persist threshold" id="fact-persist-threshold">
                     <Input
                       id="fact-persist-threshold"
