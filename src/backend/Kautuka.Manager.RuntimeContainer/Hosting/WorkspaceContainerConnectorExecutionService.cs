@@ -646,7 +646,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                     : null;
                 string resultJson = ViewFileMaterializer.Materialize(
                     McpToolContractCodec.SerializeResult(result),
-                    hostWorkspacePath, viewFileOptions?.Value);
+                    hostWorkspacePath, viewFileOptions?.Value, toolCancellation);
 
                 _ = desiredStateStore.TryTransitionConnectorState(
                     connector.ConnectorId,
@@ -655,6 +655,10 @@ public sealed class WorkspaceContainerConnectorExecutionService(
 
                 return (true, resultJson, null, null);
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (OperationCanceledException)
         {

@@ -18,12 +18,13 @@ internal static class ModelTurnProgressContext
     public static IDisposable Begin(
         IRuntimeEventPublisher publisher,
         NaradEventContext context,
-        ChannelWriter<NaradPersistedEvent>? streamWriter = null)
+        ChannelWriter<NaradPersistedEvent>? streamWriter = null,
+        Func<ValueTask>? completeDeltas = null)
     {
         ArgumentNullException.ThrowIfNull(publisher);
         ArgumentNullException.ThrowIfNull(context);
         Scope? prior = current.Value;
-        current.Value = new Scope(publisher, context, streamWriter);
+        current.Value = new Scope(publisher, context, streamWriter, completeDeltas);
         return new Restore(prior);
     }
 
@@ -61,6 +62,10 @@ internal static class ModelTurnProgressContext
         {
             return;
         }
+
+        // A provider can finish inside MoveNext before the agent emits the next tool boundary.
+        if (scope.CompleteDeltas is not null)
+            await scope.CompleteDeltas().ConfigureAwait(false);
 
         scope.ActiveProgressId = null;
         scope.ActiveLabel = null;
@@ -109,9 +114,11 @@ internal static class ModelTurnProgressContext
     private sealed class Scope(
         IRuntimeEventPublisher publisher,
         NaradEventContext context,
-        ChannelWriter<NaradPersistedEvent>? streamWriter)
+        ChannelWriter<NaradPersistedEvent>? streamWriter,
+        Func<ValueTask>? completeDeltas)
     {
         public NaradEventContext Context { get; } = context;
+        public Func<ValueTask>? CompleteDeltas { get; } = completeDeltas;
 
         public int Ordinal;
 

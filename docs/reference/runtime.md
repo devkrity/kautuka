@@ -100,6 +100,10 @@ For a paired Slack owner's direct message, ChannelHost acknowledges delivery aft
 
 Ollama runs through OllamaSharp against the native `/api/chat` endpoint (not the OpenAI `/v1` shim) so thinking maps to MEAI `TextReasoningContent` and tool results serialize under OllamaSharp’s AOT JSON context. Gemini uses `Google.GenAI` against the Gemini Developer API (not `/v1beta/openai/`) so thought signatures stay on MEAI `IChatClient` for tool follow-up turns. Saved OpenAI-compat Gemini base URLs are ignored. Google.GenAI has no parallel-tool FunctionCallingConfig flag (only AUTO/ANY/NONE); when `AllowMultipleToolCalls` is on, Gateway appends one system-context sentence so Gemini will emit independent calls in one turn. The Developer API rejects blob `displayName`; Gateway strips MEAI `DataContent.Name` / `HostedFileContent.Name` on the Gemini chat client so image parts keep bytes and mime type. Before MAF session serialize, Gateway clears ephemeral `AgentRequestMessageSourceAttribution` tags that are missing from MAF’s source-gen context under Native AOT.
 
+## Office file delivery
+
+The [Office connector](../../mcps/kautuka-office/INSTALL.md) creates DOCX, XLSX, PPTX and PDF downloads through the standard connector file result. Bind it with agent-file access to revise uploads. The chat retains the uploaded original and delivers a separately named revision. Download access is checked against the conversation on each request. A later unsuccessful tool action can leave a valid download alongside a mixed turn outcome.
+
 ## Configuration
 
 Runtime platform configuration is stored in SQLite normalized tables. Host bootstrap needs a small set of environment/configuration inputs before SQLite can be opened, including data roots, listen/TLS settings, and provisioned update source paths. Do not introduce `appsettings` fallback for domain settings.

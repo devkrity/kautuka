@@ -4,6 +4,22 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class ViewFileMaterializerTests
 {
+    [Fact]
+    public void CancelledToolResultLeavesWorkspaceEmpty()
+    {
+        string root = CreateWorkspaceDirectory();
+        try
+        {
+            var stopped = new CancellationToken(canceled: true);
+            Assert.Throws<OperationCanceledException>(() => ViewFileMaterializer.Materialize(ViewFileResult, root, null, stopped));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(root));
+        }
+        finally
+        {
+            Directory.Delete(root);
+        }
+    }
+
     [Theory]
     [InlineData("view-files")]
     [InlineData("hash")]
@@ -31,7 +47,7 @@ public sealed class ViewFileMaterializerTests
                 Directory.CreateDirectory(folder);
                 File.CreateSymbolicLink(Path.Combine(folder, "notes.txt"), target);
             }
-            string result = ViewFileMaterializer.Materialize(ViewFileResult, root);
+            string result = ViewFileMaterializer.Materialize(ViewFileResult, root, null, TestContext.Current.CancellationToken);
             Assert.Contains("\"unavailable\":true", result, StringComparison.Ordinal);
             Assert.DoesNotContain("\"path\"", result, StringComparison.Ordinal);
             Assert.Equal("original", File.ReadAllText(target));
@@ -63,7 +79,7 @@ public sealed class ViewFileMaterializerTests
             using var process = FileSystemLinkFixture.Start(link, outside, directoryLink: true)!;
             await process.WaitForExitAsync(TestContext.Current.CancellationToken);
             Assert.Equal(0, process.ExitCode);
-            string result = ViewFileMaterializer.Materialize(ViewFileResult, root);
+            string result = ViewFileMaterializer.Materialize(ViewFileResult, root, null, TestContext.Current.CancellationToken);
             Assert.Contains("\"unavailable\":true", result, StringComparison.Ordinal);
             Assert.Empty(Directory.EnumerateFileSystemEntries(outside));
         }
@@ -89,11 +105,11 @@ public sealed class ViewFileMaterializerTests
         string root = CreateWorkspaceDirectory();
         try
         {
-            string result = ViewFileMaterializer.Materialize(ViewFileResult, root);
+            string result = ViewFileMaterializer.Materialize(ViewFileResult, root, null, TestContext.Current.CancellationToken);
             Assert.Contains("view-files/", result, StringComparison.Ordinal);
             string path = Assert.Single(Directory.GetFiles(root, "*.txt", SearchOption.AllDirectories));
             File.WriteAllText(path, "previous");
-            result = ViewFileMaterializer.Materialize(ViewFileResult, root, new ViewFileOptions { MaxFileBytes = bytes, MaxFilesPerResult = count });
+            result = ViewFileMaterializer.Materialize(ViewFileResult, root, new ViewFileOptions { MaxFileBytes = bytes, MaxFilesPerResult = count }, TestContext.Current.CancellationToken);
             Assert.Equal(accepted ? "hello" : "previous", File.ReadAllText(path));
             Assert.Equal(!accepted, result.Contains("\"unavailable\":true", StringComparison.Ordinal));
         }
@@ -109,14 +125,14 @@ public sealed class ViewFileMaterializerTests
             const string result = """
                 {"structured_content":{"view":{"blocks":[{"type":"file","fileId":"f1","name":"notes.txt","mediaType":"text/plain"}]},"files":[{"fileId":"f1","name":"notes.txt","base64":"aGVsbG8="}]}}
                 """;
-            string stored = ViewFileMaterializer.Materialize(result, root);
+            string stored = ViewFileMaterializer.Materialize(result, root, null, TestContext.Current.CancellationToken);
             Assert.DoesNotContain("aGVsbG8=", stored, StringComparison.Ordinal);
             Assert.DoesNotContain("\"files\"", stored, StringComparison.Ordinal);
             Assert.Contains("view-files/", stored, StringComparison.Ordinal);
             string saved = Assert.Single(Directory.GetFiles(root, "notes.txt", SearchOption.AllDirectories));
             Assert.Equal("hello", File.ReadAllText(saved));
 
-            string stripped = ViewFileMaterializer.Materialize(result, hostDirectory: null);
+            string stripped = ViewFileMaterializer.Materialize(result, null, null, TestContext.Current.CancellationToken);
             Assert.Contains("\"unavailable\":true", stripped, StringComparison.Ordinal);
             Assert.DoesNotContain("aGVsbG8=", stripped, StringComparison.Ordinal);
         }
@@ -180,7 +196,7 @@ public sealed class ViewFileMaterializerTests
             Directory.CreateDirectory(viewsDir);
             File.SetUnixFileMode(viewsDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
-            string materialized = ViewFileMaterializer.Materialize(ViewFileResult, root);
+            string materialized = ViewFileMaterializer.Materialize(ViewFileResult, root, null, TestContext.Current.CancellationToken);
             Assert.Contains("view-files/", materialized, StringComparison.Ordinal);
         }
         finally
@@ -278,7 +294,7 @@ public sealed class ViewFileMaterializerTests
                 {"structured_content":{"view":{"blocks":[{"type":"file","fileId":"first"},{"type":"file","fileId":"second"}]},"files":[{"fileId":"first","name":"first.txt","base64":"aGVsbG8="},{"fileId":"second","name":"second.txt","base64":"aGVsbG8="}]}}
                 """;
             var saved = System.Text.Json.Nodes.JsonNode.Parse(ViewFileMaterializer.Materialize(result, root,
-                new ViewFileOptions { MaxFilesPerResult = 1 }))!;
+                new ViewFileOptions { MaxFilesPerResult = 1 }, TestContext.Current.CancellationToken))!;
             var blocks = saved["structured_content"]!["view"]!["blocks"]!;
             Assert.NotNull(blocks[0]!["path"]);
             Assert.True(blocks[1]!["unavailable"]!.GetValue<bool>());

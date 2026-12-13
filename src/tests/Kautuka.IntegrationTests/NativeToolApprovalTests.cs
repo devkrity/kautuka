@@ -99,24 +99,43 @@ public sealed partial class NativeToolApprovalTests
     }
 
     [Theory]
-    [InlineData(false, false, "chat")]
-    [InlineData(false, true, "chat")]
-    [InlineData(true, false, "chat")]
-    [InlineData(true, true, "chat")]
-    [InlineData(false, true, "autopilot")]
-    [InlineData(true, true, "autopilot")]
-    public async Task NormalChatPersistsNativeApprovalAndExecutesOnlyWhenApproved(bool streaming, bool approved, string source)
+    [InlineData(false, false, "chat", false)]
+    [InlineData(false, true, "chat", false)]
+    [InlineData(true, false, "chat", false)]
+    [InlineData(true, true, "chat", false)]
+    [InlineData(false, true, "autopilot", false)]
+    [InlineData(true, true, "autopilot", false)]
+    [InlineData(true, true, "chat", true)]
+    public async Task NormalChatPersistsNativeApprovalAndExecutesOnlyWhenApproved(bool streaming, bool approved, string source, bool partialDelivery)
     {
+        using var workspace = new ObservationDirectory();
         int invocations = 0;
         string toolResult = Guid.NewGuid().ToString("N");
         var provider = new ChatEntryClient(streaming, toolResult);
-        AIFunction tool = new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => { invocations++; return toolResult; }, "count"));
+        bool returnsView = streaming && source == "chat";
+        AIFunction tool = new ApprovalRequiredAIFunction(returnsView
+            ? AIFunctionFactory.Create(() =>
+            {
+                invocations++;
+                return new JsonObject
+                {
+                    ["artifacts"] = partialDelivery ? new JsonArray(
+                        new JsonObject { ["fileName"] = "kept.txt", ["text"] = "retained" },
+                        new JsonObject { ["fileName"] = ".kautuka", ["text"] = "reserved name" }) : null,
+                    ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = toolResult }),
+                    ["structured_content"] = new JsonObject
+                    {
+                        ["view"] = new JsonObject { ["viewId"] = "count-view", ["blocks"] = new JsonArray() },
+                    },
+                };
+            }, "count")
+            : AIFunctionFactory.Create(() => { invocations++; return toolResult; }, "count"));
         await using var fixture = await PersonaSettingsEndpointsTests.PersonaApiFixture.CreateAsync(services =>
         {
             services.AddSingleton<IPlatformConfigurationProvider>(new FixedConfiguration());
             services.AddSingleton(new KautukaAiClientFactory([new FakeProvider(provider)], null!));
             services.AddSingleton<IAgentToolCatalog>(new Catalogue(tool));
-            services.AddSingleton<IWorkspaceRuntimeTool>(new Workspace());
+            services.AddSingleton<IWorkspaceRuntimeTool>(new Workspace(workspace.Root));
             services.AddSingleton<IModelCapabilityService>(new Capabilities());
             services.AddSingleton<IAgentExecutionReadinessService>(new Ready());
         });
@@ -148,15 +167,41 @@ public sealed partial class NativeToolApprovalTests
         var response = new ToolApprovalResponseInfo(pending.Id, pending.ToolCallId, pending.ToolName, pending.ArgumentsJson, approved, null, RunId: pending.RunId);
         events.Clear();
         await foreach (var item in chat.StreamChatWithApprovalAsync("agent", "helper", session.Id, response, owner, cancellationToken: TestContext.Current.CancellationToken)) events.Add(item);
-        Assert.DoesNotContain(events, item => item.EventType == Narad.Contracts.NaradEventTypes.RunError);
+        if (!partialDelivery) Assert.DoesNotContain(events, item => item.EventType == Narad.Contracts.NaradEventTypes.RunError);
         Assert.Equal(approved ? 1 : 0, invocations);
         Assert.Equal(approved ? "approved" : "denied", approvals.GetById(pending.Id)!.Decision);
         sessions = fixture.Services.GetRequiredService<IGatewaySessionStore>();
         Assert.True(sessions.TryGetSession(session.Id, out GatewaySession? completed));
         IReadOnlyList<Narad.Contracts.NaradPersistedEvent> history = fixture.Services.GetRequiredService<IRuntimeEventHistoryReader>().ReadSessionHistory("helper", session.Id);
         Assert.Contains(history, item => item.EventType == Narad.Contracts.NaradEventTypes.ToolCallFinished);
-        Assert.DoesNotContain(history, item => item.EventType == Narad.Contracts.NaradEventTypes.RunError);
-        if (approved)
+        var definitions = fixture.Services.GetRequiredService<IAgentDefinitionStore>();
+        var views = definitions.ListNaradSessionHistoryFull(definitions.GetStorageLocatorKey("helper"), session.Id)
+            .Where(item => item.EventType == Narad.Contracts.NaradEventTypes.ViewOpened);
+        if (returnsView && approved)
+        {
+            JsonElement viewBody = NaradPersistedEventReader.ParseBody(Assert.Single(views));
+            Assert.Equal("count-view", viewBody.GetProperty("viewId").GetString());
+            Assert.Equal(pending.ToolCallId, viewBody.GetProperty("model").GetProperty("toolCallId").GetString());
+        }
+        else
+        {
+            Assert.Empty(views);
+        }
+        if (partialDelivery)
+        {
+            Assert.Equal(Narad.Contracts.NaradEventTypes.RunError,
+                Assert.Single(history, item => Narad.Contracts.NaradEventTypes.IsRootRunTerminalEventType(item.EventType)).EventType);
+            var finish = Assert.Single(history, item => item.EventType == Narad.Contracts.NaradEventTypes.ToolCallFinished);
+            Assert.Contains("asset_delivery_failed", NaradPersistedEventReader.ParseBody(finish).GetRawText(), StringComparison.Ordinal);
+            var assets = fixture.Services.GetRequiredService<Kautuka.Gateway.Domain.Assets.IConversationAssetStore>();
+            Assert.Equal("kept.txt", Assert.Single(assets.ListSessionAssets(session.Id, owner)).FileName);
+            Assert.DoesNotContain(completed!.Messages, message => message.Role == "assistant" && message.Content.Contains(toolResult, StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.DoesNotContain(history, item => item.EventType == Narad.Contracts.NaradEventTypes.RunError);
+        }
+        if (approved && !partialDelivery)
         {
             Assert.True(provider.SawResult);
             Assert.Contains(source == "chat" ? "You are talking with Updated person" : "on behalf of Updated person", provider.Setup, StringComparison.Ordinal);

@@ -23,6 +23,8 @@ public sealed class ApprovalContinuationDispatcherServiceTests
     [InlineData("{\"isError\":true,\"content\":[]}", "error")]
     [InlineData("{\"is_error\":true,\"content\":[]}", "error")]
     [InlineData("{\"is_error\":false,\"content\":[]}", "success")]
+    [InlineData("""{"structured_content":{"view":{"blocks":[]}}}""", "awaitsDelivery")]
+    [InlineData("""{"artifacts":[{"name":"report.txt","text":"payload"}]}""", "awaitsDelivery")]
     public async Task ApprovedToolPublishesStartBeforeTheCallAndFinishAfterItReturns(string result, string outcome)
     {
         var queue = new TestApprovalContinuationQueue();
@@ -46,12 +48,67 @@ public sealed class ApprovalContinuationDispatcherServiceTests
             await Task.Delay(150, TestContext.Current.CancellationToken);
             invoker.Release.TrySetResult();
             _ = await completion.WaitForCompletedAsync();
+            if (outcome == "awaitsDelivery")
+            {
+                Assert.Equal([Narad.Contracts.NaradEventTypes.RunResumed, Narad.Contracts.NaradEventTypes.ToolCallStarted], journal.EventTypes);
+                return;
+            }
             Assert.Equal([Narad.Contracts.NaradEventTypes.RunResumed, Narad.Contracts.NaradEventTypes.ToolCallStarted, Narad.Contracts.NaradEventTypes.ToolCallFinished], journal.EventTypes);
             var events = journal.Events.ToArray();
             Assert.Equal(outcome, events[2].Body.GetProperty("outcome").GetString());
             Assert.True(DateTimeOffset.Parse(events[2].OccurredAt, System.Globalization.CultureInfo.InvariantCulture) - DateTimeOffset.Parse(events[1].OccurredAt, System.Globalization.CultureInfo.InvariantCulture) >= TimeSpan.FromMilliseconds(100));
         }
         finally { invoker.Release.TrySetResult(); await service.StopAsync(CancellationToken.None); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RootStopCancelsApprovedToolBeforeResumeAndLetsContinuationDrain(bool beforeDispatch)
+    {
+        const string root = "approval-root";
+        var queue = new TestApprovalContinuationQueue();
+        var completion = new CapturingPublisher();
+        var journal = new RecordingToolJournal();
+        var invoker = new BlockingPackedToolInvoker("""{"result":"must never be published"}""");
+        var registry = new RunStopRegistry();
+        var orchestrator = new CapturingContinuationOrchestrator();
+        GatewayToolApprovalRequest approval = CreatePackedFetchApproval("req-stop", "call-stop", "approved");
+        var waits = new FakeRunWaitStateStore(CreatePackedApprovalWaitState(approval.Id) with { RootRunId = root });
+        using var service = new ApprovalContinuationDispatcherService(queue, new FakeApprovalStore(approval),
+            orchestrator, waits, new FakeInvocationLinkStore(), completion,
+            NullLogger<ApprovalContinuationDispatcherService>.Instance, invoker, runtimeEventPublisher: journal,
+            runStopRegistry: registry);
+        if (beforeDispatch) registry.RegisterStop(root);
+        await service.StartAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            await queue.EnqueueAsync(CreateApprovedContinuationWork(approval.Id), TestContext.Current.CancellationToken);
+            if (!beforeDispatch)
+            {
+                await invoker.Started.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+                registry.RegisterStop(root);
+            }
+            _ = await completion.WaitForCompletedAsync();
+            Assert.Equal(root, orchestrator.Request?.ApprovalResponse.RootRunId);
+            Assert.Equal(!beforeDispatch, invoker.Started.Task.IsCompleted);
+            if (beforeDispatch)
+            {
+                Assert.Empty(journal.Events);
+            }
+            else
+            {
+                var finish = Assert.Single(journal.Events, e => e.EventType == NaradEventTypes.ToolCallFinished);
+                Assert.Equal("cancelled", finish.Body.GetProperty("outcome").GetString());
+                Assert.DoesNotContain("must never be published", finish.Body.GetRawText(), StringComparison.Ordinal);
+            }
+            Assert.Equal(0, queue.FailedCount);
+        }
+        finally
+        {
+            invoker.Release.TrySetResult();
+            await service.StopAsync(CancellationToken.None);
+        }
     }
 
     private sealed class BlockingPackedToolInvoker(string result) : IPackedApprovedToolInvoker

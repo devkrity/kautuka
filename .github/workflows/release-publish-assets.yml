@@ -111,6 +111,8 @@ jobs:
 
           **Linux (x86-64)** — [Download the Linux installer](${repository_url}/releases/download/${RELEASE_TAG}/kautuka-install-linux.sh). Before running it with sudo, verify it with \`gh attestation verify ./kautuka-install-linux.sh --repo devkrity/kautuka --signer-workflow devkrity/kautuka/.github/workflows/release-build-platform-assets.yml\`. The script downloads and verifies the Linux application payload.
 
+          **Optional Office connector for Windows and Linux** — [Download Kautuka Office](${repository_url}/releases/download/${RELEASE_TAG}/kautuka-office.mcpb). Import the bundle in **Connectors**, enable it and bind it to a helper with access to Agent Files to edit attachments. The appliance installs its Python dependencies through the package proxy on first installation.
+
           ## About the other files
 
           The platform archives and signed manifest are downloaded and verified automatically by the installers and updater. Most users should not download them manually. \`kautuka-release-support.zip\` contains the license texts, third-party notices, SBOMs, component inventory, and corresponding source archives.
@@ -209,6 +211,9 @@ jobs:
           cp -a "${root}/kautuka-platform-release-${scope}/compliance/licenses" "${release_dir}/licenses"
           copy_required "${root}/kautuka-release-asset-manifest-${scope}/kautuka-release-assets.sha256" "${release_dir}/kautuka-release-assets.sha256"
           copy_required "${root}/kautuka-release-asset-manifest-${scope}/kautuka-release-assets.json" "${release_dir}/kautuka-release-assets.json"
+
+          python3 -I mcps/kautuka-office/build_mcpb.py --output "$release_dir/kautuka-office.mcpb"
+          node scripts/validate-mcpb-archive.mjs "$release_dir/kautuka-office.mcpb"
 
           find "$release_dir" -type f | sort
 

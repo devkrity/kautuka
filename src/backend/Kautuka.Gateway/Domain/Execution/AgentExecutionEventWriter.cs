@@ -126,16 +126,24 @@ internal sealed class AgentExecutionEventWriter(IRuntimeEventPublisher runtimeEv
                     JsonNode? parsed = JsonNode.Parse(opened.ViewJson);
                     if (parsed is JsonObject model)
                     {
-                        string viewId = model["viewId"]?.GetValue<string>() ?? Guid.NewGuid().ToString("N")[..12];
+                        string viewId = model["viewId"]?.GetValue<string>() ?? opened.EventId ?? Guid.NewGuid().ToString("N")[..12];
                         model["toolCallId"] = opened.ToolCallId;
                         var viewBody = new JsonObject
                         {
                             ["viewId"] = viewId,
                             ["model"] = model,
                         };
-                        await PublishAsync(
-                            NaradEventTypes.ViewOpened,
-                            JsonSerializer.SerializeToElement(viewBody, KautukaJsonContext.Default.JsonObject)).ConfigureAwait(false);
+                        JsonElement payload = JsonSerializer.SerializeToElement(viewBody, KautukaJsonContext.Default.JsonObject);
+                        if (opened.EventId is { } eventId)
+                        {
+                            lastEvent = await runtimeEventPublisher.PublishWithIdAsync(eventId, NaradEventTypes.ViewOpened,
+                                payload, context, cancellationToken).ConfigureAwait(false);
+                            await writer.WriteAsync(lastEvent, cancellationToken).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await PublishAsync(NaradEventTypes.ViewOpened, payload).ConfigureAwait(false);
+                        }
                     }
                     break;
                 }
@@ -145,7 +153,7 @@ internal sealed class AgentExecutionEventWriter(IRuntimeEventPublisher runtimeEv
                     AgentExecutionNaradToolBodies.ToolCallFinished(
                         toolResult.ToolCallId,
                         outcome: "success",
-                        resultJson: toolResult.ResultJson)).ConfigureAwait(false);
+                        resultJson: toolResult.ResultJson, fileDelivered: toolResult.FileDelivered)).ConfigureAwait(false);
                 break;
             case GatewayChatToolFailure toolFailure:
                 string toolFailureOutcome = toolFailure.Code is "cancelled" or "stopped" or "user_stopped" or "denied"

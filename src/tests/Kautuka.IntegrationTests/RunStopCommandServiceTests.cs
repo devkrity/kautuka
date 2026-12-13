@@ -105,6 +105,98 @@ public sealed class RunStopCommandServiceTests
         Assert.True(signals.IsStopped(runId));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TerminalCommitWinsAgainstQueuedStopEvenWhenTargetIsAChild(bool child)
+    {
+        string target = child ? "child" : runId;
+        string session = child ? "child-session" : threadId;
+        RunStopCommand command = Command() with { RootRunId = target, ThreadId = session };
+        var history = new MutableHistory(RuntimeEvent(1, NaradEventTypes.RunStarted, new { }, target, session));
+        var registry = new RunStopRegistry();
+        var publisher = new RecordingPublisher(history, () => registry.IsStopped(target));
+        var service = new RunStopCommandService(history, publisher, registry);
+        CancellationToken token = TestContext.Current.CancellationToken;
+
+        Task<RunStopCommandStatus> stop;
+        using (await RunStopCommandService.EnterDecisionAsync(runId, token))
+        {
+            stop = service.RequestStopAsync(command, token).AsTask();
+            Assert.False(stop.IsCompleted);
+            history.Append(RuntimeEvent(2, NaradEventTypes.RunFinished, new { }, target, session));
+        }
+
+        Assert.Equal(RunStopCommandStatus.AlreadyTerminal, await stop.WaitAsync(token));
+        Assert.False(registry.IsStopped(target));
+        Assert.Empty(publisher.Published);
+    }
+
+    [Fact]
+    public async Task AcceptedStopCancelsQueuedDeliveryAndSurvivesRegistryLoss()
+    {
+        var history = new MutableHistory(RuntimeEvent(1, NaradEventTypes.RunStarted, new { }));
+        var registry = new RunStopRegistry();
+        var publisher = new RecordingPublisher(history, () => registry.IsStopped(runId));
+        var service = new RunStopCommandService(history, publisher, registry);
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using var signal = RunStopCommandService.ObserveStop(runId, "child", registry, history);
+        using var execution = CancellationTokenSource.CreateLinkedTokenSource(token, signal.Token);
+
+        Assert.Equal(RunStopCommandStatus.Accepted, await service.RequestStopAsync(Command(), token));
+        Assert.Equal(RunStopCommandStatus.AlreadyRequested, await service.RequestStopAsync(Command(), token));
+        Assert.Single(publisher.Published);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            using IDisposable decision = await RunStopCommandService.EnterDecisionAsync(runId, execution.Token);
+        });
+        Assert.False(token.IsCancellationRequested);
+        registry.Clear(runId);
+        Assert.False(registry.IsStopped(runId));
+        using var restored = RunStopCommandService.ObserveStop(runId, "child", new RunStopRegistry(), history);
+        using var unrelated = RunStopCommandService.ObserveStop("other", "other", registry, history);
+        Assert.True(restored.IsCancellationRequested);
+        Assert.False(unrelated.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task ChildStopDoesNotCancelParentOrSiblingAndReplaysOnlyForTarget()
+    {
+        var history = new MutableHistory(
+            RuntimeEvent(1, NaradEventTypes.RunStarted, new { }),
+            RuntimeEvent(2, NaradEventTypes.RunStarted, new { }, "child", "child-session"));
+        var registry = new RunStopRegistry();
+        var publisher = new RecordingPublisher(history, () => registry.IsStopped("child"));
+        var service = new RunStopCommandService(history, publisher, registry);
+        using var parent = RunStopCommandService.ObserveStop(runId, runId, registry, history);
+        using var sibling = RunStopCommandService.ObserveStop(runId, "other-child", registry, history);
+        using var child = RunStopCommandService.ObserveStop(runId, "child", registry, history);
+        Assert.Equal(RunStopCommandStatus.Accepted, await service.RequestStopAsync(
+            Command() with { ThreadId = "child-session", RootRunId = "child", Channel = "thread_command" },
+            TestContext.Current.CancellationToken));
+        Assert.True(child.IsCancellationRequested);
+        Assert.False(parent.IsCancellationRequested);
+        Assert.False(sibling.IsCancellationRequested);
+        var restarted = new RunStopRegistry();
+        using var replayParent = RunStopCommandService.ObserveStop(runId, runId, restarted, history);
+        using var replayChild = RunStopCommandService.ObserveStop(runId, "child", restarted, history);
+        Assert.True(replayChild.IsCancellationRequested);
+        Assert.False(replayParent.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task ChatStopCannotTargetAnotherSession()
+    {
+        var history = new MutableHistory(RuntimeEvent(1, NaradEventTypes.RunStarted, new { }));
+        var registry = new RunStopRegistry();
+        var publisher = new RecordingPublisher(history, () => registry.IsStopped(runId));
+        var service = new RunStopCommandService(history, publisher, registry);
+        Assert.Equal(RunStopCommandStatus.NotFound, await service.RequestStopAsync(
+            Command() with { ThreadId = "other" }, TestContext.Current.CancellationToken));
+        Assert.Empty(publisher.Published);
+        Assert.False(registry.IsStopped(runId));
+    }
+
     private static RunStopCommand Command()
         => new("agent-1", threadId, runId, "user-1", "Admin User", "chat");
 

@@ -24,7 +24,8 @@ internal static class AgentExecutionNaradToolBodies
         string? resultJson = null,
         string? toolName = null,
         string? code = null,
-        string? message = null)
+        string? message = null,
+        bool fileDelivered = false)
     {
         _ = toolName;
         JsonElement? response = null;
@@ -42,6 +43,15 @@ internal static class AgentExecutionNaradToolBodies
             }
         }
 
-        return NaradEventBodies.ToolCallFinished(toolCallId, outcome, response, code, message);
+        JsonElement body = NaradEventBodies.ToolCallFinished(toolCallId, outcome, response, code, message);
+        if (!fileDelivered)
+        {
+            return body;
+        }
+
+        // Keep the Gateway receipt outside the tool-controlled response.
+        var receipt = JsonObject.Create(body)!;
+        receipt["fileDelivered"] = true;
+        return JsonSerializer.SerializeToElement(receipt, KautukaJsonContext.Default.JsonObject);
     }
 }

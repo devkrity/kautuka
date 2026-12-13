@@ -232,7 +232,7 @@ public sealed class GatewayAgentFileEndpointTests
         fixture.WriteWorkspaceFile(agentId, "notes.txt", "agent-notes");
         string result = Kautuka.Manager.RuntimeContainer.Hosting.ViewFileMaterializer.Materialize(
             """{"structured_content":{"view":{"blocks":[{"type":"file","fileId":"native"}]},"files":[{"fileId":"native","name":"returned.txt","base64":"aGVsbG8="}]}}""",
-            fixture.WorkspacePath(agentId, null));
+            fixture.WorkspacePath(agentId, null), null, TestContext.Current.CancellationToken);
         using JsonDocument document = JsonDocument.Parse(result);
         string relative = document.RootElement.GetProperty("structured_content").GetProperty("view").GetProperty("blocks")[0].GetProperty("path").GetString()!;
         foreach (var item in new[] { (Path: relative, Expected: "hello"), (Path: "notes.txt", Expected: "agent-notes") })

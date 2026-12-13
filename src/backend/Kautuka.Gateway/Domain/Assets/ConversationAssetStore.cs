@@ -20,7 +20,8 @@ internal sealed record AssetUploadCommand(
     long SizeBytes,
     string Origin,
     string Disposition,
-    Stream Content);
+    Stream Content,
+    string? AssetId = null);
 
 internal sealed record AssetDownloadResult(
     string FileName,
@@ -71,7 +72,7 @@ internal sealed class ConversationAssetStore(
             throw new InvalidOperationException($"Asset size must be between 1 byte and {maxAssetBytes.ToString(CultureInfo.InvariantCulture)} bytes.");
         }
 
-        string assetId = $"asset-{Guid.NewGuid():N}";
+        string assetId = command.AssetId ?? $"asset-{Guid.NewGuid():N}";
         string safeFileName = string.IsNullOrWhiteSpace(command.FileName)
             ? assetId
             : WorkspaceAttachmentUploadPolicy.NormalizeLeafFileName(command.FileName, reservedNames: reservedInternalEntryNames);

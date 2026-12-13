@@ -7,7 +7,6 @@ using System.Text.Json.Nodes;
 using System.Threading.Channels;
 
 using Kautuka.Gateway.Domain.AgentFiles;
-using Kautuka.Gateway.Domain.Assets;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Stores;
 using Kautuka.Gateway.Domain.Usage;
@@ -115,6 +114,7 @@ internal sealed partial class AgentChatService
         var assistantMessageLifecycle = new AssistantMessageLifecycle(
             BuildAssistantMessageId(rootRunId, runId, deliveryAttemptId));
         AgentExecutionEventWriter earlyEventWriter = CreateExecutionEventWriter();
+        bool paused = false;
 
         try
         {
@@ -353,13 +353,22 @@ internal sealed partial class AgentChatService
 
             bool isContinuationResume = approvalResponse is not null
                 || continuationRequest?.Enabled == true;
+            using CancellationTokenSource stopSignal = RunStopCommandService.ObserveStop(
+                rootRunId, runId, GetRunStopRegistry(), isResumeRequest ? GetRuntimeEventHistoryReader() : null);
+            CancellationToken stop = stopSignal.Token;
             AgentRuntimeResult runtimeResult;
+            using (var initialization = CancellationTokenSource.CreateLinkedTokenSource(ct, stop))
             using (GatewayFailureDiagnostics.BeginCapture(captureMessageContent))
             using (NetworkAccessContext.BeginScope(userId: userId, agentId: agentId, purpose: "agent-run", service: "ai-model"))
             {
                 try
                 {
-                    runtimeResult = await runtimeFactory.BuildAsync(agentId, sessionId, userId, stageTransitionId, memoryFacts, isContinuationResume, string.Equals(runTrigger, "workflow_test", StringComparison.Ordinal), continuationRequest?.SessionStateJson, continuationRequest?.EffectiveBehaviorJson, ct, executionSource: runTrigger, ownerQuestion: message).ConfigureAwait(false);
+                    initialization.Token.ThrowIfCancellationRequested();
+                    runtimeResult = await runtimeFactory.BuildAsync(agentId, sessionId, userId, stageTransitionId, memoryFacts, isContinuationResume, string.Equals(runTrigger, "workflow_test", StringComparison.Ordinal), continuationRequest?.SessionStateJson, continuationRequest?.EffectiveBehaviorJson, initialization.Token, executionSource: runTrigger, ownerQuestion: message).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    runtimeResult = AgentRuntimeResult.Failure(AgentRuntimeError.InitializationFailed, "Run stopped.");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
@@ -368,6 +377,20 @@ internal sealed partial class AgentChatService
                 }
             }
             RestoreRunActivity();
+            if (stop.IsCancellationRequested)
+            {
+                await foreach (NaradPersistedEvent cancelled in EmitDomainAsync(
+                                   earlyEventWriter,
+                                   StoppedRun(agentId, sessionId, new GatewayMetrics(0, 0, 0)),
+                                   runtimeEventContext,
+                                   assistantMessageLifecycle,
+                                   CancellationToken.None).ConfigureAwait(false))
+                {
+                    yield return cancelled;
+                    RestoreRunActivity();
+                }
+                yield break;
+            }
             if (!runtimeResult.IsSuccess)
             {
                 if (runtimeResult.Error != AgentRuntimeError.InitializationFailed)
@@ -457,6 +480,7 @@ internal sealed partial class AgentChatService
                 runId,
                 runStartTicks,
                 runStartedAt,
+                stopSignal,
                 ct,
                 userId,
                 runtimeEventContext,
@@ -468,6 +492,10 @@ internal sealed partial class AgentChatService
             RestoreRunActivity();
             await foreach (NaradPersistedEvent evt in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
             {
+                if (evt.EventType == NaradEventTypes.RunPaused)
+                    paused = true;
+                else if (NaradStreamObservation.IsRootTerminal(evt.EventType))
+                    paused = false;
                 yield return evt;
                 RestoreRunActivity();
             }
@@ -475,6 +503,7 @@ internal sealed partial class AgentChatService
             RestoreRunActivity();
 
             AgentRunExecutionSummary summary = await producer.ConfigureAwait(false);
+            paused = summary.Result is "pending_approval" or "waiting_on_child";
 
             GetAgentRunMetrics().RecordRunCompleted(
                 new AgentRunMetricContext(
@@ -494,12 +523,22 @@ internal sealed partial class AgentChatService
         }
         finally
         {
+            // A continuation can subscribe while the previous producer is
+            // draining the pause. Keep its signal until a terminal boundary.
+            if (!paused)
+            {
+                GetRunStopRegistry()?.Clear(runId);
+            }
             if (detachFromAmbientParent)
             {
                 Activity.Current = previousActivity;
             }
         }
     }
+
+    private static GatewayChatStreamDone StoppedRun(string agentId, string sessionId, GatewayMetrics metrics)
+        => new(new GatewayChatResult("agent", agentId, sessionId, string.Empty, false, metrics,
+            Run: new GatewayRunState(GatewayRunPhases.Stopped)));
 
     private static string BuildAgentRunSpanName(string agentNameOrId, string runTrigger)
     {
@@ -643,6 +682,7 @@ internal sealed partial class AgentChatService
         string runId,
         long runStartTicks,
         DateTimeOffset runStartedAt,
+        CancellationTokenSource stopSignal,
         CancellationToken ct,
         string? userId = null,
         NaradEventContext? runtimeEventContext = null,
@@ -654,12 +694,16 @@ internal sealed partial class AgentChatService
         using IDisposable failureCapture = GatewayFailureDiagnostics.BeginCapture(runtime.CaptureMessageContent);
         AgentRunHostCallTracer.RestoreCurrent(runActivity);
         CancellationToken callerCt = ct;
+        CancellationToken stop = stopSignal.Token;
+        string rootRunId = runtimeEventContext?.RootRunId ?? runId;
+        // Keep the channel reader on callerCt so it can drain run.cancelled.
+        using var execution = CancellationTokenSource.CreateLinkedTokenSource(callerCt, stop);
         ResolvedRunLimits limits = runLimitResolver?.ResolveForAgent(agentId)
             ?? new ResolvedRunLimits(TimeSpan.FromSeconds(300), null, null, HitlExpiryAction.Abort);
         using ActiveRunBudget runBudget = ActiveRunBudget.Start(
             limits.MaxRunDuration,
             continuationRequest?.ActiveElapsed ?? TimeSpan.Zero,
-            ct);
+            execution.Token);
         ct = runBudget.Token;
         using IDisposable nacScope = NetworkAccessContext.BeginScope(userId: userId, agentId: agentId, purpose: "agent-run", service: "ai-model");
         NetworkAccessDeniedException? aiCallNacDenial = null;
@@ -684,7 +728,7 @@ internal sealed partial class AgentChatService
         string tagPending = string.Empty;
         bool inTagThought = false;
         string? errorMsg = null;
-        string? modelToolErrorCode = null;
+        string? runErrorCode = null;
         bool continuedViaBypass = false; // retained for produce-boundary paths that still check policy auto-approve re-entry
         bool contentProgressSinceCheckpoint = false;
         int approvalRequestCount = 0;
@@ -766,6 +810,8 @@ internal sealed partial class AgentChatService
             RuntimeEventContext = runtimeEventContext!,
             MessageLifecycle = messageLifecycle,
             CompletedToolCalls = completedToolCalls,
+            GeneratedAssets = generatedAssets,
+            CheckpointGeneratedAssets = checkpointGeneratedAssets,
             Runtime = runtime,
             AgentId = agentId,
             SessionId = sessionId,
@@ -774,54 +820,65 @@ internal sealed partial class AgentChatService
             EmitToolCallStart = EmitToolCallStartAsync,
             PushAgentToolCallerScope = PushAgentToolCallerScopeAsync,
             CancellationToken = ct,
+            StopSignal = stopSignal,
             SuppressToolFailureAssistantOutput = suppressToolFailureAssistantOutput,
         };
 
-        HashSet<string>? openToolCallIds = approvalResponse is null ? null : ReadOpenToolCallIds(runtime);
-        FunctionCallContent? callerToolCall = null;
-        if (approvalResponse is not null && continuationRequest?.BoundaryType != RunWaitReasons.Child)
-        {
-            approvalResponse = PackedToolApproval.AttachPackResponses(
-                approvalStore,
-                PackedToolApproval.FindActiveWait(
-                    GetRunWaitStateStore(),
-                    approvalResponse.RequestId,
-                    approvalResponse.ContinuationRunId),
-                approvalResponse);
-            approvalResponse = await JournalPackedToolLifecycleAsync(packedIo, approvalResponse, openToolCallIds!).ConfigureAwait(false);
-            suppressToolFailureAssistantOutput = packedIo.SuppressToolFailureAssistantOutput;
-        }
-        else if (approvalResponse is { ArgumentsJson: null } && !openToolCallIds!.Contains(approvalResponse.ToolCallId))
-        {
-            // Use the checkpoint only to rebuild the call. The live session remains the model's history.
-            RunWaitState? parentWait = PackedToolApproval.FindActiveParentWaitForToolResult(GetRunWaitStateStore(), sessionId, approvalResponse);
-            callerToolCall = await ReadCallerToolCallAsync(runtime.Agent, parentWait?.SessionStateJson, approvalResponse.ToolCallId, ct).ConfigureAwait(false);
-        }
-
-        IList<ChatMessage> turnMessages = preparedUserMessage is not null && approvalResponse is null
-            ? [preparedUserMessage]
-            : await BuildTurnMessagesAsync(
-            sessionId,
-            userId,
-            message,
-            inputAssets,
-            workspaceFiles,
-            approvalResponse,
-            hasExistingSessionHistory,
-            openToolCallIds,
-            callerToolCall,
-            ct).ConfigureAwait(false);
+        bool TurnHasDeliveredFile() => packedIo.HasDeliveredToolFile
+            || ((approvalResponse is not null || continuationRequest?.Enabled == true)
+                && HasPublishedFileReceipt(rootRunId, runId));
 
         try
         {
+            ct.ThrowIfCancellationRequested();
+            HashSet<string>? openToolCallIds = approvalResponse is null ? null : ReadOpenToolCallIds(runtime);
+            FunctionCallContent? callerToolCall = null;
+            if (approvalResponse is not null && continuationRequest?.BoundaryType != RunWaitReasons.Child)
+            {
+                approvalResponse = PackedToolApproval.AttachPackResponses(
+                    approvalStore,
+                    PackedToolApproval.FindActiveWait(
+                        GetRunWaitStateStore(),
+                        approvalResponse.RequestId,
+                        approvalResponse.ContinuationRunId),
+                    approvalResponse);
+                approvalResponse = await JournalPackedToolLifecycleAsync(packedIo, approvalResponse, openToolCallIds!).ConfigureAwait(false);
+                suppressToolFailureAssistantOutput = packedIo.SuppressToolFailureAssistantOutput;
+            }
+            else if (approvalResponse is { ArgumentsJson: null } && !openToolCallIds!.Contains(approvalResponse.ToolCallId))
+            {
+                // Use the checkpoint only to rebuild the call. The live session remains the model's history.
+                RunWaitState? parentWait = PackedToolApproval.FindActiveParentWaitForToolResult(GetRunWaitStateStore(), sessionId, approvalResponse);
+                callerToolCall = await ReadCallerToolCallAsync(runtime.Agent, parentWait?.SessionStateJson, approvalResponse.ToolCallId, ct).ConfigureAwait(false);
+            }
+
+            IList<ChatMessage> turnMessages = preparedUserMessage is not null && approvalResponse is null
+                ? [preparedUserMessage]
+                : await BuildTurnMessagesAsync(
+                sessionId,
+                userId,
+                message,
+                inputAssets,
+                workspaceFiles,
+                approvalResponse,
+                hasExistingSessionHistory,
+                openToolCallIds,
+                callerToolCall,
+                ct).ConfigureAwait(false);
+
+            ct.ThrowIfCancellationRequested();
             bool stopAfterAgentToolApprovalBoundary = false;
             var packedApprovalRequests = new List<ToolApprovalRequestContent>();
 
+            var deltas = new AgentStreamDeltaWriter(
+                delta => eventWriter.WriteAsync(writer, delta, runtimeEventContext!, messageLifecycle, ct), ct);
+            await using var deltaLifetime = deltas.ConfigureAwait(false);
             using IDisposable? modelTurnScope = runtimeEventContext is { } turnContext
                 ? ModelTurnProgressContext.Begin(
                     GetRuntimeEventPublisher(),
                     turnContext,
-                    writer)
+                    writer,
+                    deltas.CompleteSegmentAsync)
                 : null;
             AgentRunHostCallTracer.RestoreCurrent(runActivity);
             await foreach (AgentResponseUpdate update in NativeApprovalBoundaryStreamDrainer.DrainAfterBoundaryAsync(
@@ -829,9 +886,13 @@ internal sealed partial class AgentChatService
                 () => stopAfterAgentToolApprovalBoundary,
                 ct).ConfigureAwait(false))
             {
+                ct.ThrowIfCancellationRequested();
                 AgentRunHostCallTracer.RestoreCurrent(runActivity);
                 foreach (AIContent content in update.Contents)
                 {
+                    if (content is not (TextContent or TextReasoningContent))
+                        await deltas.CompleteSegmentAsync().ConfigureAwait(false);
+
                     if (content is TextReasoningContent reasoning && !string.IsNullOrEmpty(reasoning.Text))
                     {
                         if (suppressToolFailureAssistantOutput)
@@ -842,7 +903,7 @@ internal sealed partial class AgentChatService
                         hasNativeThinking = true;
                         contentProgressSinceCheckpoint = true;
                         fullThinking.Append(reasoning.Text);
-                        await eventWriter.WriteAsync(writer, new GatewayChatTokenDelta(reasoning.Text, true), runtimeEventContext!, messageLifecycle, ct).ConfigureAwait(false);
+                        await deltas.WriteAsync(reasoning.Text, true).ConfigureAwait(false);
                     }
                     else if (content is TextContent textContent && !string.IsNullOrEmpty(textContent.Text))
                     {
@@ -860,7 +921,7 @@ internal sealed partial class AgentChatService
                         if (hasNativeThinking)
                         {
                             fullText.Append(textContent.Text);
-                            await eventWriter.WriteAsync(writer, new GatewayChatTokenDelta(textContent.Text, false), runtimeEventContext!, messageLifecycle, ct).ConfigureAwait(false);
+                            await deltas.WriteAsync(textContent.Text, false).ConfigureAwait(false);
                         }
                         else
                         {
@@ -872,13 +933,13 @@ internal sealed partial class AgentChatService
                             {
                                 contentProgressSinceCheckpoint = true;
                                 fullThinking.Append(thinkPart);
-                                await eventWriter.WriteAsync(writer, new GatewayChatTokenDelta(thinkPart, true), runtimeEventContext!, messageLifecycle, ct).ConfigureAwait(false);
+                                await deltas.WriteAsync(thinkPart, true).ConfigureAwait(false);
                             }
                             if (!string.IsNullOrEmpty(textPart))
                             {
                                 contentProgressSinceCheckpoint = true;
                                 fullText.Append(textPart);
-                                await eventWriter.WriteAsync(writer, new GatewayChatTokenDelta(textPart, false), runtimeEventContext!, messageLifecycle, ct).ConfigureAwait(false);
+                                await deltas.WriteAsync(textPart, false).ConfigureAwait(false);
                             }
                         }
                     }
@@ -1027,56 +1088,10 @@ internal sealed partial class AgentChatService
                             continue;
                         }
 
-                        string? workspaceRoot = null;
-                        if (workspaceTool is not null && !string.IsNullOrWhiteSpace(agentId))
-                        {
-                            try
-                            {
-                                workspaceRoot = workspaceTool.DescribeAgentWorkspace(agentId, userId).HostWorkspacePath;
-                            }
-                            catch (InvalidOperationException)
-                            {
-                                workspaceRoot = null;
-                            }
-                        }
-
-                        ChatToolResultProcessor.ProcessedToolResult processedResult = ChatToolResultProcessor.ProcessToolResult(fnResult.Result, toolName, workspaceRoot);
-
-                        string? resultJson = processedResult.ResultJson;
-                        if (processedResult.Assets.Count > 0)
-                        {
-                            IReadOnlyList<GatewayConversationAsset> newAssets = await CreateAssistantAssetsAsync(
-                                sessionId,
-                                userId,
-                                processedResult.Assets,
-                                ct).ConfigureAwait(false);
-                            if (newAssets.Count > 0)
-                            {
-                                generatedAssets.AddRange(newAssets);
-                                checkpointGeneratedAssets.AddRange(newAssets);
-                            }
-                        }
-
-                        ChatExecutionHelpers.RecordToolCallResult(completedToolCalls, resultCallId, resultJson);
-                        suppressToolFailureAssistantOutput = !ChatExecutionHelpers.CanEmitAssistantOutput(completedToolCalls);
+                        await PublishToolOutputAsync(packedIo, resultCallId, toolName, fnResult.Result).ConfigureAwait(false);
+                        suppressToolFailureAssistantOutput = packedIo.SuppressToolFailureAssistantOutput;
                         activeToolCallId = null;
                         activeToolName = null;
-
-                        await eventWriter.WriteAsync(
-                            writer,
-                            new GatewayChatToolResult(resultCallId, resultJson),
-                            runtimeEventContext!,
-                            messageLifecycle,
-                            ct).ConfigureAwait(false);
-                        if (processedResult.View is not null)
-                        {
-                            await eventWriter.WriteAsync(
-                                writer,
-                                new GatewayChatViewOpened(resultCallId, processedResult.View.ToJsonString()),
-                                runtimeEventContext!,
-                                messageLifecycle,
-                                ct).ConfigureAwait(false);
-                        }
 
                         IssuedCheckpointedContinuationResult? toolCheckpoint = await TryCreateCheckpointAsync(
                             runtime,
@@ -1128,6 +1143,7 @@ internal sealed partial class AgentChatService
                 }
             }
 
+            await deltas.CompleteSegmentAsync().ConfigureAwait(false);
             if (!suppressToolFailureAssistantOutput && !string.IsNullOrEmpty(tagPending))
             {
                 if (inTagThought) fullThinking.Append(tagPending);
@@ -1139,6 +1155,7 @@ internal sealed partial class AgentChatService
                 }
             }
 
+            ct.ThrowIfCancellationRequested();
             RemoveMalformedToolRequestsFromHistory(runtime, packedApprovalRequests);
             await runtimeFactory.SaveSessionAsync(runtime, ct).ConfigureAwait(false);
 
@@ -1192,11 +1209,16 @@ internal sealed partial class AgentChatService
                     runtimeEventContext!,
                     CancellationToken.None).ConfigureAwait(false);
             }
-            result = GetRunStopRegistry()?.IsStopped(runId) == true
+            result = stop.IsCancellationRequested
                 ? "stopped"
                 : !callerCt.IsCancellationRequested
                     ? "timed_out"
                     : "aborted";
+            if (result == "timed_out")
+            {
+                runErrorCode = "timed_out";
+                errorMsg = "The run reached its configured time limit.";
+            }
         }
         catch (OperationCanceledException)
         {
@@ -1229,7 +1251,7 @@ internal sealed partial class AgentChatService
 
             result = "failed";
             errorMsg = ex.Message;
-            modelToolErrorCode = (ex as ModelToolCallException)?.Code;
+            runErrorCode = (ex as ModelToolCallException)?.Code;
             GatewayFailureDiagnostics.Record(logger, "reply", ex, agentId, level: LogLevel.Error);
         }
         finally
@@ -1238,25 +1260,51 @@ internal sealed partial class AgentChatService
             {
                 if (!continuedViaBypass)
                 {
-                    if (errorMsg is not null)
+                    // Some providers return normally after cancellation. The winner
+                    // of this decision must be determined before checkpointing or
+                    // publishing an answer, independent of provider behaviour.
+                    using IDisposable decision = await RunStopCommandService.EnterDecisionAsync(
+                        rootRunId, CancellationToken.None).ConfigureAwait(false);
+                    if (stop.IsCancellationRequested && packedIo.ApprovalPauseCommitted)
                     {
-                        await eventWriter.WriteAsync(writer, new GatewayChatTokenDelta($"[Error: {errorMsg}]", false), runtimeEventContext!, messageLifecycle, CancellationToken.None).ConfigureAwait(false);
+                        // Stop resolves the durable approval. Its continuation owns
+                        // the tool cancellation and the single run terminal, even
+                        // when it resumes before this producer finishes draining.
+                        result = "pending_approval";
+                    }
+                    else if (stop.IsCancellationRequested)
+                    {
+                        result = "stopped";
+                        await eventWriter.WriteAsync(
+                            writer,
+                            StoppedRun(agentId, sessionId, new GatewayMetrics((int)tokenIn, (int)tokenOut,
+                                (int)Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds)),
+                            runtimeEventContext!,
+                            messageLifecycle,
+                            CancellationToken.None).ConfigureAwait(false);
+                    }
+                    else if (errorMsg is not null)
+                    {
+                        const string fileNotice = " A file was delivered before this error.";
+                        string notice = TurnHasDeliveredFile() ? fileNotice : string.Empty;
+                        await eventWriter.WriteAsync(writer, new GatewayChatTokenDelta($"[Error: {errorMsg}]{notice}", false), runtimeEventContext!, messageLifecycle, CancellationToken.None).ConfigureAwait(false);
                         GatewayRunState terminalRunState = aiCallNacDenial is not null
                             ? new GatewayRunState(
                                 GatewayRunPhases.Failed,
                                 ErrorCode: aiCallNacDenial.NaradReason,
-                                ErrorMessage: errorMsg,
+                                ErrorMessage: errorMsg + notice,
                                 Destination: aiCallNacDenial.Destination,
                                 Port: aiCallNacDenial.Port,
                                 RequestId: aiCallNacDenial.RequestId,
                                 ApprovalUrl: aiCallNacDenial.Kind == NetworkAccessDenialKind.Unavailable ? null : aiCallNacDenial.ApprovalUrl)
                             : new GatewayRunState(GatewayRunPhases.Failed,
-                                ErrorCode: modelToolErrorCode,
-                                ErrorMessage: modelToolErrorCode is null ? null : errorMsg);
+                                ErrorCode: runErrorCode,
+                                ErrorMessage: runErrorCode is not null ? errorMsg + notice
+                                    : notice.Length > 0 ? "Run failed." + notice : null);
 
                         await eventWriter.WriteAsync(
                             writer,
-                            new GatewayChatStreamDone(new GatewayChatResult("agent", agentId, sessionId, $"[{errorMsg}]", false, new GatewayMetrics(0, 0, 0), null, null, [], Run: terminalRunState)),
+                            new GatewayChatStreamDone(new GatewayChatResult("agent", agentId, sessionId, $"[{errorMsg}]{notice}", false, new GatewayMetrics(0, 0, 0), null, null, generatedAssets, Run: terminalRunState)),
                             runtimeEventContext!,
                             messageLifecycle,
                             CancellationToken.None).ConfigureAwait(false);
@@ -1265,7 +1313,8 @@ internal sealed partial class AgentChatService
                     {
                         bool unresolvedToolFailure = string.Equals(result, "completed", StringComparison.Ordinal)
                             && suppressToolFailureAssistantOutput;
-                        if (unresolvedToolFailure)
+                        bool reportMixedOutcome = unresolvedToolFailure && TurnHasDeliveredFile();
+                        if (unresolvedToolFailure && !reportMixedOutcome)
                         {
                             result = "failed";
                         }
@@ -1282,6 +1331,13 @@ internal sealed partial class AgentChatService
                             thinkingText.Length,
                             completedToolCalls.Count,
                             approvalRequestCount);
+
+                        if (reportMixedOutcome)
+                        {
+                            responseText = "A file was delivered in this turn. Another tool action failed. Check the file for the requested changes.";
+                            await eventWriter.WriteAsync(writer, new GatewayChatTokenDelta(responseText, false),
+                                runtimeEventContext!, messageLifecycle, CancellationToken.None).ConfigureAwait(false);
+                        }
 
                         bool tagBasedThinking = string.IsNullOrEmpty(thinkingText);
                         if (tagBasedThinking)
@@ -1343,7 +1399,7 @@ internal sealed partial class AgentChatService
                         }
                         else
                         {
-                            runState = unresolvedToolFailure
+                            runState = unresolvedToolFailure && !reportMixedOutcome
                                 ? new GatewayRunState(
                                     GatewayRunPhases.Failed,
                                     ErrorCode: GatewayChatToolFailure.ExecutionFailedCode,
@@ -1552,39 +1608,5 @@ internal sealed partial class AgentChatService
         => string.Equals(reason, "policy:auto", StringComparison.Ordinal)
             || string.Equals(reason, "bypass:auto", StringComparison.Ordinal);
 
-    private async Task<IReadOnlyList<GatewayConversationAsset>> CreateAssistantAssetsAsync(
-        string sessionId,
-        string? userId,
-        IReadOnlyList<ChatToolResultProcessor.PendingConversationAsset> pendingAssets,
-        CancellationToken cancellationToken)
-    {
-        var createdAssets = new List<GatewayConversationAsset>(pendingAssets.Count);
-
-        foreach (ChatToolResultProcessor.PendingConversationAsset pendingAsset in pendingAssets)
-        {
-            try
-            {
-                using var content = new MemoryStream(pendingAsset.ContentBytes, writable: false);
-                GatewayConversationAsset createdAsset = await assetStore.CreateUploadAsync(
-                    sessionId,
-                    userId,
-                    new AssetUploadCommand(
-                        pendingAsset.FileName,
-                        pendingAsset.ContentType,
-                        pendingAsset.ContentBytes.Length,
-                        "agentOutput",
-                        pendingAsset.Disposition,
-                        content),
-                    cancellationToken).ConfigureAwait(false);
-                createdAssets.Add(createdAsset);
-            }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException)
-            {
-                GatewayFailureDiagnostics.Record(logger, "reply.output-asset", ex, sessionId);
-            }
-        }
-
-        return createdAssets;
-    }
 
 }

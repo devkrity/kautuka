@@ -47,7 +47,7 @@ jobs:
         with:
           version: 0.13.6
           enable-cache: true
-          cache-dependency-glob: mcps/kautuka-web-tools/uv.lock
+          cache-dependency-glob: mcps/*/uv.lock
 
       - name: Test Python MCP web tools
         working-directory: mcps/kautuka-web-tools
@@ -55,6 +55,14 @@ jobs:
           uv python install 3.14
           uv sync --locked
           uv run --locked pytest
+
+      - name: Test and package Kautuka Office
+        working-directory: mcps/kautuka-office
+        run: |
+          uv sync --locked
+          uv run --locked pytest
+          python3 -I build_mcpb.py --output "$RUNNER_TEMP/kautuka-office.mcpb"
+          node ../../scripts/validate-mcpb-archive.mjs "$RUNNER_TEMP/kautuka-office.mcpb"
 
       - name: Test Node MCP diagnostics tool
         run: |

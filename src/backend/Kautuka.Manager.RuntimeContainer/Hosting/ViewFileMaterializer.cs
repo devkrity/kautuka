@@ -8,7 +8,11 @@ namespace Kautuka.Manager.RuntimeContainer.Hosting;
 public static class ViewFileMaterializer
 {
     public static string Materialize(string resultJson, string? hostDirectory, ViewFileOptions? options = null)
+        => Materialize(resultJson, hostDirectory, options, CancellationToken.None);
+
+    public static string Materialize(string resultJson, string? hostDirectory, ViewFileOptions? options, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(resultJson))
         {
             return resultJson;
@@ -67,6 +71,7 @@ public static class ViewFileMaterializer
                 byte[] bytes = Convert.FromBase64String(base64);
                 if (bytes.Length > options.MaxFileBytes || name.Contains('\0', StringComparison.Ordinal))
                     throw new InvalidDataException("Invalid view file size or name.");
+                cancellationToken.ThrowIfCancellationRequested();
                 if (OperatingSystem.IsWindows())
                     WindowsViewFiles.Write(hostDirectory, folder, name, bytes);
                 else if (DescriptorFiles.IsSupportedPlatform())

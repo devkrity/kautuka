@@ -207,6 +207,45 @@ public sealed class ConnectorContainerSpecBuilderTests
         Assert.Equal("canary-secret", ConnectorContainerSpecBuilder.FilterContainerEnvironment(connector.Environment)["TOKEN"]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OnlyAnAuthorizedReadOnlyLinuxMountGetsWorkspaceGroupAccess(bool persistent)
+    {
+        var connector = CreateConnector();
+        var context = CreateWorkspaceContext();
+        var identity = ConnectorContainerSpecBuilder.ResolveIdentity(connector, context, null);
+        List<string> Run(WorkspaceMcpExecutionContext mode, ContainerContext? mounted)
+            => ConnectorContainerSpecBuilder.BuildRun(connector, "connector-test", mode, mounted, persistent,
+                "10.247.1.30", false, identityContext: context);
+        foreach (WorkspaceMcpExecutionContext mode in new[]
+        {
+            WorkspaceMcpExecutionContext.Isolated,
+            WorkspaceMcpExecutionContext.Unspecified,
+            WorkspaceMcpExecutionContext.AgentSandbox,
+        })
+        {
+            List<string> denied = Run(mode, context);
+            Assert.DoesNotContain("--group-add=0", denied);
+            Assert.DoesNotContain("--volume", denied);
+        }
+
+        const WorkspaceMcpExecutionContext files = WorkspaceMcpExecutionContext.IsolatedWithAgentFiles;
+        Assert.DoesNotContain("--group-add=0", Run(files, null));
+        List<string> authorized = Run(files, context);
+        AssertOption(authorized, "--user", "65532:65532");
+        AssertOption(authorized, "--cap-drop", "ALL");
+        Assert.Contains("--read-only", authorized);
+        Assert.Contains("no-new-privileges", authorized);
+        Assert.Contains($"{context.HostWorkspacePath}:{context.ContainerWorkspacePath}:ro", authorized);
+        Assert.Equal(OperatingSystem.IsLinux(), authorized.Contains("--group-add=0", StringComparer.Ordinal));
+        string prior = ConnectorContainerSpecBuilder.ComputeFingerprint(connector, identity.UserId, identity.AgentId,
+            "isolated-with-agent-files", identity.Kind, identity.Egress);
+        string current = ConnectorContainerSpecBuilder.ComputeWorkloadFingerprint(connector, identity, files);
+        Assert.Equal(OperatingSystem.IsLinux(), current != prior);
+        Assert.Contains($"kautuka.spec-fingerprint={current}", authorized);
+    }
+
     [Fact]
     public void V7_23_ConnectorMountMustStayUnderConfiguredWorkspaceBaseRoot()
     {

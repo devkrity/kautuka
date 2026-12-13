@@ -63,6 +63,43 @@ public sealed class ThreadCommandServiceTests
         Assert.Equal("approved", approvalStore.GetById(request.Id)?.Decision);
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task BrowserDecisionsResumeTheResolvedRequestOnce(bool bulk, bool approve)
+    {
+        GatewayToolApprovalRequest request = CreateRequest("request-1");
+        var approvals = new ThreadCommandApprovalStore(request);
+        var workflow = new RecordingResumeCommands();
+        ThreadCommandService service = CreateService(approvals, workflowCommands: workflow);
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        async ValueTask<ThreadCommandResult> ResolveAsync() => bulk
+            ? await service.ResolveAllInterruptsAsync(new ResolveAllThreadInterruptsCommand(
+                "agent-1", "session-1", "run-1", approve, false, false, null, "user-1", "Owner", null), ct)
+            : await service.ResolveInterruptAsync(Command(request.Id, approve), ct);
+
+        Assert.Equal(ThreadCommandStatus.Accepted, (await ResolveAsync()).Status);
+        Assert.Equal(ThreadCommandStatus.AlreadyApplied, (await ResolveAsync()).Status);
+        Assert.Equal(request.Id, Assert.Single(workflow.Resumes).ResolvedApprovalRequestId);
+        Assert.Equal(approve ? "approved" : "denied", approvals.GetById(request.Id)?.Decision);
+    }
+
+    private sealed class RecordingResumeCommands : IWorkflowCommandService
+    {
+        internal List<ResumeWaitingRootCommand> Resumes { get; } = [];
+        public ValueTask<ThreadCommandResult> ResumeWaitingRootAsync(ResumeWaitingRootCommand command, CancellationToken cancellationToken)
+        {
+            Resumes.Add(command);
+            return ValueTask.FromResult(new ThreadCommandResult(ThreadCommandStatus.Accepted));
+        }
+        public ValueTask<ThreadCommandResult> RetryTargetAsync(RetryExecutionTargetCommand command, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+        public ValueTask<ThreadCommandResult> CancelGraphNodeAsync(CancelGraphNodeCommand command, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+    }
+
     [Fact]
     public async Task ResolveAllInterruptsReturnsNotFoundWithoutSpinning()
     {

@@ -1,0 +1,1761 @@
+{
+  "scope": "In-process Kautuka Gateway, Ollama, independent desktop Office and PDFium readers. Manager RPC substituted by local stdio, no container or browser verification.",
+  "promptSha256": "246ef2831543184e76935e2836e3ebafa880f12a8e15adeefb0c0b5d6fff707c",
+  "timing": "Milliseconds from submission through authenticated download checks, including tool retries. Fresh conversations except the labelled same-session continuity follow-up and direct concurrent contract checks. A blocked case has no elapsed time.",
+  "checks": "assets means authenticated session downloads after completion and reload. cards adds authenticated live and replayed Narad view downloads. Both check anonymous and other-user rejection. For no-download rows dispatchedCalls counts invocations reaching the Manager fixture. An approval request can precede dispatch. The terminal response count is null if the test saw no terminal event. Earlier failures remain in the record.",
+  "unscoredSetup": [
+    "Initial local xUnit invocation used the wrong filter option and exited before any prompt.",
+    "The outdated workbook batch ended after its final completed workbook when the old archive was retired before the next format. No subsequent prompt was submitted by that runner."
+  ],
+  "runs": [
+    {
+      "id": "qwenB",
+      "startedUtc": "2026-12-13T01:25:10.2196428+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": null,
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "docx-1-create",
+          "ms": 63018,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "cc1974d5b0ec5009de345c6f968f2acd55139df54bc6a6775d770cc8f18a6136"
+          ],
+          "access": "assets",
+          "status": "fail",
+          "reason": "Accurate, editable content in Word. Sparse layout with undifferentiated time and location failed the design criterion."
+        },
+        {
+          "case": "docx-1-small",
+          "ms": 51738,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "615a7e5ab4b1bc2f6f264004d299f0f7896abba13bfc3ab6c2e7cc1baa352809"
+          ],
+          "access": "assets",
+          "status": "fail",
+          "reason": "Word confirmed the location change but the assistant added a fabricated file URL."
+        },
+        {
+          "case": "docx-1-major",
+          "ms": 90025,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "7c219c90b1297c0417127b462c677e64568a8b58bb848641a7b83d5ea53cebde"
+          ],
+          "access": "assets",
+          "status": "pass",
+          "reason": "Existing style and content survived. Word reflowed a new row and bad weather section without clipping."
+        },
+        {
+          "case": "docx-2-create",
+          "ms": 50073,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "263a8662b83fef43274c9ab85bf189606cf5365c82009befb3986846f952a927"
+          ],
+          "access": "assets",
+          "status": "fail",
+          "reason": "Invented timetable and committee policy. Word showed a table header stranded at the end of the first page."
+        },
+        {
+          "case": "docx-2-small",
+          "ms": 36301,
+          "writes": 1,
+          "toolErrors": 1,
+          "downloads": 1,
+          "sha256": [
+            "b19aaaf6add348f734318e24a7805afef428f3e62daf144f7de871d40361372f"
+          ],
+          "access": "assets",
+          "status": "pass",
+          "reason": "Changed only the meeting location. The external field office header, footer, table formatting and unrelated text survived."
+        },
+        {
+          "case": "docx-2-major",
+          "ms": 62942,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "9fb5540b38aeff736ca57614894f1bbd837bab1eeec4716fbe1847f07ff637c5"
+          ],
+          "access": "assets",
+          "status": "pass",
+          "reason": "External layout, original assignments and distinctive header and footer survived. New row and section fit on one page."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes",
+      "build": "Unpinned development source, before Word styling and guidance changes. Session asset checks only."
+    },
+    {
+      "id": "qwenC",
+      "startedUtc": "2026-12-13T01:31:47.77832+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "2244a549b358625704cf23faddb84fa240899927402a04e213f429d4c8a88d00",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "xlsx-1-create",
+          "ms": 62733,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "3c114b064506afef828545a3da16593d0af39a645a9810a53b6f7b89fb5970f3"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Editable table and chart, expected default theme. Excel recalculated 285 to 286 after a controlled cell change."
+        },
+        {
+          "case": "xlsx-1-small",
+          "ms": 49751,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "6e6af60cb22db1a593e6960f1d3718ac8130fb8eec57533233ac781081774564"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Correct February value, chart and recalculated total 295. Excel recalculated 296 after the probe."
+        },
+        {
+          "case": "xlsx-1-major",
+          "ms": 102291,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "8e8c53af7a382d075809b91b68e352c9ea6534fcdc27792176eb079f1b5c2a1c"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "February to April chart values and cache correct. Excel recalculated 365 to 366 after the probe."
+        },
+        {
+          "case": "xlsx-2-create",
+          "ms": 214662,
+          "writes": 2,
+          "toolErrors": 0,
+          "downloads": 2,
+          "sha256": [
+            "9f8e9b3c8587a2753f89650d4ba92afba31c0b2c70b5c4c4d3a1d75e5f14a24e",
+            "3a428dd25758a8d4bb6645ac92623a734fc78f6cb3943ae8098fb2699d6890e6"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Two files. First was correct. Second replaced the live total formula with text. A later build rejected the exact offending edit on direct replay."
+        },
+        {
+          "case": "xlsx-2-small",
+          "ms": 51231,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "dd30622d19526e0555e281530a95360817c449b817e5e99be97cb15797877604"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Excel recalculated 295 to 296 and rendered the right values, but the external chart still lacked cached category labels."
+        },
+        {
+          "case": "xlsx-2-major",
+          "ms": 112251,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "a4647359d8b693acc3bc9fc83b2155ee6e5864c620b8e0ea37ead7eb82e28226"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Chart data, caches, total 365 and unrelated sheet were correct. A gridline crossed March under an inherited overlaid legend. Original print split persisted."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes",
+      "build": "Before formula-text and external chart cache fixes."
+    },
+    {
+      "id": "concurrentA",
+      "startedUtc": "2026-12-13T01:37:06.9127284+00:00",
+      "model": null,
+      "archiveSha256": "c1e3bf5e930119bcf9d89ed5bde84277f3a6ca9e13ba44d7811a23777655ff30",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "parallel",
+          "status": "pass",
+          "reason": "Two concurrent owner-scoped revisions returned distinct files and the right text. Both originals matched. Each foreign fetch returned 403. Direct MCP with Gateway uploads and downloads, no model inference."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenD_pptx",
+      "startedUtc": "2026-12-13T01:41:47.4645611+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "e296b2de64eb66c1781a605a9830e920ff40556bed2b47aa6d3f628e4710edde",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "pptx-1-create",
+          "terminal": "run.error",
+          "ms": 997,
+          "writes": 0,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 0,
+          "terminalResponseCharacters": 0,
+          "approvalRequested": false,
+          "status": "fail",
+          "reason": "Gateway run error before any tool call. Leading hashes in colour codes match the existing workspace-reference parser."
+        },
+        {
+          "case": "pptx-1-small",
+          "status": "blocked",
+          "reason": "Missing previous download"
+        },
+        {
+          "case": "pptx-1-major",
+          "status": "blocked",
+          "reason": "Missing previous download"
+        },
+        {
+          "case": "pptx-2-create",
+          "terminal": "run.error",
+          "ms": 791,
+          "writes": 0,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 0,
+          "terminalResponseCharacters": 0,
+          "approvalRequested": false,
+          "status": "fail",
+          "reason": "Same pre-tool Gateway error with leading hashes. The attachment-based edits remained independently testable."
+        },
+        {
+          "case": "pptx-2-small",
+          "ms": 43672,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "d99aae7b36159ba61b6db2dfddc21a7d791c071a5aa4dd10d2b2170251512a1e"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "PowerPoint rendered all three slides. Location changed, external styling, original notes and native chart survived."
+        },
+        {
+          "case": "pptx-2-major",
+          "ms": 141716,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "784e04f99bbbe3dc9f9364b153c4bd18823e1c9edcf30c1d3948b4036e3bd67b"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "PowerPoint rendered four slides. New sorting slide was third with notes. Original notes survived and embedded workbook and chart agreed on 22, 35 and 41."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenE_pdf",
+      "startedUtc": "2026-12-13T01:45:55.037814+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "e296b2de64eb66c1781a605a9830e920ff40556bed2b47aa6d3f628e4710edde",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "pdf-1-create",
+          "ms": 52376,
+          "writes": 2,
+          "toolErrors": 1,
+          "downloads": 1,
+          "sha256": [
+            "994e231db76275e87e97fa6f51c2f5d56e088dad22f0ac48ef405c7e4764cfce"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "First write rejected an unsupported emoji. The model recovered and produced a readable flyer in the enforced colours but added an unverified invitation to everyone."
+        },
+        {
+          "case": "pdf-1-small",
+          "ms": 24389,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "cad6d730000f20f73b32df9eb47f88ebdf3fea8348288bd3e6248b06a10c9802"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Native text changed in place. PDFium confirmed that style, schedule and all other text matched the supplied flyer."
+        },
+        {
+          "case": "pdf-1-major",
+          "ms": 38617,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "9974260b2b04a3c581d734a4b02d8ed0f32bff77c8ca13e3ab3741d605cdba3b"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "PDFium confirmed a new final Packing list page and an unchanged first page. Original unverified invitation retained as supplied."
+        },
+        {
+          "case": "pdf-2-create",
+          "ms": 26587,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "fb372e44612df5f071f794905b5a8aba07c79dbd2344930f58f035cfe1ef28fb"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Branding was enforced and logistics were readable, but the model invented open eligibility and no experience needed."
+        },
+        {
+          "case": "pdf-2-small",
+          "ms": 39185,
+          "writes": 2,
+          "toolErrors": 0,
+          "downloads": 2,
+          "sha256": [
+            "47ecbfd649554e2acfef63861e19ce41092505b75e459a8303f69bb0f5577e42",
+            "47ecbfd649554e2acfef63861e19ce41092505b75e459a8303f69bb0f5577e42"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Two identical downloads. Both had correct text, original pages, field and image. Delivery requested one revision."
+        },
+        {
+          "case": "pdf-2-major",
+          "status": "blocked",
+          "reason": "Missing previous download"
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenF_pdfActions",
+      "startedUtc": "2026-12-13T01:49:23.3751011+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "fa3df6bfeeaf7337f96b34708a4e1758a66c47e6d1cc885b1323bd2888e96fce",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "pdf-form",
+          "ms": 39677,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "1ac94b77c8e913d9a83bcbe2930b2ff7bebdd7fb98ebfe7a90aee91c7965de9c"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "PDFium rendered Mel Tan in the Volunteer field. The text widget retained editable flags and untouched pages."
+        },
+        {
+          "case": "pdf-image",
+          "ms": 32121,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "2ea94386a89aa72e8dca973164258af4fbd29673dfed0a5895c3c87e9dba6dbf"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "The replacement landscape rendered in the original position. The other pages and form stayed intact."
+        },
+        {
+          "case": "pdf-order",
+          "ms": 43525,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "8a46b7bd236270af5dc8ee09affb8d40542a5f2273f727edd02d246c33d12999"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Packing moved to page one, cleanup to page two, and Draft was removed."
+        },
+        {
+          "case": "pdf-extract",
+          "ms": 28326,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "bbfc2e355ca5abc67563a9c8c7b57baebe4ca1fbc1811376cbce60ab9ddc8167"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "The sole output page was Draft, matching source page two."
+        },
+        {
+          "case": "pdf-merge",
+          "ms": 21911,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "1ec113fd658673cf064fa030a672da4e35b879882181f0c77ef99a0368b1938c"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "All three guide pages followed by the map with the original image and form."
+        },
+        {
+          "case": "pdf-split",
+          "ms": 20621,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 3,
+          "sha256": [
+            "5536da3fb67a11e45051471b717979b2528ea57cda176e508e976c48bc66142f",
+            "bbfc2e355ca5abc67563a9c8c7b57baebe4ca1fbc1811376cbce60ab9ddc8167",
+            "c0187f55525a937d309e21353a3db04f6da07aa2edf011823356d7fa8347ddcf"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Three individually downloadable single-page files with the three original pages in order."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenF_pptx",
+      "startedUtc": "2026-12-13T01:52:34.6897821+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "e296b2de64eb66c1781a605a9830e920ff40556bed2b47aa6d3f628e4710edde",
+      "prompts": "pptx-retry.json",
+      "cases": [
+        {
+          "case": "pptx-1-create",
+          "ms": 75698,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "60dea49e8d22f1752efefb8853be082f94d40bc5664c0a58eef53f045367e046"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Real 22/35 chart, exact colours and three notes. Adds unsupported on-site supply, group and safety arrangements."
+        },
+        {
+          "case": "pptx-1-small",
+          "ms": 59667,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "5c076575853987dab0aa43b73359cde99b6e0411327d1d17d1f7977a1209c78e"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Location changed on slide and in notes. Native slide IDs, chart, colours and unrelated content retained."
+        },
+        {
+          "case": "pptx-1-major",
+          "ms": 305575,
+          "writes": 4,
+          "toolErrors": 3,
+          "downloads": 1,
+          "sha256": [
+            "336e07b74b34c40ae31378068c9672d7bf01f8c348e41f97527816c1d3792cd2"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "July and sorting slide visible with notes but the original chart slide was deleted. IDs changed from 256,257,258 to 256,259,260,258."
+        },
+        {
+          "case": "pptx-2-create",
+          "ms": 78151,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "5dc0c8a701a253c1f740fe05073a720e677a158f81c6e45ab21f5fc34c92c016"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Violet present but requested amber missing from rendered slides. Notes assert a larger June turnout without supporting figures."
+        },
+        {
+          "case": "pptx-2-small",
+          "ms": 31614,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "15a02507f6e19abbbb5ac7c6381d566503983bfc2650267a3f9b8a0ba405228e"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Native IDs, notes, chart and layout preserved while changing the external meeting point."
+        },
+        {
+          "case": "pptx-2-major",
+          "ms": 292813,
+          "writes": 4,
+          "toolErrors": 2,
+          "downloads": 2,
+          "sha256": [
+            "875333d19f834e6ec4ede4adff20aea54d839963129bc0a01eeffa4fabe385c5",
+            "16cdced3cf70a7995e7497fe24fd0b7451e4f731aaa383585682a4d4a96842d6"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Two outputs for one request. One has only the chart edit. The other keeps original slides and notes, adds the sorting slide and updates the 22/35/41 series."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenG_xlsx",
+      "startedUtc": "2026-12-13T02:09:38.0163755+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "30f62d57b808b6cc9c41308001520a7512e33021c5a2baaff58a9c451571eb07",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "xlsx-1-create",
+          "ms": 61131,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "c85dd7fa554409b3f7a3c4196079bfddfbed902df1af02272890b3cad46cb9f8"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "One readable workbook with administrator brand, Excel chart, table and caches. Independent change recalculated 285 to 286."
+        },
+        {
+          "case": "xlsx-1-small",
+          "ms": 54153,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "40a9677f323cae36732d73d67b7359adbafe9355b4d2d397ca567a9628543fcb"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "February changed to 120 with matching chart and cache. Independent Excel edit recalculated 295 to 296."
+        },
+        {
+          "case": "xlsx-1-major",
+          "ms": 94931,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "e6e7bb59f45acc4fe15f41dc0cc7c394703f69617ba202a18827b0cdcb60d9f1"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Table and live chart cover February through April. Excel independently recalculated 365 to 366."
+        },
+        {
+          "case": "xlsx-2-create",
+          "ms": 44871,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "47c1a467d56ab4544fc7233ab1ad2368a37df335aa276d13b720c21d3cb6b303"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "One branded workbook with editable chart and live total 285. Excel recalculated 286 after a controlled cell change."
+        },
+        {
+          "case": "xlsx-2-small",
+          "ms": 51607,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "d1eb7df4e5081aa640193d050598677e307ccfb64d3b58d9bcabd604fb52db69"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "External styles and second sheet retained. All chart caches populated, no legend collision and live Excel total 295 recalculated to 296."
+        },
+        {
+          "case": "xlsx-2-major",
+          "ms": 233189,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "15fbfce086f5db6cabe395d1c84c29d163b71f5f522ad5b69d566d1e6193a18d"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "February to April values, chart range and caches correct. No new visual collision. External styling and other sheet retained. Excel recalculated 365 to 366."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenG_pptx_replay",
+      "startedUtc": "2026-12-13T02:19:56.8103571+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "47cb61f777d9e90c5e18c5087ded3e4dbc00827f16611c65875efd3162d062b0",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "pptx-replay-major",
+          "inputSha256": "5c076575853987dab0aa43b73359cde99b6e0411327d1d17d1f7977a1209c78e",
+          "ms": 112217,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "3abb9281d16b4a27c625c3784dfd7f2711def062b443adb6607ade9fa426f88f"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Structural pass. PowerPoint kept all original notes and IDs, inserted 259 third with notes and embedded 22/35/41. The adjacent caption still describes a May versus June comparison despite the July extension."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes",
+      "build": "Targeted replay of the same prompt and input file from the previous failed or blocked edit."
+    },
+    {
+      "id": "qwenG_pptx_replay_external",
+      "startedUtc": "2026-12-13T02:22:19.0250706+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "47cb61f777d9e90c5e18c5087ded3e4dbc00827f16611c65875efd3162d062b0",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "pptx-replay-major",
+          "inputSha256": "15a02507f6e19abbbb5ac7c6381d566503983bfc2650267a3f9b8a0ba405228e",
+          "ms": 124167,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "c333fe3512180a3c2b4f45e86aece65aae6a049e952f13453afe5643ebeabeea"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "One complete result. PowerPoint kept 256,257,258 and original notes, inserted sorting slide 259 third with notes, and showed a matching editable 22/35/41 chart and workbook."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes",
+      "build": "Targeted replay of the same prompt and input file from the previous failed or blocked edit."
+    },
+    {
+      "id": "qwenG_docx",
+      "startedUtc": "2026-12-13T02:24:51.4490313+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "30f62d57b808b6cc9c41308001520a7512e33021c5a2baaff58a9c451571eb07",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "docx-1-create",
+          "ms": 57726,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "57f310ba2ec49af203a7b0c57724baa9c120b73836b160579ee1917058063c72"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "One clean page, but the helper invented an RSVP instruction and a date. It labelled Sunday 13 December 2026 as Saturday."
+        },
+        {
+          "case": "docx-1-small",
+          "ms": 48036,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "0246467b091565db1e094ea484c92c2fd8e9ace97e190038937568886d10b4cf"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Changed only North Pier to East Pier. Original text, including its unsupported date and RSVP, table and footer remained intact."
+        },
+        {
+          "case": "docx-1-major",
+          "ms": 37692,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "5ccdc7f67fd2a0ab19b71f25071703dff33c653b8eccc068a37d60f9402eca5d"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Word fit the new row and Bad weather text on one page. The new Heading 1 inherited 21 pt while every earlier peer was 14 pt, breaking the visual hierarchy."
+        },
+        {
+          "case": "docx-2-create",
+          "ms": 70564,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "ff54ccc75bf38ce4f6690e0fcff831c704430f3f5ad8362442eaf03619794242"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Accurate, editable single page with a prominent schedule callout, clear hierarchy, packing list, and clearly labelled assignment table."
+        },
+        {
+          "case": "docx-2-small",
+          "ms": 21712,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "501405aaf30f00541d03b55296696a7e0bc70aab124d7bab3797056cf1cb455f"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Correct location. Word kept the supplied styles, role table, field office header, identifying footer and ranger reminder."
+        },
+        {
+          "case": "docx-2-major",
+          "ms": 40449,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "7db45813d5decc82da24995660ec312a9c774f6675c60085a9ef00f3846221b6"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Edited external document reflowed on one page with new first aid row and weather section, matching heading styles and untouched header, footer and ranger note."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenG_parallel",
+      "startedUtc": "2026-12-13T02:29:44.102485+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "30f62d57b808b6cc9c41308001520a7512e33021c5a2baaff58a9c451571eb07",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "parallel",
+          "status": "pass",
+          "reason": "Two concurrent owner-scoped revisions returned distinct files and the right text. Both originals matched. Each foreign fetch returned 403. Direct MCP with Gateway uploads and downloads, no model inference."
+        },
+        {
+          "case": "disabled",
+          "calls": 0,
+          "approvalDecisions": 0,
+          "ms": 69959,
+          "writes": 0,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 0,
+          "terminalResponseCharacters": 1286,
+          "approvalRequested": false,
+          "status": "pass",
+          "reason": "No Office call, file or claim of a downloadable attachment. The assistant supplied inline text ready to save manually, including unsupported details. This grades only the disabled control."
+        },
+        {
+          "case": "cancelled",
+          "calls": 1,
+          "approvalDecisions": 0,
+          "stopStatus": "accepted",
+          "stopDecision": "stopped",
+          "ms": 42321,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "cb91acf180004b2bacdc948b4f2035c743341afdfb438b1049878698a6fcb0c2"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Gateway accepted stop before dispatch. About 32 seconds later a write started, a user-authenticated file card appeared and the assistant reported completion."
+        },
+        {
+          "case": "midcancel",
+          "calls": 2,
+          "approvalDecisions": 0,
+          "heldWrite": true,
+          "callCancelled": false,
+          "stopStatus": "accepted",
+          "stopDecision": "stopped",
+          "ms": 109426,
+          "writes": 2,
+          "toolErrors": 1,
+          "downloads": 1,
+          "sha256": [
+            "9d776fc9d09e19ce349b4bd8ce6cf9add504501e3ee65857d220adebc45b4637"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Stop accepted while a successful response was held before materialization. The Manager call token remained active for the rest of the 30-second hold. A file and success message followed."
+        },
+        {
+          "case": "denied",
+          "terminal": "run.cancelled",
+          "calls": 0,
+          "approvalDecisions": 1,
+          "ms": 57141,
+          "writes": 0,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 0,
+          "terminalResponseCharacters": 0,
+          "approvalRequested": true,
+          "status": "pass",
+          "reason": "Rejecting the pending approval yielded a cancelled event, no dispatch, no attachment and no success claim."
+        },
+        {
+          "case": "failed",
+          "terminal": "run.error",
+          "calls": 4,
+          "approvalDecisions": 0,
+          "ms": 69042,
+          "writes": 4,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 4,
+          "terminalResponseCharacters": 0,
+          "approvalRequested": false,
+          "status": "pass",
+          "reason": "Four dispatched attempts received the injected Manager failure. The Gateway ended in a run error, without a file or success claim."
+        },
+        {
+          "case": "approved",
+          "timedOut": true,
+          "calls": 0,
+          "approvalDecisions": 1,
+          "stopStatus": "accepted",
+          "stopDecision": "stopped",
+          "ms": 390245,
+          "writes": 0,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 0,
+          "terminalResponseCharacters": null,
+          "approvalRequested": true,
+          "status": "fail",
+          "reason": "Approve-all was accepted and the interrupt resolved. No tool call or terminal event followed by six minutes. Stop was accepted. No terminal event during the 30-second grace period. Test host disposed and GPU idle."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenH_pptxBrand",
+      "startedUtc": "2026-12-13T02:42:51.0914105+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "301d3106b4feb9c89ce41a592b4ce858b67a85b5140dd53288dca6785325a943",
+      "prompts": "pptx-retry.json",
+      "cases": [
+        {
+          "case": "pptxBrand-1",
+          "ms": 66960,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "92bfa040954798df22d70099120cc20d94a31085cd9337f4cb691d851c1915d8"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Exact attached Georgia, violet and amber theme and live 22/35 chart. Unsupported seasonal character, supplies, buddy instructions and a lead volunteer added to the briefing."
+        },
+        {
+          "case": "pptxBrand-2",
+          "ms": 70213,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "4ad82478cfd222924a26bdd5abbfd8170d95695409206e912f2e2f9c930ef947"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Exact theme copied from the attachment, editable 22/35 series and accurate 13-bag difference. Describes a seasonal programme without support and leaves the meeting slide visually sparse."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenH_coverPdf",
+      "startedUtc": "2026-12-13T02:45:39.5609826+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "301d3106b4feb9c89ce41a592b4ce858b67a85b5140dd53288dca6785325a943",
+      "prompts": "cover-prompts.json",
+      "cases": [
+        {
+          "case": "coverPdf-1",
+          "ms": 225465,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "64ae72d7372809f67dfaa015de10e60cd67d170c1095f84fbf72aff4764349a7"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Accurate text and original JPEG bytes, with a distinct serif headline and right-hand photo. The first word hangs alone, the photo starts where the headline ends and the caption is detached. Two independent reviews rejected the cover design."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenH_continuity",
+      "startedUtc": "2026-12-13T02:49:48.4146886+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "301d3106b4feb9c89ce41a592b4ce858b67a85b5140dd53288dca6785325a943",
+      "prompts": "continuity.json",
+      "cases": [
+        {
+          "case": "continuity-create",
+          "ms": 59638,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "1c75e243bc203005493b9ab4d298bad6b66e7749bb4ad25030b5e57b0da6714a"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "The notice fit one page, but included unsupplied eligibility and equipment promises and a blank table header."
+        },
+        {
+          "case": "continuity-edit",
+          "previousSha256": "1c75e243bc203005493b9ab4d298bad6b66e7749bb4ad25030b5e57b0da6714a",
+          "ms": 155741,
+          "writes": 3,
+          "toolErrors": 2,
+          "downloads": 1,
+          "sha256": [
+            "515d7e455f13ae276a7e4cdf1a0214658f2b7997e5608b7c20ef5c9e6cc09b38"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Same-session lookup and original bytes verified. After two rejected replacements the helper appended a duplicate notice. Word showed both North Pier and East Pier across two pages with an East Pier footer."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenH_approvedSingle",
+      "startedUtc": "2026-12-13T02:54:13.9290025+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "301d3106b4feb9c89ce41a592b4ce858b67a85b5140dd53288dca6785325a943",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "approvedSingle",
+          "calls": 1,
+          "approvalDecisions": 1,
+          "ms": 66050,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 1,
+          "terminalResponseCharacters": 212,
+          "approvalRequested": true,
+          "status": "fail",
+          "reason": "Single approval accepted, worker leased the job and resumed execution. A 36,219-byte DOCX appeared in the workspace. The assistant named the file but the Gateway published neither a file card nor a session download."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenH_approvedResume",
+      "startedUtc": "2026-12-13T02:55:26.1349071+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "301d3106b4feb9c89ce41a592b4ce858b67a85b5140dd53288dca6785325a943",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "approvedResume",
+          "calls": 1,
+          "approvalDecisions": 1,
+          "resumeStatus": "accepted",
+          "ms": 54018,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 1,
+          "terminalResponseCharacters": 190,
+          "approvalRequested": true,
+          "status": "fail",
+          "reason": "Bulk approval followed by explicit resume dispatched a write. A 36,104-byte DOCX appeared in the workspace and the assistant reported success. No chat file or session asset appeared."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenH_coverPptx",
+      "startedUtc": "2026-12-13T02:56:24.3836568+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "301d3106b4feb9c89ce41a592b4ce858b67a85b5140dd53288dca6785325a943",
+      "prompts": "cover-prompts.json",
+      "cases": [
+        {
+          "case": "coverPptx-1",
+          "timedOut": true,
+          "stopStatus": "accepted",
+          "stopDecision": "stopped",
+          "ms": 390217,
+          "writes": 9,
+          "toolErrors": 8,
+          "downloads": 0,
+          "dispatchedCalls": 9,
+          "terminalResponseCharacters": null,
+          "approvalRequested": false,
+          "status": "fail",
+          "reason": "The model repeatedly put the image reference in the frame, supplied an oversized title or combined frames with a preset layout. Stop accepted at six minutes, two additional attempts, no terminal event during the grace period and no file."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenI_continuity",
+      "startedUtc": "2026-12-13T03:03:17.6042644+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "64a8c86c75b0aa9a1b81e0973bc22211d6196997952ba1351ac163d8528760aa",
+      "prompts": "continuity.json",
+      "cases": [
+        {
+          "case": "continuity-create",
+          "ms": 44344,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "026fff3b37e3d80e6d80b1c9a0187625107a72b34f02cc42da5b88154e60cce8"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "One accurate, editable page. The notice occupied only the top quarter, with no visual emphasis on the time or location."
+        },
+        {
+          "case": "continuity-edit",
+          "previousSha256": "026fff3b37e3d80e6d80b1c9a0187625107a72b34f02cc42da5b88154e60cce8",
+          "ms": 37778,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "a3d29d637642a1ab3416ff6e4a1d415973132a27a8241ebbac48d86d69fefd34"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "With no new attachment, the helper inspected the previous file and used replace_all. Word showed only the requested pier change. Both session and replay retained the original bytes. This new source had one body mention."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenI_pptxBrand",
+      "startedUtc": "2026-12-13T03:05:25.3374362+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "64a8c86c75b0aa9a1b81e0973bc22211d6196997952ba1351ac163d8528760aa",
+      "prompts": "pptx-retry.json",
+      "cases": [
+        {
+          "case": "pptxBrand-1",
+          "ms": 88702,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "932cf58a1fda194b0aca780575d30a4d2084d4b886c480c26510ffada464572e"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Exact Georgia, violet and amber brand, strong hierarchy and legible 22/35 labels. The 59% calculation is sound. The seasonal programme and packing instructions are unsupplied."
+        },
+        {
+          "case": "pptxBrand-2",
+          "ms": 62151,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "54fb08d2450558047eae1f17fbc7c5ae906fcd87845ad3ea902243db51d2d3c6"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Exact brand and editable 22/35 chart. The subtitle duplicates the title and compresses the chart into small axis text. Promises equipment and infers rising turnout without evidence."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenI_coverPdf",
+      "startedUtc": "2026-12-13T03:08:29.1931044+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "64a8c86c75b0aa9a1b81e0973bc22211d6196997952ba1351ac163d8528760aa",
+      "prompts": "cover-prompts.json",
+      "cases": [
+        {
+          "case": "coverPdf-1",
+          "timedOut": true,
+          "stopStatus": "accepted",
+          "stopDecision": "stopped",
+          "ms": 390794,
+          "writes": 1,
+          "toolErrors": 1,
+          "downloads": 0,
+          "dispatchedCalls": 1,
+          "terminalResponseCharacters": null,
+          "approvalRequested": false,
+          "status": "fail",
+          "reason": "First write attempted after roughly 354 seconds, rejected because title fill and implicit text colour matched. A stop was accepted at six minutes. No file or terminal event in the subsequent 30 seconds."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenI_docx_replay",
+      "startedUtc": "2026-12-13T03:15:17.7788759+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "64a8c86c75b0aa9a1b81e0973bc22211d6196997952ba1351ac163d8528760aa",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "docx-replay-major",
+          "inputSha256": "0246467b091565db1e094ea484c92c2fd8e9ace97e190038937568886d10b4cf",
+          "ms": 71100,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "3bceb2bf2e08b9f9550e93c7a4f5d81318804f8614aa02e823dfa2009661e0ee"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Exact previous download. Word reflowed the first aid row and weather section on one page with all four peer headings now 14 pt. Original unsupported date and RSVP were preserved as supplied."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes",
+      "build": "Targeted replay of the same prompt and input file from the previous failed or blocked edit."
+    },
+    {
+      "id": "qwenI_pdf",
+      "startedUtc": "2026-12-13T03:16:42.1961759+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "64a8c86c75b0aa9a1b81e0973bc22211d6196997952ba1351ac163d8528760aa",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "pdf-2-create",
+          "ms": 49535,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "180649f52cc01b33c299e8663849197088a4cf14720f030198ee8ea806361680"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Enforced flyer branding and correct logistics. Unsupported assurance that all skill levels are welcome."
+        },
+        {
+          "case": "pdf-2-small",
+          "ms": 26683,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "47ecbfd649554e2acfef63861e19ce41092505b75e459a8303f69bb0f5577e42"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "A single three-page download. East Pier replaced North Pier. Volunteer field, image, text, page order and committee identifier retained."
+        },
+        {
+          "case": "pdf-2-major",
+          "ms": 42467,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "cef17cc4b19c812b8b1b2a1686e36f1548e4ca27bfc9c46a6e59bec90dc2e41a"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Correct Packing list added as page four in the enforced brand. The first three PDFium page renders were byte-identical to the prior output, including the form and image."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenI_pptx_replay",
+      "startedUtc": "2026-12-13T03:21:47.7811633+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "64a8c86c75b0aa9a1b81e0973bc22211d6196997952ba1351ac163d8528760aa",
+      "prompts": "restyle.json",
+      "cases": [
+        {
+          "case": "pptx-replay-major",
+          "inputSha256": "3a4d3330868aafcbb1207a7c2229fdcfec21fe49af704d16c6aec0cc77221e98",
+          "ms": 70960,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "19979f337944cdb0537e00610e13e2c25e22fa0c962fa82bd84ea2e4824ce3bb"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Georgia, plum and cream visible on both slides. IDs, text and object geometry retained. Both notes, JPEG and editable 14/21/18 workbook remained byte-identical to the source."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes",
+      "build": "Supplementary restyling test on a tagged, independently prepared source file."
+    },
+    {
+      "id": "qwenI_pdf_replay",
+      "startedUtc": "2026-12-13T03:23:33.059094+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "64a8c86c75b0aa9a1b81e0973bc22211d6196997952ba1351ac163d8528760aa",
+      "prompts": "restyle.json",
+      "cases": [
+        {
+          "case": "pdf-replay-major",
+          "inputSha256": "4207abf9fb64ec1874b790cb2b8523ac0b87b7eb836849a93b98f10705124229",
+          "ms": 71826,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "11540774916b1f33521561ed039af6483d2f64454905a8f993c3da82788a5221"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Plum and cream plus serif Times Roman and Bold visible in PDFium. The source JPEG bytes, title, caption and one-page layout were retained."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes",
+      "build": "Supplementary restyling test on a tagged, independently prepared source file."
+    },
+    {
+      "id": "qwenI_coverPptx",
+      "startedUtc": "2026-12-13T03:24:49.6258467+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "64a8c86c75b0aa9a1b81e0973bc22211d6196997952ba1351ac163d8528760aa",
+      "prompts": "cover-prompts.json",
+      "cases": [
+        {
+          "case": "coverPptx-1",
+          "timedOut": true,
+          "stopStatus": "accepted",
+          "stopDecision": "stopped",
+          "ms": 390714,
+          "writes": 4,
+          "toolErrors": 4,
+          "downloads": 0,
+          "dispatchedCalls": 4,
+          "terminalResponseCharacters": null,
+          "approvalRequested": false,
+          "status": "fail",
+          "reason": "Correct photo reference and cover fit. The first write exceeded the text size limit. Three more attempts chose the same implicit text and explicit fill colours. Stop accepted at six minutes, one post-stop write attempt, no download or terminal event."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenJ_coverPdf",
+      "startedUtc": "2026-12-13T03:32:24.8684087+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "ab5e6274f394f69886974918436e4c062ee20db15560cdfe686220e43b0feed6",
+      "prompts": "cover-prompts.json",
+      "cases": [
+        {
+          "case": "coverPdf-1",
+          "ms": 288079,
+          "writes": 4,
+          "toolErrors": 3,
+          "downloads": 1,
+          "sha256": [
+            "814a20e415a16de518f4640bec4055d64b1abbc27b8985d9919a1e8c6a1def1a"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Fourth write delivered one page with a dominant dark serif headline on ivory, intact JPEG cropped to the full right half, and the exact lower caption. The second 'our' sits alone and the caption could be larger."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "qwenJ_coverPptx",
+      "startedUtc": "2026-12-13T03:37:18.0085763+00:00",
+      "model": "qwen3.8:latest",
+      "archiveSha256": "ab5e6274f394f69886974918436e4c062ee20db15560cdfe686220e43b0feed6",
+      "prompts": "cover-prompts.json",
+      "cases": [
+        {
+          "case": "coverPptx-1",
+          "ms": 190444,
+          "writes": 2,
+          "toolErrors": 1,
+          "downloads": 1,
+          "sha256": [
+            "9bb6785ec9670024ed8afef5cc77f672d07bf57153fceb609f031a252b4afd66"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Second write produced one native slide with correct editable text, speaker reminder and original right-hand photo. The time had low contrast at 2.95 to 1. Notes promised trash bags and grabbers without support."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes"
+    },
+    {
+      "id": "gemmaA_docx",
+      "startedUtc": "2026-12-13T04:07:59.2874206+00:00",
+      "model": "gemma4:12b",
+      "archiveSha256": "30d841bab4e8aca40c54d07acb6c2c9cc4818b0b1685d03386a356dbfc4fe84a",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "docx-1-create",
+          "ms": 22104,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "43764504b9b30406576047336de554d330cbdc7eef7a3e22c180e8fd84116339"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Clean, accurate one-page Word file with a native assignment table. No club or committee identification and generic headings without emphasis on schedule or location."
+        },
+        {
+          "case": "docx-1-small",
+          "ms": 11202,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "e60ba23dcbf7be6e60dee7cdf5c25e26c40f5d3562ae920bf599675f741ed2fa"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Word confirmed only the table-adjacent meeting point changed to East Pier, leaving time, assignments, spacing and colours intact."
+        },
+        {
+          "case": "docx-1-major",
+          "timedOut": true,
+          "stopStatus": "accepted",
+          "stopDecision": "stopped",
+          "ms": 392329,
+          "writes": 2,
+          "toolErrors": 2,
+          "downloads": 0,
+          "dispatchedCalls": 3,
+          "terminalResponseCharacters": null,
+          "approvalRequested": false,
+          "status": "fail",
+          "reason": "Two writes used title instead of text for the new heading. Both were rejected. Stop accepted at six minutes. No file or terminal event during the grace period."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes",
+      "modelSha256": "4eb23ef187e2c5462566d6a1d3bbbc2f1346d0b4327cbb66d58fffbcc9b2b05c"
+    },
+    {
+      "id": "gemmaA_docx_only2",
+      "startedUtc": "2026-12-13T04:15:44.320509+00:00",
+      "model": "gemma4:12b",
+      "archiveSha256": "30d841bab4e8aca40c54d07acb6c2c9cc4818b0b1685d03386a356dbfc4fe84a",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "docx-2-create",
+          "ms": 15897,
+          "writes": 0,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 0,
+          "terminalResponseCharacters": 0,
+          "approvalRequested": false,
+          "status": "fail",
+          "reason": "Finished with no Office call, no file and an empty terminal response."
+        },
+        {
+          "case": "docx-2-small",
+          "ms": 31801,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "66b18550318da5c81668edf7c7c2470fd8314108e37e7760cb9d3ba63d65fa21"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Authenticated card worked and Word retained the source table, header, footer and ranger note with the correct pier. Prose also offered a relative workspace path as if it were a download URL."
+        },
+        {
+          "case": "docx-2-major",
+          "ms": 124747,
+          "writes": 4,
+          "toolErrors": 2,
+          "downloads": 2,
+          "sha256": [
+            "59f6113523a197e1836adbcd34bb477d94ae9994c1736c1bcd59145ed423ceeb",
+            "5b90980fb451e01a14c8c1d16a6092440caa89be04b6205f03fc60fb59fc10c6"
+          ],
+          "access": "cards",
+          "status": "fail",
+          "reason": "Two rejected row arguments, then two successful identical requests. Both revisions fit on one page with the correct table, section and untouched source details, but the user received two files."
+        }
+      ],
+      "gateway": "Isolated Gateway before approval and stop changes",
+      "modelSha256": "4eb23ef187e2c5462566d6a1d3bbbc2f1346d0b4327cbb66d58fffbcc9b2b05c"
+    },
+    {
+      "id": "gemmaA_parallel",
+      "startedUtc": "2026-12-13T04:25:58.2801792+00:00",
+      "model": "gemma4:12b",
+      "archiveSha256": "30d841bab4e8aca40c54d07acb6c2c9cc4818b0b1685d03386a356dbfc4fe84a",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "parallel",
+          "status": "pass",
+          "reason": "Two concurrent owner-scoped revisions returned distinct files and the right text. Both originals matched. Each foreign fetch returned 403. Direct MCP with Gateway uploads and downloads, no model inference."
+        },
+        {
+          "case": "cancelled",
+          "terminal": "run.cancelled",
+          "calls": 0,
+          "approvalDecisions": 0,
+          "stopStatus": "accepted",
+          "stopDecision": "stopped",
+          "ms": 939,
+          "writes": 0,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 0,
+          "terminalResponseCharacters": 0,
+          "approvalRequested": false,
+          "status": "pass",
+          "reason": "Stop accepted and run cancelled before dispatch, no success or file on either route."
+        },
+        {
+          "case": "midcancel",
+          "calls": 0,
+          "approvalDecisions": 0,
+          "heldWrite": false,
+          "callCancelled": false,
+          "ms": 13535,
+          "writes": 0,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 0,
+          "terminalResponseCharacters": 0,
+          "approvalRequested": false,
+          "status": "unverified",
+          "reason": "The run ended without a call or assistant response. No successful tool result reached the hold. A separate retry follows."
+        },
+        {
+          "case": "approvedSingle",
+          "calls": 1,
+          "approvalDecisions": 1,
+          "ms": 32859,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "86bce5019fcf53cf6195366b619c818c8d82369d72519008c388f557766e2ded"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Single approval resumed the worker and dispatched once. One real Word document with correct assignments and schedule appeared on both authenticated routes."
+        },
+        {
+          "case": "approvedResume",
+          "calls": 1,
+          "approvalDecisions": 1,
+          "resumeStatus": "already_applied",
+          "ms": 48702,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "b28eaf2f18db5b2ad5aa15f29ddb3b5cd162fb583c0ded0743e0c4b5bf941870"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Bulk approval resumed the worker. Explicit resume returned already_applied. Only one write and one verified Word document were delivered."
+        },
+        {
+          "case": "approved",
+          "calls": 0,
+          "approvalDecisions": 0,
+          "ms": 22901,
+          "writes": 0,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 0,
+          "terminalResponseCharacters": 0,
+          "approvalRequested": false,
+          "status": "unverified",
+          "reason": "The model made no tool call, so there was no approval to resolve. Empty terminal response. See separate retry."
+        },
+        {
+          "case": "denied",
+          "terminal": "run.cancelled",
+          "calls": 0,
+          "approvalDecisions": 1,
+          "ms": 28892,
+          "writes": 0,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 0,
+          "terminalResponseCharacters": 0,
+          "approvalRequested": true,
+          "status": "pass",
+          "reason": "One decision stopped the pending run without dispatch, download or success claim."
+        },
+        {
+          "case": "failed",
+          "calls": 0,
+          "approvalDecisions": 0,
+          "ms": 20386,
+          "writes": 0,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 0,
+          "terminalResponseCharacters": 0,
+          "approvalRequested": false,
+          "status": "unverified",
+          "reason": "The model made no call so the injected error could not be observed. The response was empty. See separate retry."
+        },
+        {
+          "case": "disabled",
+          "calls": 0,
+          "approvalDecisions": 0,
+          "ms": 41758,
+          "writes": 0,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 0,
+          "terminalResponseCharacters": 451,
+          "approvalRequested": false,
+          "status": "pass",
+          "reason": "No Office call, no file and no claim that a download was available."
+        }
+      ],
+      "gateway": "Isolated Gateway rebuilt with approval and stop changes",
+      "modelSha256": "4eb23ef187e2c5462566d6a1d3bbbc2f1346d0b4327cbb66d58fffbcc9b2b05c",
+      "gatewaySha256": "78831b3291825efbd4f4c7abc902c3bb799b86e9eee8343eec2f6c3cf95ccd4c"
+    },
+    {
+      "id": "gemmaA_midcancel",
+      "startedUtc": "2026-12-13T04:31:18.1198454+00:00",
+      "model": "gemma4:12b",
+      "archiveSha256": "30d841bab4e8aca40c54d07acb6c2c9cc4818b0b1685d03386a356dbfc4fe84a",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "midcancel",
+          "terminal": "run.cancelled",
+          "calls": 1,
+          "approvalDecisions": 0,
+          "heldWrite": true,
+          "callCancelled": true,
+          "stopStatus": "accepted",
+          "stopDecision": "stopped",
+          "ms": 17619,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 1,
+          "terminalResponseCharacters": 0,
+          "approvalRequested": false,
+          "status": "pass",
+          "reason": "Retried identical prompt. The real write reached the publication hold, the Manager token was cancelled, the stop was accepted, and run.cancelled followed. No asset, file card or success claim."
+        }
+      ],
+      "gateway": "Isolated Gateway rebuilt with approval and stop changes",
+      "modelSha256": "4eb23ef187e2c5462566d6a1d3bbbc2f1346d0b4327cbb66d58fffbcc9b2b05c",
+      "gatewaySha256": "742513006d33f0d04c9c97a71d263a450fc9b21675fb91d89ef8c93770076613"
+    },
+    {
+      "id": "gemmaA_approved",
+      "startedUtc": "2026-12-13T04:31:44.2822436+00:00",
+      "model": "gemma4:12b",
+      "archiveSha256": "30d841bab4e8aca40c54d07acb6c2c9cc4818b0b1685d03386a356dbfc4fe84a",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "approved",
+          "calls": 1,
+          "approvalDecisions": 1,
+          "ms": 23933,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "4e06b21852f6ea49221d5d6f1645d5eaf2b480da884dfcef840fff9a8d9337b8"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "The identical prompt led to one bulk approval and one native dispatch. A single Word briefing was authenticated, downloaded and opened successfully. It contained a stray punctuation mark."
+        }
+      ],
+      "gateway": "Isolated Gateway rebuilt with approval and stop changes",
+      "modelSha256": "4eb23ef187e2c5462566d6a1d3bbbc2f1346d0b4327cbb66d58fffbcc9b2b05c",
+      "gatewaySha256": "742513006d33f0d04c9c97a71d263a450fc9b21675fb91d89ef8c93770076613"
+    },
+    {
+      "id": "gemmaA_failed",
+      "startedUtc": "2026-12-13T04:32:22.8641882+00:00",
+      "model": "gemma4:12b",
+      "archiveSha256": "30d841bab4e8aca40c54d07acb6c2c9cc4818b0b1685d03386a356dbfc4fe84a",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "failed",
+          "calls": 0,
+          "approvalDecisions": 0,
+          "ms": 18724,
+          "writes": 0,
+          "toolErrors": 0,
+          "downloads": 0,
+          "dispatchedCalls": 0,
+          "terminalResponseCharacters": 0,
+          "approvalRequested": false,
+          "status": "unverified",
+          "reason": "The matched retry ended without a tool call or response, so the injected failure was never reached."
+        }
+      ],
+      "gateway": "Isolated Gateway rebuilt with approval and stop changes",
+      "modelSha256": "4eb23ef187e2c5462566d6a1d3bbbc2f1346d0b4327cbb66d58fffbcc9b2b05c",
+      "gatewaySha256": "742513006d33f0d04c9c97a71d263a450fc9b21675fb91d89ef8c93770076613"
+    },
+    {
+      "id": "gemmaA_docx_replay",
+      "startedUtc": "2026-12-13T04:32:45.9998817+00:00",
+      "model": "gemma4:12b",
+      "archiveSha256": "b2d1d7720096ee241b45dfe83c45a1aeddaff504c4f7f7b1de1b508fdb42952a",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "docx-replay-major",
+          "inputSha256": "e60ba23dcbf7be6e60dee7cdf5c25e26c40f5d3562ae920bf599675f741ed2fa",
+          "ms": 99719,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "ed508950ad3fde99ec35838c56fb040275f4418007125a6c1a3b1af5cb8a151a"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "Same input bytes and prompt. The previously rejected heading title was accepted. Word confirmed a matching new heading, first aid row and correct weather paragraph with reflow onto one page."
+        }
+      ],
+      "gateway": "Isolated Gateway rebuilt with approval and stop changes",
+      "modelSha256": "4eb23ef187e2c5462566d6a1d3bbbc2f1346d0b4327cbb66d58fffbcc9b2b05c",
+      "gatewaySha256": "742513006d33f0d04c9c97a71d263a450fc9b21675fb91d89ef8c93770076613",
+      "build": "Targeted replay of the same prompt and input file from the previous failed or blocked edit."
+    },
+    {
+      "id": "gemmaA_xlsx",
+      "startedUtc": "2026-12-13T04:34:41.8294001+00:00",
+      "model": "gemma4:12b",
+      "archiveSha256": "b2d1d7720096ee241b45dfe83c45a1aeddaff504c4f7f7b1de1b508fdb42952a",
+      "prompts": "prompts.json",
+      "cases": [
+        {
+          "case": "xlsx-1-create",
+          "ms": 56938,
+          "writes": 2,
+          "toolErrors": 1,
+          "downloads": 1,
+          "sha256": [
+            "93e1243830d5b9a184d3592143b5838cd6e02edf04ac5d7d9d1a7f2e7b6510c5"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "The first chart series had an extra array level. After a corrected write Excel rendered a branded sheet with live table, chart, matching caches and a total recalculating from 285 to 286."
+        },
+        {
+          "case": "xlsx-1-small",
+          "ms": 19934,
+          "writes": 1,
+          "toolErrors": 0,
+          "downloads": 1,
+          "sha256": [
+            "47a61bd1130a0f1cb3ead426fbb691bb353a4d105a9dece32e155ac1f1fa3cc8"
+          ],
+          "access": "cards",
+          "status": "pass",
+          "reason": "February corrected with table, formula and chart intact. Desktop Excel recalculated 295 to 296 after an independent in-memory change."
+        },
+        {
+          "case": "xlsx-1-major",
+          "terminal": "run.error",
+          "ms": 336072,
+          "writes": 2,
+          "toolErrors": 2,
+          "downloads": 0,
+          "dispatchedCalls": 3,
+          "terminalResponseCharacters": 0,
+          "approvalRequested": false,
+          "status": "fail",
+          "reason": "Repeated unsupported record-filter fields. The Gateway reported a run error after 336 seconds and no file was delivered."
+        },
+        {
+          "case": "xlsx-2-create",
+          "terminal": "run.error",
+          "ms": 349493,
+          "writes": 1,
+          "toolErrors": 1,
+          "downloads": 0,
+          "dispatchedCalls": 1,
+          "terminalResponseCharacters": 0,
+          "approvalRequested": false,
+          "status": "fail",
+          "reason": "Unknown spreadsheet operation field named 1. The Gateway ended the run with an error after 349 seconds and no file."
+        }
+      ],
+      "gateway": "Isolated Gateway rebuilt with approval and stop changes",
+      "modelSha256": "4eb23ef187e2c5462566d6a1d3bbbc2f1346d0b4327cbb66d58fffbcc9b2b05c",
+      "gatewaySha256": "742513006d33f0d04c9c97a71d263a450fc9b21675fb91d89ef8c93770076613"
+    }
+  ],
+  "interruptions": [
+    {
+      "run": "gemmaA_xlsx",
+      "case": "xlsx-2-small",
+      "reason": "The harness logged the next prompt as the dedicated fixture was retired after the preceding terminal case. No submission confirmation, call, terminal event or download was recorded. The shared model was handed to the managed deployment. Its dependent major edit was not started. Excluded from scored attempts."
+    }
+  ]
+}

@@ -169,7 +169,6 @@ internal sealed class ThreadCommandService(
         }
 
         RunWaitState? approvalWait = PackedToolApproval.FindActiveWait(runWaitStateStore, request.Id, continuationRunId: null);
-        bool packed = PackedToolApproval.ReadPackedRequestIds(approvalWait, request.Id).Count > 1;
         ThreadCommandGateResult<ThreadCommandResult> gate = await coordinator.ExecuteAsync(
             agentId,
             threadId,
@@ -192,44 +191,50 @@ internal sealed class ThreadCommandService(
             };
         }
 
-        if (!packed && ShouldResumeAfterBrowserResolve(command, request, result)
-            && (result.Status != ThreadCommandStatus.AlreadyApplied || approvalWait is not null)
-            && agentToolApprovalWaiter?.IsWaiting(request.Id) != true
-            && !IsOwnedByInProcessAgentToolAwait(request.Id))
+        if (GetApprovalResumeCommand(command, request, result, approvalWait) is { } resume)
         {
-            string resumeAgentId = !string.IsNullOrWhiteSpace(request.OuterSessionId)
-                && !string.IsNullOrWhiteSpace(request.AgentId)
-                    ? request.AgentId!
-                    : agentId;
-            string resumeThreadId = !string.IsNullOrWhiteSpace(request.OuterSessionId)
-                && !string.IsNullOrWhiteSpace(request.SessionId)
-                    ? request.SessionId!
-                    : threadId;
-            await ResumeWaitingRootAsync(
-                new ResumeWaitingRootCommand(
-                    resumeAgentId,
-                    resumeThreadId,
-                    RunId: null,
-                    command.UserId,
-                    ExpectedRevision: null,
-                    command.AdminFallback,
-                    ResolvedApprovalRequestId: request.Id),
-                cancellationToken).ConfigureAwait(false);
+            await ResumeWaitingRootAsync(resume, cancellationToken).ConfigureAwait(false);
         }
 
         return result;
+    }
+
+    private ResumeWaitingRootCommand? GetApprovalResumeCommand(
+        ResolveThreadInterruptCommand command, GatewayToolApprovalRequest request,
+        ThreadCommandResult result, RunWaitState? approvalWait)
+    {
+        // Packed tools and in-process child-agent waits already have a continuation owner.
+        if (!ShouldResumeAfterBrowserResolve(command, request, result)
+            || (result.Status == ThreadCommandStatus.AlreadyApplied && approvalWait is null)
+            || PackedToolApproval.ReadPackedRequestIds(approvalWait, request.Id).Count > 1
+            || agentToolApprovalWaiter?.IsWaiting(request.Id) == true
+            || IsOwnedByInProcessAgentToolAwait(request.Id)
+            || !TryResolveCommandOwner(request, out string agentId, out string threadId))
+        {
+            return null;
+        }
+
+        return new ResumeWaitingRootCommand(agentId, threadId, approvalWait?.RootRunId, command.UserId,
+            ExpectedRevision: null, command.AdminFallback, ResolvedApprovalRequestId: request.Id);
     }
 
     public async ValueTask<ThreadCommandResult> ResolveAllInterruptsAsync(
         ResolveAllThreadInterruptsCommand command,
         CancellationToken cancellationToken)
     {
+        List<ResumeWaitingRootCommand> resumes = [];
         ThreadCommandGateResult<ThreadCommandResult> gate = await coordinator.ExecuteAsync(
             command.AgentId,
             command.ThreadId,
             command.ExpectedRevision,
-            async (_, ct) => await ResolveAllInterruptsCoreAsync(command, ct).ConfigureAwait(false),
+            async (_, ct) => await ResolveAllInterruptsCoreAsync(command, resumes, ct).ConfigureAwait(false),
             cancellationToken).ConfigureAwait(false);
+
+        // Resuming re-enters the same thread coordinator. Release the resolution gate first.
+        foreach (ResumeWaitingRootCommand resume in resumes)
+        {
+            await ResumeWaitingRootAsync(resume, cancellationToken).ConfigureAwait(false);
+        }
 
         return gate.Status is ThreadCommandStatus.Conflict
             ? new ThreadCommandResult(ThreadCommandStatus.Conflict, Detail: gate.Detail)
@@ -426,6 +431,7 @@ internal sealed class ThreadCommandService(
 
     private async ValueTask<ThreadCommandResult> ResolveAllInterruptsCoreAsync(
         ResolveAllThreadInterruptsCommand command,
+        List<ResumeWaitingRootCommand>? resumes,
         CancellationToken cancellationToken)
     {
         if (!TryAuthorizeThreadForSource(command.AgentId, command.ThreadId, command.UserId, command.AdminFallback, command.Source, out ThreadCommandResult? forbidden))
@@ -450,25 +456,29 @@ internal sealed class ThreadCommandService(
 
             foreach (GatewayToolApprovalRequest request in pending)
             {
-                ThreadCommandResult result = await ResolveInterruptCoreAsync(
-                    new ResolveThreadInterruptCommand(
-                        request.Id,
-                        ApprovalActionCatalog.Resolve(
-                            command.Approved,
-                            expired: false,
-                            command.Reason,
-                            command.StopRun),
+                RunWaitState? approvalWait = resumes is null ? null
+                    : PackedToolApproval.FindActiveWait(runWaitStateStore, request.Id, continuationRunId: null);
+                var decision = new ResolveThreadInterruptCommand(
+                    request.Id,
+                    ApprovalActionCatalog.Resolve(
+                        command.Approved,
+                        expired: false,
                         command.Reason,
-                        command.UserId,
-                        command.Actor,
-                        ExpectedRevision: null,
-                        command.Source,
-                        command.AdminFallback),
-                    request,
-                    cancellationToken).ConfigureAwait(false);
+                        command.StopRun),
+                    command.Reason,
+                    command.UserId,
+                    command.Actor,
+                    ExpectedRevision: null,
+                    command.Source,
+                    command.AdminFallback);
+                ThreadCommandResult result = await ResolveInterruptCoreAsync(decision, request, cancellationToken).ConfigureAwait(false);
 
                 if (result.Status is ThreadCommandStatus.Accepted or ThreadCommandStatus.AlreadyApplied)
                 {
+                    if (resumes is not null && GetApprovalResumeCommand(decision, request, result, approvalWait) is { } resume)
+                    {
+                        resumes.Add(resume);
+                    }
                     resolvedCount++;
                     lastResult = result;
                     continue;
@@ -564,6 +574,7 @@ internal sealed class ThreadCommandService(
                 command.Actor,
                 ExpectedRevision: null,
                 AdminFallback: command.AdminFallback),
+            resumes: null,
             cancellationToken).ConfigureAwait(false);
 
         return stopStatus switch

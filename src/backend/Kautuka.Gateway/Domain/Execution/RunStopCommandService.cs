@@ -39,6 +39,33 @@ internal sealed class RunStopCommandService(
     IRuntimeEventPublisher publisher,
     IRunStopRegistry stopSignals) : IRunStopCommandService
 {
+    // Order accepted stops against result delivery and the terminal commit. Never
+    // own this lease while waiting for the model, an approval, or a tool call.
+    internal static ValueTask<IDisposable> EnterDecisionAsync(string rootRunId, CancellationToken token)
+        => SessionExecutionGate.EnterAsync("run-decision\0" + rootRunId, token);
+
+    internal static CancellationTokenSource ObserveStop(
+        string? rootRunId, string? runId, IRunStopRegistry? registry, IRuntimeEventHistoryReader? resumeHistory)
+    {
+        // Subscribe before reading the journal. Child-specific graph commands
+        // cancel only that child. Root commands also reach every active child.
+        CancellationToken root = rootRunId is null ? default : registry?.GetStopToken(rootRunId) ?? default;
+        CancellationToken child = runId is null || runId == rootRunId ? default : registry?.GetStopToken(runId) ?? default;
+        if (rootRunId is not null && resumeHistory is not null)
+        {
+            foreach (NaradPersistedEvent item in resumeHistory.ReadRootHistory(rootRunId))
+            {
+                if (item.EventType == NaradEventTypes.RunStopRequested && item.RunId is { } stopped
+                    && (stopped == rootRunId || stopped == runId))
+                {
+                    registry?.RegisterStop(stopped);
+                    return CancellationTokenSource.CreateLinkedTokenSource(new CancellationToken(canceled: true));
+                }
+            }
+        }
+        return CancellationTokenSource.CreateLinkedTokenSource(root, child);
+    }
+
     public async ValueTask<RunStopCommandStatus> RequestStopAsync(
         RunStopCommand command,
         CancellationToken cancellationToken)
@@ -61,13 +88,23 @@ internal sealed class RunStopCommandService(
             {
                 return RunStopCommandStatus.NotFound;
             }
-
-            string fallbackRootRunId = run.RootRunId ?? command.RootRunId;
-            rootHistory = [.. sessionHistory.Where(runtimeEvent =>
-                string.Equals(runtimeEvent.RootRunId, fallbackRootRunId, StringComparison.Ordinal))];
         }
 
+        if (string.Equals(command.Channel, "chat", StringComparison.Ordinal)
+            && !string.Equals(run.SessionId, command.ThreadId, StringComparison.Ordinal))
+        {
+            return RunStopCommandStatus.NotFound;
+        }
+
+        // Resolve child targets first. Read authority again under the same
+        // root lease used by delivery, since a terminal may have just won.
         string rootRunId = run.RootRunId ?? command.RootRunId;
+        using IDisposable decision = await EnterDecisionAsync(rootRunId, cancellationToken).ConfigureAwait(false);
+        rootHistory = history.ReadRootHistory(rootRunId);
+        if (!rootHistory.Any(item => item.RunId == command.RootRunId && item.EventType == NaradEventTypes.RunStarted))
+        {
+            rootHistory = history.ReadSessionHistory(command.AgentId, command.ThreadId);
+        }
         if (rootHistory.Any(runtimeEvent =>
             string.Equals(runtimeEvent.RunId, command.RootRunId, StringComparison.Ordinal)
             && NaradEventTypes.IsRootRunTerminalEventType(runtimeEvent.EventType)))

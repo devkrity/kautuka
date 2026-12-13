@@ -377,7 +377,18 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
                 persistedTurnUsage = true;
             }
 
-            if (string.Equals(evt.EventType, NaradEventTypes.RunFinished, StringComparison.Ordinal)
+            if (string.Equals(evt.EventType, NaradEventTypes.RunCancelled, StringComparison.Ordinal))
+            {
+                if (beforeWaitTerminal is not null)
+                {
+                    await beforeWaitTerminal(evt, cancellationToken).ConfigureAwait(false);
+                }
+                if (waitState is not null)
+                {
+                    runWaitStateStore.MarkFailed(waitState.WaitId, "continuation_run_terminal");
+                }
+            }
+            else if (string.Equals(evt.EventType, NaradEventTypes.RunFinished, StringComparison.Ordinal)
                 || string.Equals(evt.EventType, NaradEventTypes.RunError, StringComparison.Ordinal)
                 || string.Equals(evt.EventType, NaradEventTypes.RunPaused, StringComparison.Ordinal))
             {

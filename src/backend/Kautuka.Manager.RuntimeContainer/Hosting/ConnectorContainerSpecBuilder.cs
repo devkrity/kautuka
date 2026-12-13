@@ -147,6 +147,13 @@ internal static class ConnectorContainerSpecBuilder
         };
 
         var arguments = spec.Render().ToList();
+        if (mounts.Count != 0 && OperatingSystem.IsLinux())
+        {
+            // The Linux sandbox creates its workspace as 0770. In rootless
+            // Podman GID 0 maps to the service account's workspace group.
+            // Only the authorized read-only workspace mount needs traversal.
+            arguments.Insert(1, "--group-add=0");
+        }
         if (!string.IsNullOrWhiteSpace(environmentFile))
         {
             arguments.InsertRange(1, ["--env-file", environmentFile]);
@@ -377,6 +384,11 @@ internal static class ConnectorContainerSpecBuilder
             WorkspaceMcpExecutionContext.AgentSandbox => "agent-sandbox",
             _ => "isolated",
         };
+        // Retire persistent containers built without the workspace group.
+        if (executionContext == WorkspaceMcpExecutionContext.IsolatedWithAgentFiles && OperatingSystem.IsLinux())
+        {
+            execContext += ":workspace-group-0";
+        }
         return ComputeFingerprint(
             connector,
             identity.UserId,

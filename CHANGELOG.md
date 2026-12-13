@@ -9,6 +9,10 @@ upgrade path.
 
 ## [Unreleased]
 
+### Office files in chat
+
+- Import Kautuka Office to create or revise Word documents, Excel workbooks, PowerPoint decks and PDFs. Each revision is a separate download. Existing files remain intact.
+
 ### Linux installation
 
 - The five appliance service containers now run on Fedora 45 minimal with the OpenSSL 3 libraries required by the service binaries.

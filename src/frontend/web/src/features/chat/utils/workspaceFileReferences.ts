@@ -6,7 +6,9 @@ export interface WorkspaceFileReferenceQuery {
   namePrefix: string;
 }
 
-const workspaceReferencePattern = /(^|[\s([\{\n])#([^#\r\n]+)/g;
+// Keep text inference in sync with NaradRequestParsing. Leave the next #path's separator intact.
+const workspaceReferencePattern = /(?<=^|[\s([{])#([^#\r\n]+)/g;
+const hexColorPattern = /^(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})[),.;:!?\]}]*(?:\s|$)/i;
 
 export const normalizeWorkspaceFileReferencePath = (value: string): string =>
   value.replace(/\\/g, '/').replace(/^\/+/, '').trim();
@@ -15,7 +17,12 @@ export const extractWorkspaceFileReferencePaths = (text: string): string[] => {
   const references = new Set<string>();
 
   for (const match of text.matchAll(workspaceReferencePattern)) {
-    const rawPath = normalizeWorkspaceFileReferencePath(match[2] ?? '');
+    const candidate = match[1] ?? '';
+    if (hexColorPattern.test(candidate)) {
+      continue;
+    }
+
+    const rawPath = normalizeWorkspaceFileReferencePath(candidate);
     if (!rawPath) {
       continue;
     }
@@ -63,8 +70,9 @@ export const applyWorkspaceFileReferenceCompletion = (
   entryType: 'file' | 'directory'
 ): { text: string; caretPosition: number } => {
   const normalizedPath = normalizeWorkspaceFileReferencePath(selectedPath);
-  const completedReference =
-    entryType === 'directory' ? `#${normalizedPath}/` : `#${normalizedPath} `;
+  // An explicit leading slash distinguishes a selected file such as #/abc from a color.
+  const filePath = hexColorPattern.test(normalizedPath) ? `/${normalizedPath}` : normalizedPath;
+  const completedReference = entryType === 'directory' ? `#${normalizedPath}/` : `#${filePath} `;
   const nextText = `${text.slice(0, query.start)}${completedReference}${text.slice(query.end)}`;
 
   return {

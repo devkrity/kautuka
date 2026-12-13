@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { apiError } from '@/features/settings';
 import { fetchConversationAssetBlob, type ConversationAssetPayload } from '@/features/chat';
+import { triggerBrowserDownload } from '@/lib/triggerBrowserDownload';
 import { cn } from '@/lib/utils';
 import { ChevronRight, Download, FileText, Folder, FolderPlus, HardDriveUpload, Home, LoaderCircle, RefreshCw, Trash2, X } from 'lucide-react';
 import React, { startTransition, useEffect, useRef, useState } from 'react';
@@ -60,18 +61,6 @@ const formatEntryCount = (value: number | null | undefined) => {
 };
 
 const isConflictError = (error: unknown) => axios.isAxiosError(error) && error.response?.status === 409;
-
-const triggerBrowserDownload = (blob: Blob, fileName: string) => {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  link.rel = 'noreferrer';
-  document.body.append(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-};
 
 export const AgentFilesPanel: React.FC<AgentFilesPanelProps> = ({
   agent,

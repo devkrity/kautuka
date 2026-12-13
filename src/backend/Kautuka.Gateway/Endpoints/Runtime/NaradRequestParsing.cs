@@ -8,8 +8,14 @@ internal sealed record NaradUserMessage(string MessageId, string Content);
 
 internal static class NaradRequestParsing
 {
+    // Don't consume the separator before the next #path when the current token is a color.
     private static readonly Regex workspaceReferencePattern = new(
-        @"(^|[\s(\[\{\n])#([^#\r\n]+)",
+        @"(?<=^|[\s(\[{])#([^#\r\n]+)",
+        RegexOptions.Compiled);
+
+    // Match only a complete CSS color token. #abc.txt, #abc/path and explicit #/abc are files.
+    private static readonly Regex hexColorPattern = new(
+        @"^(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})[),.;:!?\]}]*(?:\s|$)",
         RegexOptions.Compiled);
 
     internal const int MaxMessageLength = 64 * 1024;
@@ -144,7 +150,11 @@ internal static class NaradRequestParsing
         {
             foreach (Match match in workspaceReferencePattern.Matches(message.Content))
             {
-                AddWorkspacePath(paths, match.Groups[2].Value);
+                string candidate = match.Groups[1].Value;
+                if (!hexColorPattern.IsMatch(candidate))
+                {
+                    AddWorkspacePath(paths, candidate);
+                }
             }
         }
 

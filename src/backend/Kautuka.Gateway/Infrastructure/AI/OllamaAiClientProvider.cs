@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -48,7 +49,22 @@ internal sealed class OllamaAiClientProvider(
         // Native Ollama /api/chat via OllamaSharp so thinking maps to TextReasoningContent
         // and tool calls map to FunctionCallContent for MAF — without the OpenAI /v1 shim
         // that drops delta.reasoning.
-        return CreateClient(baseUrl, modelName, settings);
+        var address = new Uri(EnsureTrailingSlash(baseUrl));
+#pragma warning disable CA2000 // StreamingClient owns the native client and HttpClient, which owns the handler.
+        var handler = new StreamingHandler(CreateTransport());
+        var http = new HttpClient(handler, disposeHandler: true);
+        try
+        {
+            http.BaseAddress = address;
+            http.Timeout = ResolveHttpTimeout(settings);
+            return new StreamingClient(new OllamaApiClient(http, modelName, ollamaJsonContext), handler, http);
+        }
+        catch
+        {
+            http.Dispose();
+            throw;
+        }
+#pragma warning restore CA2000
     }
 
     public IEmbeddingGenerator<string, Embedding<float>>? TryCreateEmbeddingGenerator(
@@ -175,10 +191,7 @@ internal sealed class OllamaAiClientProvider(
     private HttpClient CreateHttpClient(TimeSpan timeout, Uri? baseAddress = null)
     {
 #pragma warning disable CA2000 // Caller disposes or client owns
-        HttpMessageHandler handler = transportFactory is null
-            ? new NetworkAccessCheckHandler(checker ?? FailClosedNetworkAccessChecker.Instance, new SocketsHttpHandler { AllowAutoRedirect = false })
-            : transportFactory(checker) ?? throw new InvalidOperationException("Configured model transport returned no handler.");
-        var client = new HttpClient(handler, disposeHandler: true)
+        var client = new HttpClient(CreateTransport(), disposeHandler: true)
         {
             Timeout = timeout,
         };
@@ -189,6 +202,79 @@ internal sealed class OllamaAiClientProvider(
 
         return client;
 #pragma warning restore CA2000
+    }
+
+#pragma warning disable CA2000 // The returned network handler owns the selected transport.
+    private HttpMessageHandler CreateTransport()
+        => transportFactory is null
+            ? new NetworkAccessCheckHandler(checker ?? FailClosedNetworkAccessChecker.Instance, new SocketsHttpHandler { AllowAutoRedirect = false })
+            : transportFactory(checker) ?? throw new InvalidOperationException("Configured model transport returned no handler.");
+
+#pragma warning restore CA2000
+
+    // OllamaSharp 5.5.2 streams lines without passing the caller token to ReadLineAsync.
+    // HttpClient's transport token ends at the headers. Keep the caller's cancellation
+    // scoped to this enumeration so stopping one chat cannot close a concurrent chat.
+    private sealed class StreamingHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        public AsyncLocal<CancellationToken> BodyCancellation { get; } = new();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            CancellationToken bodyToken = BodyCancellation.Value;
+            HttpResponseMessage response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (bodyToken.CanBeCanceled)
+            {
+                // The enumeration's short-lived token source owns this registration.
+                _ = bodyToken.UnsafeRegister(static state => ((HttpResponseMessage)state!).Dispose(), response);
+            }
+            return response;
+        }
+    }
+
+    private sealed class StreamingClient(IChatClient inner, StreamingHandler handler, HttpClient http) : DelegatingChatClient(inner)
+    {
+        public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            CancellationToken previous = handler.BodyCancellation.Value;
+            handler.BodyCancellation.Value = lifetime.Token;
+            try
+            {
+                var reader = base.GetStreamingResponseAsync(messages, options, cancellationToken)
+                    .GetAsyncEnumerator(cancellationToken);
+                await using var stream = reader.ConfigureAwait(false);
+                while (true)
+                {
+                    bool available;
+                    try
+                    {
+                        available = await reader.MoveNextAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (cancellationToken.IsCancellationRequested
+                        && ex is IOException or HttpRequestException or ObjectDisposedException)
+                    {
+                        throw new OperationCanceledException("Chat response cancelled.", ex, cancellationToken);
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!available) yield break;
+                    yield return reader.Current;
+                }
+            }
+            finally
+            {
+                handler.BodyCancellation.Value = previous;
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) http.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     private TimeSpan ResolveHttpTimeout(JsonObject settings)

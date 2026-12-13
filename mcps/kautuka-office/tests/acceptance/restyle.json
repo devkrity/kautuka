@@ -1,0 +1,10 @@
+{
+  "pdf": {
+    "theme": "creative",
+    "major": "Give this PDF a plum and cream colour scheme and a serif typeface. Keep the wording, layout and picture as they are."
+  },
+  "pptx": {
+    "theme": "creative",
+    "major": "Give this PowerPoint a plum and cream colour scheme and a serif typeface. Keep the wording, layout, notes and picture as they are."
+  }
+}
