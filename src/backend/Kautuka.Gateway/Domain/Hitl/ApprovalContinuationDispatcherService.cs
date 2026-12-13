@@ -25,7 +25,8 @@ internal sealed class ApprovalContinuationDispatcherService(
     IPackedApprovedToolInvoker? packedApprovedToolInvoker = null,
     IToolInvocationSettingsResolver? toolInvocationSettingsResolver = null,
     IRuntimeEventHistoryReader? runtimeEventHistoryReader = null,
-    IRuntimeEventPublisher? runtimeEventPublisher = null) : BackgroundService
+    IRuntimeEventPublisher? runtimeEventPublisher = null,
+    IRunStopRegistry? runStopRegistry = null) : BackgroundService
 {
     private readonly string leaseOwner = $"gateway-{Environment.ProcessId}-{Guid.NewGuid():N}";
 
@@ -101,12 +102,27 @@ internal sealed class ApprovalContinuationDispatcherService(
                     bool packReady = waitState is not null && !PackedToolApproval.HasUndecidedHumanSiblings(approvalStore, initialPackedIds, work.RequestId);
                     if (packReady && !runWaitStateStore.TryClaimExecution(waitState!.WaitId, leaseOwner, TimeSpan.FromMinutes(2)))
                         throw new InvalidOperationException("The approval wait could not be claimed for execution.");
-                    if (!work.StopRun)
+                    // Approved tools may execute before the agent stream resumes.
+                    // Cancel only that work, not the continuation that closes the
+                    // durable wait and publishes the cancellation terminal.
+                    using CancellationTokenSource stop = RunStopCommandService.ObserveStop(
+                        rootRunId, approval.RunId, runStopRegistry, runtimeEventHistoryReader);
+                    if (!work.StopRun && !stop.IsCancellationRequested)
                     {
-                        await MaterializeDecidedPackedGapsAsync(
-                            waitState,
-                            work,
-                            continuationCancellation.Token).ConfigureAwait(false);
+                        using var execution = CancellationTokenSource.CreateLinkedTokenSource(
+                            continuationCancellation.Token, stop.Token);
+                        try
+                        {
+                            await MaterializeDecidedPackedGapsAsync(
+                                waitState,
+                                work,
+                                execution.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (stop.IsCancellationRequested
+                            && !continuationCancellation.IsCancellationRequested)
+                        {
+                            // Keep draining the stopped root through the ordinary resume path.
+                        }
                     }
                     waitState = PackedToolApproval.FindActiveWait(
                         runWaitStateStore,
@@ -154,6 +170,7 @@ internal sealed class ApprovalContinuationDispatcherService(
                             work.Approved,
                             work.Reason,
                             RunId: approval.RunId,
+                            RootRunId: rootRunId,
                             CheckpointId: null,
                             StopRun: work.StopRun,
                             ContinuationRunId: waitState?.ContinuationRunId,
@@ -456,9 +473,7 @@ internal sealed class ApprovalContinuationDispatcherService(
                 continue;
             }
 
-            if (string.Equals(evt.EventType, NaradEventTypes.RunFinished, StringComparison.Ordinal)
-                || string.Equals(evt.EventType, NaradEventTypes.RunError, StringComparison.Ordinal)
-                || string.Equals(evt.EventType, NaradEventTypes.RunPaused, StringComparison.Ordinal))
+            if (NaradStreamObservation.IsTerminalOrPaused(evt.EventType))
             {
                 terminalEventType = evt.EventType;
                 string terminalTargetId = NaradStreamObservation.ReadString(evt, "agentId") ?? request.TargetId;
@@ -477,6 +492,12 @@ internal sealed class ApprovalContinuationDispatcherService(
                     done.Result.ToolCalls?.Count ?? 0,
                     hasNestedApprovalRequest);
             }
+        }
+
+        if (string.Equals(terminalEventType, NaradEventTypes.RunCancelled, StringComparison.Ordinal))
+        {
+            // Never fall back to pre-stop text or the last tool result on cancellation.
+            return (string.Empty, false, request.SessionId, request.TargetType, request.TargetId);
         }
 
         if (string.Equals(terminalEventType, NaradEventTypes.RunError, StringComparison.Ordinal))
@@ -717,11 +738,32 @@ internal sealed class ApprovalContinuationDispatcherService(
 
     private async Task<string> InvokeJournaledToolAsync(GatewayToolApprovalRequest approval, NaradEventContext? context, Func<Task<string>> invoke, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (context is null) return await invoke().ConfigureAwait(false);
+        bool Stopped() => runStopRegistry?.IsStopped(context.RootRunId) == true
+            || runStopRegistry?.IsStopped(context.RunId) == true;
         var tool = new GatewayChatToolCall(approval.ToolCallId, approval.ToolName, approval.ArgumentsJson, approval.ToolType);
         await runtimeEventPublisher!.PublishWithIdAsync($"approval-tool-start:{approval.Id}", NaradEventTypes.ToolCallStarted,
             AgentExecutionNaradToolBodies.ToolCallStarted(tool), context, cancellationToken).ConfigureAwait(false);
-        string result = await invoke().ConfigureAwait(false);
+        string result;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            result = await invoke().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (Stopped())
+        {
+            result = string.Empty;
+        }
+        using IDisposable decision = await RunStopCommandService.EnterDecisionAsync(
+            context.RootRunId, CancellationToken.None).ConfigureAwait(false);
+        if (Stopped())
+        {
+            await runtimeEventPublisher.PublishWithIdAsync($"approval-tool-finish:{approval.Id}", NaradEventTypes.ToolCallFinished,
+                AgentExecutionNaradToolBodies.ToolCallFinished(approval.ToolCallId, "cancelled"), context, CancellationToken.None).ConfigureAwait(false);
+            throw new OperationCanceledException(cancellationToken);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
         string outcome = "success";
         try
         {
@@ -732,6 +774,9 @@ internal sealed class ApprovalContinuationDispatcherService(
                  (root.TryGetProperty("isError", out JsonElement isError) && isError.ValueKind == JsonValueKind.True) ||
                  (root.TryGetProperty("is_error", out JsonElement snakeCaseError) && snakeCaseError.ValueKind == JsonValueKind.True)))
                 outcome = "error";
+            else if (ToolResultInspection.MayDeliverOutput(root))
+                // Chat commits the files and view before reporting this tool's terminal outcome.
+                return result;
         }
         catch (JsonException) { }
         await runtimeEventPublisher.PublishWithIdAsync($"approval-tool-finish:{approval.Id}", NaradEventTypes.ToolCallFinished,

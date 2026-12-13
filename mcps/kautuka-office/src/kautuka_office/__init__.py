@@ -1,0 +1,1 @@
+"""Kautuka Office MCP connector."""

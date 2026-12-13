@@ -5,6 +5,11 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
+using Kautuka.NetworkAccess.Client;
+
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.AI;
 
 using OllamaSharp;
@@ -14,13 +19,92 @@ namespace Kautuka.IntegrationTests;
 public sealed class OllamaAiClientProviderTests
 {
     [Fact]
-    public void TryCreateReturnsNativeOllamaApiClient()
+    public async Task StopInterruptsSilentResponseBodyWithoutClosingConcurrentChat()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        await using WebApplication server = builder.Build();
+        int requests = 0;
+        server.MapPost("/api/chat", async (HttpContext context) =>
+        {
+            int number = Interlocked.Increment(ref requests);
+            await context.Request.Body.CopyToAsync(Stream.Null, context.RequestAborted);
+            context.Response.ContentType = "application/x-ndjson";
+            await context.Response.WriteAsync(
+                """{"model":"test","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"first"},"done":false}""" + "\n",
+                context.RequestAborted);
+            await context.Response.Body.FlushAsync(context.RequestAborted);
+            try
+            {
+                await release.Task.WaitAsync(context.RequestAborted);
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                if (number == 1) disconnected.TrySetResult();
+                return;
+            }
+            await context.Response.WriteAsync(
+                """{"model":"test","created_at":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":"last"},"done":true}""" + "\n",
+                context.RequestAborted);
+        });
+        await server.StartAsync(timeout.Token);
+        var address = new Uri(server.Urls.Single());
+        var provider = new OllamaAiClientProvider(defaultBaseUrl: address.AbsoluteUri, checker: new FixtureChecker(address));
+        using IChatClient client = provider.TryCreate(new JsonObject(), "test", null)!;
+        async Task<string> ReadAsync(TaskCompletionSource started, CancellationToken token)
+        {
+            var buffer = new StringBuilder();
+            await foreach (ChatResponseUpdate update in client.GetStreamingResponseAsync(
+                               [new(ChatRole.User, "hello")], cancellationToken: token))
+            {
+                buffer.Append(update.Text);
+                if (buffer.Length > 0) started.TrySetResult();
+            }
+            return buffer.ToString();
+        }
+
+        Task<string> stopped = ReadAsync(received, stop.Token);
+        try
+        {
+            await received.Task.WaitAsync(timeout.Token);
+            Task<string> other = ReadAsync(secondReceived, timeout.Token);
+            await secondReceived.Task.WaitAsync(timeout.Token);
+            await stop.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stopped.WaitAsync(TimeSpan.FromSeconds(4), timeout.Token));
+            await disconnected.Task.WaitAsync(TimeSpan.FromSeconds(4), timeout.Token);
+            Assert.False(other.IsCompleted);
+            release.TrySetResult();
+            Assert.Equal("firstlast", await other.WaitAsync(timeout.Token));
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public void StreamingRejectsUncheckedTransport()
+    {
+        var provider = new OllamaAiClientProvider(defaultBaseUrl: "http://localhost:11434",
+            transportFactory: _ => new CapturingHandler(string.Empty));
+        Assert.Throws<InvalidOperationException>(() => provider.TryCreate(new JsonObject(), "test", null));
+    }
+
+    [Fact]
+    public void TryCreateUsesNativeOllamaApiClient()
     {
         var provider = new OllamaAiClientProvider(defaultBaseUrl: "http://localhost:11434");
         IChatClient? client = provider.TryCreate(new JsonObject(), "gemma4:12b", apiKey: null);
 
         Assert.NotNull(client);
-        Assert.IsType<OllamaApiClient>(client);
+        Assert.IsType<OllamaApiClient>(client.GetService<OllamaApiClient>());
     }
 
     [Fact]
@@ -127,6 +211,14 @@ public sealed class OllamaAiClientProviderTests
         return (JsonSerializerContext)contextType
             .GetProperty("Default", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!
             .GetValue(null)!;
+    }
+
+    private sealed class FixtureChecker(Uri address) : INetworkAccessChecker
+    {
+        public Task<NetworkAccessCheckResult> CheckAsync(OutboundTarget target, CancellationToken cancellationToken = default)
+            => Task.FromResult(target.Host == address.IdnHost && target.Port == address.Port && target.Scheme == address.Scheme
+                ? NetworkAccessCheckResult.CreateAllowed("fixture")
+                : NetworkAccessCheckResult.CreateDenied("fixture"));
     }
 
     private sealed class CapturingHandler(string responseBody) : HttpMessageHandler

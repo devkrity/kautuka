@@ -1,0 +1,14 @@
+{
+  "pptx": {
+    "theme": "user",
+    "create": "Make a three-slide PowerPoint for River Club volunteers with speaker notes. Introduce the river cleanup, show an editable chart of bags collected in May (22) and June (35), then ask everyone to meet at North Pier. Use our violet and amber colours, 582C83 and FFB000.",
+    "small": "Change the meeting point from North Pier to East Pier on the last slide. Send me the revised PowerPoint.",
+    "major": "Add July's 41 bags to the chart and insert a new slide before the last slide about sorting glass and paper separately. Include speaker notes for the new slide and keep the old notes."
+  },
+  "pptxBrand": {
+    "theme": "user",
+    "create": "Make a three-slide PowerPoint for River Club volunteers with speaker notes. Introduce the river cleanup, show an editable chart of bags collected in May (22) and June (35), then ask everyone to meet at North Pier. Use the colours and typeface from our attached brand file.",
+    "small": "Change the meeting point from North Pier to East Pier on the last slide. Send me the revised PowerPoint.",
+    "major": "Add July's 41 bags to the chart and insert a new slide before the last slide about sorting glass and paper separately. Include speaker notes for the new slide and keep the old notes."
+  }
+}

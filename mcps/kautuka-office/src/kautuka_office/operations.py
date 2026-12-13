@@ -1,0 +1,257 @@
+"""Reject unsupported edit instructions before attaching sidecar bytes or producing files."""
+
+from .frames import validate_frames
+
+# Required and optional fields for each operation. XLSX has its own validator in sheets.py.
+WORD = {
+    **{name: ({"text"}, {"after", "format"}) for name in ("subtitle", "paragraph", "bullet")},
+    "title": (set(), {"text", "title", "after", "format"}),
+    "callout": ({"text"}, {"after"}),
+    "heading": (set(), {"text", "title", "after", "level", "format"}),
+    "header": ({"text"}, set()),
+    "footer": ({"text"}, set()),
+    "image": ({"asset"}, {"after"}),
+    "append_row": ({"table", "values"}, set()),
+    "table": ({"rows"}, {"after", "headers"}),
+    "replace_text": ({"old", "new"}, set()),
+    "replace_all": ({"old", "new"}, set()),
+    "page_break": (set(), {"after"}),
+    "remove_paragraph": ({"index"}, set()),
+    "remove_row": ({"table", "index"}, set()),
+    "section_break": (set(), {"start", "columns"}),
+    "restyle": (set(), set()),
+}
+SLIDE_LAYOUTS = ("cover", "brief", "image", "chart")
+
+SLIDES = {
+    "restyle": (set(), set()),
+    "slide": ({"title"}, {"frames", "layout", "type", "body", "insert_at", "notes", "categories", "series", "chart_type", "asset"}),
+    "update_chart": ({"slide", "series", "categories"}, {"shape"}),
+    "replace_text": ({"slide", "old", "new"}, {"shape"}),
+    "notes": ({"slide", "text"}, set()),
+    "remove_slide": ({"slide"}, set()),
+    "move_slide": ({"slide", "to"}, set()),
+}
+PDF = {
+    "restyle": (set(), set()),
+    "page": ({"title"}, {"page", "body", "layout", "asset", "frames", "literal_text"}),
+    "replace_image": ({"page", "image", "asset"}, set()),
+    "replace_text": ({"page", "old", "new"}, set()),
+    "form": ({"field", "value"}, set()),
+    "pages": ({"order"}, set()),
+    "merge": ({"asset"}, set()),
+    "split": (set(), set()),
+}
+
+
+SHEET_FIELDS = {
+    "sheet": {
+        "sheet",
+        "table",
+        "title",
+        "headers",
+        "rows",
+        "formats",
+        "totals",
+        "chart",
+        "charts",
+        "image",
+        "asset",
+    },
+    "set_cell": {"sheet", "cell", "value"},
+    "append_rows": {"sheet", "table", "rows"},
+    "remove_last_rows": {"sheet", "table", "count"},
+    "remove_rows": {"sheet", "table", "index", "count"},
+    "update_record": {"sheet", "table", "key", "equals", "column", "value"},
+    "remove_record": {"sheet", "table", "key", "equals"},
+    "restyle": set(),
+}
+
+
+# The Ollama client closes object schemas that omit additionalProperties. Describe
+# each supported key explicitly, and keep header-keyed maps open to their value type.
+_TEXT = {"type": "string"}
+_INT = {"type": "integer"}
+_NUM = {"type": "number"}
+_BOOL = {"type": "boolean"}
+_SCALAR = {"anyOf": [_TEXT, _NUM, _BOOL, {"type": "null"}]}
+
+
+def _array(items, **bounds):
+    return {"type": "array", "items": items, **bounds}
+
+
+def _object(properties, *required):
+    schema = {"type": "object", "properties": properties, "additionalProperties": False}
+    if required:
+        schema["required"] = list(required)
+    return schema
+
+
+def _choice(*options):
+    return {"type": "string", "enum": list(options)}
+
+
+def _page_fields(ext):
+    slides = ext == "pptx"
+    role = _choice("foreground", "background", "accent")
+    frame = _object({
+        "part": {"type": "string", "description": "title, body, body:N (zero-based), image, rect, ellipse" + (", chart" if slides else "")},
+        "box": _array({"type": "number", "minimum": 0, "maximum": 100}, minItems=4, maxItems=4),
+        "align": _choice("left", "center", "right"), "bold": _BOOL,
+        "size": {"type": "integer", "minimum": 14 if slides else 10, "maximum": 96},
+        "color": role, "fill": role, "fit": _choice("contain", "cover"),
+    }, "part", "box")
+    paragraph = _TEXT if slides else {"anyOf": [_TEXT, _object({"heading": _TEXT, "text": _TEXT}, "heading", "text")]}
+    fields = {
+        "body": {"description": "Text or a list of paragraphs." if slides else "Text or a list of paragraphs or {heading,text} sections.",
+                 "anyOf": [_TEXT, _array(paragraph)]},
+        "frames": _array(frame, minItems=1, maxItems=12) | {"description": "Boxes are [left,top,width,height] as percentages."},
+        "layout": _choice(*SLIDE_LAYOUTS) if slides else _choice("brief", "poster"),
+    }
+    if slides:
+        fields.update({
+            "type": _choice(*SLIDE_LAYOUTS),
+            "chart_type": _choice("column", "bar", "line"),
+            "categories": _array({"anyOf": [_TEXT, _NUM, _BOOL]}, minItems=1, maxItems=50),
+            "series": _array(_object({"name": _TEXT, "values": _array(_NUM)}, "name", "values"), minItems=1),
+        })
+    else:
+        fields.update({"order": _array(_INT), "image": _INT, "value": _TEXT,
+                       "literal_text": _BOOL | {"description": "True only for intentionally literal backslash escapes in page text."}})
+    return fields
+
+
+def _sheet_fields():
+    position = {"type": "string", "description": "beside, below, or an A1 cell address"}
+    chart = _object({
+        "category": _TEXT, "series": _array(_TEXT, minItems=1), "title": _TEXT,
+        "type": _choice("column", "bar", "line"), "position": position,
+        "width": {"type": "integer", "minimum": 320, "maximum": 960},
+        "height": {"type": "integer", "minimum": 180, "maximum": 640},
+    }, "category", "series")
+    formula = _object({"formula": {"type": "string", "pattern": "^="}}, "formula")
+    cell_types = [*_SCALAR["anyOf"], formula]
+    return {
+        "rows": _array(_array({"anyOf": cell_types})) | {"description": "Rows in header order: text, number, boolean, null or {formula:'=...'}."},
+        "headers": _array(_TEXT, minItems=1, maxItems=128), "totals": _array(_TEXT),
+        "chart": chart | {"description": "Editable chart. Optional type: column, bar or line."},
+        "charts": _array(chart, maxItems=6) | {"description": "Multiple charts instead of chart; each accepts type column, bar or line."},
+        "image": _object({"position": position, "width": {"type": "integer", "minimum": 24, "maximum": 960},
+                          "height": {"type": "integer", "minimum": 24, "maximum": 640}, "description": _TEXT}),
+        "formats": {"type": "object", "description": "Keys are column headers; values are Excel format strings or built-in number format IDs.",
+                    "additionalProperties": {"anyOf": [_TEXT, _INT]}},
+        "equals": _SCALAR | {"description": "Exact scalar record key."},
+        "value": {"description": "Cell value, {formula:'=...'} or {text:'=literal'} to replace a formula with text.",
+                  "anyOf": [*cell_types, _object({"text": _TEXT}, "text")]},
+    }
+
+
+def operation_schema(ext):
+    if ext == "xlsx":
+        grammar = SHEET_FIELDS
+        fields = set().union(*grammar.values())
+        typed = _sheet_fields()
+    else:
+        grammar = {"docx": WORD, "pptx": SLIDES, "pdf": PDF}[ext]
+        fields = set().union(*(required | optional for required, optional in grammar.values()))
+        if ext == "docx":
+            # Word displays supplied table values as text, including numeric values.
+            typed = {
+                "headers": _array({}) | {"description": "Optional separate header row."},
+                "rows": _array(_array({})), "values": _array({}) | {"description": "Cells to append in table column order."},
+                "start": _choice("next_page", "continuous"),
+                "format": _object({"size": {"type": "integer", "minimum": 8, "maximum": 72},
+                                   "bold": _BOOL, "align": _choice("left", "center", "right"),
+                                   "color": _choice("foreground", "accent"),
+                                   "space_after": {"type": "integer", "minimum": 0, "maximum": 72}}),
+            }
+        else:
+            typed = _page_fields(ext)
+
+    integers = {"level", "after", "columns", "index", "slide", "shape", "page", "to", "insert_at", "count"}
+    typed["table"] = (_TEXT | {"description": "Native table name; optional on creation, required for record and row edits."}
+                      if ext == "xlsx" else _INT)
+    props = {"op": _choice(*sorted(grammar))}
+    for key in sorted(fields):
+        props[key] = typed.get(key, _INT if key in integers else _TEXT)
+    schema = _object(props, "op")
+    if ext in ("pdf", "pptx"):
+        schema["not"] = {"required": ["frames", "layout"]}
+    if ext == "pptx":
+        schema["allOf"] = [{"not": {"required": ["frames", "type"]}}]
+    if ext == "xlsx":
+        schema["not"] = {"required": ["chart", "charts"]}
+    return schema
+
+
+def normalize_slide_layout(op):
+    """Accept type on slide creation as a compatibility spelling for layout."""
+    if not isinstance(op, dict) or "type" not in op:
+        return op
+    if op.get("op") != "slide" or op["type"] not in SLIDE_LAYOUTS:
+        raise ValueError("Use a slide layout of cover, brief, image or chart.")
+    if "frames" in op:
+        raise ValueError("Choose a preset slide layout or custom frames.")
+    if "layout" in op and op["layout"] != op["type"]:
+        raise ValueError("Conflicting slide layout and type. Specify one layout.")
+    result = dict(op)
+    result["layout"] = result.pop("type")
+    return result
+
+
+def validate(ext, operations):
+    if not isinstance(operations, list) or not 1 <= len(operations) <= 250:
+        raise ValueError("Supply between 1 and 250 operations.")
+    if ext == "xlsx":
+        return
+    fields = {"docx": WORD, "pptx": SLIDES, "pdf": PDF}[ext]
+    for op in operations:
+        if ext == "pptx":
+            op = normalize_slide_layout(op)
+        kind = op.get("op") if isinstance(op, dict) else None
+        if not isinstance(kind, str) or kind not in fields:
+            raise ValueError(f"Unknown {ext} operation. Check the tool description.")
+        required, optional = fields[kind]
+        missing = required - op.keys()
+        unknown = op.keys() - required - optional - {"op"}
+        if kind in ("title", "heading") and len({"text", "title"} & op.keys()) != 1:
+            raise ValueError(f"Supply exactly one {kind} text field: text or title.")
+        if missing:
+            raise ValueError(f"{kind} requires " + ", ".join(sorted(missing)))
+        if unknown:
+            raise ValueError(f"{kind} does not support " + ", ".join(sorted(unknown)))
+        for key in ("title", "text", "notes", "old", "new", "field", "value"):
+            if key in op and not isinstance(op[key], str):
+                raise ValueError(f"{kind} expects text in {key}.")
+        if "body" in op and not isinstance(op["body"], (str, list)):
+            raise ValueError("Supply text or a list of paragraphs.")
+        for key in ("index", "to", "slide", "table", "after", "insert_at", "image"):
+            if key in op and (type(op[key]) is not int or op[key] < 0):
+                raise ValueError(f"{kind} expects a zero-based integer for {key}.")
+        if "start" in op and op["start"] not in ("next_page", "continuous"):
+            raise ValueError("Use next_page or continuous for the section start.")
+        if "level" in op and (type(op["level"]) is not int or not 1 <= op["level"] <= 9):
+            raise ValueError("Choose a heading level from 1 to 9.")
+        if kind == "table" and (not isinstance(op["rows"], list) or not all(isinstance(r, list) for r in op["rows"])):
+            raise ValueError("Supply the table as a list of rows, each containing a list of values.")
+        if kind == "append_row" and not isinstance(op["values"], list):
+            raise ValueError("Supply a list of values for the new row.")
+        if kind == "pages" and not isinstance(op["order"], list):
+            raise ValueError("Supply a list of page numbers.")
+        if "frames" in op:
+            validate_frames(op, ext)
+        elif kind == "slide":
+            layout = op.get("layout", "chart" if "series" in op else "image" if "asset" in op else "brief")
+            if layout == "chart" and not {"categories", "series"} <= op.keys():
+                raise ValueError("A chart slide requires categories and series.")
+            if layout != "chart" and op.keys() & {"series", "categories", "chart_type"}:
+                raise ValueError("Select a chart layout for chart data.")
+            if (layout == "image") != ("asset" in op):
+                raise ValueError("An image requires an image layout and an attached asset.")
+        if "series" in op and (
+            not isinstance(op["series"], list)
+            or not all(isinstance(s, dict) and s.keys() == {"name", "values"} for s in op["series"])
+        ):
+            raise ValueError("Each series requires a name and a list of values.")
+

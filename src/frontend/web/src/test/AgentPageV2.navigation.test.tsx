@@ -23,6 +23,14 @@ const resolveInterruptMock = vi.fn();
 const stopActiveRootMock = vi.fn();
 const abortLocalDeliveryMock = vi.fn();
 
+const downloadAgentFileMock = vi.hoisted(() => vi.fn());
+const openDownloadedFileMock = vi.hoisted(() => vi.fn());
+vi.mock('@/features/agent-files', () => ({
+  AgentFilesPanel: () => null,
+  downloadAgentFile: downloadAgentFileMock,
+  openDownloadedFile: openDownloadedFileMock,
+}));
+
 vi.mock('@/features/approvals', () => ({
   HitlWorkspaceSummary: () => null,
   approvalsQueryKeys: { bySession: (id: string) => ['approvals', id] },
@@ -323,6 +331,105 @@ describe('AgentPageV2 deep-link and navigation', () => {
 
     expect(screen.getByTestId('agent-dialog')).toHaveTextContent('create');
     expect(router.state.location.pathname).toBe('/workspace/agent-1');
+  });
+
+  it('downloads a generated file by its authenticated name and keeps the preview separate', async () => {
+    const { AgentPageV2 } = await import('@/pages/AgentPageV2');
+    const user = userEvent.setup();
+    const blob = new Blob(['Field notes']);
+    const fileName = 'Field notes.txt';
+    const path = 'view-files/b7c7d2d3f312/' + fileName;
+    downloadAgentFileMock.mockResolvedValue({ blob, fileName });
+    transcriptTurnsMock.mockReturnValue([{
+      id: 'turn', sequence: 1, user: null, rootRunId: 'run', activityEntries: [],
+      assistant: { id: 'answer', content: '[Save notes](sandbox:/mnt/files/Field%20notes.txt)', timestamp: '2026-08-04T00:00:00.000Z' },
+      views: [{ viewId: 'view', title: 'Notes', blocks: [
+        { type: 'file', role: 'primary', name: fileName, path },
+        { type: 'file', role: 'primary', name: 'Missing.txt' },
+      ] }],
+    }]);
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:notes');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    try {
+      const router = createMemoryRouter([{ path: '/workspace/:agentId', element: <AgentPageV2 /> }], {
+        initialEntries: ['/workspace/agent-1?sessionId=session-1'],
+      });
+      render(<RouterProvider router={router} />);
+      await user.click(await screen.findByRole('button', { name: 'Download Field notes.txt' }));
+      expect(downloadAgentFileMock).toHaveBeenCalledWith('agent-1', path);
+      expect(create).toHaveBeenCalledWith(blob);
+      expect(click.mock.contexts[0]).toMatchObject({ download: fileName, href: 'blob:notes' });
+      expect(revoke).toHaveBeenCalledWith('blob:notes');
+      expect(openDownloadedFileMock).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Download Missing.txt' })).toBeDisabled();
+      await user.click(screen.getByText(fileName));
+      expect(openDownloadedFileMock).toHaveBeenCalledWith(blob, fileName);
+      await user.click(screen.getByRole('button', { name: 'Save notes' }));
+      expect(downloadAgentFileMock).toHaveBeenLastCalledWith('agent-1', path);
+      expect(click).toHaveBeenCalledTimes(2);
+      expect(click.mock.contexts[1]).toMatchObject({ download: fileName, href: 'blob:notes' });
+    } finally {
+      click.mockRestore();
+      create.mockRestore();
+      revoke.mockRestore();
+    }
+  });
+
+  it('leaves ambiguous, unavailable and out-of-turn sandbox references as plain labels', async () => {
+    const { AgentPageV2 } = await import('@/pages/AgentPageV2');
+    downloadAgentFileMock.mockClear();
+    const file = (name: string, role = 'primary', folder = 'abcdef123456') => ({
+      type: 'file', role, name, path: 'view-files/' + folder + '/' + name,
+    });
+    const labels = {
+      earlier: 'files/old.docx',
+      duplicate: 'files/twice.pdf',
+      source: 'files/input.txt',
+      unavailable: 'files/missing.txt',
+      wrongCase: 'files/NEW.txt',
+      unsafePath: 'files/unsafe.txt',
+      traversal: 'files/../files/new.txt',
+      encoded: 'files/%2e%2e%2fnew.txt',
+      malformed: 'files/%E0.txt',
+      fragment: 'files/new.txt#here',
+      query: 'files/new.txt?copy=1',
+      unknown: 'other/new.txt',
+    };
+    const content = Object.entries(labels).map(([label, path]) =>
+      '[' + label + '](sandbox:/mnt/' + path + ')'
+    ).join(' ') + ' [site](https://example.org/guide) [script](javascript:alert)';
+    const turn = { sequence: 1, user: null, rootRunId: 'run', activityEntries: [] };
+    transcriptTurnsMock.mockReturnValue([
+      {
+        ...turn, id: 'old', rootRunId: 'old-run',
+        assistant: { id: 'first', content: 'Earlier', timestamp: '2026-08-04T00:00:00.000Z' },
+        views: [{ viewId: 'old', title: 'Prior file', blocks: [file('old.docx')] }],
+      },
+      {
+        ...turn, id: 'new', sequence: 2,
+        assistant: { id: 'second', content, timestamp: '2026-08-04T00:01:00.000Z' },
+        views: [
+          { viewId: 'a', title: 'A', blocks: [
+            file('twice.pdf'), file('input.txt', 'source'), file('new.txt'),
+            { ...file('missing.txt'), path: null }, { ...file('unsafe.txt'), path: 'attachments/unsafe.txt' },
+          ] },
+          { viewId: 'b', title: 'B', blocks: [file('twice.pdf', 'primary', '123456abcdef')] },
+        ],
+      },
+    ]);
+    const router = createMemoryRouter([{ path: '/workspace/:agentId', element: <AgentPageV2 /> }], {
+      initialEntries: ['/workspace/agent-1?sessionId=session-1'],
+    });
+    render(<RouterProvider router={router} />);
+    const site = await screen.findByRole('link', { name: 'site' });
+    expect(site).toHaveAttribute('href', 'https://example.org/guide');
+    const message = site.closest('.chat-markdown')!;
+    expect(message).toHaveTextContent(Object.keys(labels).join(' '));
+    expect(message.querySelector('button')).toBeNull();
+    expect(message.querySelector('a[href^="sandbox:"], a[href^="javascript:"]')).toBeNull();
+    expect(message.querySelectorAll('a')).toHaveLength(2);
+    expect(downloadAgentFileMock).not.toHaveBeenCalled();
   });
 
   it('preserves requested sessionId on initial /workspace/:agentId deep link', async () => {

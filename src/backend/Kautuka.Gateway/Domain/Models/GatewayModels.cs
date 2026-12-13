@@ -364,9 +364,9 @@ internal sealed record GatewayChatToolCall(
     string? NestedSessionId = null,
     string? ParentMessageId = null) : GatewayChatStreamEvent;
 
-internal sealed record GatewayChatToolResult(string ToolCallId, string? ResultJson) : GatewayChatStreamEvent;
+internal sealed record GatewayChatToolResult(string ToolCallId, string? ResultJson, bool FileDelivered = false) : GatewayChatStreamEvent;
 
-internal sealed record GatewayChatViewOpened(string ToolCallId, string ViewJson) : GatewayChatStreamEvent;
+internal sealed record GatewayChatViewOpened(string ToolCallId, string ViewJson, string? EventId = null) : GatewayChatStreamEvent;
 
 internal sealed record GatewayChatToolFailure(
     string ToolCallId,

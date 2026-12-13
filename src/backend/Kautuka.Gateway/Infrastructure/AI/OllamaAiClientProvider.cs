@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -48,7 +49,20 @@ internal sealed class OllamaAiClientProvider(
         // Native Ollama /api/chat via OllamaSharp so thinking maps to TextReasoningContent
         // and tool calls map to FunctionCallContent for MAF — without the OpenAI /v1 shim
         // that drops delta.reasoning.
-        return CreateClient(baseUrl, modelName, settings);
+        var address = new Uri(EnsureTrailingSlash(baseUrl));
+#pragma warning disable CA2000 // StreamingClient owns the native client and HttpClient, which owns the handler.
+        var bodyCancellation = new AsyncLocal<CancellationToken>();
+        var http = CreateHttpClient(ResolveHttpTimeout(settings), address, bodyCancellation);
+        try
+        {
+            return new StreamingClient(new OllamaApiClient(http, modelName, ollamaJsonContext), bodyCancellation, http);
+        }
+        catch
+        {
+            http.Dispose();
+            throw;
+        }
+#pragma warning restore CA2000
     }
 
     public IEmbeddingGenerator<string, Embedding<float>>? TryCreateEmbeddingGenerator(
@@ -172,23 +186,97 @@ internal sealed class OllamaAiClientProvider(
 #pragma warning restore CA2000
     }
 
-    private HttpClient CreateHttpClient(TimeSpan timeout, Uri? baseAddress = null)
+    private HttpClient CreateHttpClient(TimeSpan timeout, Uri? baseAddress = null, AsyncLocal<CancellationToken>? bodyCancellation = null)
     {
 #pragma warning disable CA2000 // Caller disposes or client owns
         HttpMessageHandler handler = transportFactory is null
             ? new NetworkAccessCheckHandler(checker ?? FailClosedNetworkAccessChecker.Instance, new SocketsHttpHandler { AllowAutoRedirect = false })
             : transportFactory(checker) ?? throw new InvalidOperationException("Configured model transport returned no handler.");
-        var client = new HttpClient(handler, disposeHandler: true)
+        var client = new HttpClient(handler, disposeHandler: true);
+        try
         {
-            Timeout = timeout,
-        };
-        if (baseAddress is not null)
-        {
+            if (bodyCancellation is not null)
+            {
+                // Keep NAC outermost for both direct and appliance CONNECT transports.
+                if (handler is not NetworkAccessCheckHandler { InnerHandler: { } inner } access)
+                {
+                    throw new InvalidOperationException("Streaming requires a network access checked model transport.");
+                }
+                access.InnerHandler = new StreamingHandler(inner, bodyCancellation);
+            }
+            client.Timeout = timeout;
             client.BaseAddress = baseAddress;
+            return client;
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+#pragma warning restore CA2000
+    }
+
+    // OllamaSharp 5.5.2 streams lines without passing the caller token to ReadLineAsync.
+    // HttpClient's transport token ends at the headers. Keep the caller's cancellation
+    // scoped to this enumeration so stopping one chat cannot close a concurrent chat.
+    private sealed class StreamingHandler(HttpMessageHandler inner, AsyncLocal<CancellationToken> bodyCancellation) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            CancellationToken bodyToken = bodyCancellation.Value;
+            HttpResponseMessage response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (bodyToken.CanBeCanceled)
+            {
+                // The enumeration's short-lived token source owns this registration.
+                _ = bodyToken.UnsafeRegister(static state => ((HttpResponseMessage)state!).Dispose(), response);
+            }
+            return response;
+        }
+    }
+
+    private sealed class StreamingClient(IChatClient inner, AsyncLocal<CancellationToken> bodyCancellation, HttpClient http) : DelegatingChatClient(inner)
+    {
+        public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            CancellationToken previous = bodyCancellation.Value;
+            bodyCancellation.Value = lifetime.Token;
+            try
+            {
+                var reader = base.GetStreamingResponseAsync(messages, options, cancellationToken)
+                    .GetAsyncEnumerator(cancellationToken);
+                await using var stream = reader.ConfigureAwait(false);
+                while (true)
+                {
+                    bool available;
+                    try
+                    {
+                        available = await reader.MoveNextAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (cancellationToken.IsCancellationRequested
+                        && ex is IOException or HttpRequestException or ObjectDisposedException)
+                    {
+                        throw new OperationCanceledException("Chat response cancelled.", ex, cancellationToken);
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!available) yield break;
+                    yield return reader.Current;
+                }
+            }
+            finally
+            {
+                bodyCancellation.Value = previous;
+            }
         }
 
-        return client;
-#pragma warning restore CA2000
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) http.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     private TimeSpan ResolveHttpTimeout(JsonObject settings)

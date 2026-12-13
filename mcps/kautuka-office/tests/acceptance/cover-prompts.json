@@ -1,0 +1,10 @@
+{
+  "coverPdf": {
+    "theme": "creative",
+    "create": "Design a one-page PDF magazine cover for River Club. Put a large headline, Our river, our Saturday, on the left and the attached river photo on the right. Add a short line at the bottom saying Meet at North Pier at 9 am. Use a distinctive editorial design."
+  },
+  "coverPptx": {
+    "theme": "creative",
+    "create": "Make a striking one-slide PowerPoint invitation to the River Club cleanup. Place the attached river photo on the right and a large editable 9 am on the left, with Saturday and North Pier below. Add a speaker note reminding volunteers to bring gloves and water."
+  }
+}

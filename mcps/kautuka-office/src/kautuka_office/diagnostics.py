@@ -1,0 +1,48 @@
+"""Bounded repair hints for failed tool calls. Never interpolate attachment or document values."""
+
+from . import sheet_recovery
+
+LIMIT = 320
+
+
+def _slide_hints(operations):
+    body_hint = chart_hint = None
+    for index, op in enumerate(operations):
+        if op.get("op") == "slide":
+            body = op.get("body", "")
+            plain = isinstance(body, str) or isinstance(body, list) and all(isinstance(item, str) for item in body)
+            if "text" in op or not plain:
+                body_hint = "Put text in body as plain strings on every slide. Remove nested objects."
+        if op.get("op") not in ("slide", "update_chart"):
+            continue
+        if (op["op"] == "update_chart" or op.get("layout", op.get("type")) == "chart"
+                or any(k in op for k in ("series", "categories", "chart_type"))):
+            if chart_hint is None and (not op.get("categories") or not op.get("series")):
+                chart_hint = (f"operations[{index}] needs categories and series on the same operation. "
+                              "Use the supplied labels and one number per label in each series.")
+    return [tip for tip in (body_hint, chart_hint) if tip]
+
+
+def repair_message(name, arguments, message, enforced):
+    """Supplement the primary diagnostic without relaxing validation or generating a file."""
+    if not isinstance(arguments, dict) or not isinstance(arguments.get("operations"), list):
+        return message[:LIMIT]
+    ops = arguments["operations"][:250]
+    if any(not isinstance(op, dict) for op in ops):
+        return message[:LIMIT]
+
+    hints = []
+    if any("theme" in op for op in ops) or (enforced and "theme" in arguments):
+        hints.append("Omit theme. The administrator sets it." if enforced else
+                     "Put theme beside filename at the top level. Use the exact brand filename for an attachment.")
+    if name == "write_xlsx":
+        hints.extend(sheet_recovery.hints(arguments))
+    elif any("source" in op for op in ops):
+        hints.append("Put the exact attachment filename in top-level source beside filename.")
+    if name == "write_pptx":
+        hints.extend(_slide_hints(ops))
+
+    for tip in hints:
+        if len(message) + 1 + len(tip) <= LIMIT:
+            message += " " + tip
+    return message[:LIMIT]

@@ -58,9 +58,11 @@ import {
 import type { AgentSummary } from '@/features/settings';
 import { approvalsQueryKeys, HitlWorkspaceSummary } from '@/features/approvals';
 import { queryClient } from '@/lib/queryClient';
+import { triggerBrowserDownload } from '@/lib/triggerBrowserDownload';
 import { cn } from '@/lib/utils';
 import {
   ArrowUp,
+  Download,
   Folder,
   LoaderCircle,
   Plus,
@@ -70,6 +72,7 @@ import {
 } from 'lucide-react';
 import React from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { toast } from 'sonner';
 
 const sessionTitleParts = (title: string) => {
   const match = /^\[(Chat|Autopilot|Tool|Telegram|Slack)\]\s*/i.exec(title);
@@ -132,21 +135,31 @@ const TurnRunStatusChip: React.FC<{
   </Badge>
 );
 
+const openViewFile = async (agentId: string, path: string, action: 'open' | 'download' = 'open') => {
+  try {
+    const { blob, fileName } = await downloadAgentFile(agentId, path);
+    if (action === 'download') {
+      triggerBrowserDownload(blob, fileName);
+    } else {
+      await openDownloadedFile(blob, fileName);
+    }
+  } catch {
+    toast.error('Could not ' + action + ' this file.');
+  }
+};
+
 const OpenViewCard: React.FC<{
   agentId: string;
   view: KautukaTranscriptTurn['views'][number];
 }> = ({ agentId, view }) => {
   const intents = useKautukaNaradIntents();
+  const openFile = (path: string, action?: 'open' | 'download') => openViewFile(agentId, path, action);
   const record = view.blocks.find((block) => block.type === 'record');
   const files = view.blocks.flatMap((block) => (block.type === 'file' ? [block] : []));
   const actions = view.blocks.flatMap((block) => (block.type === 'actions' ? [block] : []));
   const prose = record
     ? []
     : view.blocks.flatMap((block) => (block.type === 'text' ? [block] : []));
-  const openFile = async (path: string) => {
-    const downloaded = await downloadAgentFile(agentId, path);
-    await openDownloadedFile(downloaded.blob, downloaded.fileName);
-  };
   return (
     <section className="mt-3 overflow-hidden rounded-2xl border border-border/70 bg-card" data-testid="open-view">
       <div className="flex items-baseline justify-between gap-3 border-b border-border/60 px-3 py-2">
@@ -221,19 +234,31 @@ const OpenViewCard: React.FC<{
 
 const FileChip: React.FC<{
   file: Extract<KautukaTranscriptTurn['views'][number]['blocks'][number], { type: 'file' }>;
-  onOpen(path: string): Promise<void>;
+  onOpen(path: string, action?: 'open' | 'download'): Promise<void>;
 }> = ({ file, onOpen }) => {
   const extension = file.name.includes('.') ? file.name.split('.').pop()?.slice(0, 4).toUpperCase() : 'FILE';
   return (
-    <button
-      type="button"
-      className="inline-flex max-w-full items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5 text-left hover:bg-accent disabled:opacity-60"
-      disabled={!file.path}
-      onClick={() => file.path && void onOpen(file.path)}
-    >
-      <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{extension}</span>
-      <span className="truncate text-sm">{file.name}</span>
-    </button>
+    <div className="inline-flex max-w-full overflow-hidden rounded-lg border border-border bg-background">
+      <button
+        type="button"
+        className="inline-flex min-w-0 items-center gap-2 px-2.5 py-1.5 text-left hover:bg-accent disabled:opacity-60"
+        disabled={!file.path}
+        onClick={() => file.path && void onOpen(file.path)}
+      >
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{extension}</span>
+        <span className="truncate text-sm">{file.name}</span>
+      </button>
+      <button
+        type="button"
+        aria-label={'Download ' + file.name}
+        title={'Download ' + file.name}
+        className="shrink-0 border-l border-border px-2.5 hover:bg-accent disabled:opacity-60"
+        disabled={!file.path}
+        onClick={() => file.path && void onOpen(file.path, 'download')}
+      >
+        <Download className="h-4 w-4" />
+      </button>
+    </div>
   );
 };
 
@@ -251,6 +276,17 @@ const TurnCard: React.FC<{
   liveText: string;
   onOpenTrace(runId: string): void;
 }> = ({ turn, agentId, agentName, agentIcon, agentColor, sessionId, assetsById, isLatestActive, runStatusLabel, liveText, onOpenTrace }) => {
+  const resolveDownload = (name: string) => {
+    const matches = turn.views.flatMap((view) => view.blocks.flatMap((block) =>
+      block.type === 'file' && block.role === 'primary' && block.name === name ? [block.path] : []
+    ));
+    const [path] = matches;
+    // Accept only a unique materialized card from this turn, never a path inferred from prose.
+    if (matches.length !== 1 || !path) return;
+    const [root, folder, file, extra] = path.split('/');
+    if (root !== 'view-files' || !/^[a-f0-9]{12}$/.test(folder) || file !== name || extra !== undefined) return;
+    return () => void openViewFile(agentId, path, 'download');
+  };
   const assistantContent =
     turn.assistant?.content?.trim() ||
     (isLatestActive ? liveText : '');
@@ -337,7 +373,7 @@ const TurnCard: React.FC<{
             </details>
           ) : null}
           {assistantContent ? (
-            <MarkdownRenderer content={assistantContent} />
+            <MarkdownRenderer content={assistantContent} resolveDownload={resolveDownload} />
           ) : rootRunLive && !hasActivity ? (
             <div className="text-sm text-muted-foreground" data-testid="turn-working-placeholder">
               The assistant is working...

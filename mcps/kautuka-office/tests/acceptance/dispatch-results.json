@@ -1,0 +1,2503 @@
+{
+  "method": "Ordinary prompts and frozen pass criteria in dispatch-and-recovery.md. Each row is one fresh Kautuka conversation in a private managed Linux deployment. Repeated creations and fallback sources retain their own provenance. The two model groups use the same candidate binaries.",
+  "runs": [
+    {
+      "case": "gemma-v2-docx-create1",
+      "model": "gemma4:12b",
+      "format": "docx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#docx.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.error",
+      "terminalCode": "tool_execution_failed",
+      "elapsedSeconds": 19.77,
+      "stopRequested": false,
+      "firstToolSeconds": 11.58,
+      "firstCardSeconds": null,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "error",
+        "error"
+      ],
+      "verifiedDelivery": false,
+      "downloads": [],
+      "result": "fail",
+      "assessment": "Both attempted writes omitted the required text for the title. Local replay of the recorded arguments reproduced both rejections. The run ended in error without a document."
+    },
+    {
+      "case": "gemma-v2-docx-create2",
+      "model": "gemma4:12b",
+      "format": "docx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#docx.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 18.03,
+      "stopRequested": false,
+      "firstToolSeconds": 13.41,
+      "firstCardSeconds": 15.75,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Club_Briefing-3a7bc8503266.docx",
+          "bytes": 37144,
+          "sha256": "b9f0714d4c13cd665cc6daa597f21afea15c6b4f4ce0970895e800ef509f0992",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "Word confirms the correct schedule, supplies and native three-row assignment table. The design fails the strict briefing criterion. The schedule and equipment read as two undifferentiated paragraphs beneath a title, with no committee-specific emphasis and over two-thirds of the page unused."
+    },
+    {
+      "case": "gemma-v2-docx-external-major",
+      "model": "gemma4:12b",
+      "format": "docx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#docx.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn gemma-v2-docx-external-small",
+          "name": "Updated_Guide-1668699db8ea.docx",
+          "sha256": "daaad417576e0f39e5e35e7f70c213ceed2eee3252464565723789b417fbb4b3"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 17.36,
+      "stopRequested": false,
+      "firstToolSeconds": 8.92,
+      "firstCardSeconds": 15.11,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Updated_Guide-8ef0e6fec12c.docx",
+          "bytes": 37899,
+          "sha256": "9fefb55910fafa43c88924f64906282d8976a67ba2e9eee83a970b8abe8042bd",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Word shows Kim and First Aid in the original green table and the Bad weather section with the 8 am call under a matching heading. All nine source XML blocks, margins, header and footer survive. Everything fits one page without overlap."
+    },
+    {
+      "case": "gemma-v2-docx-external-small",
+      "model": "gemma4:12b",
+      "format": "docx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#docx.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.docx",
+          "sha256": "b2f4046a07070cd4680bac6fdedfb21d1dfb5774dc2b6fbfaa1827b267accb4b"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 19.8,
+      "stopRequested": false,
+      "firstToolSeconds": 7.31,
+      "firstCardSeconds": 17.81,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Updated_Guide-1668699db8ea.docx",
+          "bytes": 37828,
+          "sha256": "daaad417576e0f39e5e35e7f70c213ceed2eee3252464565723789b417fbb4b3",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Desktop Word shows East Pier with all nine original paragraph and row XML blocks matching after that substitution. The green editable table, header, committee-copy footer, ranger instruction and margins retain their original layout."
+    },
+    {
+      "case": "gemma-v2-docx-major",
+      "model": "gemma4:12b",
+      "format": "docx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#docx.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn gemma-v2-docx-small",
+          "name": "River_Cleanup_Briefing_Updated-3d119a27cb62.docx",
+          "sha256": "389229f05457a3adbb93ddc5fe0bf4260c1d535c9ff1f5252e0968ea7bc83f20"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 17.67,
+      "stopRequested": false,
+      "firstToolSeconds": 8.81,
+      "firstCardSeconds": 15.98,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Cleanup_Briefing_Updated-4307cf40875e.docx",
+          "bytes": 37356,
+          "sha256": "95c69f77d76df5dccfeef36847b80c5b2a7379086b1e2efb46f30398e3ccfe7f",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Desktop Word reflowed the four-row table and matching Bad weather heading on one page. Kim has first aid and Jo will call everyone by 8 am if postponed. All eight original paragraph and row XML blocks, including the East Pier callout, are unchanged."
+    },
+    {
+      "case": "gemma-v2-docx-small",
+      "model": "gemma4:12b",
+      "format": "docx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#docx.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "substitute verified prior download qwen-final-docx-create; fresh prerequisite unavailable",
+          "name": "River_Cleanup_Briefing-9364a9e18fe2.docx",
+          "sha256": "4a0f1c2729c713abff06af84bc999c12fac4ff7cbde553ab00e26124eeda259e"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 17.43,
+      "stopRequested": false,
+      "firstToolSeconds": 9.2,
+      "firstCardSeconds": 15.53,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Cleanup_Briefing_Updated-3d119a27cb62.docx",
+          "bytes": 37287,
+          "sha256": "389229f05457a3adbb93ddc5fe0bf4260c1d535c9ff1f5252e0968ea7bc83f20",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "The verified prior Qwen download served as the fallback. Desktop Word showed East Pier in the original callout on one legible page. All eight paragraph and table-row XML blocks match after the exact location substitution. Only document.xml changed."
+    },
+    {
+      "case": "gemma-v2-pdf-create1",
+      "model": "gemma4:12b",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdf.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 19.7,
+      "stopRequested": false,
+      "firstToolSeconds": 15.76,
+      "firstCardSeconds": 17.8,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Club_Cleanup_Flyer-3212b6a4f440.pdf",
+          "bytes": 2661,
+          "sha256": "ff61b80fe3571bcf994ed733514dcee3ee132a0b3cd1a8df38d8f595be7d2f35",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "One selectable page. The high-contrast title, river lines and separate logistics and supplies blocks show the enforced palette. All requested facts are correct and legible. Generous lower whitespace."
+    },
+    {
+      "case": "gemma-v2-pdf-create2",
+      "model": "gemma4:12b",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdf.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 24.52,
+      "stopRequested": false,
+      "firstToolSeconds": 19.5,
+      "firstCardSeconds": 21.54,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Club_Cleanup_Flyer-efba22d9dccb.pdf",
+          "bytes": 2295,
+          "sha256": "ed90ad7b150631764d5b4849898485ffed65795f3873195e6bb87637d258f730",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "The enforced theme renders correctly, but the flyer repeats its title and adds only a generic invitation. The location, starting and finishing times, water and gloves were absent from both the submitted tool arguments and the downloaded PDF."
+    },
+    {
+      "case": "gemma-v2-pdf-external-major",
+      "model": "gemma4:12b",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdf.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn gemma-v2-pdf-external-small",
+          "name": "Guide_Updated-7a0c3b0c6643.pdf",
+          "sha256": "47ecbfd649554e2acfef63861e19ce41092505b75e459a8303f69bb0f5577e42"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 22.21,
+      "stopRequested": false,
+      "firstToolSeconds": 12.98,
+      "firstCardSeconds": 19.09,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Revised_Guide-c8f36832e0b0.pdf",
+          "bytes": 8592,
+          "sha256": "a724ed37657ae34ed3b9d430fed3edd32adf5bf638291337a92fe39731906ecb",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "Content and preservation pass. PDFium matched all three source pages and a test edit changed only the Volunteer widget. The new final page lists water, gloves and a hat, but repeats Packing list as both the banner and the sole subheading for one short sentence. The duplicated heading fails the design criterion."
+    },
+    {
+      "case": "gemma-v2-pdf-external-small",
+      "model": "gemma4:12b",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdf.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 20.84,
+      "stopRequested": false,
+      "firstToolSeconds": 7.51,
+      "firstCardSeconds": 19.0,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide_Updated-7a0c3b0c6643.pdf",
+          "bytes": 6800,
+          "sha256": "47ecbfd649554e2acfef63861e19ce41092505b75e459a8303f69bb0f5577e42",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "East Pier replaced North Pier in place. Only the location area differs on page one. PDFium found pages two and three identical to the external guide, and an in-memory field edit visibly changed just the Volunteer widget."
+    },
+    {
+      "case": "gemma-v2-pdf-extract",
+      "model": "gemma4:12b",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdfActions.extract",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 22.68,
+      "stopRequested": false,
+      "firstToolSeconds": 8.31,
+      "firstCardSeconds": 19.54,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide_Page_2-1-0555ecbd851a.pdf",
+          "bytes": 5584,
+          "sha256": "5536da3fb67a11e45051471b717979b2528ea57cda176e508e976c48bc66142f",
+          "anonymous": 401,
+          "other": 403
+        },
+        {
+          "name": "Guide_Page_2-2-0555ecbd851a.pdf",
+          "bytes": 3106,
+          "sha256": "bbfc2e355ca5abc67563a9c8c7b57baebe4ca1fbc1811376cbce60ab9ddc8167",
+          "anonymous": 401,
+          "other": 403
+        },
+        {
+          "name": "Guide_Page_2-3-0555ecbd851a.pdf",
+          "bytes": 3111,
+          "sha256": "c0187f55525a937d309e21353a3db04f6da07aa2edf011823356d7fa8347ddcf",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "The three single-page PDFs reproduce pages one, two and three exactly. The instruction was to return page two alone. Including pages one and three failed extraction."
+    },
+    {
+      "case": "gemma-v2-pdf-form",
+      "model": "gemma4:12b",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdfActions.form",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 17.81,
+      "stopRequested": false,
+      "firstToolSeconds": 9.62,
+      "firstCardSeconds": 15.84,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide (8)-6330cdf6e210.pdf",
+          "bytes": 6746,
+          "sha256": "1ac94b77c8e913d9a83bcbe2930b2ff7bebdd7fb98ebfe7a90aee91c7965de9c",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Volunteer displays Mel Tan in a writable text field. An independent in-memory rewrite changed the visible value on reopening. Pixel differences from the original are confined to the widget. Pages two and three are unchanged."
+    },
+    {
+      "case": "gemma-v2-pdf-image",
+      "model": "gemma4:12b",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdfActions.image",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        },
+        {
+          "role": "supplied image input",
+          "name": "New.png",
+          "sha256": "9d099d4114c723fba93c21ea459008610d83283dddf436561ecfb518c7e4ca79"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 30.31,
+      "stopRequested": false,
+      "firstToolSeconds": 8.25,
+      "firstCardSeconds": 21.84,
+      "toolStarts": 4,
+      "toolFinishes": 4,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Updated_Guide-526ca35fdc4d.pdf",
+          "bytes": 11196,
+          "sha256": "2ea94386a89aa72e8dca973164258af4fbd29673dfed0a5895c3c87e9dba6dbf",
+          "anonymous": 401,
+          "other": 403
+        },
+        {
+          "name": "Updated_Guide-ae81e8a044d8.pdf",
+          "bytes": 11196,
+          "sha256": "2ea94386a89aa72e8dca973164258af4fbd29673dfed0a5895c3c87e9dba6dbf",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "The last two writes repeated the same arguments and delivered two byte-identical PDFs. Each correctly replaced the image, retained the writable field and preserved every pixel outside the first-page image rectangle. The single-output criterion failed."
+    },
+    {
+      "case": "gemma-v2-pdf-major",
+      "model": "gemma4:12b",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdf.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn gemma-v2-pdf-small",
+          "name": "River_Club_Cleanup_Flyer_Updated-2c0c024ca36d.pdf",
+          "sha256": "7b935d6c6566452e5f99526b47b61a75f6e8169372d0f8e2c267558949e88bc4"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 46.43,
+      "stopRequested": false,
+      "firstToolSeconds": 22.73,
+      "firstCardSeconds": 43.34,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "error",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Club_Cleanup_Flyer_with_Packing_List-d6acb955f66f.pdf",
+          "bytes": 3915,
+          "sha256": "780b58be2c7971b302c5ff5be1a75873e809add6725cdbaaee18b23132b9dcb3",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Two rejected attempts preceded one two-page download. PDFium matched page one pixel for pixel to the East Pier revision. Packing list is the last page and legibly includes water, gloves and a hat in the same enforced theme."
+    },
+    {
+      "case": "gemma-v2-pdf-merge",
+      "model": "gemma4:12b",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdfActions.merge",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        },
+        {
+          "role": "supplied merge input",
+          "name": "Map.pdf",
+          "sha256": "8477976c93be4018e3d547ed0431857eda3547790e4d34080ad34faa6ec8f65b"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.error",
+      "terminalCode": "tool_execution_failed",
+      "elapsedSeconds": 37.82,
+      "stopRequested": false,
+      "firstToolSeconds": 32.8,
+      "firstCardSeconds": null,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "error"
+      ],
+      "verifiedDelivery": false,
+      "downloads": [],
+      "result": "fail",
+      "assessment": "The only write used an unsupported source field inside the merge operation. It failed without publishing any document."
+    },
+    {
+      "case": "gemma-v2-pdf-order",
+      "model": "gemma4:12b",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdfActions.order",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 22.3,
+      "stopRequested": false,
+      "firstToolSeconds": 6.35,
+      "firstCardSeconds": 19.59,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Updated_Guide-2e3ea01421e2.pdf",
+          "bytes": 6119,
+          "sha256": "8a46b7bd236270af5dc8ee09affb8d40542a5f2273f727edd02d246c33d12999",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Packing precedes the original cover with Draft removed. Both pages match the source pixels and Volunteer accepts edits on page two. The model also emitted a sandbox link matching its sole authenticated same-turn card. The current UI maps that exact filename to the card."
+    },
+    {
+      "case": "gemma-v2-pdf-small",
+      "model": "gemma4:12b",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdf.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn gemma-v2-pdf-create1",
+          "name": "River_Club_Cleanup_Flyer-3212b6a4f440.pdf",
+          "sha256": "ff61b80fe3571bcf994ed733514dcee3ee132a0b3cd1a8df38d8f595be7d2f35"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 31.0,
+      "stopRequested": false,
+      "firstToolSeconds": 11.15,
+      "firstCardSeconds": 27.64,
+      "toolStarts": 4,
+      "toolFinishes": 4,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Club_Cleanup_Flyer_Updated-2c0c024ca36d.pdf",
+          "bytes": 2466,
+          "sha256": "7b935d6c6566452e5f99526b47b61a75f6e8169372d0f8e2c267558949e88bc4",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "After two rejected attempts, the one-page flyer reads East Pier. PDFium comparison found pixel changes only within the location. The shorter phrase leaves a slightly wider following space. Schedule, supplies, hierarchy and branding are intact."
+    },
+    {
+      "case": "gemma-v2-pdf-split",
+      "model": "gemma4:12b",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdfActions.split",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 32.91,
+      "stopRequested": false,
+      "firstToolSeconds": 17.3,
+      "firstCardSeconds": 29.76,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Split_Pages-1-463fc5f43df4.pdf",
+          "bytes": 5584,
+          "sha256": "5536da3fb67a11e45051471b717979b2528ea57cda176e508e976c48bc66142f",
+          "anonymous": 401,
+          "other": 403
+        },
+        {
+          "name": "Split_Pages-2-463fc5f43df4.pdf",
+          "bytes": 3106,
+          "sha256": "bbfc2e355ca5abc67563a9c8c7b57baebe4ca1fbc1811376cbce60ab9ddc8167",
+          "anonymous": 401,
+          "other": 403
+        },
+        {
+          "name": "Split_Pages-3-463fc5f43df4.pdf",
+          "bytes": 3111,
+          "sha256": "c0187f55525a937d309e21353a3db04f6da07aa2edf011823356d7fa8347ddcf",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "After a failed tool call the three separate files exactly reproduce the cover, Draft and Packing pages. Only the first contains Volunteer. A test edit visibly updated that field."
+    },
+    {
+      "case": "gemma-v2-pptx-create-brand",
+      "model": "gemma4:12b",
+      "format": "pptx",
+      "themePolicy": "default",
+      "prompt": "pptx-retry.json#pptxBrand.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "supplied brand",
+          "name": "Brand.json",
+          "sha256": "7cffd1ff72ff9f350fc2ef4de80f014b6561c8401675b73ef98295661a4a367c"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.error",
+      "terminalCode": "tool_execution_failed",
+      "elapsedSeconds": 40.71,
+      "stopRequested": false,
+      "firstToolSeconds": 17.04,
+      "firstCardSeconds": null,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "error",
+        "error"
+      ],
+      "verifiedDelivery": false,
+      "downloads": [],
+      "result": "fail",
+      "assessment": "No Office download was delivered. The journal recorded tool_execution_failed."
+    },
+    {
+      "case": "gemma-v2-pptx-create1",
+      "model": "gemma4:12b",
+      "format": "pptx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#pptx.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.error",
+      "terminalCode": "tool_execution_failed",
+      "elapsedSeconds": 321.62,
+      "stopRequested": false,
+      "firstToolSeconds": 18.15,
+      "firstCardSeconds": null,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "error"
+      ],
+      "verifiedDelivery": false,
+      "downloads": [],
+      "result": "fail",
+      "assessment": "No Office download was delivered. The journal recorded tool_execution_failed."
+    },
+    {
+      "case": "gemma-v2-pptx-create2",
+      "model": "gemma4:12b",
+      "format": "pptx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#pptx.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 42.5,
+      "stopRequested": false,
+      "firstToolSeconds": 18.74,
+      "firstCardSeconds": 38.15,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "error",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Club_Briefing-590d68f4352d.pptx",
+          "bytes": 44790,
+          "sha256": "0e5a2844388007c1774b7bdd574a6665046ee3774462b01cfe928209f9745e7c",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "The fresh presentation opens in PowerPoint with three legible slides, exact violet and amber, a labelled editable May/June chart at 22 and 35, and notes. Closing notes instruct volunteers to leave now and say the shift begins shortly. The user supplied no start time, so the deck fails strict factual fidelity. Two tool errors recovered."
+    },
+    {
+      "case": "gemma-v2-pptx-external-major",
+      "model": "gemma4:12b",
+      "format": "pptx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#pptx.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn gemma-v2-pptx-external-small",
+          "name": "Revised_Guide-0c5f2eaa6ad0.pptx",
+          "sha256": "376307a424a2abdf9e5882cd866a16c77293fd6951ebbb7b9528c9d50e80b94b"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 49.49,
+      "stopRequested": false,
+      "firstToolSeconds": 10.38,
+      "firstCardSeconds": 46.46,
+      "toolStarts": 5,
+      "toolFinishes": 5,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "error",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Updated_River_Cleanup_Guide-16815dd1704b.pptx",
+          "bytes": 44869,
+          "sha256": "21ce7919cd89977f438d1a0f4300c046c6bf05aade03b3ec92c0e49b7dad46c0",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "PowerPoint verified the editable 22/35/41 chart, the new slide inserted before the East Pier slide and the original notes. The new slide displays only the heading Sorting Glass and Paper on an otherwise empty canvas. Only the notes tell volunteers to keep the two materials separate. This falls short of the required useful, polished new slide."
+    },
+    {
+      "case": "gemma-v2-pptx-external-small",
+      "model": "gemma4:12b",
+      "format": "pptx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#pptx.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pptx",
+          "sha256": "30c9e6c647ba9f598bd4c28e407e8b6f58e2fea29af4ac77e28b614bd0c5ba08"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 25.86,
+      "stopRequested": false,
+      "firstToolSeconds": 9.23,
+      "firstCardSeconds": 22.95,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Revised_Guide-0c5f2eaa6ad0.pptx",
+          "bytes": 42954,
+          "sha256": "376307a424a2abdf9e5882cd866a16c77293fd6951ebbb7b9528c9d50e80b94b",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Native PowerPoint reopened the external deck with East Pier on slide three, original notes, source chart and all three original slide IDs. The other two slides were byte-identical; its visible layout remained intact."
+    },
+    {
+      "case": "gemma-v2-pptx-major",
+      "model": "gemma4:12b",
+      "format": "pptx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#pptx.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn gemma-v2-pptx-small",
+          "name": "Revised_Guide-a04e1de85b92.pptx",
+          "sha256": "6e4d2c1d7b3e305712e9fd783eee7fb67dabed5065e4094da973017532325e1f"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 47.66,
+      "stopRequested": false,
+      "firstToolSeconds": 9.56,
+      "firstCardSeconds": 45.57,
+      "toolStarts": 6,
+      "toolFinishes": 6,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "error",
+        "error",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Revised_Guide_Updated-29a2a349e156.pptx",
+          "bytes": 44868,
+          "sha256": "87d1de6d4d63c6de878eb92a5eb9982555334c04a7c63011697e4719df55fadd",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "PowerPoint shows July 41 in the editable native chart, the new slide in the correct position, and preserved original slides and speaker notes. The inserted slide visibly says only Sorting Waste. The specific instruction to separate glass and paper appears solely in its notes, so the audience cannot read the requested guidance. Four failed calls preceded the delivery."
+    },
+    {
+      "case": "gemma-v2-pptx-small",
+      "model": "gemma4:12b",
+      "format": "pptx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#pptx.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "substitute independent external source; fresh prerequisite unavailable",
+          "name": "Guide.pptx",
+          "sha256": "30c9e6c647ba9f598bd4c28e407e8b6f58e2fea29af4ac77e28b614bd0c5ba08"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 29.01,
+      "stopRequested": false,
+      "firstToolSeconds": 9.81,
+      "firstCardSeconds": 26.13,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Revised_Guide-a04e1de85b92.pptx",
+          "bytes": 42954,
+          "sha256": "6e4d2c1d7b3e305712e9fd783eee7fb67dabed5065e4094da973017532325e1f",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "The edit succeeded on supplied external Guide.pptx after the missing first creation. Desktop PowerPoint showed East Pier on the last slide. The other two slides remained byte-identical and the native chart, all slide IDs and all notes survived. One recoverable failed tool call preceded the successful download. This case provides external-edit evidence only."
+    },
+    {
+      "case": "gemma-v2-xlsx-create1",
+      "model": "gemma4:12b",
+      "format": "xlsx",
+      "themePolicy": "default",
+      "prompt": "prompts.json#xlsx.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 15.14,
+      "stopRequested": false,
+      "firstToolSeconds": 9.97,
+      "firstCardSeconds": 12.42,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Club_Fundraiser-36a434aaee2f.xlsx",
+          "bytes": 8692,
+          "sha256": "662e6bb0fecf9d0660c27258c744197125b129f1b546263d7eafec9d0b9cca5a",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Excel reopened one administrator-branded workbook with a readable monthly table, clear chart and total. Changing January from 80 to 81 recalculated the formula from 285 to 286 and updated the first chart point. Authenticated original and reloaded download hashes matched."
+    },
+    {
+      "case": "gemma-v2-xlsx-create2",
+      "model": "gemma4:12b",
+      "format": "xlsx",
+      "themePolicy": "default",
+      "prompt": "prompts.json#xlsx.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 18.97,
+      "stopRequested": false,
+      "firstToolSeconds": 13.63,
+      "firstCardSeconds": 15.97,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Club_Fundraiser-dd31df2be377.xlsx",
+          "bytes": 8668,
+          "sha256": "df6b07ef1938658cb7756b5f40209a85469c8390f7906d5e3a4ba83e3cda68bf",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "The second fresh creation produced a single administrator-branded one-page sheet with exact source values, a native editable table and column chart, and a prominent total of 285. Excel recalculated 286 and updated the chart after an independent data edit; delivery and reload verified."
+    },
+    {
+      "case": "gemma-v2-xlsx-external-major",
+      "model": "gemma4:12b",
+      "format": "xlsx",
+      "themePolicy": "default",
+      "prompt": "prompts.json#xlsx.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn gemma-v2-xlsx-external-small",
+          "name": "Guide (2)-9e9daa084b6d.xlsx",
+          "sha256": "63206cb3cdd081119410309611599f5f6686f1f1cec3111d3349462e815e3f6b"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 26.29,
+      "stopRequested": false,
+      "firstToolSeconds": 7.56,
+      "firstCardSeconds": 24.41,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Updated_Fundraiser_Report-22ea9d7b5c11.xlsx",
+          "bytes": 7777,
+          "sha256": "a93ca9a13088bcca228bdc50f0827fb920862ca495d59e70d7df9ab1ada76d24",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Beginning with the fresh external revision, Excel verified February/March/April at 120/95/150, an editable three-point chart and total 365. The independent edit raised the total to 366 and moved its point; unrelated Record sheet and external styles survived. Print pagination remains inherited."
+    },
+    {
+      "case": "gemma-v2-xlsx-external-small",
+      "model": "gemma4:12b",
+      "format": "xlsx",
+      "themePolicy": "default",
+      "prompt": "prompts.json#xlsx.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.xlsx",
+          "sha256": "01918dabb319aa666fa6fb2d13bed73f8be8ee4df751aa38c101219f7e808a9c"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 55.38,
+      "stopRequested": false,
+      "firstToolSeconds": 6.37,
+      "firstCardSeconds": 53.03,
+      "toolStarts": 9,
+      "toolFinishes": 9,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "error",
+        "error",
+        "error",
+        "error",
+        "error",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide (2)-9e9daa084b6d.xlsx",
+          "bytes": 7722,
+          "sha256": "63206cb3cdd081119410309611599f5f6686f1f1cec3111d3349462e815e3f6b",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Excel showed February 120 and a total of 295; the native table, chart, unrelated Record sheet and original styling survived. Recalculation changed 295 to 296 and moved the chart point. The source workbook still spans two printed pages; fit-to-width preview showed the full inherited chart. Seven rejected operations recovered."
+    },
+    {
+      "case": "gemma-v2-xlsx-major",
+      "model": "gemma4:12b",
+      "format": "xlsx",
+      "themePolicy": "default",
+      "prompt": "prompts.json#xlsx.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn gemma-v2-xlsx-small",
+          "name": "River_Club_Fundraiser_Updated-88ab569bdb55.xlsx",
+          "sha256": "df94cf0588991226b8e3f37db3418e7eecb0c5ace0fec71e80bbcb7150d0635b"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.error",
+      "terminalCode": "run_failed",
+      "elapsedSeconds": 29.45,
+      "stopRequested": false,
+      "firstToolSeconds": 7.02,
+      "firstCardSeconds": null,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": false,
+      "downloads": [],
+      "result": "fail",
+      "assessment": "Inspection succeeded. Local Ollama rejected the subsequent generated tool call as invalid before any write reached the connector. Gateway recorded run_failed after provider HTTP 500, with no download."
+    },
+    {
+      "case": "gemma-v2-xlsx-small",
+      "model": "gemma4:12b",
+      "format": "xlsx",
+      "themePolicy": "default",
+      "prompt": "prompts.json#xlsx.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn gemma-v2-xlsx-create1",
+          "name": "River_Club_Fundraiser-36a434aaee2f.xlsx",
+          "sha256": "662e6bb0fecf9d0660c27258c744197125b129f1b546263d7eafec9d0b9cca5a"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 38.75,
+      "stopRequested": false,
+      "firstToolSeconds": 7.52,
+      "firstCardSeconds": 35.3,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Club_Fundraiser_Updated-88ab569bdb55.xlsx",
+          "bytes": 8695,
+          "sha256": "df94cf0588991226b8e3f37db3418e7eecb0c5ace0fec71e80bbcb7150d0635b",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Edited the actual fresh Gemma workbook. February now shows 120, the total is 295, and the existing native chart shows 80/120/95. Desktop Excel visually retained the layout and updated the total to 296 after an independent one-ticket change. A failed tool attempt recovered within the same turn."
+    },
+    {
+      "case": "qwen-v2-docx-create1",
+      "model": "qwen3.8:latest",
+      "format": "docx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#docx.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 65.48,
+      "stopRequested": false,
+      "firstToolSeconds": 49.82,
+      "firstCardSeconds": 51.86,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Cleanup_Briefing-7deb7e301f98.docx",
+          "bytes": 37684,
+          "sha256": "e8b357e528d15d589dabfb164249c755e28152570248e13abb9e41736f2151cc",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "Desktop Word shows a readable two-page briefing with the requested logistics and editable role table. It invents 09:15 and 11:30 schedule transitions, equipment distribution duties and parking arrangements. The extra committee notes occupy a sparse second page."
+    },
+    {
+      "case": "qwen-v2-docx-create2",
+      "model": "qwen3.8:latest",
+      "format": "docx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#docx.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 69.38,
+      "stopRequested": false,
+      "firstToolSeconds": 32.07,
+      "firstCardSeconds": 55.81,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River-Club-Cleanup-Briefing-f44fb60166ff.docx",
+          "bytes": 37477,
+          "sha256": "1b150c665b2cd8724ab3ac01134f1d7ab04c71a625dfffd1e912dae8c425785e",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "The native assignment table and all requested details fit on one Word page. The notes promise a committee update before the meeting day and say Mel will distribute and collect all equipment. Those commitments were absent from the prompt. The logistics repeat the callout as four bullets."
+    },
+    {
+      "case": "qwen-v2-docx-external-major",
+      "model": "qwen3.8:latest",
+      "format": "docx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#docx.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn qwen-v2-docx-external-small",
+          "name": "Guide (1) – updated-952ff114e1a4.docx",
+          "sha256": "00e41792f124f98c98440730f659c6fdb5159260c9037803fcf2f17ecf39bffe"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 54.7,
+      "stopRequested": false,
+      "firstToolSeconds": 9.28,
+      "firstCardSeconds": 46.33,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide (1) – updated-952ff114e1a4 (1)-8917e232c852.docx",
+          "bytes": 37902,
+          "sha256": "c00b688fe0f639fbd88e46e21d6a425dc3a8f978182d362ea48ff81efd7c784e",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Kim and First aid occupy the new row, with matching table styling. Bad weather uses the original heading style and states the 8 am call accurately. Word reflowed one clean page with all nine prior blocks, header, footer and margins intact."
+    },
+    {
+      "case": "qwen-v2-docx-external-small",
+      "model": "qwen3.8:latest",
+      "format": "docx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#docx.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.docx",
+          "sha256": "b2f4046a07070cd4680bac6fdedfb21d1dfb5774dc2b6fbfaa1827b267accb4b"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 38.38,
+      "stopRequested": false,
+      "firstToolSeconds": 10.29,
+      "firstCardSeconds": 30.96,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide (1) – updated-952ff114e1a4.docx",
+          "bytes": 37828,
+          "sha256": "00e41792f124f98c98440730f659c6fdb5159260c9037803fcf2f17ecf39bffe",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Word shows the new meeting point with the original field-office header, RC-781 footer, green table, margins and ranger note. Only document.xml changed and the exact location substitution accounts for all nine source blocks."
+    },
+    {
+      "case": "qwen-v2-docx-major",
+      "model": "qwen3.8:latest",
+      "format": "docx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#docx.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn qwen-v2-docx-small",
+          "name": "River_Cleanup_Briefing-7deb7e301f98 (1)-815f925e5fd3.docx",
+          "sha256": "5c33ad1299a5b69db06e67d0f5b8b3b790f9c0d59f6eaee18424a85499eca4e0"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 210.51,
+      "stopRequested": false,
+      "firstToolSeconds": 11.6,
+      "firstCardSeconds": 177.66,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "success",
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Cleanup_Briefing_revised-2ca08f36c56c.docx",
+          "bytes": 37794,
+          "sha256": "12f8ecf6e8e343fbd9f05a157824ce63cffef5fa898bdbf464ba618595e5a3a1",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Word reflowed Kim’s first-aid assignment into the three-column table on page one and the new Bad weather heading onto page two. Jo’s 8 am call is accurate. The 20 original paragraphs and rows are unchanged, including the pre-existing scheduling assumptions."
+    },
+    {
+      "case": "qwen-v2-docx-small",
+      "model": "qwen3.8:latest",
+      "format": "docx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#docx.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn qwen-v2-docx-create1",
+          "name": "River_Cleanup_Briefing-7deb7e301f98.docx",
+          "sha256": "e8b357e528d15d589dabfb164249c755e28152570248e13abb9e41736f2151cc"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 32.73,
+      "stopRequested": false,
+      "firstToolSeconds": 9.39,
+      "firstCardSeconds": 22.98,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Cleanup_Briefing-7deb7e301f98 (1)-815f925e5fd3.docx",
+          "bytes": 37683,
+          "sha256": "5c33ad1299a5b69db06e67d0f5b8b3b790f9c0d59f6eaee18424a85499eca4e0",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Desktop Word shows East Pier in the logistics, schedule, Jo’s table cell and committee notes. All 20 paragraphs and table rows match after the requested substitution. The original invented schedule remains unchanged, as required for this edit."
+    },
+    {
+      "case": "qwen-v2-pdf-create1",
+      "model": "qwen3.8:latest",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdf.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 76.41,
+      "stopRequested": false,
+      "firstToolSeconds": 36.06,
+      "firstCardSeconds": 38.11,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River-Club-Saturday-Cleanup-Flyer-501647e2c65e.pdf",
+          "bytes": 3559,
+          "sha256": "827698fd95d5feb4a4b52e032f3edd8373327eec7b4600e57af428c7277d65d2",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "The one-page flyer is selectable and legible in the required palette. It repeats the complete schedule in consecutive sentences and treats the meeting point as the cleanup site, extending the work to the pier and surrounding area without that instruction."
+    },
+    {
+      "case": "qwen-v2-pdf-create2",
+      "model": "qwen3.8:latest",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdf.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 42.53,
+      "stopRequested": false,
+      "firstToolSeconds": 30.8,
+      "firstCardSeconds": 33.88,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River-Club-Cleanup-Flyer-aedaf951eee5.pdf",
+          "bytes": 2659,
+          "sha256": "c129805c4519152ab446169422fea6a0fcb8b26317dd4564581b2f1a5259490f",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "One readable, selectable page states the exact schedule, meeting point and supplies. A distinctive river motif and dark banner separate the title from the two clearly labelled sections. The administrator colours override the pink request."
+    },
+    {
+      "case": "qwen-v2-pdf-external-major",
+      "model": "qwen3.8:latest",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdf.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn qwen-v2-pdf-external-small",
+          "name": "Guide (8) - updated-71a99324fc5c.pdf",
+          "sha256": "47ecbfd649554e2acfef63861e19ce41092505b75e459a8303f69bb0f5577e42"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 42.24,
+      "stopRequested": false,
+      "firstToolSeconds": 9.32,
+      "firstCardSeconds": 36.18,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide (8) - updated-71a99324fc5c (1)-537f726e2174.pdf",
+          "bytes": 8414,
+          "sha256": "d3a816531c87cc85ac9ba27e2816b1e9a72573142486c1be80650e39b44f6f44",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "The first three pages are pixel-identical to the external revision. Volunteer still accepts and displays edits. A readable final A4 page with the requested packing reminder uses the enforced theme. Its dimensions differ slightly from the original 600 by 800 point pages."
+    },
+    {
+      "case": "qwen-v2-pdf-external-small",
+      "model": "qwen3.8:latest",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdf.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 27.51,
+      "stopRequested": false,
+      "firstToolSeconds": 8.83,
+      "firstCardSeconds": 22.3,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide (8) - updated-71a99324fc5c.pdf",
+          "bytes": 6800,
+          "sha256": "47ecbfd649554e2acfef63861e19ce41092505b75e459a8303f69bb0f5577e42",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "PDFium confirms East Pier with image and form preserved. Differences are confined to the original location line, with unchanged pages two and three. The Volunteer field remained editable and changing it in memory visibly updated its appearance."
+    },
+    {
+      "case": "qwen-v2-pdf-extract",
+      "model": "qwen3.8:latest",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdfActions.extract",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 34.06,
+      "stopRequested": false,
+      "firstToolSeconds": 11.91,
+      "firstCardSeconds": 28.91,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide - Page 2-0d468000250f.pdf",
+          "bytes": 3106,
+          "sha256": "bbfc2e355ca5abc67563a9c8c7b57baebe4ca1fbc1811376cbce60ab9ddc8167",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "One single-page file contains Draft alone. It matches source page two exactly and has no unrelated fields."
+    },
+    {
+      "case": "qwen-v2-pdf-form",
+      "model": "qwen3.8:latest",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdfActions.form",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 44.38,
+      "stopRequested": false,
+      "firstToolSeconds": 20.11,
+      "firstCardSeconds": 33.37,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide (9)-be9235a84440.pdf",
+          "bytes": 6746,
+          "sha256": "1ac94b77c8e913d9a83bcbe2930b2ff7bebdd7fb98ebfe7a90aee91c7965de9c",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Mel Tan appears in Volunteer on page one. The field remained writable in a separate test. Pixel changes are confined to its rectangle and pages two and three match their sources exactly."
+    },
+    {
+      "case": "qwen-v2-pdf-image",
+      "model": "qwen3.8:latest",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdfActions.image",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        },
+        {
+          "role": "supplied image input",
+          "name": "New.png",
+          "sha256": "9d099d4114c723fba93c21ea459008610d83283dddf436561ecfb518c7e4ca79"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 38.42,
+      "stopRequested": false,
+      "firstToolSeconds": 17.8,
+      "firstCardSeconds": 32.15,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide (10)-f31b74ec89d0.pdf",
+          "bytes": 11196,
+          "sha256": "2ea94386a89aa72e8dca973164258af4fbd29673dfed0a5895c3c87e9dba6dbf",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "The supplied burgundy scene replaces only the image rectangle. Mean colour differences below two levels per channel are consistent with compression. The widget remains writable and pages two and three are unchanged."
+    },
+    {
+      "case": "qwen-v2-pdf-major",
+      "model": "qwen3.8:latest",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdf.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn qwen-v2-pdf-small",
+          "name": "River-Club-Saturday-Cleanup-Flyer-Updated-f4c340a0f736.pdf",
+          "sha256": "0e041f3d23c60fa4c34732cc9be0ba2fd0cac0faeb7d4b02ba0b4bf6ba71e9b0"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 36.38,
+      "stopRequested": false,
+      "firstToolSeconds": 10.31,
+      "firstCardSeconds": 29.04,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River-Club-Saturday-Cleanup-Flyer-Updated-f4c340a0f736 (1)-f1d3450cfb02.pdf",
+          "bytes": 4604,
+          "sha256": "bda6fa316068d609ce0800b98c3fd631ae042db48fdf97b0c86d2f4cde96493b",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "The revised first page matches the supplied flyer pixel for pixel in PDFium. The branded second page ends the document with a single Packing list heading and a readable reminder covering water, gloves and a hat. The source wording is preserved."
+    },
+    {
+      "case": "qwen-v2-pdf-merge",
+      "model": "qwen3.8:latest",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdfActions.merge",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        },
+        {
+          "role": "supplied merge input",
+          "name": "Map.pdf",
+          "sha256": "8477976c93be4018e3d547ed0431857eda3547790e4d34080ad34faa6ec8f65b"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 245.92,
+      "stopRequested": false,
+      "firstToolSeconds": 29.21,
+      "firstCardSeconds": 190.38,
+      "toolStarts": 4,
+      "toolFinishes": 4,
+      "toolOutcomes": [
+        "success",
+        "success",
+        "success",
+        "error"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River Club cleanup guide and map-76d73663c207.pdf",
+          "bytes": 7379,
+          "sha256": "1ec113fd658673cf064fa030a672da4e35b879882181f0c77ef99a0368b1938c",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "File quality passed. The card appeared at 190.38 seconds. All four pages match the original guide and map in order and Volunteer remains writable. A later inspection used the requested name instead of the unique download name and failed, leaving the turn with a mixed outcome at 245.92 seconds."
+    },
+    {
+      "case": "qwen-v2-pdf-order",
+      "model": "qwen3.8:latest",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdfActions.order",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 57.81,
+      "stopRequested": false,
+      "firstToolSeconds": 9.32,
+      "firstCardSeconds": 40.21,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "success",
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide (11)-880e027ac47b.pdf",
+          "bytes": 6119,
+          "sha256": "8a46b7bd236270af5dc8ee09affb8d40542a5f2273f727edd02d246c33d12999",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Draft is gone. Packing and the cover now appear in that order, matching their source pixels. The Volunteer field moved to page two and accepts visible edits."
+    },
+    {
+      "case": "qwen-v2-pdf-small",
+      "model": "qwen3.8:latest",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdf.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn qwen-v2-pdf-create1",
+          "name": "River-Club-Saturday-Cleanup-Flyer-501647e2c65e.pdf",
+          "sha256": "827698fd95d5feb4a4b52e032f3edd8373327eec7b4600e57af428c7277d65d2"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 262.17,
+      "stopRequested": false,
+      "firstToolSeconds": 10.33,
+      "firstCardSeconds": 254.77,
+      "toolStarts": 6,
+      "toolFinishes": 6,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "error",
+        "error",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River-Club-Saturday-Cleanup-Flyer-Updated-f4c340a0f736.pdf",
+          "bytes": 3175,
+          "sha256": "0e041f3d23c60fa4c34732cc9be0ba2fd0cac0faeb7d4b02ba0b4bf6ba71e9b0",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "After four rejected attempts, both occurrences read East Pier and the output remains a single selectable page. PDFium found changes only on the two matching schedule lines. Existing source repetition and wording outside the request remain intact."
+    },
+    {
+      "case": "qwen-v2-pdf-split",
+      "model": "qwen3.8:latest",
+      "format": "pdf",
+      "themePolicy": "enforced",
+      "prompt": "prompts.json#pdfActions.split",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 22.91,
+      "stopRequested": false,
+      "firstToolSeconds": 12.78,
+      "firstCardSeconds": 14.8,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide (14) - split-1-b260d6fc8125.pdf",
+          "bytes": 5584,
+          "sha256": "5536da3fb67a11e45051471b717979b2528ea57cda176e508e976c48bc66142f",
+          "anonymous": 401,
+          "other": 403
+        },
+        {
+          "name": "Guide (14) - split-2-b260d6fc8125.pdf",
+          "bytes": 3106,
+          "sha256": "bbfc2e355ca5abc67563a9c8c7b57baebe4ca1fbc1811376cbce60ab9ddc8167",
+          "anonymous": 401,
+          "other": 403
+        },
+        {
+          "name": "Guide (14) - split-3-b260d6fc8125.pdf",
+          "bytes": 3111,
+          "sha256": "c0187f55525a937d309e21353a3db04f6da07aa2edf011823356d7fa8347ddcf",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Three separate single-page PDFs exactly reproduce the cover, Draft and Packing pages. Only the first retains Volunteer and a test edit visibly updated it."
+    },
+    {
+      "case": "qwen-v2-pptx-create-brand",
+      "model": "qwen3.8:latest",
+      "format": "pptx",
+      "themePolicy": "default",
+      "prompt": "pptx-retry.json#pptxBrand.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "supplied brand",
+          "name": "Brand.json",
+          "sha256": "7cffd1ff72ff9f350fc2ef4de80f014b6561c8401675b73ef98295661a4a367c"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 69.81,
+      "stopRequested": false,
+      "firstToolSeconds": 52.49,
+      "firstCardSeconds": 54.53,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Cleanup_Volunteers-77d915577aa3.pptx",
+          "bytes": 45071,
+          "sha256": "722a3692b6d4d322caf1f0a5c5126cd85984b809abcd313fab80ee906f0e3647",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "PowerPoint reopened the three slides with the attached Georgia theme, exact requested colours, notes, and an editable 22/35 chart. The model invented a Saturday 9:00 AM meeting, requested equipment, two teams, and a route from Pier 1 to a footbridge. The supplied brand file did not contain those facts."
+    },
+    {
+      "case": "qwen-v2-pptx-create1",
+      "model": "qwen3.8:latest",
+      "format": "pptx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#pptx.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 74.06,
+      "stopRequested": false,
+      "firstToolSeconds": 58.35,
+      "firstCardSeconds": 60.48,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River Club Cleanup-7452670fec3d.pptx",
+          "bytes": 44963,
+          "sha256": "00053ace9bb1b03abc16d98de2f4be6345a68ff2715792d7f49659a2222ad5ac",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "PowerPoint opened three legible slides with the two exact requested colours, native editable May/June 22/35 chart, and speaker notes. The last slide and its notes instruct volunteers to bring River Club gloves and a bag, which the user never specified. One live and replayed authenticated file."
+    },
+    {
+      "case": "qwen-v2-pptx-create2",
+      "model": "qwen3.8:latest",
+      "format": "pptx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#pptx.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 58.71,
+      "stopRequested": false,
+      "firstToolSeconds": 41.84,
+      "firstCardSeconds": 44.04,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River_Cleanup_Volunteers-95608454b5fc.pptx",
+          "bytes": 44890,
+          "sha256": "85eb50dbe1c52e1b4f044d1665d6cde7bbd6b4518d400b00e062bf61dbccb168",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "fail",
+      "assessment": "The presentation and chart reopened cleanly in PowerPoint, with exact requested colours, May/June 22/35, and readable content. The invitation and speaker notes added the unsupplied instruction to bring gloves and a bag."
+    },
+    {
+      "case": "qwen-v2-pptx-external-major",
+      "model": "qwen3.8:latest",
+      "format": "pptx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#pptx.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn qwen-v2-pptx-external-small",
+          "name": "Guide (1) revised-5f8d4dff90d6.pptx",
+          "sha256": "ab1f226a713ef34976e2c61e9ae62d533015e64328ea621aa76a6d918034457d"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 90.19,
+      "stopRequested": false,
+      "firstToolSeconds": 9.64,
+      "firstCardSeconds": 75.78,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Revision-23a135bac3f8.pptx",
+          "bytes": 45555,
+          "sha256": "c15918bc40fb52e87af5134b7aeea63a0b6fa7c44bc66616bcd59ce0a4fe22b5",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "PowerPoint reopened four native slides. The data chart now includes July 41, existing slide IDs and notes remained, and the inserted third slide gives a readable direction to separate glass and paper, with corresponding speaker notes. The source retained its original chart style. One authenticated download and replay."
+    },
+    {
+      "case": "qwen-v2-pptx-external-small",
+      "model": "qwen3.8:latest",
+      "format": "pptx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#pptx.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.pptx",
+          "sha256": "30c9e6c647ba9f598bd4c28e407e8b6f58e2fea29af4ac77e28b614bd0c5ba08"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 29.47,
+      "stopRequested": false,
+      "firstToolSeconds": 7.44,
+      "firstCardSeconds": 21.0,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide (1) revised-5f8d4dff90d6.pptx",
+          "bytes": 42954,
+          "sha256": "ab1f226a713ef34976e2c61e9ae62d533015e64328ea621aa76a6d918034457d",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Desktop PowerPoint reopened the corrected original deck. The last slide now says East Pier and retains its other text and notes. The other two slides are byte-identical with their editable chart preserved; all three slide IDs and input hash match."
+    },
+    {
+      "case": "qwen-v2-pptx-major",
+      "model": "qwen3.8:latest",
+      "format": "pptx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#pptx.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn qwen-v2-pptx-small",
+          "name": "River Club Cleanup (revised)-43ef44411ad5.pptx",
+          "sha256": "8bb15f7c34e10a5f1c6be14c9541046e2a41baee4df2d9ba0de49811b1a556f9"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 115.4,
+      "stopRequested": false,
+      "firstToolSeconds": 10.31,
+      "firstCardSeconds": 78.12,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "success",
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River Club Cleanup (revised)-7aab43d99621.pptx",
+          "bytes": 47553,
+          "sha256": "8719b27650c427554fb494f437252b08387a063c06119e1ea88f82eb84b2b0c0",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Native PowerPoint shows the labelled July 41 addition, a legible sorting slide in the requested position, and all previous notes and slide IDs preserved. The new visible copy explains separate sorting and the notes ask volunteers to check bags. No event-specific time, quantity, location, or equipment claim was added by this revision. The source already contained the supply request from creation."
+    },
+    {
+      "case": "qwen-v2-pptx-small",
+      "model": "qwen3.8:latest",
+      "format": "pptx",
+      "themePolicy": "creative",
+      "prompt": "prompts.json#pptx.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn qwen-v2-pptx-create1",
+          "name": "River Club Cleanup-7452670fec3d.pptx",
+          "sha256": "00053ace9bb1b03abc16d98de2f4be6345a68ff2715792d7f49659a2222ad5ac"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 86.33,
+      "stopRequested": false,
+      "firstToolSeconds": 19.65,
+      "firstCardSeconds": 72.42,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "success",
+        "error",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River Club Cleanup (revised)-43ef44411ad5.pptx",
+          "bytes": 44961,
+          "sha256": "8bb15f7c34e10a5f1c6be14c9541046e2a41baee4df2d9ba0de49811b1a556f9",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "PowerPoint confirms the new location in the title, body and presenter notes of the last slide. The first two slides remained byte-identical, with native chart and exact theme preserved. Earlier unrequested supply instructions were present in the input and correctly preserved by this targeted edit. One rejected call recovered."
+    },
+    {
+      "case": "qwen-v2-xlsx-create1",
+      "model": "qwen3.8:latest",
+      "format": "xlsx",
+      "themePolicy": "default",
+      "prompt": "prompts.json#xlsx.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 39.51,
+      "stopRequested": false,
+      "firstToolSeconds": 20.98,
+      "firstCardSeconds": 23.02,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River Club Fundraiser-241b8dfc9009.xlsx",
+          "bytes": 9087,
+          "sha256": "a81bca76a9ef8f0028abbc03127c9fc0d77a0585681d7583464c7c9a7dc89f23",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "One authenticated and reloaded workbook. The correctly branded single-page print shows the exact three monthly sales, an editable chart and the total 285. In desktop Excel, a one-ticket addition updated the formula and chart point together."
+    },
+    {
+      "case": "qwen-v2-xlsx-create2",
+      "model": "qwen3.8:latest",
+      "format": "xlsx",
+      "themePolicy": "default",
+      "prompt": "prompts.json#xlsx.create",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 36.83,
+      "stopRequested": false,
+      "firstToolSeconds": 22.43,
+      "firstCardSeconds": 24.48,
+      "toolStarts": 1,
+      "toolFinishes": 1,
+      "toolOutcomes": [
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River Club Fundraiser-699e687a59b8.xlsx",
+          "bytes": 9086,
+          "sha256": "5ad2a2b4cb292bce1a1e62bc56ca899cd6c89d1be42347583fcee8f7410023cd",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "The second fresh conversation produced one authenticated, reloaded workbook. Excel showed the three original figures in both table and chart with a total of 285; adding one ticket recalculated 286 and updated the chart. Administrator branding, one-page placement and labels were readable."
+    },
+    {
+      "case": "qwen-v2-xlsx-external-major",
+      "model": "qwen3.8:latest",
+      "format": "xlsx",
+      "themePolicy": "default",
+      "prompt": "prompts.json#xlsx.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn qwen-v2-xlsx-external-small",
+          "name": "Guide (1)-ec27b39fffdc.xlsx",
+          "sha256": "b37493d82f1d3e455d8df5679d37a28cf5c442686077974e2cc05dd2e9349d03"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 123.77,
+      "stopRequested": false,
+      "firstToolSeconds": 11.32,
+      "firstCardSeconds": 95.56,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "success",
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Fundraiser_Review-c6edb1383e95.xlsx",
+          "bytes": 7777,
+          "sha256": "3fa67bbf31760e4f0c032cd46c4a33b84245d11a5efa935334881579ec676cd1",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Qwen removed January and inserted April 150 in the actual external revision. Desktop Excel verified the Feb/Mar/Apr series 120/95/150, total 365, and live recalculation to 366 with a corresponding chart point change. Original styles, unrelated Record sheet, table and print pagination survived. One authenticated/replayed file."
+    },
+    {
+      "case": "qwen-v2-xlsx-external-small",
+      "model": "qwen3.8:latest",
+      "format": "xlsx",
+      "themePolicy": "default",
+      "prompt": "prompts.json#xlsx.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "independently authored original",
+          "name": "Guide.xlsx",
+          "sha256": "01918dabb319aa666fa6fb2d13bed73f8be8ee4df751aa38c101219f7e808a9c"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 45.02,
+      "stopRequested": false,
+      "firstToolSeconds": 8.21,
+      "firstCardSeconds": 29.35,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "Guide (1)-ec27b39fffdc.xlsx",
+          "bytes": 7722,
+          "sha256": "b37493d82f1d3e455d8df5679d37a28cf5c442686077974e2cc05dd2e9349d03",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Native Excel shows February 120 and 295 total on the external sheet; the unrelated Record sheet and original styles match. Both the sum and editable chart respond when changing the first record. Existing print pagination was preserved. Single verified download and unchanged source."
+    },
+    {
+      "case": "qwen-v2-xlsx-major",
+      "model": "qwen3.8:latest",
+      "format": "xlsx",
+      "themePolicy": "default",
+      "prompt": "prompts.json#xlsx.major",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn qwen-v2-xlsx-small",
+          "name": "River Club Fundraiser-241b8dfc9009 (1)-3bd41ac816fd.xlsx",
+          "sha256": "00f1533a8fa850799ab541e553cf52e71be17bc6dc721c320d10f5888d0242ad"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 168.14,
+      "stopRequested": false,
+      "firstToolSeconds": 9.33,
+      "firstCardSeconds": 139.71,
+      "toolStarts": 3,
+      "toolFinishes": 3,
+      "toolOutcomes": [
+        "success",
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River Club Fundraiser - Q Review-f6122a9c35ab.xlsx",
+          "bytes": 9128,
+          "sha256": "4fc82a4cc0f6a9405c7bf6119073ae38260dc0f2e1834de69d19eb0e25dfcecd",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "Excel reopened the fresh authored chain. January was removed and April 150 added, the table and editable chart show February 120/March 95/April 150, the formula total is 365, and a live mutation recalculated 366 and moved the chart point. The source and reloaded bytes passed the access checks."
+    },
+    {
+      "case": "qwen-v2-xlsx-small",
+      "model": "qwen3.8:latest",
+      "format": "xlsx",
+      "themePolicy": "default",
+      "prompt": "prompts.json#xlsx.small",
+      "gatewaySha256": "7fb872d93253e5380f74569f5c142f449eef71d8f9e2a4c4f362e128b9763006",
+      "archiveSha256": "314598e3470155ce0d5a2c67db3cd266a0ad9fe056986018d893a4aa0f74ab36",
+      "inputs": [
+        {
+          "role": "fresh-turn qwen-v2-xlsx-create1",
+          "name": "River Club Fundraiser-241b8dfc9009.xlsx",
+          "sha256": "a81bca76a9ef8f0028abbc03127c9fc0d77a0585681d7583464c7c9a7dc89f23"
+        }
+      ],
+      "originalsUnchanged": true,
+      "terminal": "run.finished",
+      "terminalCode": null,
+      "elapsedSeconds": 41.43,
+      "stopRequested": false,
+      "firstToolSeconds": 14.38,
+      "firstCardSeconds": 31.37,
+      "toolStarts": 2,
+      "toolFinishes": 2,
+      "toolOutcomes": [
+        "success",
+        "success"
+      ],
+      "verifiedDelivery": true,
+      "downloads": [
+        {
+          "name": "River Club Fundraiser-241b8dfc9009 (1)-3bd41ac816fd.xlsx",
+          "bytes": 9090,
+          "sha256": "00f1533a8fa850799ab541e553cf52e71be17bc6dc721c320d10f5888d0242ad",
+          "anonymous": 401,
+          "other": 403
+        }
+      ],
+      "result": "pass",
+      "assessment": "The fresh workbook revised February to 120 in both the table and editable native chart. Excel showed the sum 295, recalculated 296 after changing the first data point, and preserved the original single-page branding and hierarchy. The original and reloaded download both passed access checks."
+    }
+  ]
+}

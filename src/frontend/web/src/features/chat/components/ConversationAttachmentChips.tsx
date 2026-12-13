@@ -1,20 +1,9 @@
 import { fetchConversationAssetBlob } from '../api/sessions';
 import type { ConversationAssetPayload } from '../schemas/sessionSchema';
+import { triggerBrowserDownload } from '@/lib/triggerBrowserDownload';
 import { cn } from '@/lib/utils';
 import { Download, FileText } from 'lucide-react';
 import React from 'react';
-
-const triggerBrowserDownload = (blob: Blob, fileName: string) => {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  link.rel = 'noreferrer';
-  document.body.append(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-};
 
 export const ConversationAttachmentChips: React.FC<{
   attachmentIds: readonly string[];

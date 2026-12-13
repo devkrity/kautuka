@@ -4,6 +4,7 @@ using Grpc.Core;
 
 using Kautuka.Gateway.Domain.AgentFiles;
 using Kautuka.Gateway.Domain.Execution;
+using Kautuka.Gateway.Domain.Hitl;
 using Kautuka.Gateway.Domain.Usage;
 using Kautuka.Gateway.Infrastructure.ModelCapability;
 using Kautuka.Gateway.Infrastructure.ProviderPathPolicy;
@@ -185,6 +186,46 @@ public sealed class AgentExecutionReadinessTests
     {
         await AssertUnavailableDependencyStopsExecutionAsync(
             Approval(approved: true, stopRun: false)).ConfigureAwait(true);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StopAtStartOrDuringInitializationDrainsOneCancellationAndReleasesTheSignal(bool beforeBuild)
+    {
+        var registry = new RunStopRegistry();
+        string? root = null;
+        CancellationToken initialization = default;
+        var runtimeFactory = new CountingRuntimeFactory(onBuild: token =>
+        {
+            initialization = token;
+            registry.RegisterStop(root!);
+            token.ThrowIfCancellationRequested();
+        });
+        AgentChatService service = CreateService(runtimeFactory,
+            new FixedReadinessService(new AgentExecutionReadiness(true, "READY", "ready", [])), registry);
+        var events = new List<NaradPersistedEvent>();
+        await foreach (NaradPersistedEvent evt in service.StreamAsync(
+            "agent", "session", "user", "chat", "hello", null, [], [], [], null, null,
+            ct: TestContext.Current.CancellationToken))
+        {
+            events.Add(evt);
+            if (evt.EventType == NaradEventTypes.RunStarted)
+            {
+                root = evt.RootRunId;
+                if (beforeBuild) registry.RegisterStop(root!);
+            }
+        }
+
+        Assert.NotNull(root);
+        Assert.Equal(beforeBuild ? 0 : 1, runtimeFactory.BuildCount);
+        if (!beforeBuild) Assert.True(initialization.IsCancellationRequested);
+        Assert.False(registry.IsStopped(root));
+        Assert.False(TestContext.Current.CancellationToken.IsCancellationRequested);
+        NaradPersistedEvent terminal = Assert.Single(events, evt => NaradStreamObservation.IsRootTerminal(evt.EventType));
+        Assert.Equal(NaradEventTypes.RunCancelled, terminal.EventType);
+        Assert.Equal(root, terminal.RootRunId);
+        Assert.DoesNotContain(events, evt => evt.EventType is NaradEventTypes.ToolCallStarted or NaradEventTypes.ViewOpened);
     }
 
     [Fact]
@@ -371,7 +412,8 @@ public sealed class AgentExecutionReadinessTests
 
     private static AgentChatService CreateService(
         IAgentRuntimeFactory runtimeFactory,
-        IAgentExecutionReadinessService readinessService)
+        IAgentExecutionReadinessService readinessService,
+        IRunStopRegistry? runStopRegistry = null)
         => new(
             runtimeFactory: runtimeFactory,
             capabilityService: null!,
@@ -394,7 +436,8 @@ public sealed class AgentExecutionReadinessTests
             runtimeEventPublisher: new TestRuntimeEventPublisher(),
             runtimeEventHistoryReader: new EmptyRuntimeEventHistoryReader(),
             executionReadinessService: readinessService,
-            configuration: new ConfigurationBuilder().Build());
+            configuration: new ConfigurationBuilder().Build(),
+            runStopRegistry: runStopRegistry);
 
     private static async Task<NaradPersistedEvent[]> CollectAsync(IAsyncEnumerable<NaradPersistedEvent> source)
     {
@@ -404,7 +447,7 @@ public sealed class AgentExecutionReadinessTests
         return [.. events];
     }
 
-    private sealed class CountingRuntimeFactory(Exception? initializationError = null) : IAgentRuntimeFactory
+    private sealed class CountingRuntimeFactory(Exception? initializationError = null, Action<CancellationToken>? onBuild = null) : IAgentRuntimeFactory
     {
         public int BuildCount { get; private set; }
 
@@ -421,6 +464,7 @@ public sealed class AgentExecutionReadinessTests
             CancellationToken ct, string? executionSource = null, string? ownerQuestion = null)
         {
             BuildCount++;
+            onBuild?.Invoke(ct);
             if (initializationError is not null)
             {
                 throw initializationError;

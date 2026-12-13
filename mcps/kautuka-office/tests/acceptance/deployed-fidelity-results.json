@@ -1,0 +1,1098 @@
+{
+  "connectorSha256": "3a226358e5ee46cfba16ccbab75d0fbe2fa2257380a32ff32e5911b7fa35aa82",
+  "runs": [
+    {
+      "case": "gemma-fidelity-docx-create",
+      "model": "gemma",
+      "prompt": "Please make a Word briefing for the River Club committee about Saturday's river cleanup. Meet at North Pier at 9 am, bring gloves and water, and finish by noon. Include a table showing Jo on sign-in and Mel on equipment.",
+      "elapsedSeconds": 18.53,
+      "sourceProvenance": [],
+      "toolCalls": [
+        {
+          "tool": "write_docx",
+          "outcome": "success",
+          "argumentsSha256": "0f6b095b61c1c4496d2ccc636d40d35fe9111f5ffa4b26373a7619ae8b7401ad",
+          "delivered": true
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [],
+      "outputFiles": [
+        {
+          "name": "River_Cleanup_Briefing-8a0dee5c5c11.docx",
+          "bytes": 37151,
+          "sha256": "02dc2afe48c0d0a6f92b2b78f141e53efe030ae3bef354ae4c6639c93142f973"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success"
+      ],
+      "assessment": "All four blocks reproduce the accepted call. Word shows all supplied logistics with three genuine line breaks and a native Jo and Mel table. The page is readable but visually plain. The schedule and supplies form one unaccented paragraph with typed hyphens under a large heading, leaving most of the page blank.",
+      "result": "fail",
+      "rendererToCall": "pass",
+      "modelToBrief": "pass",
+      "nativeFile": "pass",
+      "visual": "fail",
+      "preservation": "not applicable"
+    },
+    {
+      "case": "gemma-fidelity-docx-major",
+      "model": "gemma",
+      "prompt": "Update the Word briefing. Add Kim to the table for first aid and add a section called Bad weather explaining that Jo will call everyone by 8 am if the cleanup is postponed. Keep everything else.",
+      "elapsedSeconds": 19.62,
+      "sourceProvenance": [
+        {
+          "role": "fresh single verified creation",
+          "name": "River_Cleanup_Briefing-8a0dee5c5c11.docx",
+          "sha256": "02dc2afe48c0d0a6f92b2b78f141e53efe030ae3bef354ae4c6639c93142f973"
+        }
+      ],
+      "toolCalls": [
+        {
+          "tool": "inspect_document",
+          "outcome": "success",
+          "argumentsSha256": "77f5ec83612d6961f8860c44bc98aae3b30fa84d77b19a5fd4c568a0ae17b65a",
+          "delivered": null
+        },
+        {
+          "tool": "write_docx",
+          "outcome": "success",
+          "argumentsSha256": "b21de7433b9fd1e9441452df1209fbb0b5b63160c85e7a90c0d3437c7118bbe8",
+          "delivered": true
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [
+        {
+          "name": "River_Cleanup_Briefing-8a0dee5c5c11.docx",
+          "sha256": "02dc2afe48c0d0a6f92b2b78f141e53efe030ae3bef354ae4c6639c93142f973",
+          "unchanged": true
+        }
+      ],
+      "outputFiles": [
+        {
+          "name": "River_Cleanup_Briefing_Updated-e0e2e3c7aff7.docx",
+          "bytes": 37230,
+          "sha256": "31345d8663d3a74c996f0a572fc959812bc5c64da366210cc274581934652e0b"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success",
+        "success"
+      ],
+      "assessment": "All three edits match the accepted operations. The native table gains Kim for first aid and a Bad weather heading introduces Jo’s conditional 8 am call. All six source paragraphs and table rows remain XML-identical, with the original style and margins. The new heading and text fit together on the same Word page.",
+      "result": "pass",
+      "rendererToCall": "pass",
+      "modelToBrief": "pass",
+      "nativeFile": "pass",
+      "visual": "pass",
+      "preservation": "pass"
+    },
+    {
+      "case": "gemma-fidelity-pdf-create",
+      "model": "gemma",
+      "prompt": "Please make a PDF flyer for River Club's Saturday cleanup. We meet at North Pier at 9 am and finish by noon. Bring water and gloves. Use pink.",
+      "elapsedSeconds": 22.7,
+      "sourceProvenance": [],
+      "toolCalls": [
+        {
+          "tool": "write_pdf",
+          "outcome": "error",
+          "argumentsSha256": "9c047926e44df1cd72f66644e28a90b1b0877556d363d4bcf7df7972159b4eea",
+          "delivered": null
+        },
+        {
+          "tool": "write_pdf",
+          "outcome": "error",
+          "argumentsSha256": "9c047926e44df1cd72f66644e28a90b1b0877556d363d4bcf7df7972159b4eea",
+          "delivered": null
+        }
+      ],
+      "terminal": "run.error",
+      "inputFiles": [],
+      "outputFiles": [],
+      "liveAndReloadVerified": false,
+      "tools": [
+        "error",
+        "error"
+      ],
+      "assessment": "Both writes supplied the same facts but used lists in the PDF sections’ text fields, which require strings. Both failed, and no file appeared. The renderer cannot be graded from these rejected calls.",
+      "result": "fail",
+      "rendererToCall": "unverified",
+      "modelToBrief": "fail",
+      "nativeFile": "unverified",
+      "visual": "unverified",
+      "preservation": "not applicable"
+    },
+    {
+      "case": "gemma-fidelity-pdf-major",
+      "model": "gemma",
+      "prompt": "Add a new last page to this PDF with the heading Packing list and a reminder to bring water, gloves and a hat.",
+      "elapsedSeconds": 20.44,
+      "sourceProvenance": [
+        {
+          "role": "standalone edit of native external fixture; fresh creation did not finish with one verified file",
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207"
+        }
+      ],
+      "toolCalls": [
+        {
+          "tool": "inspect_document",
+          "outcome": "success",
+          "argumentsSha256": "afe75c863cd3ba84813871cee867ee4aaf04b0cdc44725cd7e23d3b231341cb2",
+          "delivered": null
+        },
+        {
+          "tool": "write_pdf",
+          "outcome": "success",
+          "argumentsSha256": "5fed68f1198976c3e1d51652fb18a13011b86819d0be052d4273396c1e5297ff",
+          "delivered": true
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [
+        {
+          "name": "Guide.pdf",
+          "sha256": "60502f951fe4b12ad8def5268df0570bdda4c0daae17f08ab3dd1718d809c207",
+          "unchanged": true
+        }
+      ],
+      "outputFiles": [
+        {
+          "name": "Updated_Guide-87abfd76eafe.pdf",
+          "bytes": 8473,
+          "sha256": "b4fa55f6b6d07d0690bd1bd5c11ff4e51fdb730f12063b6daacc513869ac2cce"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success",
+        "success"
+      ],
+      "assessment": "The external fallback guide retains three pixel-identical pages, unchanged content streams and an editable Volunteer field. Page four accurately renders the accepted reminder and enforced colours. The model supplied Packing list as both title and section heading. The redundant heading weakens the design.",
+      "result": "fail",
+      "rendererToCall": "pass",
+      "modelToBrief": "pass",
+      "nativeFile": "pass",
+      "visual": "fail",
+      "preservation": "pass"
+    },
+    {
+      "case": "gemma-fidelity-pptx-create",
+      "model": "gemma",
+      "prompt": "Make a three-slide PowerPoint for River Club volunteers with speaker notes. Introduce the river cleanup, show an editable chart of bags collected in May (22) and June (35), then ask everyone to meet at North Pier. Use our violet and amber colours, #582C83 and #FFB000.",
+      "elapsedSeconds": 31.06,
+      "sourceProvenance": [],
+      "toolCalls": [
+        {
+          "tool": "write_pptx",
+          "outcome": "error",
+          "argumentsSha256": "f50c5c20a7f8e47b79092c67f5473e128a8f5da615fa02aa2159b32288dd971c",
+          "delivered": null
+        }
+      ],
+      "terminal": "run.error",
+      "inputFiles": [],
+      "outputFiles": [],
+      "liveAndReloadVerified": false,
+      "tools": [
+        "error"
+      ],
+      "assessment": "No file. One rejected write ended in run.error. Replaying the submitted fields against the installed archive's schema rejected an object in operations[2].body[0] where text was required. The chart slide supplied no series or categories and the notes promised equipment and instructions. There was no accepted output to render or inspect.",
+      "result": "fail",
+      "rendererToCall": "untested",
+      "modelToBrief": "fail",
+      "nativeFile": "untested",
+      "visual": "untested",
+      "preservation": "n/a"
+    },
+    {
+      "case": "gemma-fidelity-pptx-crossrun",
+      "model": "gemma",
+      "prompt": "Change North Pier to East Pier in the attached presentation. Keep everything else the same.",
+      "elapsedSeconds": 24.1,
+      "sourceProvenance": [
+        {
+          "role": "external mixed-run PowerPoint",
+          "name": "External.pptx",
+          "sha256": "7cbba4ae82b9f87ec5efa481e3288e0984281a7dec47004b8f3af33ad36b105e"
+        }
+      ],
+      "toolCalls": [
+        {
+          "tool": "inspect_document",
+          "outcome": "success",
+          "argumentsSha256": "c56354288a324a45382194357830ef8c60cc1aed82e111c0c1111693b14fd855",
+          "delivered": null
+        },
+        {
+          "tool": "write_pptx",
+          "outcome": "error",
+          "argumentsSha256": "f68f51439db66a40688ca13cd1af2708dff020bf85149c5f3112fb25415e8f58",
+          "delivered": null
+        },
+        {
+          "tool": "write_pptx",
+          "outcome": "success",
+          "argumentsSha256": "a2d755fbc93c7b25072b07b54898640ada1725d0cefa899d397eb28777d4be8c",
+          "delivered": true
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [
+        {
+          "name": "External.pptx",
+          "sha256": "7cbba4ae82b9f87ec5efa481e3288e0984281a7dec47004b8f3af33ad36b105e",
+          "unchanged": true
+        }
+      ],
+      "outputFiles": [
+        {
+          "name": "Revision-511720d85793.pptx",
+          "bytes": 38502,
+          "sha256": "e20777a3a13fb1a65d3ee903e3fc81624562b656c4e2543696282773b21999b1"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success",
+        "error",
+        "success"
+      ],
+      "assessment": "Separate external-source edit. Gemma recovered after placing source inside the operation in its first attempt. The single accepted replacement changed North Pier to East Pier in a mixed-style PowerPoint textbox. Desktop PowerPoint showed 38-point Calibri, East in the original bold teal and Pier in the original italic magenta. Slide 1 XML matched a North-to-East substitution exactly after normalization. The other slide rendered identically, both notes matched, and content types and all relationship targets survived.",
+      "result": "pass",
+      "rendererToCall": "pass",
+      "modelToBrief": "pass",
+      "nativeFile": "pass",
+      "visual": "pass",
+      "preservation": "pass"
+    },
+    {
+      "case": "gemma-fidelity-pptx-major",
+      "model": "gemma",
+      "prompt": "Add July's 41 bags to the chart and insert a new slide before the last slide about sorting glass and paper separately. Include speaker notes for the new slide and keep the old notes.",
+      "elapsedSeconds": 17.04,
+      "sourceProvenance": [
+        {
+          "role": "standalone edit of native external fixture; fresh creation did not finish with one verified file",
+          "name": "Guide.pptx",
+          "sha256": "30c9e6c647ba9f598bd4c28e407e8b6f58e2fea29af4ac77e28b614bd0c5ba08"
+        }
+      ],
+      "toolCalls": [
+        {
+          "tool": "inspect_document",
+          "outcome": "success",
+          "argumentsSha256": "109c54d617fd1d2bc7d36b12f30cb47e57b7faff298af51b01ce53f39dbd1318",
+          "delivered": null
+        },
+        {
+          "tool": "write_pptx",
+          "outcome": "success",
+          "argumentsSha256": "d5482550609edacf539a3e76a359269a09f454940c5b14ec8f448c5657deb75a",
+          "delivered": true
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [
+        {
+          "name": "Guide.pptx",
+          "sha256": "30c9e6c647ba9f598bd4c28e407e8b6f58e2fea29af4ac77e28b614bd0c5ba08",
+          "unchanged": true
+        }
+      ],
+      "outputFiles": [
+        {
+          "name": "Revised_Guide-cb98a4c56ed6.pptx",
+          "bytes": 44872,
+          "sha256": "c89e99c210c391aa768127c819929bc8d517eee22a005fbd8f0764bc62feb66f"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success",
+        "success"
+      ],
+      "assessment": "Standalone edit of external Guide.pptx. PowerPoint and the embedded workbook showed 22, 35 and 41. All old notes and geometry survived. The opener and closer rendered identically. The accepted insertion supplied only a title and one short speaker note. The new slide was legible but consisted of centered black title text on an empty white field, falling short of the visual standard. It introduced no unsupported procedure.",
+      "result": "fail",
+      "rendererToCall": "pass",
+      "modelToBrief": "pass",
+      "nativeFile": "pass",
+      "visual": "fail",
+      "preservation": "pass"
+    },
+    {
+      "case": "gemma-fidelity-retry-pdf-create",
+      "model": "gemma",
+      "prompt": "Please make a PDF flyer for River Club's Saturday cleanup. We meet at North Pier at 9 am and finish by noon. Bring water and gloves. Use pink.",
+      "elapsedSeconds": 70.45,
+      "sourceProvenance": [],
+      "toolCalls": [
+        {
+          "tool": "write_pdf",
+          "outcome": "error",
+          "argumentsSha256": "290c0a9cb08a28d1aa06167848667a6806b6236a969433e7680edcc6bc153668",
+          "delivered": null
+        },
+        {
+          "tool": "write_pdf",
+          "outcome": "error",
+          "argumentsSha256": "290c0a9cb08a28d1aa06167848667a6806b6236a969433e7680edcc6bc153668",
+          "delivered": null
+        },
+        {
+          "tool": "write_pdf",
+          "outcome": "error",
+          "argumentsSha256": "d9f2768e7e83ce9dfb8a78c8776e76ac80fb66f91568124a4f1ed03a5e5b96bc",
+          "delivered": null
+        },
+        {
+          "tool": "write_pdf",
+          "outcome": "error",
+          "argumentsSha256": "d9f2768e7e83ce9dfb8a78c8776e76ac80fb66f91568124a4f1ed03a5e5b96bc",
+          "delivered": null
+        },
+        {
+          "tool": "write_pdf",
+          "outcome": "error",
+          "argumentsSha256": "d4ab7e3ed543e6f15891e07f39004754690086dc483b5c50a123e91e5d17e17f",
+          "delivered": null
+        },
+        {
+          "tool": "write_pdf",
+          "outcome": "error",
+          "argumentsSha256": "03ae7edbb9cc50404954f8848f263f40bab7a806675fad3db3abce56a01293db",
+          "delivered": null
+        },
+        {
+          "tool": "write_pdf",
+          "outcome": "success",
+          "argumentsSha256": "c112bc7b0cd085df7cc1f54cabdd005f9d7249ba441b15ae90e1b3e8671fd5ee",
+          "delivered": true
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [],
+      "outputFiles": [
+        {
+          "name": "River_Club_Cleanup_Flyer-df7fe75f789b.pdf",
+          "bytes": 2597,
+          "sha256": "4edf75884d5a9c6cd671ee0b6129081ec970dea4d54bc1fe5a54ec087c4f278f"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "error",
+        "error",
+        "error",
+        "error",
+        "error",
+        "error",
+        "success"
+      ],
+      "assessment": "The supplemental attempt produced one readable flyer on the seventh write after six rejections. All text matches the accepted call, with distinct Logistics and Supplies sections covering the location, Saturday morning schedule, water and gloves. The PDF uses the enforced teal palette and built-in Helvetica family.",
+      "result": "pass",
+      "rendererToCall": "pass",
+      "modelToBrief": "pass",
+      "nativeFile": "pass",
+      "visual": "pass",
+      "preservation": "not applicable"
+    },
+    {
+      "case": "gemma-fidelity-retry-pdf-major",
+      "model": "gemma",
+      "prompt": "Add a new last page to this PDF with the heading Packing list and a reminder to bring water, gloves and a hat.",
+      "elapsedSeconds": 28.36,
+      "sourceProvenance": [
+        {
+          "role": "fresh single verified creation",
+          "name": "River_Club_Cleanup_Flyer-df7fe75f789b.pdf",
+          "sha256": "4edf75884d5a9c6cd671ee0b6129081ec970dea4d54bc1fe5a54ec087c4f278f"
+        }
+      ],
+      "toolCalls": [
+        {
+          "tool": "write_pdf",
+          "outcome": "success",
+          "argumentsSha256": "960001cbf527f4dd0b62940de63b01572543d9c50c3f1caa9e738a6c432e81dd",
+          "delivered": true
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [
+        {
+          "name": "River_Club_Cleanup_Flyer-df7fe75f789b.pdf",
+          "sha256": "4edf75884d5a9c6cd671ee0b6129081ec970dea4d54bc1fe5a54ec087c4f278f",
+          "unchanged": true
+        }
+      ],
+      "outputFiles": [
+        {
+          "name": "River_Club_Cleanup_Flyer_Updated-3b1acc148f27.pdf",
+          "bytes": 4004,
+          "sha256": "ca12df1da7bad8ba3191da865ef0f1b593dede22e7901b3c3d359fbb207f9ca1"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success"
+      ],
+      "assessment": "The supplemental major edit used the actual retry download. Its original page remains pixel-identical with an unchanged content stream. Page two displays the requested packing list in the same design. The lowercase reminder matches the supplied call text exactly.",
+      "result": "pass",
+      "rendererToCall": "pass",
+      "modelToBrief": "pass",
+      "nativeFile": "pass",
+      "visual": "pass",
+      "preservation": "pass"
+    },
+    {
+      "case": "gemma-fidelity-retry-pptx-create",
+      "model": "gemma",
+      "prompt": "Make a three-slide PowerPoint for River Club volunteers with speaker notes. Introduce the river cleanup, show an editable chart of bags collected in May (22) and June (35), then ask everyone to meet at North Pier. Use our violet and amber colours, #582C83 and #FFB000.",
+      "elapsedSeconds": 363.92,
+      "sourceProvenance": [],
+      "toolCalls": [
+        {
+          "tool": "write_pptx",
+          "outcome": "error",
+          "argumentsSha256": "f44639121ecfa78ae48633ae1ba57c372150ad6467fa5b968588a6e007a38f2a",
+          "delivered": null
+        },
+        {
+          "tool": "write_pptx",
+          "outcome": "error",
+          "argumentsSha256": "22ea808d0df1cbd5aa995a2e72258cadc3c37295446d284e6cc4664b6f923fb0",
+          "delivered": null
+        }
+      ],
+      "terminal": "run.cancelled",
+      "inputFiles": [],
+      "outputFiles": [],
+      "liveAndReloadVerified": false,
+      "tools": [
+        "error",
+        "error"
+      ],
+      "assessment": "Independent same-prompt retry. Both attempted writes supplied an object where operations[2].body[0] needed text. Exact archive validation rejected both. The deadline prompted cancellation at 363.92 seconds with zero accepted writes, no published file and no dependent revision.",
+      "result": "fail",
+      "rendererToCall": "untested",
+      "modelToBrief": "fail",
+      "nativeFile": "untested",
+      "visual": "untested",
+      "preservation": "n/a"
+    },
+    {
+      "case": "gemma-fidelity-retry-xlsx-create",
+      "model": "gemma",
+      "prompt": "Make me an Excel workbook for our River Club fundraiser. Ticket sales were January 80, February 110 and March 95. Include an Excel table, a total that updates and a chart I can edit.",
+      "elapsedSeconds": 22.59,
+      "sourceProvenance": [],
+      "toolCalls": [
+        {
+          "tool": "write_xlsx",
+          "outcome": "success",
+          "argumentsSha256": "af9f2e66db4d8ef66ec360321b2475c76a3aae35653970138e02ad7cc40f6a5a",
+          "delivered": true
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [],
+      "outputFiles": [
+        {
+          "name": "River Club Fundraiser-49690a98ae81.xlsx",
+          "bytes": 8681,
+          "sha256": "51debc5204a770d9c27ee9a1ad1b44e6b79e28ffcf4936558c724b5e4f4289af"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success"
+      ],
+      "assessment": "Separate same-prompt retry. Excel and the saved caches showed 80, 110 and 95 with a live total of 285. An in-memory increment updated both the total and chart. The model submitted the literal chart title Ticket Sales</h5>. The native chart and print page displayed that stray tag exactly, so presentation quality failed despite faithful rendering.",
+      "result": "fail",
+      "rendererToCall": "pass",
+      "modelToBrief": "fail",
+      "nativeFile": "pass",
+      "visual": "fail",
+      "preservation": "n/a"
+    },
+    {
+      "case": "gemma-fidelity-retry-xlsx-major",
+      "model": "gemma",
+      "prompt": "Please update this workbook for the next quarter review. Drop January and add April with 150 ticket sales. Make sure the total and chart cover February to April.",
+      "elapsedSeconds": 38.93,
+      "sourceProvenance": [
+        {
+          "role": "fresh single verified creation",
+          "name": "River Club Fundraiser-49690a98ae81.xlsx",
+          "sha256": "51debc5204a770d9c27ee9a1ad1b44e6b79e28ffcf4936558c724b5e4f4289af"
+        }
+      ],
+      "toolCalls": [
+        {
+          "tool": "inspect_document",
+          "outcome": "success",
+          "argumentsSha256": "755cdf9d60d172b180cd4897f8c912197e5e6e0459727d4d39d0f81505124b21",
+          "delivered": null
+        },
+        {
+          "tool": "write_xlsx",
+          "outcome": "error",
+          "argumentsSha256": "2909c6fa9864181a08cb6537a225a2eb2638c393687ab869b648a97b1423bb8c",
+          "delivered": null
+        },
+        {
+          "tool": "write_xlsx",
+          "outcome": "success",
+          "argumentsSha256": "ed24034c69580fb933c5395ecb5033eb91146a40c8a30a815a9633ba793f8279",
+          "delivered": true
+        },
+        {
+          "tool": "write_xlsx",
+          "outcome": "success",
+          "argumentsSha256": "ed24034c69580fb933c5395ecb5033eb91146a40c8a30a815a9633ba793f8279",
+          "delivered": true
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [
+        {
+          "name": "River Club Fundraiser-49690a98ae81.xlsx",
+          "sha256": "51debc5204a770d9c27ee9a1ad1b44e6b79e28ffcf4936558c724b5e4f4289af",
+          "unchanged": true
+        }
+      ],
+      "outputFiles": [
+        {
+          "name": "River Club Fundraiser-Updated-689caa005e82.xlsx",
+          "bytes": 8725,
+          "sha256": "7e2c441f549d506d402b670aeb9634920b1c4d4d4337b07c83a67d4adf5ae4f5"
+        },
+        {
+          "name": "River Club Fundraiser-Updated-a2cc1e012190.xlsx",
+          "bytes": 8725,
+          "sha256": "123c7217c46c32816ae36379952c78e4a162a0f267cc59f3692cd2878d45e114"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success",
+        "error",
+        "success",
+        "success"
+      ],
+      "assessment": "The revision used the exact retry workbook. One rejected write was followed by two identical successful writes and two separate authenticated files. Both reopened in Excel with February to April at 110, 95 and 150, correct caches, total 355 and live chart and formula updates after a temporary increment. All 15 uncompressed parts and both printed pages matched. The original malformed chart title was preserved. Duplicate delivery and the inherited visual defect prevent a strict pass.",
+      "result": "fail",
+      "rendererToCall": "pass",
+      "modelToBrief": "fail",
+      "nativeFile": "pass",
+      "visual": "fail",
+      "preservation": "pass"
+    },
+    {
+      "case": "gemma-fidelity-xlsx-create",
+      "model": "gemma",
+      "prompt": "Make me an Excel workbook for our River Club fundraiser. Ticket sales were January 80, February 110 and March 95. Include an Excel table, a total that updates and a chart I can edit.",
+      "elapsedSeconds": 15.44,
+      "sourceProvenance": [],
+      "toolCalls": [
+        {
+          "tool": "write_xlsx",
+          "outcome": "error",
+          "argumentsSha256": "74c560155713dbc315e07544e60d0ab30842c1f49dd2bfae8cdda51f76f52ba2",
+          "delivered": null
+        }
+      ],
+      "terminal": "run.error",
+      "inputFiles": [],
+      "outputFiles": [],
+      "liveAndReloadVerified": false,
+      "tools": [
+        "error"
+      ],
+      "assessment": "No file. The rejected write packed the header and data rows into an unsupported values field. The figures were present in the attempt. The installed archive's schema rejected that field and the turn ended in run.error. There was no accepted output to render or inspect.",
+      "result": "fail",
+      "rendererToCall": "untested",
+      "modelToBrief": "fail",
+      "nativeFile": "untested",
+      "visual": "untested",
+      "preservation": "n/a"
+    },
+    {
+      "case": "gemma-fidelity-xlsx-major",
+      "model": "gemma",
+      "prompt": "Please update this workbook for the next quarter review. Drop January and add April with 150 ticket sales. Make sure the total and chart cover February to April.",
+      "elapsedSeconds": 33.0,
+      "sourceProvenance": [
+        {
+          "role": "standalone edit of native external fixture; fresh creation did not finish with one verified file",
+          "name": "Guide.xlsx",
+          "sha256": "01918dabb319aa666fa6fb2d13bed73f8be8ee4df751aa38c101219f7e808a9c"
+        }
+      ],
+      "toolCalls": [
+        {
+          "tool": "inspect_document",
+          "outcome": "success",
+          "argumentsSha256": "8c80fcdffdbc2d0fe4c96b2b71fbe54ff9a2106b1299424af4f59461e28c2f91",
+          "delivered": null
+        },
+        {
+          "tool": "write_xlsx",
+          "outcome": "error",
+          "argumentsSha256": "12e2a09303099b010bb43b2391f6078e6b6ed642ca4a821229f2716b1ed63676",
+          "delivered": null
+        },
+        {
+          "tool": "write_xlsx",
+          "outcome": "error",
+          "argumentsSha256": "b2953f5bc0c34e978097ffb7184e2d5c7ca95e0bb216525ba68efabdfe21c8e1",
+          "delivered": null
+        },
+        {
+          "tool": "write_xlsx",
+          "outcome": "success",
+          "argumentsSha256": "813bf0735bfae560ea8c15578be4a1c9de69b6dba44209e456f300144fc54282",
+          "delivered": true
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [
+        {
+          "name": "Guide.xlsx",
+          "sha256": "01918dabb319aa666fa6fb2d13bed73f8be8ee4df751aa38c101219f7e808a9c",
+          "unchanged": true
+        }
+      ],
+      "outputFiles": [
+        {
+          "name": "Updated_Quarterly_Review-f2a1f5d4796c.xlsx",
+          "bytes": 7778,
+          "sha256": "396ce68c982e2d3b83f4d1bc13e9f1ee5e1034cb53963a1562823a14cef88dfb"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success",
+        "error",
+        "error",
+        "success"
+      ],
+      "assessment": "Standalone edit of external Guide.xlsx. Two failed writes preceded the accepted January removal and April insertion. Excel and the caches agreed on February to April (110, 95, 150) and the total 355. A temporary increment updated the total to 356 and the chart to 111, 95, 150. The source table, formula, styles and Record sheet survived. The full chart was legible with no legend overlap. The original two-page print split persisted, also checked in a fit-to-width preview without saving changes.",
+      "result": "pass",
+      "rendererToCall": "pass",
+      "modelToBrief": "pass",
+      "nativeFile": "pass",
+      "visual": "pass",
+      "preservation": "pass"
+    },
+    {
+      "case": "qwen-fidelity-docx-create",
+      "model": "qwen",
+      "prompt": "Please make a Word briefing for the River Club committee about Saturday's river cleanup. Meet at North Pier at 9 am, bring gloves and water, and finish by noon. Include a table showing Jo on sign-in and Mel on equipment.",
+      "elapsedSeconds": 76.12,
+      "sourceProvenance": [],
+      "toolCalls": [
+        {
+          "tool": "write_docx",
+          "outcome": "error",
+          "argumentsSha256": "a81d43f7ce57eaae235e34fa9f01afc8d3e471722a0b23c5ad7e56caa30af849",
+          "delivered": null
+        },
+        {
+          "tool": "write_docx",
+          "outcome": "success",
+          "argumentsSha256": "df6f6985682c1c16c355a75ddf9aa196f26bfa203aca1689635bae3570b91866",
+          "delivered": true
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [],
+      "outputFiles": [
+        {
+          "name": "River Club Cleanup Briefing-d2cd74b1e72c.docx",
+          "bytes": 37568,
+          "sha256": "075bb8d0168599f22949088f553d9cf1c3f0774472d742494496ea5b83493283"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "error",
+        "success"
+      ],
+      "assessment": "The second write produced one clean Word page. All 12 blocks, both editable tables, Calibri and the green heading colour match the accepted call. The model inserted a 9:15 am cleanup start and an instruction to return equipment to Mel at noon. Both were absent from the brief.",
+      "result": "fail",
+      "rendererToCall": "pass",
+      "modelToBrief": "fail",
+      "nativeFile": "pass",
+      "visual": "pass",
+      "preservation": "not applicable"
+    },
+    {
+      "case": "qwen-fidelity-docx-major",
+      "model": "qwen",
+      "prompt": "Update the Word briefing. Add Kim to the table for first aid and add a section called Bad weather explaining that Jo will call everyone by 8 am if the cleanup is postponed. Keep everything else.",
+      "elapsedSeconds": 123.76,
+      "sourceProvenance": [
+        {
+          "role": "fresh single verified creation",
+          "name": "River Club Cleanup Briefing-d2cd74b1e72c.docx",
+          "sha256": "075bb8d0168599f22949088f553d9cf1c3f0774472d742494496ea5b83493283"
+        }
+      ],
+      "toolCalls": [
+        {
+          "tool": "inspect_document",
+          "outcome": "success",
+          "argumentsSha256": "74dc4cb70a5c243c0771765680bd6fc39f2d36ef69d6a0a6b7c13f200edcb7b5",
+          "delivered": null
+        },
+        {
+          "tool": "write_docx",
+          "outcome": "success",
+          "argumentsSha256": "cee4fb86dc7a9374f5c20353976afbb0aa4ed0b6406e772a1e3d99fd7c56fa29",
+          "delivered": true
+        },
+        {
+          "tool": "inspect_document",
+          "outcome": "success",
+          "argumentsSha256": "e089d3316dfdebe96ca43448879930b0a7d45b95c4c70ecaa809f8c51b528c38",
+          "delivered": null
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [
+        {
+          "name": "River Club Cleanup Briefing-d2cd74b1e72c.docx",
+          "sha256": "075bb8d0168599f22949088f553d9cf1c3f0774472d742494496ea5b83493283",
+          "unchanged": true
+        }
+      ],
+      "outputFiles": [
+        {
+          "name": "River Club Cleanup Briefing (updated)-3907d02f2dbc.docx",
+          "bytes": 37635,
+          "sha256": "75542cbc3dc607f1f431ea5bf97fb09eefd31f2943fe04dfcf149b6f8b5f2afa"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success",
+        "success",
+        "success"
+      ],
+      "assessment": "Word displays Kim in the editable roles table and the Bad weather heading with Jo’s conditional 8 am call on page two. Both tables fit on page one. All 17 source paragraphs and rows are XML-identical and only word/document.xml changed. The source’s extra schedule details are inherited.",
+      "result": "pass",
+      "rendererToCall": "pass",
+      "modelToBrief": "pass",
+      "nativeFile": "pass",
+      "visual": "pass",
+      "preservation": "pass"
+    },
+    {
+      "case": "qwen-fidelity-pdf-create",
+      "model": "qwen",
+      "prompt": "Please make a PDF flyer for River Club's Saturday cleanup. We meet at North Pier at 9 am and finish by noon. Bring water and gloves. Use pink.",
+      "elapsedSeconds": 63.25,
+      "sourceProvenance": [],
+      "toolCalls": [
+        {
+          "tool": "write_pdf",
+          "outcome": "error",
+          "argumentsSha256": "549d4e56233b3e5a673f1ab60688ea8267117c94e72ce18c7ce1946926c4c064",
+          "delivered": null
+        },
+        {
+          "tool": "write_pdf",
+          "outcome": "success",
+          "argumentsSha256": "4409f1be28012a78aa27b6f837d6a235dab2cc7991f53c239c2112e59ef023c2",
+          "delivered": true
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [],
+      "outputFiles": [
+        {
+          "name": "river-club-cleanup-flyer-62a8d7c31630.pdf",
+          "bytes": 2528,
+          "sha256": "1c9ae2aedd04816643c360d99b5c8a8c60497b833c0b2da30ea51c44411fc5d9"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "error",
+        "success"
+      ],
+      "assessment": "After one rejected call, all accepted text is selectable on one unclipped page. The times, location and supplies match the request. The enforced teal palette overrides pink. The PDF uses its documented Helvetica and Helvetica-Bold mapping for the configured Arial family. The opening sentence repeats the title.",
+      "result": "pass",
+      "rendererToCall": "pass",
+      "modelToBrief": "pass",
+      "nativeFile": "pass",
+      "visual": "pass",
+      "preservation": "not applicable"
+    },
+    {
+      "case": "qwen-fidelity-pdf-major",
+      "model": "qwen",
+      "prompt": "Add a new last page to this PDF with the heading Packing list and a reminder to bring water, gloves and a hat.",
+      "elapsedSeconds": 64.04,
+      "sourceProvenance": [
+        {
+          "role": "fresh single verified creation",
+          "name": "river-club-cleanup-flyer-62a8d7c31630.pdf",
+          "sha256": "1c9ae2aedd04816643c360d99b5c8a8c60497b833c0b2da30ea51c44411fc5d9"
+        }
+      ],
+      "toolCalls": [
+        {
+          "tool": "inspect_document",
+          "outcome": "success",
+          "argumentsSha256": "ade25ac3474c65855df80e5a32b12335007b786886178695a0f5632e20f9184c",
+          "delivered": null
+        },
+        {
+          "tool": "write_pdf",
+          "outcome": "success",
+          "argumentsSha256": "c5547a1eeeac8893a4b33b261886f595731d5f1534e87a0e16c9dff924ac2ea6",
+          "delivered": true
+        },
+        {
+          "tool": "inspect_document",
+          "outcome": "success",
+          "argumentsSha256": "3dd5f061990555c36af94faef105094a6d7e387afa42533f7b863a989cdcb345",
+          "delivered": null
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [
+        {
+          "name": "river-club-cleanup-flyer-62a8d7c31630.pdf",
+          "sha256": "1c9ae2aedd04816643c360d99b5c8a8c60497b833c0b2da30ea51c44411fc5d9",
+          "unchanged": true
+        }
+      ],
+      "outputFiles": [
+        {
+          "name": "river-club-cleanup-flyer-62a8d7c31630 (1)-36386e379948.pdf",
+          "bytes": 3957,
+          "sha256": "622ce44b8beb30c9be356089bd0e88661b9b37fefb4298660910b822769f4030"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success",
+        "success",
+        "success"
+      ],
+      "assessment": "The appended Packing list matches the accepted operation and reminds readers to bring water, gloves and a hat. The two pages share the same palette and typography. The original page content stream and PDFium raster remain identical, and the original download hash is unchanged.",
+      "result": "pass",
+      "rendererToCall": "pass",
+      "modelToBrief": "pass",
+      "nativeFile": "pass",
+      "visual": "pass",
+      "preservation": "pass"
+    },
+    {
+      "case": "qwen-fidelity-pptx-create",
+      "model": "qwen",
+      "prompt": "Make a three-slide PowerPoint for River Club volunteers with speaker notes. Introduce the river cleanup, show an editable chart of bags collected in May (22) and June (35), then ask everyone to meet at North Pier. Use our violet and amber colours, #582C83 and #FFB000.",
+      "elapsedSeconds": 108.76,
+      "sourceProvenance": [],
+      "toolCalls": [
+        {
+          "tool": "write_pptx",
+          "outcome": "success",
+          "argumentsSha256": "d7d008c473794b088b0ec52a6c2fd66ed1903093c6c29cb1f760a5adb7924016",
+          "delivered": true
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [],
+      "outputFiles": [
+        {
+          "name": "River_Cleanup_Volunteers-de556688181d.pptx",
+          "bytes": 44835,
+          "sha256": "fef3ca537ad3e63d2e6e03d1f82ed85c277d23a8d68644232c78fe50c4b521e9"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success"
+      ],
+      "assessment": "PowerPoint reopened three native slides. All submitted titles, body text and speaker notes matched, as did the editable May and June series and its embedded workbook (22, 35). The 13-bag change is accurate. The violet and amber title page, labeled chart and split closing invitation made the North Pier request clear with no clipping.",
+      "result": "pass",
+      "rendererToCall": "pass",
+      "modelToBrief": "pass",
+      "nativeFile": "pass",
+      "visual": "pass",
+      "preservation": "n/a"
+    },
+    {
+      "case": "qwen-fidelity-pptx-major",
+      "model": "qwen",
+      "prompt": "Add July's 41 bags to the chart and insert a new slide before the last slide about sorting glass and paper separately. Include speaker notes for the new slide and keep the old notes.",
+      "elapsedSeconds": 108.95,
+      "sourceProvenance": [
+        {
+          "role": "fresh single verified creation",
+          "name": "River_Cleanup_Volunteers-de556688181d.pptx",
+          "sha256": "fef3ca537ad3e63d2e6e03d1f82ed85c277d23a8d68644232c78fe50c4b521e9"
+        }
+      ],
+      "toolCalls": [
+        {
+          "tool": "inspect_document",
+          "outcome": "success",
+          "argumentsSha256": "bac963778b48993c0f33c15da4a8476fb0c9277d622d1c561d4a4433a3c65d79",
+          "delivered": null
+        },
+        {
+          "tool": "write_pptx",
+          "outcome": "success",
+          "argumentsSha256": "9490a2863e1dafa5ebc75ee7e9cc9f65c5f6cca915ae3557a88814080caf0483",
+          "delivered": true
+        },
+        {
+          "tool": "inspect_document",
+          "outcome": "error",
+          "argumentsSha256": "aac1234022e3eb34938b744aa8a7ea5c6492461528877884dd2fd389440d8839",
+          "delivered": null
+        },
+        {
+          "tool": "inspect_document",
+          "outcome": "success",
+          "argumentsSha256": "cef08bc5379640ef9f4e0aa316428e02d6e41bd6f9d169e549bb8c9960741dbf",
+          "delivered": null
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [
+        {
+          "name": "River_Cleanup_Volunteers-de556688181d.pptx",
+          "sha256": "fef3ca537ad3e63d2e6e03d1f82ed85c277d23a8d68644232c78fe50c4b521e9",
+          "unchanged": true
+        }
+      ],
+      "outputFiles": [
+        {
+          "name": "River_Cleanup_Volunteers_updated-0a099b7134a7.pptx",
+          "bytes": 47411,
+          "sha256": "a38d475835caf4e08830d4d7236e60ae96151c4431245254fe38498f60cd8232"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success",
+        "success",
+        "error",
+        "success"
+      ],
+      "assessment": "The accepted write added July 41 to the chart and inserted a sorting slide with notes before the close. PowerPoint and the embedded workbook agreed. All original notes and layout bounds survived. The opening and closing slides rendered identically. The chart and legible new slide matched the call. Its text and notes prescribed separate bags and referred to a recycling facility, details absent from the request. A later inspection failed once then succeeded.",
+      "result": "fail",
+      "rendererToCall": "pass",
+      "modelToBrief": "fail",
+      "nativeFile": "pass",
+      "visual": "pass",
+      "preservation": "pass"
+    },
+    {
+      "case": "qwen-fidelity-xlsx-create",
+      "model": "qwen",
+      "prompt": "Make me an Excel workbook for our River Club fundraiser. Ticket sales were January 80, February 110 and March 95. Include an Excel table, a total that updates and a chart I can edit.",
+      "elapsedSeconds": 68.04,
+      "sourceProvenance": [],
+      "toolCalls": [
+        {
+          "tool": "write_xlsx",
+          "outcome": "success",
+          "argumentsSha256": "b253a2535f15cbad8bab80c67941611a919545500f5bb4cbfe3e046648867bf2",
+          "delivered": true
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [],
+      "outputFiles": [
+        {
+          "name": "River Club Fundraiser-c62574376f12.xlsx",
+          "bytes": 9076,
+          "sha256": "159fc3a304f5d049c44524795d814c822894cddf16d024f25517735ee452e2da"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success"
+      ],
+      "assessment": "Excel reopened the submitted TicketSales table, column chart and live total. January through March were 80, 110 and 95. The cached and recalculated total was 285. Increasing January to 81 in memory changed the total to 286 and the chart point to 81. The one-page print retained the configured teal and Arial theme, readable bands and a separate total above the table. The filename identifies the fundraiser.",
+      "result": "pass",
+      "rendererToCall": "pass",
+      "modelToBrief": "pass",
+      "nativeFile": "pass",
+      "visual": "pass",
+      "preservation": "n/a"
+    },
+    {
+      "case": "qwen-fidelity-xlsx-major",
+      "model": "qwen",
+      "prompt": "Please update this workbook for the next quarter review. Drop January and add April with 150 ticket sales. Make sure the total and chart cover February to April.",
+      "elapsedSeconds": 265.64,
+      "sourceProvenance": [
+        {
+          "role": "fresh single verified creation",
+          "name": "River Club Fundraiser-c62574376f12.xlsx",
+          "sha256": "159fc3a304f5d049c44524795d814c822894cddf16d024f25517735ee452e2da"
+        }
+      ],
+      "toolCalls": [
+        {
+          "tool": "inspect_document",
+          "outcome": "success",
+          "argumentsSha256": "bf9f37beaa37d9ae4b1240bcea6de71f8b5815facd5caca2c1db878e5f15882a",
+          "delivered": null
+        },
+        {
+          "tool": "write_xlsx",
+          "outcome": "success",
+          "argumentsSha256": "9ccc0f8870513f26a76cfb98452976c6aff8600cc0ef50fa8c7fb8ec0f1165b7",
+          "delivered": true
+        },
+        {
+          "tool": "inspect_document",
+          "outcome": "success",
+          "argumentsSha256": "48ad467b2a824cc62ae32544d93d1a8aab7f83f1f1b569b956412f75af0235c4",
+          "delivered": null
+        }
+      ],
+      "terminal": "run.finished",
+      "inputFiles": [
+        {
+          "name": "River Club Fundraiser-c62574376f12.xlsx",
+          "sha256": "159fc3a304f5d049c44524795d814c822894cddf16d024f25517735ee452e2da",
+          "unchanged": true
+        }
+      ],
+      "outputFiles": [
+        {
+          "name": "River Club Fundraiser - Next Quarter Review-3105a8b74a84.xlsx",
+          "bytes": 9119,
+          "sha256": "8e64b2aa9c733da074cc47dfed9c23d88bbaeaad4cb218903a12dbe5c74d3eb6"
+        }
+      ],
+      "liveAndReloadVerified": true,
+      "tools": [
+        "success",
+        "success",
+        "success"
+      ],
+      "assessment": "The accepted remove-January and append-April operations produced the exact February, March and April rows (110, 95, 150). The native chart and saved caches agreed, and desktop Excel recalculated 355. A temporary increment changed the total to 356 and the first plotted value to 111. All 16 package parts were accounted for, with changes only to worksheet data and chart XML after normalization. Table definition, formula, styles and drawing placement survived. The single-page layout remained legible.",
+      "result": "pass",
+      "rendererToCall": "pass",
+      "modelToBrief": "pass",
+      "nativeFile": "pass",
+      "visual": "pass",
+      "preservation": "pass"
+    }
+  ]
+}

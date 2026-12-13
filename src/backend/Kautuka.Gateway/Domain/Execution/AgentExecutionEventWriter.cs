@@ -123,19 +123,18 @@ internal sealed class AgentExecutionEventWriter(IRuntimeEventPublisher runtimeEv
                 break;
             case GatewayChatViewOpened opened:
                 {
-                    JsonNode? parsed = JsonNode.Parse(opened.ViewJson);
-                    if (parsed is JsonObject model)
+                    if (AgentExecutionNaradToolBodies.ViewOpened(opened) is { } payload)
                     {
-                        string viewId = model["viewId"]?.GetValue<string>() ?? Guid.NewGuid().ToString("N")[..12];
-                        model["toolCallId"] = opened.ToolCallId;
-                        var viewBody = new JsonObject
+                        if (opened.EventId is { } eventId)
                         {
-                            ["viewId"] = viewId,
-                            ["model"] = model,
-                        };
-                        await PublishAsync(
-                            NaradEventTypes.ViewOpened,
-                            JsonSerializer.SerializeToElement(viewBody, KautukaJsonContext.Default.JsonObject)).ConfigureAwait(false);
+                            lastEvent = await runtimeEventPublisher.PublishWithIdAsync(eventId, NaradEventTypes.ViewOpened,
+                                payload, context, cancellationToken).ConfigureAwait(false);
+                            await writer.WriteAsync(lastEvent, cancellationToken).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await PublishAsync(NaradEventTypes.ViewOpened, payload).ConfigureAwait(false);
+                        }
                     }
                     break;
                 }
@@ -145,7 +144,7 @@ internal sealed class AgentExecutionEventWriter(IRuntimeEventPublisher runtimeEv
                     AgentExecutionNaradToolBodies.ToolCallFinished(
                         toolResult.ToolCallId,
                         outcome: "success",
-                        resultJson: toolResult.ResultJson)).ConfigureAwait(false);
+                        resultJson: toolResult.ResultJson, fileDelivered: toolResult.FileDelivered)).ConfigureAwait(false);
                 break;
             case GatewayChatToolFailure toolFailure:
                 string toolFailureOutcome = toolFailure.Code is "cancelled" or "stopped" or "user_stopped" or "denied"

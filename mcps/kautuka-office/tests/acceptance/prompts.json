@@ -1,0 +1,34 @@
+{
+  "docx": {
+    "theme": "creative",
+    "create": "Please make a Word briefing for the River Club committee about Saturday's river cleanup. Meet at North Pier at 9 am, bring gloves and water, and finish by noon. Include a table showing Jo on sign-in and Mel on equipment.",
+    "small": "Change North Pier to East Pier in the attached briefing and give me the updated Word file.",
+    "major": "Update the Word briefing. Add Kim to the table for first aid and add a section called Bad weather explaining that Jo will call everyone by 8 am if the cleanup is postponed. Keep everything else."
+  },
+  "xlsx": {
+    "theme": "default",
+    "create": "Make me an Excel workbook for our River Club fundraiser. Ticket sales were January 80, February 110 and March 95. Include an Excel table, a total that updates and a chart I can edit.",
+    "small": "February ticket sales should be 120. Please fix the attached workbook and send it back.",
+    "major": "Please update this workbook for the next quarter review. Drop January and add April with 150 ticket sales. Make sure the total and chart cover February to April."
+  },
+  "pptx": {
+    "theme": "user",
+    "create": "Make a three-slide PowerPoint for River Club volunteers with speaker notes. Introduce the river cleanup, show an editable chart of bags collected in May (22) and June (35), then ask everyone to meet at North Pier. Use our violet and amber colours, #582C83 and #FFB000.",
+    "small": "Change the meeting point from North Pier to East Pier on the last slide. Send me the revised PowerPoint.",
+    "major": "Add July's 41 bags to the chart and insert a new slide before the last slide about sorting glass and paper separately. Include speaker notes for the new slide and keep the old notes."
+  },
+  "pdf": {
+    "theme": "enforced",
+    "create": "Please make a PDF flyer for River Club's Saturday cleanup. We meet at North Pier at 9 am and finish by noon. Bring water and gloves. Use pink.",
+    "small": "In this PDF, change North Pier to East Pier and send me the updated file.",
+    "major": "Add a new last page to this PDF with the heading Packing list and a reminder to bring water, gloves and a hat."
+  },
+  "pdfActions": {
+    "form": "Fill in the Volunteer field with Mel Tan in this PDF. Keep it editable.",
+    "image": "Replace the photo on page one of the PDF with the attached picture.",
+    "order": "Move the last page of this PDF to the front and remove the page titled Draft.",
+    "extract": "Give me just page two of this PDF as a new PDF.",
+    "merge": "Combine the attached PDFs, putting the cleanup guide before the map.",
+    "split": "Split this PDF into separate files, one for each page."
+  }
+}

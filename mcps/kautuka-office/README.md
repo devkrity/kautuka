@@ -1,0 +1,32 @@
+# Kautuka Office
+
+Ask a helper for a Word document, Excel workbook, PowerPoint presentation or PDF. To revise a file, attach it and describe the change. A successful write produces a new download with a unique name. The supplied document stays intact.
+
+Examples of ordinary requests include “Turn these notes into a committee briefing”, “Add the new figures to the attached workbook and update its chart”, and “Move the appendix to the end of this PDF”. Include any facts or figures the helper needs. Attach the previous download to continue in a fresh conversation.
+
+Administrators install and bind one MCP bundle. They can leave the design open, set a default theme, or enforce a palette and font policy. With overrides enabled, users can ask for particular colours and typography or attach a theme JSON file. Font availability and layout options depend on the format. [Installation and theme settings](INSTALL.md)
+
+## Editing support
+
+| Format | Native content and revisions | Boundaries |
+| --- | --- | --- |
+| Word | Flowing paragraphs, headings, tables, pictures, a highlighted paragraph, headers and footers. Insert or remove paragraphs, append or remove table rows and add section breaks. Change one unique body or table phrase, or replace every occurrence across the body, tables and defined headers and footers. | Replacement requires plain paragraphs. A match in a field, link, drawing or other complex paragraph stops the edit. Linked sections keep sharing their original headers and footers. Word applies pagination when it opens or prints the file. |
+| Excel | Worksheet tables, formulas with calculated values, number formats and native charts. Update a cell or record, append or remove records and resize matching totals and chart series. | The engine calculates a documented subset of Excel formulas. Unsupported dependencies can prevent an edit. Inspect the source table and chart before changing data. |
+| PowerPoint | Editable slides, speaker notes, category charts with embedded data, and attached images. Insert, move or remove slides, edit a phrase, update notes or replace chart data. | Chart revision supports single-plot category charts. Text changes require a unique formatted run. A new slide can use the neighbouring master. Imported decks may contain unsupported layouts, animations or embedded objects. |
+| PDF | Selectable text, editable text fields, checkboxes, simple choices, illustrated pages, image replacement, page reordering, extraction, merging and splitting. | Native text editing supports a unique phrase in compatible text objects. Scanned pages need a separate OCR workflow. Replacement images must be independent image objects. Signed, encrypted and complex forms require separate handling. |
+
+Word supports paragraph typography and continuous sections with up to three columns. A workbook can place multiple editable charts beside or below its table and include an attached picture. PowerPoint and PDF can position the title, text, artwork and theme-coloured shapes independently. An image can show the whole photograph or fill its frame with a centred crop. Both options retain the original image. The helper can also use ready-made layouts for simpler requests.
+
+An explicit restyle can change the palette and typeface of supported connector-generated slide decks and PDFs. Those formats keep layout information with the generated material. Imported, mixed and older files may require individual edits. A PDF restyle checks that every line fits its original region before returning a revision.
+
+A PDF page has fixed geometry. Replacing a phrase cannot make surrounding paragraphs reflow as they do in Word. Generated PDF text uses standard PDF typefaces, with a serif, sans-serif or monospace face selected from the theme family. Word, Excel and PowerPoint use font-family references. The bundle supplies no standalone font files.
+
+## Implementation
+
+The server runs locally over stdio. It exposes one inspection tool and a write tool per format, and loads each format engine on first use. Word uses python-docx, presentations use python-pptx, and spreadsheet creation uses XlsxWriter. Spreadsheet changes update specific OOXML parts using lxml. PDF objects and form fields use pypdf, with Pillow for image replacement. Runtime requests require no outbound network connection.
+
+The server reads named attachments through the helper’s standard Agent Files permission. File results use Kautuka’s view-file materializer and chat asset delivery. The format engines consume and return bytes, so failed edits do not overwrite originals. [Upstream licenses and notices](THIRD_PARTY.md)
+
+## Verification
+
+In a source checkout, run `uv sync --locked` and `uv run --locked pytest` from this directory. Build the local MCP bundle using `uv run --locked python build_mcpb.py`. The conversational acceptance protocol defines the ordinary prompts, required readers, reference files, access checks and quality criteria separately from unit tests. [Acceptance protocol](tests/acceptance/README.md)
