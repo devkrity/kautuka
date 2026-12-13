@@ -4,7 +4,12 @@ import { Building2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PageState } from '@/components/layout/PageState';
+import { lazyImportWithRecovery } from '@/lib/lazyImportWithRecovery';
 import { useOrganizationTab } from '../hooks/useOrganizationTab';
+
+const OrganizationKnowledge = React.lazy(() =>
+  lazyImportWithRecovery('settings:organization-knowledge', () => import('./OrganizationKnowledge'))
+);
 
 export function OrganizationTab() {
   const { draft, loading, saving, dirty, patch, save, error } = useOrganizationTab();
@@ -70,17 +75,20 @@ export function OrganizationTab() {
           <RegionalPicker label="Time zone" kind="zones" value={draft.timeZone ?? ''} onChange={timeZone => patch({ timeZone })} />
         </div>
         <Button variant="secondary" className="mt-3" onClick={() => patch({ locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })}>Use this browser's language and time zone</Button>
-        <p className="mt-1 text-xs text-muted-foreground">Review these suggestions, then Save to confirm. Personal time zones take priority for each person's chats and new schedules.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Review these suggestions, then choose Save profile to confirm. Personal time zones take priority for each person's chats and new schedules.</p>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="mt-4 flex items-center gap-3">
           <Button onClick={handleSave} disabled={saving || !dirty}>
-            {saving ? 'Saving…' : 'Save'}
+            {saving ? 'Saving…' : 'Save profile'}
           </Button>
           {!dirty && !saving && (
-            <span className="text-xs text-muted-foreground">No unsaved changes.</span>
+            <span className="text-xs text-muted-foreground">No unsaved profile changes.</span>
           )}
         </div>
       </div>
+      <React.Suspense fallback={<PageState message="Loading organization knowledge…" />}>
+        <OrganizationKnowledge />
+      </React.Suspense>
     </div>
   );
 }

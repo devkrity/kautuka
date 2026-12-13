@@ -23,23 +23,14 @@ internal sealed class ChatMemoryFactExtractor : IMemoryFactExtractor
         string userMessage,
         string assistantMessage,
         DateTimeOffset timestamp,
+        IReadOnlyList<GatewayMemoryFact>? priorFacts = null,
         CancellationToken cancellationToken = default)
     {
         _ = assistantMessage;
 
-        IReadOnlyList<GatewayMemoryFact> aiFacts = await modelExtractor.ExtractAsync(
-            client,
-            targetType,
-            targetId,
-            ownerUserId,
-            userMessage,
-            timestamp,
-            cancellationToken).ConfigureAwait(false);
-        if (aiFacts.Count > 0)
-        {
-            return aiFacts;
-        }
-
-        return heuristicExtractor.Extract(targetType, targetId, ownerUserId, userMessage, timestamp);
+        if (client is null)
+            return heuristicExtractor.Extract(targetType, targetId, ownerUserId, userMessage, timestamp);
+        return await modelExtractor.ExtractAsync(client, targetType, targetId, ownerUserId, userMessage,
+            timestamp, priorFacts, cancellationToken).ConfigureAwait(false);
     }
 }

@@ -518,6 +518,20 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
         return result;
     }
 
+    public bool HasMemoryEmbeddings(string storageLocatorKey, string modelKey, string ownerUserId)
+    {
+        if (!File.Exists(GetDatabasePath(storageLocatorKey))) return false;
+        using var connection = OpenConnection(storageLocatorKey);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT 1 FROM runtime_memory_embeddings e JOIN runtime_memory_facts f ON f.id=e.fact_id
+            WHERE e.model_key=$model AND f.updated_at=e.updated_at AND f.owner_user_id=$owner LIMIT 1
+            """;
+        command.Parameters.AddWithValue("$model", modelKey);
+        command.Parameters.AddWithValue("$owner", ownerUserId);
+        return command.ExecuteScalar() is not null;
+    }
+
     public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit, string? ownerUserId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(storageLocatorKey);

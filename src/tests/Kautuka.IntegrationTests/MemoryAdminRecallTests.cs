@@ -35,7 +35,7 @@ public sealed class MemoryAdminRecallTests
         var config = fixture.Services.GetRequiredService<IPlatformConfigurationProvider>();
         const string lunch = "I usually have soup or salad for lunch.";
         Assert.NotEmpty(state.UpsertAgentMemoryFacts("agent", "helper", [ExplicitMemory.CreateFact("helper", owner, "fixture", "turn", lunch)]));
-        async Task<bool> Recall(string query) => (await assembler.AssembleAsync("agent", "helper", query, owner, ct)).Any(f => f.Content == lunch);
+        async Task<bool> Recall(string query) => (await assembler.AssembleAsync("agent", "helper", query, owner, cancellationToken: ct)).Any(f => f.Content == lunch);
         const string question = "What should I eat this afternoon?";
         Assert.False(await Recall(question));
         async Task Select(string id, bool enabled) => await Save(HttpMethod.Put, "/api/settings/advanced",
@@ -50,7 +50,7 @@ public sealed class MemoryAdminRecallTests
             Assert.Equal("ready", settings.EmbeddingStatus);
             Assert.Contains(id, settings.EmbeddingIndexKey, StringComparison.Ordinal);
             Assert.True(await Recall(question));
-            Assert.Empty(await assembler.AssembleAsync("agent", "helper", "Explain lunar eclipses.", owner, ct));
+            Assert.Empty(await assembler.AssembleAsync("agent", "helper", "Explain lunar eclipses.", owner, cancellationToken: ct));
         }
         var policy = fixture.Services.GetRequiredService<NetworkAccessPolicyStore>();
         policy.SetBrake(new NetworkAccessActor("admin", true), "system", null, true);

@@ -48,7 +48,7 @@ export function AgentsTab({
     loading,
     editingId,
     savingId,
-    draftAgent,
+    draftAgent: editingAgent,
     personaDefinitions,
     organizationDefaults,
     platformRuntime,
@@ -106,20 +106,7 @@ export function AgentsTab({
     startEdit,
   ]);
 
-  const activePolicyAgentId = React.useMemo(() => {
-    if (editingId === '' && draftAgent) {
-      return draftAgent.id || null;
-    }
-
-    if (!editingId) {
-      return null;
-    }
-
-    const editingAgent = agents.find((agent) => agent.id === editingId);
-    return editingAgent?.id || null;
-  }, [agents, draftAgent, editingId]);
-
-  const { data: activeAgentToolPolicy } = useAgentToolPolicy(activePolicyAgentId);
+  const { data: activeAgentToolPolicy } = useAgentToolPolicy(editingAgent?.id || null);
   const { visibleItems: visibleAgents, hiddenCount, showMore } = useProgressiveLimit(agents);
 
   const runAsync = (action: () => Promise<unknown>) => {
@@ -128,8 +115,6 @@ export function AgentsTab({
     });
   };
 
-  const editingAgent =
-    editingId === '' ? draftAgent : (agents.find((agent) => agent.id === editingId) ?? null);
   let content: React.ReactNode;
   if (loading) {
     content = <PageState message="Loading agents..." minHeightClassName="min-h-36" />;

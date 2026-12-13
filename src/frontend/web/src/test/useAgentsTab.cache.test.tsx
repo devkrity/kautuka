@@ -76,7 +76,7 @@ describe('useAgentsTab query cache sync', () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    listAgentsMock
+    listAgentsMock.mockReset()
       .mockResolvedValueOnce({
         data: {
           agents: [
@@ -205,6 +205,30 @@ describe('useAgentsTab query cache sync', () => {
     fetchSkillsMock.mockResolvedValue([]);
   });
 
+  it('discards unsaved name and memory changes when either helper editor cancels', async () => {
+    const client = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useAgentsTab(), { wrapper });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const saved = result.current.agents[0];
+    act(() => result.current.startEdit(saved.id));
+    act(() => result.current.patchAgent(saved.id, prev => ({
+      ...prev, name: 'Unsaved', session: { ...prev.session, memoryFactExtractionEnabled: false },
+    })));
+    expect(result.current.draftAgent?.name).toBe('Unsaved');
+    expect(result.current.draftAgent?.session.memoryFactExtractionEnabled).toBe(false);
+    expect(result.current.agents[0].name).toBe('Alpha');
+    expect(result.current.agents[0].session.memoryFactExtractionEnabled).toBe(true);
+    act(() => result.current.cancelEdit());
+    expect(result.current.draftAgent).toBeNull();
+    expect(result.current.editingId).toBeNull();
+    act(() => result.current.startEdit(saved.id));
+    expect(result.current.draftAgent).toEqual(saved);
+    expect(saveAgentMock).not.toHaveBeenCalled();
+  });
+
   it('publishes refreshed agents into the shared agents query after save', async () => {
     const client = new QueryClient({
       defaultOptions: {
@@ -223,10 +247,11 @@ describe('useAgentsTab query cache sync', () => {
     expect(result.current.platformRuntime.modelTimeoutSeconds).toBe(77);
     expect(getSystemSettingsMock).not.toHaveBeenCalled();
 
+    act(() => result.current.startEdit('agent-1'));
+    act(() => result.current.patchAgent('agent-1', prev => ({ ...prev, name: 'Alpha Prime' })));
     await act(async () => {
       await result.current.saveAgent({
-        ...result.current.agents[0],
-        name: 'Alpha Prime',
+        ...result.current.draftAgent!,
         sandbox: {
           ...result.current.agents[0].sandbox,
           enabled: true,

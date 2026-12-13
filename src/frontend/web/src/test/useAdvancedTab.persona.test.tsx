@@ -97,6 +97,26 @@ describe('useAdvancedTab persona definitions behavior', () => {
     saveAdvancedSettingsMock.mockImplementation(async (body) => ({ data: body }));
   });
 
+  it('saves document permission only when changed and clears it on reset', async () => {
+    const { result } = renderHook(() => useAdvancedTab());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.setDocumentConsent('profile-offer'));
+    expect(result.current.dirtyTabs.memory).toBe(true);
+    act(() => result.current.resetChanges());
+    expect(result.current.documentConsent).toBe('');
+    expect(result.current.dirtyTabs.memory).toBe(false);
+    act(() => {
+      result.current.setEmbeddingModelId('model');
+      result.current.setEmbeddingsEnabled(true);
+      result.current.setDocumentConsent('profile-offer');
+    });
+    await act(async () => result.current.save());
+    expect(saveAdvancedSettingsMock.mock.calls[0][0].memory.organizationEmbeddingConsent).toBe('profile-offer');
+    act(() => result.current.setMaxInjectedFacts('6'));
+    await act(async () => result.current.save());
+    expect(saveAdvancedSettingsMock.mock.calls[1][0].memory).not.toHaveProperty('organizationEmbeddingConsent');
+  });
+
   it('defaults to three unreadable tool retries and saves zero', async () => {
     const { result } = renderHook(() => useAdvancedTab());
     await waitFor(() => expect(result.current.loading).toBe(false));

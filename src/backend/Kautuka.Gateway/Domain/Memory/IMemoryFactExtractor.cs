@@ -12,5 +12,6 @@ internal interface IMemoryFactExtractor
         string userMessage,
         string assistantMessage,
         DateTimeOffset timestamp,
+        IReadOnlyList<GatewayMemoryFact>? priorFacts = null,
         CancellationToken cancellationToken = default);
 }

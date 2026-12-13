@@ -19,6 +19,16 @@ export const memoryFactSchema = z.object({
 
 export type MemoryFact = z.infer<typeof memoryFactSchema>;
 
+export const personalMemoriesSchema = z.array(memoryFactSchema.extend({ targetType: z.literal('user') }));
+
+export const memoryPreferencesSchema = z.object({
+  usePersonal: z.boolean(),
+  share: z.boolean(),
+  consume: z.boolean(),
+});
+
+export type MemoryPreferences = z.infer<typeof memoryPreferencesSchema>;
+
 export const sessionMessageSchema = z.object({
   id: z.string(),
   role: z.string(),
@@ -34,6 +44,8 @@ export const memoriesSessionSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   messages: z.array(sessionMessageSchema).optional().default([]),
+  originator: z.string().nullish(),
+  archivedAt: z.string().nullish(),
   compacted: z.boolean().optional().default(false),
   compactSummary: z.string().nullable().optional(),
 });
@@ -41,6 +53,7 @@ export const memoriesSessionSchema = z.object({
 export type MemoriesSession = z.infer<typeof memoriesSessionSchema>;
 
 export const memoriesBundleSchema = z.object({
+  sharedSessionIds: z.array(z.string()).nullish(),
   skippedExtractions: z.array(z.object({ sessionId: z.string().nullable().optional(), count: z.number() })).nullish(),
   sessions: z.array(memoriesSessionSchema).optional().default([]),
   facts: z.array(memoryFactSchema).optional().default([]),

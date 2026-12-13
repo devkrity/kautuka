@@ -6,7 +6,7 @@ namespace Kautuka.Gateway.Infrastructure.Configuration;
 
 internal static class SqliteAgentStoreSchema
 {
-    private const string schemaId = "agent-store-2026-12-04.3";
+    private const string schemaId = "agent-store-2026-12-12.4";
     private const string schemaId202608071 = "agent-store-2026-08-07.1";
     private const string dynamicVectorPrefix = "runtime_memory_embeddings_vec_";
     private static readonly ConcurrentDictionary<string, object> schemaLocks = new(StringComparer.OrdinalIgnoreCase);
@@ -66,6 +66,32 @@ internal static class SqliteAgentStoreSchema
                 {
                     using var upgrade = connection.BeginTransaction(deferred: false);
                     Execute(connection, upgrade, SqliteEmbeddedSql.AgentMemoryDeletedClaims);
+                    upgrade.Commit();
+                }
+                if (TryReadSchemaMarker(connection) == "agent-store-2026-12-04.3")
+                {
+                    using var upgrade = connection.BeginTransaction(deferred: false);
+                    Execute(connection, upgrade, SqliteEmbeddedSql.AgentChatHistory);
+                    upgrade.Commit();
+                }
+                if (TryReadSchemaMarker(connection) == "agent-store-2026-12-11.1")
+                {
+                    using var upgrade = connection.BeginTransaction(deferred: false);
+                    Execute(connection, upgrade, SqliteEmbeddedSql.AgentHistorySharing);
+                    upgrade.Commit();
+                }
+                if (TryReadSchemaMarker(connection) == "agent-store-2026-12-12.1")
+                {
+                    using var upgrade = connection.BeginTransaction(deferred: false);
+                    Execute(connection, upgrade, SqliteEmbeddedSql.AgentMemoryRevisions);
+                    upgrade.Commit();
+                }
+                if (TryReadSchemaMarker(connection) is "agent-store-2026-12-12.2" or "agent-store-2026-12-12.3")
+                {
+                    using var upgrade = connection.BeginTransaction(deferred: false);
+                    // Individual grants never imply consent to share all current and future notes.
+                    Execute(connection, upgrade, "DROP TABLE IF EXISTS memory_shared_facts");
+                    Execute(connection, upgrade, SqliteEmbeddedSql.RetireFactSharing);
                     upgrade.Commit();
                 }
                 actual = ReadAuthoritativeSchema(connection);

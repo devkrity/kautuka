@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bot } from 'lucide-react';
+import { Bot, UserRound } from 'lucide-react';
 
 interface TargetItem {
   id: string;
@@ -9,7 +9,7 @@ interface TargetItem {
 interface MemoriesTargetSidebarProps {
   targetList: TargetItem[];
   selectedId: string | null;
-  onSelect: (id: string) => void;
+  onSelect: (id: string | null) => void;
 }
 
 export function MemoriesTargetSidebar({
@@ -19,20 +19,28 @@ export function MemoriesTargetSidebar({
 }: MemoriesTargetSidebarProps) {
   return (
     <aside className="workspace-panel-compact">
-      <div className="mb-3">
-        <p className="section-label">
-          Agents
-        </p>
-      </div>
+      <button
+        type="button"
+        aria-pressed={selectedId === null}
+        onClick={() => onSelect(null)}
+        className={`workspace-select-item p-2.5 text-sm ${selectedId === null ? 'workspace-select-item-active' : ''}`}
+      >
+        <span className="inline-flex items-center gap-2 font-medium">
+          <UserRound className="h-4 w-4 text-primary" />
+          Personal memories
+        </span>
+      </button>
+      <p className="section-label mt-4 mb-2">Helpers</p>
 
       <div className="workspace-scroll space-y-1">
         {targetList.length === 0 ? (
-          <p className="py-4 text-center text-xs text-muted-foreground">No agents</p>
+          <p className="py-4 text-center text-xs text-muted-foreground">No helpers</p>
         ) : (
           targetList.map((item) => (
             <button
               key={item.id}
               type="button"
+              aria-pressed={selectedId === item.id}
               onClick={() => onSelect(item.id)}
               className={`workspace-select-item p-2.5 text-sm ${selectedId === item.id ? 'workspace-select-item-active' : ''}`}
             >

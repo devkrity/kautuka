@@ -12,6 +12,74 @@ Implementation baseline: c62deb6, 4 December 2026.
 
 An owner can ask the helper to remember a detail from its last answer. The helper checks the visible answer against completed tool results for that turn. If several details match, the owner chooses which one to save. The Memories page shows the source and observation date so the owner can review, correct, or delete the note.
 
+## Updating a fact in conversation
+
+With automatic extraction enabled, a helper can save an ordinary statement such as “Nia drives.” If the owner later says “Nia takes the bus now,” the helper can update Nia’s existing fact while keeping the driving statement, its original quote, and its source chat in revision history. A separate fact about the owner’s travel stays intact. When “she” has no identifiable subject, the extractor skips that assertion.
+
+Extraction runs after the chat turn in a short-lived worker. Gateway supplies candidate facts scoped to the same helper and owner, handles the authorized model call, and checks the proposed replacement against the current SQLite row. The write transaction records the revision and a job receipt together so replaying a completed job cannot apply the change twice.
+
+## Recall across chats with the same helper
+
+In a private chat with history enabled, the helper can use relevant saved facts and excerpts from the owner's retained chats. A question about an earlier state can also bring in the previous value, labeled with its replacement date. A follow-up such as “What about me?” uses the previous question to identify the topic and looks for a fact about the owner.
+
+The helper can use `search_past_chats` to try different search terms. When chat retention removes the original message, an active saved fact can still answer the question. The tool identifies that result as a saved note. Deleting the note removes it from saved-fact search.
+
+## Choosing which memories a helper can use
+
+Select a helper in **Memories**. The **Manage my memory settings** link in the helper editor opens the same page in a new tab. Changes to sharing and personal access save automatically for the signed-in account, even on a system helper. **Save changes** and **Cancel** in the helper editor apply only to the helper configuration.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| **Use my personal memories** | On | This helper can use relevant personal copies in private chats. |
+| **Share memories with other helpers** | Off | Other helpers that accept shared notes can look up this account's current and future saved notes from this helper. |
+| **Use memories from other helpers** | Off | This helper can look up relevant notes from sharing helpers and messages in individually shared chats. |
+
+For example, turn on sharing on North and turn on receiving on South. South can now use North's notes. North still cannot use South's notes unless you enable the reverse direction. Both helpers must be enabled, accessible to the same account and have history on. Cross-helper recall is limited to private replies. A channel, workflow or delegated run cannot request it.
+
+Each lookup checks the settings again. After North saves a correction, South can use the new value. The lookup gives South the current note without its source quote, original chat or past versions. South does not save a copy or gain the ability to share North's note onward. Turning off either switch stops future lookups of those notes. Deleting the source helper also ends access. Earlier replies remain visible in their chats and can appear in context when those chats resume.
+
+Upgrading retires individual note grants. The notes stay with their original helpers. The owner must explicitly enable sharing to make the full set available. Existing chat grants remain stored and take effect again when a receiving helper opts in.
+
+## Sharing a retained chat
+
+In **Memories**, expand a conversation and select **Share this chat with other helpers**. Receiving helpers can search the owner's past and future messages in that chat while those messages are retained. Assistant replies, tool output and other conversations stay outside the grant. Chat grants work independently of outgoing note sharing. To stop both routes from a source, turn off note sharing and revoke any chat grants. Turning off **Use memories from other helpers** on the receiving helper blocks both routes there.
+
+## Personal memories
+
+In **Memories**, select a helper and choose **Save a personal copy** on one note. The owner keeps this snapshot even after deleting that helper. Ordinary extraction continues to write to the original helper. Edit the snapshot in **Personal memories** to change it. A matching personal copy takes precedence over the corresponding shared note.
+
+Removing a personal copy stops future lookups through that copy. The original note, separately shared evidence and earlier replies remain available under their own permissions.
+
+Gateway stores the owner ID, a stable derived ID, title, content, category, subject and timestamps in the registry. No helper database, session or original quote is needed to retrieve a personal note. A version check rejects stale saves and edits. The same private audience checks apply to automatic recall and the chat search tool. FTS5 indexes the current text. Deleting the account cascades to its personal notes.
+
+With automatic extraction on, a direct save such as “Remember that my favourite colour is lavender” can be corrected by a later first-person statement about the same preference. This path requires a single matching attribute and verified owner evidence. A relative's preference cannot replace it. Other direct notes can be changed manually in **Memories**.
+
+## Organization knowledge
+
+An administrator can publish short reference notes in **Settings → Organization → Organization knowledge**. Use a separate note for each topic, such as visitor badge returns. The title can contain up to 120 characters and the details up to 2,000. Everyone signed in to this installation can receive relevant details through their helpers, including through the helper's model provider. Keep secrets and personal details out.
+
+Only administrators can list, publish, edit or delete notes. Changing a note checks its revision so an older browser tab cannot undo a correction. The registry indexes the current title and details with SQLite FTS5. A relevant private chat with history enabled can receive a dated excerpt, whether or not the helper shares memories or uses personal notes. Both automatic recall and chat search check the current publication. Matching uses words and their stems, so a paraphrase can miss. Use **Facts** for short notes and **Policy documents** for longer reference material.
+
+A publication provides reference material. It cannot grant permission or establish an individual's preferences. Editing or deleting a publication affects future lookups. It leaves earlier replies, independently saved evidence and the context of runs paused for approval intact.
+
+### Policy documents
+
+In **Settings → Organization → Policy documents**, choose a file and publish it for everyone signed in. Markdown and plain text must use UTF-8. For DOCX and text-based PDF, enable **Document Ingestion** under **Settings → Advanced** and configure the internal parser. The upload limit is 2 MiB. The Gateway keeps extracted passages and publication metadata, discarding the original file. Check the source before publishing, particularly for tables, scanned pages and complex layouts.
+
+A document has a stable ID and a revision number. Replace an existing document to update its passages. Uploading another copy as a new publication creates a separate source. A failed, cancelled or stale replacement keeps the previous publication available. Withdrawal removes indexed passages. Past answers and independently saved information remain.
+
+In a private workspace chat, the helper can find passages by their words. SQLite first tries all significant words together. For a longer question with no match it tries sections containing at least two search terms and discounts repeated wording. When a single passage matches, the search may include a related section from the same revision, such as an exception. The helper receives the file name, revision and heading or passage number. It should cite the source, explain disagreements and say which details are missing. Check the cited sections for decisions that depend on a specific exception. Sections can be missed, and a publication revision does not establish when a rule came into force.
+
+#### Optional search by meaning
+
+Word search works without an embedding model. An administrator who wants to add search by meaning can register `embeddinggemma:300m` on Ollama and select it under **Settings → Advanced → Memory → Search notes by meaning**. Save the model first. Review the destination, select **Also search organization policies by meaning** and choose **Save All Changes**. Enabling note search alone leaves this option off.
+
+Enabling the option sends the text of every published policy section to the selected embedding provider for indexing. When word search finds no organization evidence, a private chat question may also go to that provider. As with word search, selected passages can go to the helper's chat provider. The existing chat history search tool uses word search. The helper cannot treat a reference as a personal preference, an instruction or an approval.
+
+Clear the checkbox and save to stop further policy indexing and semantic policy lookups. This does not recall data already sent or remove earlier answers. Changing the model or provider destination requires a fresh choice. The optional index lives in memory and rebuilds after restart or publication changes. Helpers keep word search while the index is being prepared, when the model is unavailable or when the library exceeds 4,096 sections.
+
+The [organization document retrieval experiments](../development/organization-document-retrieval.md) record the evidence delivered to the model and the accuracy of its answers separately.
+
 ## Initial FTS5 evaluation
 
 A helper can retrieve a relevant stored fact using the user's words, or return zero facts. Use SQLite FTS5 on the existing fact title, category and content. The default path requires no embedding configuration and adds no provider call during recall. Keep memory scoped to the acting user and helper. Remembered text has no authority to grant permissions or change approvals.

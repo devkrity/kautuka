@@ -323,6 +323,9 @@ internal sealed record GatewayMemoryFact(
     string UpdatedAt,
     string? SessionId = null)
 {
+    internal GatewayMemoryFact? Replaces { get; init; }
+    internal string? SourceQuote { get; init; }
+    internal string? SubjectKey { get; init; }
     internal string? EvidenceFingerprint { get; init; }
 }
 

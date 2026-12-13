@@ -84,6 +84,9 @@ internal sealed partial class GatewayState
     internal string DesiredStatePublisherEpoch { get; set; } = string.Empty;
     internal bool SetupCompleted { get; set; }
     internal KautukaDatabase Database => database;
+    internal OrganizationKnowledgeStore OrganizationKnowledge { get; }
+    internal PersonalMemoryStore PersonalMemory { get; }
+    internal HelperMemoryPreferenceStore MemoryPreferences { get; }
     internal ILogger<GatewayState> Logger => logger;
     internal List<string> StartupDriftNotes { get; } = [];
     internal List<string> SandboxEnvironmentNotices { get; } = [];
@@ -100,6 +103,9 @@ internal sealed partial class GatewayState
         IGatewayMemoryStore memoryStore)
     {
         this.database = database;
+        OrganizationKnowledge = new OrganizationKnowledgeStore(database);
+        PersonalMemory = new PersonalMemoryStore(database);
+        MemoryPreferences = new HelperMemoryPreferenceStore(database);
         this.logger = logger;
         this.agentDefinitionStore = agentDefinitionStore;
         this.agentRuntimeSessionRepository = agentRuntimeSessionRepository;

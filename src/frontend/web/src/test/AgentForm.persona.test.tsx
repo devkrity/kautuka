@@ -94,7 +94,8 @@ describe('AgentForm persona controls', () => {
     expect(onPatch).not.toHaveBeenCalled();
   });
 
-  it('describes retained-session semantics without a history toggle', () => {
+  it('links to my memory settings without mixing immediate changes with the agent draft', () => {
+    const onPatch = vi.fn();
     render(
       <AgentForm
         agent={createAgent()}
@@ -107,7 +108,7 @@ describe('AgentForm persona controls', () => {
         getConnectorMode={() => 'off'}
         getToolMode={() => 'on'}
         getAgentToolMode={() => 'off'}
-        onPatch={() => undefined}
+        onPatch={onPatch}
         onModeChange={() => undefined}
         onTogglePanel={() => undefined}
         onToolModeChange={() => undefined}
@@ -119,9 +120,14 @@ describe('AgentForm persona controls', () => {
     expect(screen.getByLabelText('Retained sessions')).toBeInTheDocument();
     expect(
       screen.getByText(
-        'Current-session context is always preserved. This controls how many older sessions are retained after a new session starts.'
+        'This limit includes your current chat. Starting a new chat can remove older chats and their searchable history. Separately saved memories remain available.'
       )
     ).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Memory' })).toBeNull();
+    const shortcut = screen.getByRole('link', { name: /Manage my memory settings/ });
+    expect(shortcut).toHaveAttribute('href', '/memories?agentId=agent-1');
+    expect(shortcut).toHaveAttribute('target', '_blank');
+    expect(onPatch).not.toHaveBeenCalled();
   });
 
   it('shows configured model ids in the picker while keeping model ids as values', () => {
@@ -154,7 +160,7 @@ describe('AgentForm persona controls', () => {
     expect(screen.queryByRole('option', { name: 'gemma' })).not.toBeInTheDocument();
   });
 
-  it('shows the previously selected model as read-only in wizard mode', () => {
+  it('shows the previously selected model as read-only in wizard mode', async () => {
     render(
       <AgentForm
         variant="wizard"
@@ -182,6 +188,7 @@ describe('AgentForm persona controls', () => {
     expect(screen.getByText('model-1')).toBeInTheDocument();
     expect(screen.queryByText('gemma')).not.toBeInTheDocument();
     expect(screen.getByText('Sandbox & Tools')).toBeInTheDocument();
+    expect(await screen.findByText(/Sharing between helpers starts off/)).toBeInTheDocument();
     expect(
       screen.getByText(
         'Your agent starts with a secure sandbox available for tool-based work, but no extra tools are turned on here in the wizard. Later, in Settings, you can choose which tools and connectors this agent is allowed to use.'

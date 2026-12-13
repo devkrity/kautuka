@@ -35,12 +35,24 @@ public sealed class ChatGatewayServiceUsageTests
         Assert.Equal("agent-a", extractor.Scope?.AgentId);
     }
 
+    [Fact]
+    public async Task DelegatedTasksCannotTeachTheReceivingHelperAnOwnerFact()
+    {
+        var extractor = new ScopeCapturingFactExtractor();
+        var service = CreateService(new CapturingUsageQueue(), factExtractor: extractor,
+            configureState: state => state.Sessions["child"] = CreateSession("child", 0) with { Originator = "agent_tool" });
+        var job = new MemoryExtractionJob("job", "agent", "agent-a", "child", "I keep aprons by reception.", "OK", 0);
+        await Assert.ThrowsAsync<MemoryExtractionDisabledException>(() =>
+            service.ProcessMemoryExtractionAsync(job, TestContext.Current.CancellationToken));
+        Assert.Null(extractor.Scope);
+    }
+
     private sealed class ScopeCapturingFactExtractor : IMemoryFactExtractor
     {
         public NetworkAccessScope? Scope { get; private set; }
         public Task<IReadOnlyList<GatewayMemoryFact>> ExtractAsync(Microsoft.Extensions.AI.IChatClient? client,
             string targetType, string targetId, string ownerUserId, string userMessage, string assistantMessage,
-            DateTimeOffset timestamp, CancellationToken cancellationToken = default)
+            DateTimeOffset timestamp, IReadOnlyList<GatewayMemoryFact>? priorFacts = null, CancellationToken cancellationToken = default)
         {
             Scope = NetworkAccessContext.Current;
             return Task.FromResult<IReadOnlyList<GatewayMemoryFact>>([]);
@@ -1818,6 +1830,7 @@ public sealed class ChatGatewayServiceUsageTests
             string userMessage,
             string assistantMessage,
             DateTimeOffset timestamp,
+            IReadOnlyList<GatewayMemoryFact>? priorFacts = null,
             CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<GatewayMemoryFact>>([]);
     }
@@ -1834,7 +1847,7 @@ public sealed class ChatGatewayServiceUsageTests
     private sealed class NoOpChatMemoryAssembler : IChatMemoryAssembler
     {
         public List<string?> Queries { get; } = [];
-        public Task<IReadOnlyList<InjectedMemoryFact>> AssembleAsync(string targetType, string targetId, string? queryText, string? actingUserId, CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<InjectedMemoryFact>> AssembleAsync(string targetType, string targetId, string? queryText, string? actingUserId, string? currentSession = null, bool privateReply = false, CancellationToken cancellationToken = default)
         {
             Queries.Add(queryText);
             return Task.FromResult<IReadOnlyList<InjectedMemoryFact>>([]);

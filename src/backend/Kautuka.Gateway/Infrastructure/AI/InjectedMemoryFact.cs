@@ -7,4 +7,7 @@ internal sealed record InjectedMemoryFact(
     string Content,
     string Category,
     string UpdatedAt,
-    string? ObservedAt = null);
+    string? ObservedAt = null,
+    bool IsConversationUpdate = false,
+    string? EvidenceSession = null,
+    string? ReplacedAt = null);

@@ -347,13 +347,16 @@ internal static class GatewayMemoryModule
     {
         builder.Services.AddHostedService<AgentMemoryEmbeddingDispatcherService>();
         builder.Services.AddHostedService<AgentMemoryEmbeddingReconciliationService>();
+        builder.Services.AddSingleton<MemoryManagementService>();
+        builder.Services.AddSingleton<OrganizationDocumentIndex>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<OrganizationDocumentIndex>());
         builder.Services.AddSingleton<IGatewayMemoryStore, GatewayMemoryStore>();
         builder.Services.AddSingleton<MemoryExtractionJobStore>();
         builder.Services.AddHostedService<MemoryExtractionDispatcherService>();
         builder.Services.AddSingleton<JsonMemoryResponseParser>();
         builder.Services.AddSingleton<ModelMemoryFactExtractor>();
         builder.Services.AddSingleton<HeuristicMemoryFactExtractor>();
-        builder.Services.AddSingleton<IMemoryFactExtractor, ChatMemoryFactExtractor>();
+        builder.Services.AddSingleton<IMemoryFactExtractor, FactWorkerExtractor>();
         builder.Services.AddSingleton<IMemoryScopePolicy, DefaultMemoryScopePolicy>();
         builder.Services.AddSingleton<IChatMemoryAssembler, ChatMemoryAssembler>();
     }

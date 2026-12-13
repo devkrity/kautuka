@@ -3768,14 +3768,40 @@ public sealed class WorkspaceDesiredStatePublicationTests
         public void UpdateRuntimeRun(string storageLocatorKey, GatewayRun run)
             => ((IAgentRuntimeRunRepository)innerStore).UpdateRuntimeRun(storageLocatorKey, run);
 
+        public bool WasExtractionApplied(string storageLocatorKey, string jobId)
+            => ((IAgentMemoryFactRepository)innerStore).WasExtractionApplied(storageLocatorKey, jobId);
+
         public IReadOnlyList<GatewayMemoryFact> ListMemoryFacts(string storageLocatorKey)
             => ((IAgentMemoryFactRepository)innerStore).ListMemoryFacts(storageLocatorKey);
 
-        public IReadOnlyList<GatewayMemoryFact> UpsertMemoryFacts(string storageLocatorKey, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null, bool explicitCommand = false)
-            => ((IAgentMemoryFactRepository)innerStore).UpsertMemoryFacts(storageLocatorKey, facts, queuedAt, explicitCommand);
+        public IReadOnlyList<GatewayMemoryFact> UpsertMemoryFacts(string storageLocatorKey, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null, bool explicitCommand = false, string? extractionJobId = null)
+            => ((IAgentMemoryFactRepository)innerStore).UpsertMemoryFacts(storageLocatorKey, facts, queuedAt, explicitCommand, extractionJobId);
 
-        public IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query, double confidence, int limit, IReadOnlyList<string> hitIds)
-            => ((IAgentMemoryFactRepository)innerStore).Search(locator, targetId, owner, query, confidence, limit, hitIds);
+        public bool IsPrivateChat(string locator, string agent, string owner, string session)
+            => ((IAgentMemoryFactRepository)innerStore).IsPrivateChat(locator, agent, owner, session);
+        public string[] ListSharedChats(string locator, string agent, string owner)
+            => ((IAgentMemoryFactRepository)innerStore).ListSharedChats(locator, agent, owner);
+        public bool SetHistorySharing(string locator, string agent, string owner, string session, bool shared)
+            => ((IAgentMemoryFactRepository)innerStore).SetHistorySharing(locator, agent, owner, session, shared);
+
+        public (IReadOnlyList<Kautuka.Gateway.Infrastructure.AI.InjectedMemoryFact> Chats, IReadOnlyList<GatewayMemoryFact> Notes) SearchShared(
+            string locator, string agent, string owner, string session, string query, bool automatic, string? originalQuestion,
+            string factQuery, double confidence, int noteLimit, bool selfOnly)
+            => ((IAgentMemoryFactRepository)innerStore).SearchShared(locator, agent, owner, session, query, automatic, originalQuestion,
+                factQuery, confidence, noteLimit, selfOnly);
+
+        public IReadOnlyList<Kautuka.Gateway.Infrastructure.AI.InjectedMemoryFact> SearchHistory(string locator, string agent, string owner, string session, string query, bool automatic, bool sharedOnly = false, string? originalQuestion = null)
+            => ((IAgentMemoryFactRepository)innerStore).SearchHistory(locator, agent, owner, session, query, automatic, sharedOnly, originalQuestion);
+
+        public IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query, double confidence, int limit, IReadOnlyList<string> hitIds, bool extractedOnly = false, bool selfOnly = false, bool includeSourceQuotes = false, bool sharedOnly = false)
+            => ((IAgentMemoryFactRepository)innerStore).Search(locator, targetId, owner, query, confidence, limit, hitIds, extractedOnly, selfOnly, includeSourceQuotes, sharedOnly);
+
+        public IReadOnlyList<Kautuka.Gateway.Infrastructure.AI.InjectedMemoryFact> SearchSavedFacts(string locator, string agent, string owner,
+            string session, string query, string originalQuestion, double confidence, int limit, bool selfOnly)
+            => ((IAgentMemoryFactRepository)innerStore).SearchSavedFacts(locator, agent, owner, session, query, originalQuestion, confidence, limit, selfOnly);
+
+        public IReadOnlyList<Kautuka.Gateway.Infrastructure.AI.InjectedMemoryFact> PriorVersions(string locator, string agent, string owner, IReadOnlyList<string> activeIds, double confidence, int limit)
+            => ((IAgentMemoryFactRepository)innerStore).PriorVersions(locator, agent, owner, activeIds, confidence, limit);
 
         public SkippedMemoryExtraction[] ListSkippedExtractions(string locator, string owner)
             => ((IAgentMemoryFactRepository)innerStore).ListSkippedExtractions(locator, owner);

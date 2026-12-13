@@ -9,4 +9,7 @@ internal sealed record AgentToolContext(
     IWorkspaceRuntimeTool WorkspaceTool,
     WorkspaceSessionBinding WorkspaceBinding,
     IReadOnlyList<EffectiveSkillManifestEntry>? EffectiveSkillManifest = null,
-    string SessionId = "");
+    string SessionId = "",
+    int IncludedMemoryTokens = 0,
+    bool PrivateReply = false,
+    string? OwnerQuestion = null);

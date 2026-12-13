@@ -418,7 +418,7 @@ public sealed class AgentExecutionReadinessTests
             bool requireApprovalForAllTools,
             string? sessionStateOverrideJson,
             string? effectiveBehaviorOverrideJson,
-            CancellationToken ct, string? executionSource = null)
+            CancellationToken ct, string? executionSource = null, string? ownerQuestion = null)
         {
             BuildCount++;
             if (initializationError is not null)
@@ -448,7 +448,7 @@ public sealed class AgentExecutionReadinessTests
             bool requireApprovalForAllTools,
             string? sessionStateOverrideJson,
             string? effectiveBehaviorOverrideJson,
-            CancellationToken ct, string? executionSource = null)
+            CancellationToken ct, string? executionSource = null, string? ownerQuestion = null)
         {
             BuildNetworkScope = NetworkAccessContext.Current;
             var chatClient = new DeniedProviderChatClient(denial);

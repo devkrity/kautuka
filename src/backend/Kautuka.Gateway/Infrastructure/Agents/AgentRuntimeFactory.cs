@@ -29,7 +29,7 @@ internal interface IAgentRuntimeFactory
         bool requireApprovalForAllTools,
         string? sessionStateOverrideJson,
         string? effectiveBehaviorOverrideJson,
-        CancellationToken ct, string? executionSource = null);
+        CancellationToken ct, string? executionSource = null, string? ownerQuestion = null);
 
     ValueTask SaveSessionAsync(AgentRuntime runtime, CancellationToken ct);
 }
@@ -79,7 +79,7 @@ internal sealed class AgentRuntimeFactory(
         bool requireApprovalForAllTools,
         string? sessionStateOverrideJson,
         string? effectiveBehaviorOverrideJson,
-        CancellationToken ct, string? executionSource = null)
+        CancellationToken ct, string? executionSource = null, string? ownerQuestion = null)
     {
         PlatformConfiguration config = configProvider.GetCurrent();
         bool captureMessageContent = GatewayFailureDiagnostics.CaptureEnabled(config.System.Observability.CaptureMessageContent);
@@ -176,7 +176,13 @@ internal sealed class AgentRuntimeFactory(
             EffectiveSamplingPolicy samplingPolicy = resumedBehavior?.SamplingPolicy ?? samplingPolicyResolver.Resolve(ReadPersonaTemperature(personaProfile));
 
             AgentToolContext toolContext = WorkspaceTooling.BuildAgentToolContext(
-                workspaceTool, agentDef, agentId, sessionId, userId, stageTransitionId, effectiveSkillManifest: effectiveSkillManifest);
+                workspaceTool, agentDef, agentId, sessionId, userId, stageTransitionId, effectiveSkillManifest: effectiveSkillManifest)
+                with
+            {
+                IncludedMemoryTokens = Kautuka.Gateway.Domain.Sessions.SessionContextEstimator.EstimateTextTokens(memoryContext),
+                OwnerQuestion = ownerQuestion,
+                PrivateReply = !isContinuationResume && Kautuka.Gateway.Domain.Memory.RetainedChatSearch.IsPrivateReply(executionSource, stageTransitionId),
+            };
             if (resumedBehavior is not null && resumedBehavior.Tooling.Definitions is null)
                 throw new InvalidOperationException("This run has no saved tool definitions. Start a new run.");
             AgentRunToolSet toolSet = await toolCatalog.BuildRunToolsAsync(toolContext, resumedBehavior?.Tooling.Definitions, ct).ConfigureAwait(false);

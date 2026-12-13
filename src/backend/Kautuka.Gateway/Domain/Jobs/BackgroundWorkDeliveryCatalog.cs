@@ -30,6 +30,7 @@ internal static class BackgroundWorkDeliveryCatalog
         new("ExecutionReconciliationService", BackgroundWorkGuarantee.Durable, 0, "database reconciliation scan", "repairs or quarantines non-terminal execution on startup"),
         new("RuntimeEventPublisher", BackgroundWorkGuarantee.Durable, 0, "leased runtime outbox", "startup discovery, retry, and dead-letter state"),
         new("AutopilotRunLaunchTask", BackgroundWorkGuarantee.Durable, 0, "durable autopilot run before launch", "execution startup reconciliation"),
+        new("OrganizationDocumentIndex", BackgroundWorkGuarantee.RecoverableDerived, 0, "publication or settings change", "rebuild from current document revisions"),
         new("AgentMemoryEmbeddingDispatcherService", BackgroundWorkGuarantee.RecoverableDerived, 128, "reject when full", "hourly authoritative reconciliation"),
         new("AgentMemoryEmbeddingReconciliationService", BackgroundWorkGuarantee.RecoverableDerived, 0, "periodic scan", "rebuild from memory facts"),
         new("ChannelHostOwnerTargetSyncDispatcherService", BackgroundWorkGuarantee.RecoverableDerived, 256, "reject when full", "five-minute authoritative reconciliation"),

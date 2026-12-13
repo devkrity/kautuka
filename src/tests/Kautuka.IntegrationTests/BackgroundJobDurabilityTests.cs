@@ -71,9 +71,12 @@ public sealed class BackgroundJobDurabilityTests
         Assert.True(restarted.Enqueue("agent", "agent-1", "session-1", "user", "assistant"));
         Assert.Null(restarted.ClaimNext("worker-2", TimeSpan.FromMinutes(5)));
         Assert.True(restarted.Enqueue("agent", "agent-1", "session-1", "another user message", "assistant"));
-        Assert.False(Assert.IsType<MemoryExtractionJob>(restarted.ClaimNext("worker-2", TimeSpan.FromMinutes(5))).CaptureMessageContent);
+        var next = Assert.IsType<MemoryExtractionJob>(restarted.ClaimNext("worker-2", TimeSpan.FromMinutes(5)));
+        Assert.False(next.CaptureMessageContent);
         // The owner may deliberately repeat the same words in a later run.
         Assert.True(restarted.Enqueue("agent", "agent-1", "session-1", "user", "assistant", runId: "later-run"));
+        Assert.Null(restarted.ClaimNext("worker-3", TimeSpan.FromMinutes(5)));
+        restarted.Complete(next.Id, "worker-2");
         var retaught = Assert.IsType<MemoryExtractionJob>(restarted.ClaimNext("worker-2", TimeSpan.FromMinutes(5)));
         Assert.NotEqual(claimed.Id, retaught.Id);
         Assert.True(string.CompareOrdinal(retaught.QueuedAt, claimed.QueuedAt) > 0);

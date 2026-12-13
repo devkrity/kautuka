@@ -7,6 +7,7 @@ import { MemoriesPage } from '@/pages/MemoriesPage';
 vi.mock('@/features/settings', () => ({ useAgents: () => ({ data: [{ id: 'helper', name: 'Helper' }] }) }));
 vi.mock('@/features/memories', async (original) => ({
   ...await original<typeof import('@/features/memories')>(),
+  HelperMemoryPreferences: () => null,
   useMemoriesPage: () => ({
     selectedId: 'helper', factsTimeline: [], sessionIdSet: new Set(['source']),
     memoriesData: {
@@ -17,7 +18,7 @@ vi.mock('@/features/memories', async (original) => ({
 }));
 
 it('shows the owner skipped candidate counts and links only accessible source conversations', () => {
-  render(<MemoryRouter><MemoriesPage /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/memories?agentId=helper']}><MemoriesPage /></MemoryRouter>);
   const notice = within(screen.getByRole('alert'));
   expect(notice.getByRole('button', { name: 'Delivery instructions' })).toBeInTheDocument();
   expect(notice.getByText(/2 notes/)).toBeInTheDocument();

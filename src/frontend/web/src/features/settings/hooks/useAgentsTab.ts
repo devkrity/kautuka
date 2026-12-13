@@ -126,7 +126,6 @@ export function useAgentsTab() {
   const [models, setModels] = useState<ModelEntry[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(true);
-  const [editingId, setEditingId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [openToolPanels, setOpenToolPanels] = useState<Set<string>>(() => new Set());
   const [draftAgent, setDraftAgent] = useState<AgentSettingsEntry | null>(null);
@@ -206,11 +205,7 @@ export function useAgentsTab() {
   }, []);
 
   const patchAgent = (id: string, updater: (prev: AgentSettingsEntry) => AgentSettingsEntry) => {
-    if (id === '') {
-      setDraftAgent((prev) => (prev ? updater(prev) : prev));
-    } else {
-      setAgents((prev) => prev.map((agent) => (agent.id === id ? updater(agent) : agent)));
-    }
+    setDraftAgent(prev => prev?.id === id ? updater(prev) : prev);
   };
 
   const getConnectorMode = (agent: AgentSettingsEntry, connectorId: string): ConnectorMode => {
@@ -379,7 +374,6 @@ export function useAgentsTab() {
 
       toast.success(`Agent "${agent.name.trim()}" saved.`);
       setDraftAgent(null);
-      setEditingId(null);
       await load();
       return resolvedId;
     } catch (err) {
@@ -427,15 +421,15 @@ export function useAgentsTab() {
         maxTimeout: 30,
       },
     });
-    setEditingId('');
   };
 
   const startEdit = (agentId: string) => {
-    setEditingId(agentId);
+    // Both editors work on a draft. Cards and subsequent edits see only saved values.
+    const saved = agents.find(agent => agent.id === agentId);
+    setDraftAgent(saved ? structuredClone(saved) : null);
   };
 
   const cancelEdit = () => {
-    setEditingId(null);
     setDraftAgent(null);
   };
 
@@ -443,6 +437,7 @@ export function useAgentsTab() {
     const agentName = agents.find((a) => a.id === agentId)?.name || agentId;
     try {
       await settingsAdmin.deleteAgent(agentId);
+      setDraftAgent(prev => prev?.id === agentId ? null : prev);
       toast.success(`Agent "${agentName}" deleted.`);
       await load();
       return true;
@@ -501,7 +496,7 @@ export function useAgentsTab() {
     mcpServers,
     skills,
     loading: loading || connectorsLoading,
-    editingId,
+    editingId: draftAgent?.id ?? null,
     savingId,
     draftAgent,
     personaDefinitions,

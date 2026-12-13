@@ -15,6 +15,8 @@ internal static class GatewayArchitecturePolicy
                 "The bounded channel is derived live delivery; reconnect replays canonical runtime history.",
             ["Domain/Memory/AgentMemoryEmbeddingReconciliation.cs"] =
                 "Embedding work is derived and the hosted reconciliation service repairs dropped work.",
+            ["Domain/Memory/OrganizationDocumentIndex.cs"] =
+                "The hosted index coalesces wake-ups only. Startup and periodic reconciliation rebuild from durable publications.",
             ["Domain/Sessions/SessionRetentionQueue.cs"] =
                 "Retention work is maintenance-only and is owned by a hosted dispatcher.",
             ["Infrastructure/Channels/ChannelHostOwnerTargetSync.cs"] =

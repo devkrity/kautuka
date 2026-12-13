@@ -4,7 +4,7 @@ CREATE TABLE gateway_schema (
     schema_id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL
 );
-INSERT INTO gateway_schema(schema_id, created_at) VALUES ('gateway-2026-11-06.1', CURRENT_TIMESTAMP);
+INSERT INTO gateway_schema(schema_id, created_at) VALUES ('gateway-2026-12-12.4', CURRENT_TIMESTAMP);
 CREATE TABLE providers (
             id           TEXT PRIMARY KEY,
             name         TEXT NOT NULL,
@@ -625,6 +625,8 @@ CREATE TABLE memory_extraction_jobs (
 );
 CREATE INDEX idx_memory_extraction_jobs_due
     ON memory_extraction_jobs(status,next_attempt_at,lease_expires_at);
+CREATE INDEX idx_memory_extraction_jobs_active_target
+    ON memory_extraction_jobs(target_type,target_id,created_at) WHERE status IN ('pending','leased');
 CREATE TABLE memory_extraction_raw_capture (
     job_id TEXT PRIMARY KEY REFERENCES memory_extraction_jobs(id) ON DELETE CASCADE
 );

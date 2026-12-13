@@ -19,6 +19,7 @@ internal interface IGatewaySettingsStore
     void SaveProviderPathPolicySettings(JsonElement body);
     GatewayProviderPathPolicySettingsResponse GetProviderPathPolicyPayload();
     GatewayMemorySettingsResponse GetMemorySettingsPayload();
+    void RevokeDocumentConsent(string? modelId, string? providerId);
     GatewayPersonaDefinitionsResponse GetPersonaDefinitionsPayload();
     void SavePersonaDefinitions(JsonElement body);
     GatewayPersonaProfilesResponse GetPersonaProfilesPayload();

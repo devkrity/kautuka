@@ -22,12 +22,19 @@ internal sealed partial class GatewayState
 
     private readonly object memoryWriteLock = new();
 
-    internal IReadOnlyList<GatewayMemoryFact> UpsertAgentMemoryFacts(string targetType, string targetId, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null)
+    internal bool WasExtractionApplied(string targetType, string targetId, string jobId)
+        => agentMemoryFactRepository.WasExtractionApplied(ResolveAgentRuntimeStorageLocator(targetType, targetId), jobId);
+
+    internal IReadOnlyList<GatewayMemoryFact> FindPriorMemoryFacts(string targetType, string targetId, string ownerUserId, string query, int limit)
+        => agentMemoryFactRepository.Search(ResolveAgentRuntimeStorageLocator(targetType, targetId),
+            targetId, ownerUserId, query, 0, limit, [], extractedOnly: true);
+
+    internal IReadOnlyList<GatewayMemoryFact> UpsertAgentMemoryFacts(string targetType, string targetId, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null, string? extractionJobId = null)
     {
         string storageLocatorKey = ResolveAgentRuntimeStorageLocator(targetType, targetId);
         lock (memoryWriteLock)
         {
-            var saved = agentMemoryFactRepository.UpsertMemoryFacts(storageLocatorKey, facts, queuedAt);
+            var saved = agentMemoryFactRepository.UpsertMemoryFacts(storageLocatorKey, facts, queuedAt, extractionJobId: extractionJobId);
             memoryStore.AddRange(targetType, targetId, saved);
             return saved;
         }
@@ -50,6 +57,22 @@ internal sealed partial class GatewayState
     internal SkippedMemoryExtraction[] ListSkippedMemoryExtractions(string agentId, string ownerUserId)
         => agentMemoryFactRepository.ListSkippedExtractions(ResolveAgentRuntimeStorageLocator("agent", agentId), ownerUserId);
 
+    internal string[] ListSharedChats(string agentId, string owner)
+        => agentMemoryFactRepository.ListSharedChats(ResolveAgentRuntimeStorageLocator("agent", agentId), agentId, owner);
+
+    internal bool SetHistorySharing(GatewaySession session, bool shared)
+        => agentMemoryFactRepository.SetHistorySharing(ResolveAgentRuntimeStorageLocator(session), session.TargetId, session.OwnerUserId, session.Id, shared);
+
+    internal bool? SavePersonalMemory(string agent, string owner, string id, string expected)
+    {
+        lock (memoryWriteLock)
+        {
+            if (!memoryStore.TryGet(id, out var fact) || fact is null || fact.TargetType != "agent"
+                || fact.TargetId != agent || fact.OwnerUserId != owner) return null;
+            return fact.UpdatedAt == expected && PersonalMemory.Save(fact);
+        }
+    }
+
     internal bool DeleteAgentMemoryFact(GatewayMemoryFact fact)
     {
         lock (memoryWriteLock)
@@ -63,7 +86,7 @@ internal sealed partial class GatewayState
     private string ResolveAgentRuntimeStorageLocator(GatewaySession session)
         => ResolveAgentRuntimeStorageLocator(session.TargetType, session.TargetId);
 
-    private string ResolveAgentRuntimeStorageLocator(string targetType, string targetId)
+    internal string ResolveAgentRuntimeStorageLocator(string targetType, string targetId)
     {
         if (!string.Equals(targetType, "agent", StringComparison.OrdinalIgnoreCase))
         {

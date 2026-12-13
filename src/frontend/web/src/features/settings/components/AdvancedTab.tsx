@@ -78,7 +78,7 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
     visionEnableThreshold,
     observationDecayWindowDays,
     responseCompatibilityEnabled,
-    embeddingsEnabled, embeddingModelId, setEmbeddingModelId,
+    embeddingsEnabled, embeddingModelId, setEmbeddingModelId, documentConsent, savedDocumentConsent, setDocumentConsent,
     factPersistThreshold,
     factInjectThreshold,
     maxInjectedFacts,
@@ -597,8 +597,9 @@ export function AdvancedTab({ initialSection = 'workspace' }: { initialSection?:
 
             <TabsContent value="memory" className="space-y-4">
               <Suspense fallback={<PageState message="Loading memory search settings..." />}>
-                <MemorySearchSection enabled={embeddingsEnabled} modelId={embeddingModelId} saving={saving}
-                  onSelect={id => { setEmbeddingModelId(id); setEmbeddingsEnabled(Boolean(id)); }} />
+                <MemorySearchSection key={savedDocumentConsent} enabled={embeddingsEnabled} modelId={embeddingModelId} saving={saving}
+                  savedDocumentConsent={savedDocumentConsent} documentConsent={documentConsent} onDocumentConsent={setDocumentConsent}
+                  onSelect={id => { setDocumentConsent(''); setEmbeddingModelId(id); setEmbeddingsEnabled(Boolean(id)); }} />
               </Suspense>
               <Suspense fallback={<PageState message="Loading note settings…" />}><NotePresentationSection noteLength={noteLength} noteCategories={noteCategories} onLengthChange={setNoteLength} onCategoriesChange={setNoteCategories} maximumNotes={maxInjectedFacts} tokenBudget={memoryInjectionBudget} onMaximumChange={setMaxInjectedFacts} onBudgetChange={setMemoryInjectionBudget} onRestore={() => void resetNoteLimits()} /></Suspense>
               <details className="rounded border border-border p-4">
