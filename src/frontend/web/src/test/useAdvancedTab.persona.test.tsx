@@ -14,6 +14,7 @@ vi.mock('@/features/settings', () => ({
   },
 }));
 
+import type { AdvancedSettingsEntry } from '@/features/settings/types/settingsTypes';
 import { useAdvancedTab } from '@/features/settings/hooks/useAdvancedTab';
 
 describe('useAdvancedTab persona definitions behavior', () => {
@@ -22,10 +23,10 @@ describe('useAdvancedTab persona definitions behavior', () => {
 
     getAdvancedSettingsMock.mockResolvedValue({
       data: {
+        helperSetup: { version: 1, sections: { identity: 'You are {helper_name}.', approval: 'Ask before acting.' }, defaults: { identity: 'You are {helper_name}.', approval: 'Ask before acting.' } },
         system: {
           logLevel: 'DEBUG',
           observability: {
-            includeBinaryContent: false,
             captureMessageContent: false,
           },
           updates: {
@@ -57,6 +58,7 @@ describe('useAdvancedTab persona definitions behavior', () => {
           },
         },
         personaDefinitions: {
+          categories: ['general'],
           styles: ['professional'],
           tones: ['neutral'],
           verbosity_levels: ['concise'],
@@ -74,14 +76,13 @@ describe('useAdvancedTab persona definitions behavior', () => {
           },
         ],
         providerPathPolicy: {
-          toolNativePromotionThreshold: 0.8,
           toolMinObservations: 5,
           toolNativeDemotionThreshold: 0.4,
           structuredJsonStrictPromotionThreshold: 0.9,
           structuredJsonMinObservations: 5,
           visionEnableThreshold: 0.8,
           observationDecayWindowDays: 30,
-          providerPathFallbackModeEnabled: true,
+          responseCompatibilityEnabled: true,
         },
         memory: {
           embeddingsEnabled: false,
@@ -94,6 +95,58 @@ describe('useAdvancedTab persona definitions behavior', () => {
     });
 
     saveAdvancedSettingsMock.mockImplementation(async (body) => ({ data: body }));
+  });
+
+  it('defaults to three unreadable tool retries and saves zero', async () => {
+    const { result } = renderHook(() => useAdvancedTab());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.malformedToolCallRetries).toBe('3');
+
+    act(() => result.current.setMalformedToolCallRetries('0'));
+    expect(result.current.dirtyTabs.runtime).toBe(true);
+    await act(async () => result.current.save());
+
+    expect(saveAdvancedSettingsMock).toHaveBeenCalledWith(expect.objectContaining({
+      system: expect.objectContaining({
+        runtimeLimits: expect.objectContaining({ malformedToolCallRetries: 0 }),
+      }),
+    }));
+    expect(result.current.malformedToolCallRetries).toBe('0');
+  });
+
+  it('loads compaction defaults and saves an edited exchange window and summary budget', async () => {
+    const { result } = renderHook(() => useAdvancedTab());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.compaction.compactionRecentExchanges).toBe('4');
+    expect(result.current.compaction.compactionSummaryTokens).toBe('512');
+    act(() => {
+      result.current.setCompaction(current => ({ ...current, compactionRecentExchanges: '6', compactionSummaryTokens: '128', compactionImageTokens: '350' }));
+    });
+    expect(result.current.dirtyTabs.memory).toBe(true);
+    await act(async () => result.current.save());
+    expect(saveAdvancedSettingsMock).toHaveBeenCalledWith(expect.objectContaining({
+      memory: expect.objectContaining({ compactionRecentExchanges: 6, compactionSummaryTokens: 128, compactionImageTokens: 350 }),
+    }));
+  });
+
+  it('tracks shared wording and note formatting in the same save and discard flow', async () => {
+    const { result } = renderHook(() => useAdvancedTab());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const original = result.current.helperSetup!;
+    act(() => {
+      result.current.setHelperSetup({ ...original, sections: { ...original.sections, approval: 'Ask the person first.' } });
+      result.current.setNoteLength('180');
+      result.current.setNoteCategories('general, preferences');
+    });
+    expect(result.current.dirtyTabs['helper-instructions']).toBe(true);
+    expect(result.current.dirtyTabs.memory).toBe(true);
+    act(() => result.current.resetChanges());
+    expect(result.current.helperSetup).toEqual(original);
+    expect(result.current.hasUnsavedChanges).toBe(false);
+    act(() => result.current.setHelperSetup({ ...original, sections: { ...original.sections, approval: 'Ask the person first.' } }));
+    await act(async () => result.current.save());
+    expect(saveAdvancedSettingsMock).toHaveBeenCalledWith(expect.objectContaining({ helperSetup: expect.objectContaining({ sections: expect.objectContaining({ approval: 'Ask the person first.' }) }) }));
+    expect(result.current.hasUnsavedChanges).toBe(false);
   });
 
   it('loads persona definitions into editable form state', async () => {
@@ -126,6 +179,7 @@ describe('useAdvancedTab persona definitions behavior', () => {
     expect(saveAdvancedSettingsMock).toHaveBeenCalledWith(
       expect.objectContaining({
         personaDefinitions: {
+          categories: ['general'],
           styles: ['professional', 'analytical'],
           tones: ['neutral'],
           verbosity_levels: ['concise'],
@@ -155,7 +209,6 @@ describe('useAdvancedTab persona definitions behavior', () => {
       expect.objectContaining({
         system: expect.objectContaining({
           observability: expect.objectContaining({
-            includeBinaryContent: false,
             captureMessageContent: false,
           }),
           updates: {
@@ -208,4 +261,38 @@ describe('useAdvancedTab persona definitions behavior', () => {
     );
     expect(result.current.dirtyTabs['provider-catalog']).toBe(false);
   });
+  it('leaves legacy sandbox entries visible and omits them from unrelated saves until edited', async () => {
+    const response = await getAdvancedSettingsMock() as { data: AdvancedSettingsEntry };
+    const legacy = { HTTP_PROXY: 'http://legacy.invalid', 'BAD-NAME': 'old', BROKEN: 'one\nline' };
+    response.data.kautuka.sandbox.containerEnvironment = legacy;
+    response.data.kautuka.sandbox.notices = ['Remove HTTP_PROXY from Sandbox environment settings.'];
+    getAdvancedSettingsMock.mockResolvedValue(response);
+    saveAdvancedSettingsMock.mockImplementation(async (body: AdvancedSettingsEntry) => ({
+      data: {
+        ...body,
+        kautuka: { ...body.kautuka, sandbox: {
+          ...body.kautuka.sandbox,
+          containerEnvironment: body.kautuka.sandbox.containerEnvironment ?? legacy,
+          notices: body.kautuka.sandbox.containerEnvironment ? [] : response.data.kautuka.sandbox.notices,
+        } },
+      },
+    }));
+    const { result } = renderHook(() => useAdvancedTab());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.setLocale('en-GB'));
+    await act(async () => { await result.current.save(); });
+    expect(saveAdvancedSettingsMock).toHaveBeenCalledTimes(1);
+    const submitted = saveAdvancedSettingsMock.mock.calls[0]?.[0] as AdvancedSettingsEntry;
+    expect(submitted.kautuka.sandbox).not.toHaveProperty('containerEnvironment');
+    expect(result.current.sandboxEnvironment).toContain('BAD-NAME=old');
+    expect(result.current.sandboxEnvironment).toContain('BROKEN=one\nline');
+    expect(result.current.kautukaSettings?.sandbox.notices).toHaveLength(1);
+
+    act(() => result.current.setSandboxEnvironment('PYTHONPATH=/custom/python'));
+    await act(async () => { await result.current.save(); });
+    const edited = saveAdvancedSettingsMock.mock.calls[1]?.[0] as AdvancedSettingsEntry;
+    expect(edited.kautuka.sandbox.containerEnvironment).toEqual({ PYTHONPATH: '/custom/python' });
+    expect(result.current.kautukaSettings?.sandbox.notices).toEqual([]);
+  });
+
 });

@@ -1,4 +1,4 @@
-import { fetchConnectors, type Connector } from '@/features/connectors';
+import { useConnectors } from '@/features/connectors';
 import { settingsAdmin } from '@/features/settings';
 import { fetchSkills, normalizeAgentSkillAttachments, type Skill } from '@/features/skills';
 import { useQueryClient } from '@tanstack/react-query';
@@ -117,9 +117,13 @@ const setAgentConnectorIds = (
 
 export function useAgentsTab() {
   const queryClient = useQueryClient();
+  const { data: connectors, isLoading: connectorsLoading } = useConnectors({ staleTime: 0 });
+  const mcpServers = useMemo(
+    () => connectors?.filter((connector) => connector.enabled) ?? [],
+    [connectors]
+  );
   const [agents, setAgents] = useState<AgentSettingsEntry[]>([]);
   const [models, setModels] = useState<ModelEntry[]>([]);
-  const [mcpServers, setMcpServers] = useState<Connector[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -137,11 +141,10 @@ export function useAgentsTab() {
   const load = async () => {
     setLoading(true);
     try {
-      const [ar, mr, connectors, personaDefinitionsResponse, platformSkills, orgResponse, runtimeLimitsResponse] =
+      const [ar, mr, personaDefinitionsResponse, platformSkills, orgResponse, runtimeLimitsResponse] =
         await Promise.all([
           settingsAdmin.listAgents(),
           settingsAdmin.listModels(),
-          fetchConnectors(),
           settingsAdmin.getPersonaDefinitions(),
           fetchSkills(),
           settingsAdmin.getOrganization(),
@@ -153,6 +156,7 @@ export function useAgentsTab() {
         scope: agent.scope === 'system' ? 'system' : 'user',
         enabled: Boolean(agent.enabled ?? true),
         ownerUserId: agent.ownerUserId ?? '',
+        notices: Array.isArray(agent.notices) ? agent.notices : [],
         mcpBindings: normalizeAgentBindings((agent as AgentSettingsEntry).mcpBindings),
         session: {
           historyEnabled: Boolean(agent.session?.historyEnabled ?? true),
@@ -191,7 +195,6 @@ export function useAgentsTab() {
         }))
       );
       setModels(mr.data.models);
-      setMcpServers(connectors.filter((c) => c.enabled));
       setSkills(platformSkills);
     } finally {
       setLoading(false);
@@ -359,6 +362,7 @@ export function useAgentsTab() {
         systemPrompt: agent.systemPrompt,
         superExecMode: agent.superExecMode,
         mcpBindings: agent.mcpBindings ?? [],
+        acknowledgedNotices: agent.acknowledgedNotices ?? [],
         skillAttachments: agent.skillAttachments ?? [],
         approvalConfig,
         persona: normalizePersonaProfile(agent.persona, personaDefinitions),
@@ -496,7 +500,7 @@ export function useAgentsTab() {
     models,
     mcpServers,
     skills,
-    loading,
+    loading: loading || connectorsLoading,
     editingId,
     savingId,
     draftAgent,

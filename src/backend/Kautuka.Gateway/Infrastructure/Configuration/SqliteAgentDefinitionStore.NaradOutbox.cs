@@ -186,6 +186,21 @@ internal sealed partial class SqliteAgentDefinitionStore
         return candidates;
     }
 
+    public bool IsNaradEventDelivered(string rootStorageLocatorKey, string eventId, bool includeParentProjection)
+    {
+        using var connection = OpenConnection(rootStorageLocatorKey);
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*) FROM runtime_event_outbox
+            WHERE (event_id = $eventId OR event_id = $projectionId)
+              AND published_at IS NOT NULL AND mirrored_at IS NOT NULL;
+            """;
+        command.Parameters.AddWithValue("$eventId", eventId);
+        string? projectionId = includeParentProjection ? BuildParentSessionProjectionEventId(eventId) : null;
+        command.Parameters.AddWithValue("$projectionId", (object?)projectionId ?? DBNull.Value);
+        return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture) == (includeParentProjection ? 2 : 1);
+    }
+
     public void MarkNaradEventPublished(string rootStorageLocatorKey, string eventId, string leaseOwner)
         => MarkNaradEventOutboxState(rootStorageLocatorKey, eventId, leaseOwner, published: true);
 
@@ -206,7 +221,13 @@ internal sealed partial class SqliteAgentDefinitionStore
             SET attempt_count = attempt_count + 1,
                 last_error = $error,
                 available_at = $availableAt,
-                dead_lettered_at = CASE WHEN attempt_count + 1 >= $maxAttempts THEN $failedAt ELSE NULL END,
+                dead_lettered_at = CASE WHEN attempt_count + 1 >= $maxAttempts
+                    AND NOT EXISTS (
+                        SELECT 1 FROM narad_runtime_journal
+                        WHERE event_id = $eventId AND event_type = 'interrupt.resolved'
+                          AND (event_id GLOB 'approval-resolution:*' OR event_id GLOB 'aaatproj:approval-resolution:*')
+                          AND json_array_length(event_json, '$.members') > 1
+                    ) THEN $failedAt ELSE NULL END,
                 lease_owner = NULL,
                 lease_expires_at = NULL
             WHERE event_id = $eventId

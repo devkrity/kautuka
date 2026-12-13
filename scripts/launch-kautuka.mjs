@@ -18,6 +18,7 @@ import { isUnixSocketAcceptingConnections } from "./launcher-readiness.mjs";
 import { webToolsMcpbCommand } from "./launcher-web-tools.mjs";
 import { canRemoveLinuxDevelopmentNacHook, removeLinuxDevelopmentNacHook, stageLinuxDevelopmentNacHook } from "./launcher-nac-hook.mjs";
 import { killProcessTree } from "./launcher-process-tree.mjs";
+import { createLaunchConsoleLogs } from "./launcher-console-logs.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..");
@@ -43,7 +44,11 @@ function captureTelegramDiagnostic(prefix, line) {
 // Everything except WebHost talks over a Unix socket, so readiness is the appearance of
 // the socket file rather than an open port. Keep these names in step with the service
 // names in KautukaHostNetworkPolicy, which decide the socket filenames.
-const socketRoot = path.join(os.homedir(), ".kautuka", "runtime", "sockets");
+const runtimeRoot = path.join(os.homedir(), ".kautuka", "runtime");
+const socketRoot = path.join(runtimeRoot, "sockets");
+const stateRoot = process.env.Kautuka__ContainerStateRoot?.trim()
+  || (process.env.Kautuka__Mode?.toLowerCase() === "prod" ? "/var/lib/kautuka" : runtimeRoot);
+const formatConsoleRecord = createLaunchConsoleLogs(path.resolve(stateRoot, "kautuka.db"));
 
 const SERVICES = [
   {
@@ -131,25 +136,28 @@ function runCommand(label, command, args, options = {}) {
 
 function prefixStream(stream, prefix, target) {
   let buffer = "";
+  stream.setEncoding("utf8");
+
+  function writeLine(line) {
+    if (!line) return;
+    captureTelegramDiagnostic(prefix, line);
+    const display = formatConsoleRecord(line);
+    if (display === null) return;
+    for (const output of display.split(/\r?\n/)) {
+      if (output) target.write(`[${prefix}] ${output}\n`);
+    }
+  }
 
   stream.on("data", (chunk) => {
-    buffer += chunk.toString();
+    buffer += chunk;
     const lines = buffer.split(/\r?\n/);
     buffer = lines.pop() ?? "";
 
-    for (const line of lines) {
-      if (line.length > 0) {
-        captureTelegramDiagnostic(prefix, line);
-        target.write(`[${prefix}] ${line}\n`);
-      }
-    }
+    for (const line of lines) writeLine(line);
   });
 
   stream.on("end", () => {
-    if (buffer.length > 0) {
-      captureTelegramDiagnostic(prefix, buffer);
-      target.write(`[${prefix}] ${buffer}\n`);
-    }
+    writeLine(buffer);
   });
 }
 
@@ -160,6 +168,7 @@ function spawnService(service) {
   }
 
   const serviceEnvironment = { ...process.env };
+  serviceEnvironment.Logging__Console__FormatterName = "json";
   if (process.platform === "linux" && service.name === "Manager" && linuxNacHookStage) {
     Object.assign(serviceEnvironment, linuxNacHookStage.managerEnvironment);
   }
@@ -362,6 +371,15 @@ async function main() {
   }
 
   process.stdout.write("[launch-kautuka] starting services...\n");
+  if (process.platform === "darwin" &&
+      (process.argv.includes("--keep-awake") || process.env.KAUTUKA_KEEP_AWAKE_ON_POWER === "1")) {
+    const assertion = spawn("/usr/bin/caffeinate", ["-s", "-w", String(process.pid)], { stdio: "inherit" });
+    assertion.on("error", error => process.stderr.write(`Could not enable keep-awake: ${error.message}\n`));
+    assertion.on("exit", code => {
+      if (!shuttingDown && code !== 0) process.stderr.write("The macOS keep-awake request ended early.\n");
+    });
+    assertion.unref();
+  }
   if (process.platform === "linux") {
     linuxNacHookStage = stageLinuxDevelopmentNacHook(repoRoot, process.env);
     process.stdout.write("[launch-kautuka] staged isolated Linux development NAC OCI hook for Manager.\n");

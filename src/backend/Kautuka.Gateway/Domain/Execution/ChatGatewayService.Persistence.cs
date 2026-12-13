@@ -5,6 +5,8 @@ using Kautuka.NetworkAccess.Client;
 
 using Microsoft.Extensions.AI;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Domain.Execution;
 
 internal sealed partial class ChatGatewayService
@@ -92,7 +94,8 @@ internal sealed partial class ChatGatewayService
                 TraceId: result.TraceId,
                 Run: result.Run,
                 ExecutedActions: result.ExecutedActions is { Count: > 0 } ? result.ExecutedActions : null,
-                ActivityEntries: result.ActivityEntries is { Count: > 0 } ? result.ActivityEntries : null);
+                ActivityEntries: result.ActivityEntries is { Count: > 0 } ? result.ActivityEntries : null,
+                EvidenceRunId: result.EvidenceRunId);
 
             sessions.AppendMessages(sessionId, userMsg, assistantMsg, userAssetIds, userId);
         }
@@ -148,7 +151,8 @@ internal sealed partial class ChatGatewayService
                 TraceId: result.TraceId,
                 Run: result.Run,
                 ExecutedActions: result.ExecutedActions is { Count: > 0 } ? result.ExecutedActions : null,
-                ActivityEntries: result.ActivityEntries is { Count: > 0 } ? result.ActivityEntries : null);
+                ActivityEntries: result.ActivityEntries is { Count: > 0 } ? result.ActivityEntries : null,
+                EvidenceRunId: result.EvidenceRunId);
 
             sessions.AppendAssistantMessage(sessionId, assistantMsg, userId);
         }
@@ -234,7 +238,8 @@ internal sealed partial class ChatGatewayService
                     TraceId: result.TraceId,
                     Run: result.Run,
                     ExecutedActions: result.ExecutedActions is { Count: > 0 } ? result.ExecutedActions : null,
-                    ActivityEntries: result.ActivityEntries is { Count: > 0 } ? result.ActivityEntries : null);
+                    ActivityEntries: result.ActivityEntries is { Count: > 0 } ? result.ActivityEntries : null,
+                EvidenceRunId: result.EvidenceRunId);
 
                 sessions.AppendMessages(sessionId, userMsg, assistantMsg, userAssetIds, userId);
             }
@@ -263,7 +268,7 @@ internal sealed partial class ChatGatewayService
         }
     }
 
-    private void QueueFactExtraction(string targetType, string targetId, string sessionId, string userMessage, string assistantMessage)
+    private void QueueFactExtraction(string targetType, string targetId, string sessionId, string userMessage, string assistantMessage, bool captureMessageContent, string? runId)
     {
         if (!IsFactExtractionEnabledForTarget(targetType, targetId))
         {
@@ -272,7 +277,7 @@ internal sealed partial class ChatGatewayService
         }
 
         GatewayMemoryScope writeScope = memoryScopePolicy.GetWriteScope(targetType, targetId);
-        if (!memoryExtractionJobs.Enqueue(writeScope.TargetType, writeScope.TargetId, sessionId, userMessage, assistantMessage))
+        if (!memoryExtractionJobs.Enqueue(writeScope.TargetType, writeScope.TargetId, sessionId, userMessage, assistantMessage, captureMessageContent, runId))
         {
             ChatGatewayServiceLog.FactExtractionEnqueueFailed(logger, writeScope.TargetType, writeScope.TargetId, sessionId);
         }
@@ -288,6 +293,8 @@ internal sealed partial class ChatGatewayService
         string targetType = job.TargetType;
         string targetId = job.TargetId;
         string sessionId = job.SessionId;
+        using IDisposable failureCapture = GatewayFailureDiagnostics.BeginCapture(job.CaptureMessageContent
+            && GatewayFailureDiagnostics.CaptureEnabled(state.SystemSettings.CaptureMessageContent));
         try
         {
             state.Sessions.TryGetValue(sessionId, out GatewaySession? session);
@@ -317,29 +324,38 @@ internal sealed partial class ChatGatewayService
                 if (toStore.Count > 0)
                 {
                     List<GatewayMemoryFact> stamped = toStore
-                        .Select((f, index) => f with { Id = $"{job.Id}-{index}", OwnerUserId = ownerUserId, SessionId = sessionId })
+                        .Select((f, index) => f with
+                        {
+                            Id = $"{job.Id}-{index}",
+                            OwnerUserId = ownerUserId,
+                            SessionId = sessionId,
+                            EvidenceFingerprint = MemoryClaimEvidence.Identify(job.UserMessage, f, facts.Count)
+                        })
                         .Where(f => !state.MemoryStore.TryGet(f.Id, out _))
                         .ToList();
-                    state.UpsertAgentMemoryFacts(targetType, targetId, stamped);
-                    ChatGatewayServiceLog.FactExtractionPersisted(logger, stamped.Count);
-                    _ = memoryEmbeddingService.EnqueuePersistFacts(targetType, targetId, stamped);
+                    if (stamped.Count == 0) return true;
+                    var saved = state.UpsertAgentMemoryFacts(targetType, targetId, stamped, job.QueuedAt);
+                    if (saved.Count != stamped.Count)
+                        ChatGatewayServiceLog.PreDeletionExtractionSkipped(logger, stamped.Count - saved.Count, targetId);
+                    ChatGatewayServiceLog.FactExtractionPersisted(logger, saved.Count);
+                    _ = memoryEmbeddingService.EnqueuePersistFacts(targetType, targetId, saved);
                 }
             }
             return true;
         }
         catch (InvalidOperationException ex)
         {
-            ChatGatewayServiceLog.FactExtractionFailed(logger, ex, targetType, targetId);
+            GatewayFailureDiagnostics.Record(logger, "memory.store", ex, targetId);
             return false;
         }
         catch (JsonException ex)
         {
-            ChatGatewayServiceLog.FactExtractionFailed(logger, ex, targetType, targetId);
+            GatewayFailureDiagnostics.Record(logger, "memory.store", ex, targetId);
             return false;
         }
         catch (IOException ex)
         {
-            ChatGatewayServiceLog.FactExtractionFailed(logger, ex, targetType, targetId);
+            GatewayFailureDiagnostics.Record(logger, "memory.store", ex, targetId);
             return false;
         }
     }
@@ -407,8 +423,6 @@ internal static partial class ChatGatewayServiceLog
     [LoggerMessage(EventId = 8, Level = LogLevel.Information, Message = "FactExtract: persisted {Count} facts")]
     public static partial void FactExtractionPersisted(ILogger logger, int count);
 
-    [LoggerMessage(EventId = 9, Level = LogLevel.Warning, Message = "Fact extraction failed for {TargetType}:{TargetId}")]
-    public static partial void FactExtractionFailed(ILogger logger, Exception exception, string targetType, string targetId);
 
     [LoggerMessage(EventId = 11, Level = LogLevel.Warning, Message = "Usage queue full. Dropping usage fact for run {RunId}")]
     public static partial void UsageQueueDropped(ILogger logger, string runId);
@@ -416,4 +430,7 @@ internal static partial class ChatGatewayServiceLog
     [LoggerMessage(EventId = 12, Level = LogLevel.Warning, Message = "Failed to durably enqueue memory extraction for {TargetType}:{TargetId} session {SessionId}")]
     public static partial void FactExtractionEnqueueFailed(ILogger logger, string targetType, string targetId, string sessionId);
 
+
+    [LoggerMessage(EventId = 801, Level = LogLevel.Information, Message = "Skipped {Count} extracted facts from work queued before a memory deletion for {TargetId}")]
+    public static partial void PreDeletionExtractionSkipped(ILogger logger, int count, string targetId);
 }

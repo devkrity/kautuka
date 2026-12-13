@@ -5,10 +5,15 @@ using Kautuka.Gateway.Domain.Assets;
 using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Sandbox;
+using Kautuka.Gateway.Domain.Sessions;
 using Kautuka.Gateway.Domain.Skills;
+using Kautuka.Gateway.Domain.Stores;
 
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
+
+using Kautuka.Gateway.Domain.Observability;
 
 namespace Kautuka.Gateway.Infrastructure.Agents;
 
@@ -24,7 +29,7 @@ internal interface IAgentRuntimeFactory
         bool requireApprovalForAllTools,
         string? sessionStateOverrideJson,
         string? effectiveBehaviorOverrideJson,
-        CancellationToken ct);
+        CancellationToken ct, string? executionSource = null);
 
     ValueTask SaveSessionAsync(AgentRuntime runtime, CancellationToken ct);
 }
@@ -35,7 +40,6 @@ internal sealed class AgentRuntimeFactory(
     IWorkspaceRuntimeTool workspaceTool,
     IAgentToolCatalog toolCatalog,
     IInjectedMemoryContextBuilder memoryContextBuilder,
-    IChatClientMemoryDecorator chatClientMemoryDecorator,
     IEffectiveSkillManifestResolver effectiveSkillManifestResolver,
     IProviderPathTelemetryChatClientDecorator providerPathTelemetryChatClientDecorator,
     IPersonaSettingsReader personaSettingsReader,
@@ -45,7 +49,8 @@ internal sealed class AgentRuntimeFactory(
     IToolInvocationSettingsResolver toolInvocationSettingsResolver,
     IServiceProvider serviceProvider,
     ILogger<AgentRuntimeFactory> logger,
-    MailImageHandoff? mailImages = null) : IAgentRuntimeFactory
+    MailImageHandoff? mailImages = null,
+    IGatewaySettingsStore? settingsStore = null, GatewayState? state = null, TimeProvider? clock = null) : IAgentRuntimeFactory
 {
     /// <summary>
     /// Increment this when capability probe logic changes in a way that
@@ -74,10 +79,11 @@ internal sealed class AgentRuntimeFactory(
         bool requireApprovalForAllTools,
         string? sessionStateOverrideJson,
         string? effectiveBehaviorOverrideJson,
-        CancellationToken ct)
+        CancellationToken ct, string? executionSource = null)
     {
         PlatformConfiguration config = configProvider.GetCurrent();
-        GenAiTelemetryEnvironment.ApplyCaptureMessageContent(config.System.Observability.CaptureMessageContent);
+        bool captureMessageContent = GatewayFailureDiagnostics.CaptureEnabled(config.System.Observability.CaptureMessageContent);
+        using IDisposable failureCapture = GatewayFailureDiagnostics.BeginCapture(captureMessageContent);
 
         AgentDefinition? agentDef = config.Agents.FirstOrDefault(a =>
             string.Equals(a.Id, agentId, StringComparison.Ordinal));
@@ -106,8 +112,11 @@ internal sealed class AgentRuntimeFactory(
             return AgentRuntimeResult.Failure(AgentRuntimeError.ClientCreationFailed,
                 $"Could not create chat client for provider '{providerDef.Id}'. Check API key and provider settings.");
 
-        rawChatClient = rawChatClient.AsBuilder()
-            .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Extensions.AI")
+#pragma warning disable CA2000 // The chat client pipeline owns the provider.
+        rawChatClient = new ModelFailureChatClient(rawChatClient, logger, modelDef.ModelName, captureMessageContent).AsBuilder()
+#pragma warning restore CA2000
+            .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Extensions.AI",
+                configure: telemetry => telemetry.EnableSensitiveData = captureMessageContent)
             .Build();
 
         if (logger.IsEnabled(LogLevel.Information))
@@ -133,20 +142,28 @@ internal sealed class AgentRuntimeFactory(
             ClientType: providerPathClientType,
             ModelKey: modelDef.ModelName);
 
-        IChatClient chatClient = providerPathTelemetryChatClientDecorator.Decorate(rawChatClient, pathKey);
+        GatewayUser? actingPerson = state?.Users.Values.FirstOrDefault(user => user.Id == userId);
+        bool canChangeModel = state is null || (state.Agents.TryGetValue(agentId, out GatewayAgent? storedAgent)
+            && GatewayOwnershipAccess.CanManageAgent(actingPerson, storedAgent));
+        IChatClient chatClient = providerPathTelemetryChatClientDecorator.Decorate(rawChatClient, pathKey, canChangeModel);
         try
         {
             // ── End compatibility middleware ──────────────────────────────────────
             IReadOnlyList<EffectiveSkillManifestEntry> effectiveSkillManifest = effectiveSkillManifestResolver.Resolve(config, agentDef, userId);
             JsonObject personaProfile = personaSettingsReader.ResolveProfile(agentId);
             EffectivePersonaProfile persona = BuildPersonaProfile(personaProfile);
-            EffectiveRuntimeGrounding runtimeGrounding = resumedBehavior?.RuntimeGrounding
-                ?? ChatExecutionHelpers.BuildRuntimeGrounding(config.System.Locale, config.System.TimeZone);
-            string serializedModelVisibleContext = resumedBehavior?.SerializedModelVisibleContext
-                ?? ChatExecutionHelpers.SerializeModelVisibleContext(new EffectiveModelVisibleContext(persona, runtimeGrounding));
-            string memoryContext = resumedBehavior?.MemoryContext ?? memoryContextBuilder.Build(memoryFacts);
-            string skillAdvertisingContext = resumedBehavior?.SkillAdvertisingContext ?? ChatExecutionHelpers.BuildSkillAdvertisingContext(effectiveSkillManifest);
-            string scopeContractContext = resumedBehavior?.ScopeContractContext ?? ChatExecutionHelpers.BuildScopeContractContext(ReadPersonaCategory(personaProfile), agentDef.Name);
+            HelperSetupTemplates copy = resumedBehavior?.PromptSnapshot is { } saved
+                ? new HelperSetupTemplates(saved.Templates) : HelperSetupTemplates.Load(settingsStore);
+            string? savedSource = resumedBehavior?.PromptSnapshot?.ExecutionSource;
+            if (isContinuationResume && string.IsNullOrWhiteSpace(savedSource)
+                && state?.Sessions.TryGetValue(sessionId, out GatewaySession? sourceSession) == true)
+                savedSource = sourceSession.Messages.LastOrDefault(message => message.Role == "user" && !message.Internal)?.Source;
+            string source = !string.IsNullOrWhiteSpace(savedSource) ? savedSource : isContinuationResume ? "unknown" : executionSource ?? "web";
+            string zone = RegionalSettings.EffectiveZone(settingsStore, userId, config.System.TimeZone);
+            EffectiveRuntimeGrounding runtimeGrounding = HelperPromptComposer.Grounding(config.System.Locale, zone, clock ?? TimeProvider.System, copy);
+            string memoryContext = resumedBehavior?.PromptSnapshot?.Notes ?? resumedBehavior?.MemoryContext ?? memoryContextBuilder.Build(memoryFacts);
+            string skillAdvertisingContext = resumedBehavior?.PromptSnapshot is null
+                ? resumedBehavior?.SkillAdvertisingContext ?? ChatExecutionHelpers.BuildSkillAdvertisingContext(effectiveSkillManifest, copy) : string.Empty;
             ResolvedToolInvocationSettings invocation = resumedBehavior?.Tooling is { } persistedTooling
                 ? ToolInvocationSettings.FromSnapshot(
                     persistedTooling.AllowMultipleToolCalls,
@@ -156,18 +173,7 @@ internal sealed class AgentRuntimeFactory(
             string toolCallGuidance = GeminiParallelToolCallGuidance.Build(
                 providerDef.Type,
                 invocation.AllowMultipleToolCalls);
-            string combinedContext = resumedBehavior?.CombinedSystemContext
-                ?? GeminiParallelToolCallGuidance.Append(
-                    ChatExecutionHelpers.CombineSystemContext(
-                        agentDef.SystemPrompt,
-                        memoryContext,
-                        serializedModelVisibleContext,
-                        skillAdvertisingContext,
-                        scopeContractContext),
-                    toolCallGuidance);
             EffectiveSamplingPolicy samplingPolicy = resumedBehavior?.SamplingPolicy ?? samplingPolicyResolver.Resolve(ReadPersonaTemperature(personaProfile));
-            if (!string.IsNullOrEmpty(combinedContext))
-                chatClient = chatClientMemoryDecorator.Decorate(chatClient, combinedContext);
 
             AgentToolContext toolContext = WorkspaceTooling.BuildAgentToolContext(
                 workspaceTool, agentDef, agentId, sessionId, userId, stageTransitionId, effectiveSkillManifest: effectiveSkillManifest);
@@ -196,8 +202,20 @@ internal sealed class AgentRuntimeFactory(
                     null);
             }
 
+            GatewayUser? owner = state?.Users.Values.FirstOrDefault(user => user.Id == agentDef.OwnerUserId);
+            GatewayUser? person = state?.Users.Values.FirstOrDefault(user => user.Id == userId);
+            var connectorIds = toolSet.Catalogue.Entries.Where(entry => entry.Source == AgentToolSurfaceSources.Mcp).Select(entry => entry.SourceId).ToHashSet(StringComparer.Ordinal);
+            string[] connectors = config.McpServers.Where(server => connectorIds.Contains(server.Id)).Select(server => server.Name).Order(StringComparer.Ordinal).ToArray();
+            string baseInstructions = resumedBehavior?.PromptSnapshot?.BaseInstructions ?? HelperPromptComposer.BuildBase(copy, agentDef, personaProfile, owner,
+                state?.OrganizationSettings ?? new GatewayOrganizationSettings(), toolSet.Catalogue, connectors, skillAdvertisingContext, toolCallGuidance);
+            var dynamicTemplates = new JsonObject();
+            foreach (string key in new[] { "person", "automated_person", "time", "unknown_time" })
+                dynamicTemplates[key] = copy.ToJson()[key]?.DeepClone();
+            var snapshot = new HelperPromptSnapshot(1, baseInstructions, memoryContext, source, dynamicTemplates);
+            string suffix = HelperPromptComposer.Suffix(copy, memoryContext, person, source, runtimeGrounding);
             var chatOptions = new ChatOptions
             {
+                Instructions = baseInstructions,
                 Temperature = samplingPolicy.Temperature,
                 TopP = samplingPolicy.TopP,
             };
@@ -215,24 +233,19 @@ internal sealed class AgentRuntimeFactory(
                 persona,
                 runtimeGrounding,
                 samplingPolicy,
-                agentDef.SystemPrompt,
-                skillAdvertisingContext,
-                serializedModelVisibleContext,
-                scopeContractContext,
-                memoryContext,
-                combinedContext,
-                memoryFacts.Count,
+                string.IsNullOrEmpty(memoryContext) ? 0 : memoryContext.Split('\n').Count(line => line.StartsWith("- ", StringComparison.Ordinal)),
                 tools,
                 invocation,
-                toolCallGuidance,
                 toolSet);
 
+            var historyProvider = new InMemoryChatHistoryProvider(new InMemoryChatHistoryProviderOptions());
             var agentOptions = new ChatClientAgentOptions
             {
                 Id = agentId,
                 Name = agentDef.Name,
                 // Same-session conversational context is always retained.
-                ChatHistoryProvider = new InMemoryChatHistoryProvider(new InMemoryChatHistoryProviderOptions()),
+                ChatHistoryProvider = historyProvider,
+                AIContextProviders = [new HelperRunContextProvider(suffix)],
                 ChatOptions = chatOptions,
                 AllowConcurrentInvocation = invocation.AllowConcurrentInvocation,
                 // FICC is all-or-nothing: if any tool in a response is ApprovalRequiredAIFunction,
@@ -248,13 +261,15 @@ internal sealed class AgentRuntimeFactory(
                 chatClient = new MailImageChatClient(chatClient, mailImages);
             }
 
-            chatClient = new ModelTurnProgressChatClient(chatClient);
+            chatClient = new MalformedToolCallChatClient(new ModelTurnProgressChatClient(chatClient));
 #pragma warning restore CA2000
 
+            // MEAI's Trace logger can write tool arguments independently of the span opt-in.
             AIAgent agent = chatClient
-                .AsAIAgent(agentOptions)
+                .AsAIAgent(agentOptions, loggerFactory: NullLoggerFactory.Instance)
                 .AsBuilder()
-                .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Agents.AI")
+                .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Agents.AI",
+                    configure: telemetry => telemetry.EnableSensitiveData = captureMessageContent)
                 .Build(serviceProvider);
 
             AgentSession agentSession;
@@ -294,6 +309,20 @@ internal sealed class AgentRuntimeFactory(
                 agentSession = await agent.CreateSessionAsync(ct).ConfigureAwait(false);
             }
 
+            if (state?.Sessions.TryGetValue(sessionId, out GatewaySession? storedSession) == true)
+                HelperSessionHistory.SeedSummary(historyProvider, agentSession, storedSession);
+
+            effectiveBehavior = effectiveBehavior with
+            {
+                RuntimeGrounding = runtimeGrounding,
+                CombinedSystemContext = null,
+                SerializedModelVisibleContext = null,
+                SkillAdvertisingContext = null,
+                ScopeContractContext = null,
+                MemoryContext = null,
+                SystemContextSections = [new("runContext", HelperPromptComposer.Suffix(copy, "", person, source, runtimeGrounding))],
+                PromptSnapshot = snapshot,
+            };
             KautukaAgentSession.BindWorkspace(
                 agentSession,
                 toolContext.WorkspaceBinding.WorkspaceId,
@@ -301,6 +330,16 @@ internal sealed class AgentRuntimeFactory(
                 toolContext.WorkspaceBinding.ScopeId,
                 toolContext.WorkspaceBinding.UserId,
                 toolContext.WorkspaceBinding.StageTransitionId);
+
+            // Save only a size estimate for the prompt and advertised tool definitions.
+            // The next admission check runs before it constructs the new runtime.
+            int promptTokens = SessionContextEstimator.EstimateTextTokens(baseInstructions)
+                + SessionContextEstimator.EstimateTextTokens(suffix);
+            foreach (AIFunction tool in tools)
+                promptTokens += SessionContextEstimator.EstimateTextTokens(tool.Name)
+                    + SessionContextEstimator.EstimateTextTokens(tool.Description)
+                    + SessionContextEstimator.EstimateTextTokens(tool.JsonSchema.GetRawText());
+            agentSession.StateBag.SetValue(MafSessionStore.PromptTokensKey, promptTokens.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
             return AgentRuntimeResult.Success(
                 new AgentRuntime(
@@ -315,7 +354,8 @@ internal sealed class AgentRuntimeFactory(
                     agentDef.SuperExecMode,
                     agentDef.Sandbox.Enabled,
                     effectiveBehavior,
-                    requireApprovalForAllTools));
+                    requireApprovalForAllTools,
+                    captureMessageContent));
         }
         catch
         {
@@ -333,9 +373,11 @@ internal sealed class AgentRuntimeFactory(
         ArgumentNullException.ThrowIfNull(runtime);
 
         if (string.IsNullOrEmpty(runtime.SessionId)) return;
-        MafSessionJson.StripAgentRequestMessageAttributions(runtime.Agent, runtime.Session);
+        IReadOnlyList<ChatMessage> history = runtime.HistoryProvider.GetMessages(runtime.Session);
+        MafSessionJson.StripAgentRequestMessageAttributions(history);
         JsonElement serial = await runtime.Agent.SerializeSessionAsync(runtime.Session, cancellationToken: ct).ConfigureAwait(false);
-        await mafSessionStore.SaveAsync(runtime.SessionId, runtime.AgentId, "agent", serial, ct).ConfigureAwait(false);
+        var size = SessionContextEstimator.Measure(history);
+        await mafSessionStore.SaveAsync(runtime.SessionId, runtime.AgentId, "agent", serial, ct, size).ConfigureAwait(false);
     }
 
     internal static JsonElement ParseSessionStateOverride(string sessionStateOverrideJson, bool isContinuationResume)
@@ -346,7 +388,7 @@ internal sealed class AgentRuntimeFactory(
             : overrideState;
     }
 
-    private static EffectiveRunBehavior? DeserializeEffectiveBehavior(string? effectiveBehaviorOverrideJson)
+    internal static EffectiveRunBehavior? DeserializeEffectiveBehavior(string? effectiveBehaviorOverrideJson)
     {
         if (string.IsNullOrWhiteSpace(effectiveBehaviorOverrideJson))
         {
@@ -376,16 +418,9 @@ internal sealed class AgentRuntimeFactory(
         EffectivePersonaProfile persona,
         EffectiveRuntimeGrounding runtimeGrounding,
         EffectiveSamplingPolicy samplingPolicy,
-        string? systemPrompt,
-        string skillAdvertisingContext,
-        string serializedModelVisibleContext,
-        string scopeContractContext,
-        string memoryContext,
-        string combinedContext,
         int memoryFactCount,
         IReadOnlyList<AIFunction> tools,
         ResolvedToolInvocationSettings invocation,
-        string toolCallGuidance,
         AgentRunToolSet toolSet)
     {
         string[] toolNames = [.. tools.Select(static tool => tool.Name).OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)];
@@ -401,19 +436,7 @@ internal sealed class AgentRuntimeFactory(
             persona,
             runtimeGrounding,
             samplingPolicy,
-            [
-                new EffectiveSystemContextSection("systemPrompt", systemPrompt ?? string.Empty),
-                new EffectiveSystemContextSection("skillAdvertising", skillAdvertisingContext),
-                new EffectiveSystemContextSection("modelVisibleContext", serializedModelVisibleContext),
-                new EffectiveSystemContextSection("scopeContract", scopeContractContext),
-                new EffectiveSystemContextSection("memory", memoryContext),
-                new EffectiveSystemContextSection("toolCallGuidance", toolCallGuidance),
-            ],
-            combinedContext,
-            serializedModelVisibleContext,
-            skillAdvertisingContext,
-            scopeContractContext,
-            memoryContext,
+            [], null, null, null, null, null,
             memoryFactCount,
             new EffectiveToolingSnapshot(
                 toolNames,
@@ -460,7 +483,7 @@ internal sealed class AgentRuntimeFactory(
         {
             try
             {
-                return value.GetValue<float>();
+                return (float)value.GetValue<double>();
             }
             catch (InvalidOperationException)
             {
@@ -470,18 +493,8 @@ internal sealed class AgentRuntimeFactory(
             }
         }
 
-        return ReadPersonaCategory(personaProfile)?.Trim().ToUpperInvariant() switch
-        {
-            "PROCESS_AGENT" => 0.3f,
-            "OFFICE_WORKER" => 0.5f,
-            "GENERAL" => 0.7f,
-            _ => null,
-        };
+        return null;
     }
 
-    private static string ReadPersonaCategory(JsonObject personaProfile)
-    {
-        string? category = personaProfile["category"]?.GetValue<string>();
-        return string.IsNullOrWhiteSpace(category) ? "general" : category;
-    }
+
 }

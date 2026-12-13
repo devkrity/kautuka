@@ -201,6 +201,10 @@ internal static class ThreadCommandTestSupport
         invocationLinks ??= new ApprovalResolutionTestInvocationLinkStore();
         agentToolApprovalWaiter ??= new ThreadCommandNoOpApprovalWaiter();
         IRunWaitStateStore waits = runWaitStateStore ?? new NoOpRunWaitStateStore();
+        if (approvalStore is ThreadCommandApprovalStore fake)
+        {
+            fake.ContinuationQueue = continuationQueue;
+        }
         var enqueueHandler = new ApprovalContinuationEnqueueHandler(
             continuationQueue ?? new RecordingContinuationQueue(),
             approvalStore,
@@ -260,7 +264,7 @@ internal static class ThreadCommandTestSupport
         public void UpsertMemoryEmbeddings(string storageLocatorKey, IReadOnlyList<AgentMemoryEmbeddingRecord> embeddings) => throw new NotSupportedException();
         public void DeleteMemoryEmbedding(string storageLocatorKey, string factId) => throw new NotSupportedException();
         public IReadOnlyDictionary<string, AgentMemoryEmbeddingState> ListMemoryEmbeddingStates(string storageLocatorKey) => throw new NotSupportedException();
-        public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit) => throw new NotSupportedException();
+        public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit, string? ownerUserId = null) => throw new NotSupportedException();
         public bool DeleteStore(string storageLocatorKey) => throw new NotSupportedException();
     }
 
@@ -288,6 +292,8 @@ internal static class ThreadCommandTestSupport
         public int ResolveAttempts { get; private set; }
 
         public ApprovalResolutionEventWork? LastResolutionEvent { get; private set; }
+
+        public RecordingContinuationQueue? ContinuationQueue { get; set; }
 
         public List<ApprovalResolutionEventWork> ResolutionEvents { get; } = [];
 
@@ -352,7 +358,7 @@ internal static class ThreadCommandTestSupport
                     }
                 }
 
-                CaptureResolutionEvent(resolutionEvent);
+                CaptureResolutionEvent(resolutionEvent, continuation);
                 return true;
             }
         }
@@ -378,20 +384,22 @@ internal static class ThreadCommandTestSupport
                     DecidedAt = nowUtc.ToString("O"),
                     ResolutionSource = "system_timeout",
                 };
-                CaptureResolutionEvent(resolutionEvent);
+                CaptureResolutionEvent(resolutionEvent, continuation);
                 return true;
             }
         }
 
-        private void CaptureResolutionEvent(ApprovalResolutionEventWork? resolutionEvent)
+        private void CaptureResolutionEvent(ApprovalResolutionEventWork? resolutionEvent, ApprovalContinuationWork? continuation)
         {
-            if (resolutionEvent is not null
-                && PackedToolApproval.PackHasPendingMembers(
-                    resolutionEvent.PackedRequestIds,
-                    id => items.TryGetValue(id, out GatewayToolApprovalRequest? row) ? row.Decision : null))
+            bool packed = resolutionEvent?.PackedRequestIds is { Count: > 1 };
+            if (packed)
             {
-                LastResolutionEvent = null;
-                return;
+                PackedToolApproval.PrepareResolutionWork(
+                    id => items.GetValueOrDefault(id), ref continuation, ref resolutionEvent);
+                if (continuation is not null)
+                {
+                    ContinuationQueue?.Enqueued.Add(continuation);
+                }
             }
 
             LastResolutionEvent = resolutionEvent;
@@ -623,7 +631,7 @@ internal static class ThreadCommandTestSupport
         public IReadOnlyDictionary<string, AgentMemoryEmbeddingState> ListMemoryEmbeddingStates(string storageLocatorKey)
             => throw new NotSupportedException();
 
-        public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit)
+        public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit, string? ownerUserId = null)
             => throw new NotSupportedException();
 
         public bool DeleteStore(string storageLocatorKey) => throw new NotSupportedException();

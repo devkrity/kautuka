@@ -128,6 +128,7 @@ public static class KautukaTelemetryExtensions
                 }
 
                 tracing.AddProcessor(new KautukaIdentityBaggageProcessor());
+                tracing.AddProcessor(new GenAiErrorStatusProcessor());
 
                 if (tracesEndpoint is not null)
                 {

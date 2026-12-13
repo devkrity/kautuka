@@ -5,6 +5,9 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (HasFlag(args, "--watch-power"))
+            return HostPower.Watch();
+
         string distroName = ReadOption(args, "--distro-name") ?? AppliancePaths.DefaultDistroName;
         string installDir = ReadOption(args, "--install-dir") ?? AppliancePaths.InstallDir(distroName);
 

@@ -136,10 +136,18 @@ internal sealed class ApprovalResolutionService(
         (string? targetType, string? targetId) = ResolveTarget(request, command);
         string? sessionId = ResolveRuntimeSessionId(request, command.SessionId, invocationLink);
         string? userId = string.IsNullOrWhiteSpace(command.UserId) ? request.UserId : command.UserId;
-        ApprovalContinuationWork? continuation = command.Source != HitlResolutionSource.Browser
-            && agentToolApprovalWaiter?.IsWaiting(command.RequestId) != true
-            && !string.Equals(request.ToolType, "workflow_review", StringComparison.Ordinal)
-            && !string.Equals(request.Kind, "workflow_review", StringComparison.Ordinal)
+        string storageDecision = ApprovalActionCatalog.StorageDecision(action);
+        ApprovalResolutionEventWork? resolutionEvent = TryBuildResolutionEvent(
+            request,
+            storageDecision,
+            command.DecidedByDisplayName,
+            resolutionSource,
+            command.StopRun,
+            runtimeEventContext,
+            invocationLink?.CallerSessionId ?? request.OuterSessionId ?? sessionId);
+        ApprovalContinuationWork? continuation = (command.Source != HitlResolutionSource.Browser || IsPack(resolutionEvent))
+            && !IsAwaitedInProcess(request, resolutionEvent)
+            && !isWorkflowReview
             && !string.IsNullOrWhiteSpace(sessionId)
             && !string.IsNullOrWhiteSpace(targetType)
             && !string.IsNullOrWhiteSpace(targetId)
@@ -155,19 +163,8 @@ internal sealed class ApprovalResolutionService(
                     command.DecidedByUserId,
                     command.StopRun)
                 : null;
-        ApprovalResolutionEventWork? resolutionEvent = TryBuildResolutionEvent(
-            request,
-            command.Approved,
-            command.Reason,
-            command.DecidedByDisplayName,
-            resolutionSource,
-            command.StopRun,
-            runtimeEventContext,
-            invocationLink?.CallerSessionId ?? request.OuterSessionId ?? sessionId);
 
         string? bypassRootRunId = ApprovalRootRunIdResolver.Resolve(request, invocationLinkStore, agentDefinitionStore);
-
-        string storageDecision = ApprovalActionCatalog.StorageDecision(action);
         bool resolved = approvalStore.Resolve(
             command.RequestId,
             storageDecision,
@@ -220,7 +217,7 @@ internal sealed class ApprovalResolutionService(
             targetType,
             targetId,
             userId,
-            StopRun: command.StopRun), committedResolutionToken).ConfigureAwait(false);
+            StopRun: command.StopRun, PackedRequestIds: resolutionEvent?.PackedRequestIds), committedResolutionToken).ConfigureAwait(false);
 
         ApprovalResolutionServiceLog.ResolveCompleted(
             logger,
@@ -286,8 +283,17 @@ internal sealed class ApprovalResolutionService(
         bool abort = action != HitlExpiryAction.Inform;
         string expirationReason = abort ? HitlExpiryReasons.Abort : HitlExpiryReasons.Inform;
         NaradEventContext? runtimeEventContext = BuildRuntimeEventContext(request, request.SessionId, request.UserId);
-        bool waiterOwns = agentToolApprovalWaiter?.IsWaiting(requestId) == true;
-        ApprovalContinuationWork? continuation = !waiterOwns
+        string expirationSource = "system_timeout";
+        ApprovalResolutionEventWork? resolutionEvent = TryBuildResolutionEvent(
+            request,
+            storageDecision: "expired",
+            decidedByDisplayName: null,
+            resolutionSource: expirationSource,
+            stopRun: abort,
+            context: runtimeEventContext,
+            stopThreadId: request.OuterSessionId ?? request.SessionId);
+
+        ApprovalContinuationWork? continuation = !IsAwaitedInProcess(request, resolutionEvent)
             && !string.IsNullOrWhiteSpace(request.SessionId)
             && !string.IsNullOrWhiteSpace(request.AgentId)
                 ? new ApprovalContinuationWork(
@@ -302,17 +308,6 @@ internal sealed class ApprovalResolutionService(
                     DecidedByUserId: null,
                     StopRun: abort)
                 : null;
-        string expirationSource = "system_timeout";
-        ApprovalResolutionEventWork? resolutionEvent = TryBuildResolutionEvent(
-            request,
-            approved: false,
-            reason: expirationReason,
-            decidedByDisplayName: null,
-            resolutionSource: expirationSource,
-            stopRun: abort,
-            context: runtimeEventContext,
-            stopThreadId: request.OuterSessionId ?? request.SessionId);
-
         if (abort && !string.IsNullOrWhiteSpace(runtimeEventContext?.RootRunId))
         {
             runStopRegistry.RegisterStop(runtimeEventContext.RootRunId);
@@ -343,7 +338,7 @@ internal sealed class ApprovalResolutionService(
             TargetType: string.IsNullOrWhiteSpace(request.AgentId) ? null : "agent",
             TargetId: request.AgentId,
             UserId: request.UserId,
-            StopRun: abort), committedResolutionToken).ConfigureAwait(false);
+            StopRun: abort, PackedRequestIds: resolutionEvent?.PackedRequestIds), committedResolutionToken).ConfigureAwait(false);
 
         return new ApprovalResolutionResult(ApprovalResolutionStatus.Expired, approvalStore.GetById(requestId) ?? request);
     }
@@ -388,12 +383,10 @@ internal sealed class ApprovalResolutionService(
                 request.SessionId);
         }
 
+        RunWaitState? packedWait = null;
         if (invocationLink is null)
         {
-            RunWaitState? packedWait = PackedToolApproval.FindActiveWait(
-                runWaitStateStore,
-                request.Id,
-                continuationRunId: null);
+            packedWait = PackedToolApproval.FindActiveWait(runWaitStateStore, request.Id, continuationRunId: null);
             string journalInterruptId = PackedToolApproval.ResolveJournalInterruptId(packedWait, request.Id);
             if (!string.Equals(journalInterruptId, request.Id, StringComparison.Ordinal))
             {
@@ -409,7 +402,7 @@ internal sealed class ApprovalResolutionService(
         string? userId = !string.IsNullOrWhiteSpace(request.UserId)
             ? request.UserId
             : userIdOverride;
-        string? rootRunId = invocationLink?.RootRunId ?? runId;
+        string? rootRunId = invocationLink?.RootRunId ?? packedWait?.RootRunId ?? runId;
         // Nested child HITL (packed leftovers included) carries OuterSessionId even when
         // the AAAT invocation link is keyed only on the pack-head request id.
         string? parentSessionId = invocationLink?.CallerSessionId ?? request.OuterSessionId;
@@ -445,10 +438,34 @@ internal sealed class ApprovalResolutionService(
             ?? (!string.IsNullOrWhiteSpace(sessionIdOverride) ? sessionIdOverride : null)
             ?? request.SessionId;
 
+    private static bool IsPack(ApprovalResolutionEventWork? work) => work?.PackedRequestIds is { Count: > 1 };
+
+    private bool IsAwaitedInProcess(GatewayToolApprovalRequest request, ApprovalResolutionEventWork? work)
+    {
+        if (agentToolApprovalWaiter?.IsWaiting(request.Id) == true)
+        {
+            return true;
+        }
+
+        if (!IsPack(work))
+        {
+            return false;
+        }
+
+        string headId = work!.RequestId;
+        AgentToolInvocationLink? link = invocationLinkStore.GetByApprovalRequestId(headId);
+        // A nested pack can receive decisions before the caller registers its approval link.
+        return agentToolApprovalWaiter?.IsWaiting(headId) == true
+            || (link is null && !string.IsNullOrWhiteSpace(request.OuterSessionId))
+            || (link is not null
+                && !string.IsNullOrWhiteSpace(link.CallerSessionId)
+                && !string.IsNullOrWhiteSpace(link.CallerToolCallId)
+                && runWaitStateStore?.GetActiveChildPauseForCaller(link.CallerSessionId, link.CallerToolCallId) is null);
+    }
+
     private ApprovalResolutionEventWork? TryBuildResolutionEvent(
         GatewayToolApprovalRequest request,
-        bool approved,
-        string? reason,
+        string storageDecision,
         string? decidedByDisplayName,
         string resolutionSource,
         bool stopRun,
@@ -460,58 +477,17 @@ internal sealed class ApprovalResolutionService(
             return null;
         }
 
-        _ = reason;
-        RunWaitState? packedWait = runWaitStateStore is null
-            ? null
-            : PackedToolApproval.FindActiveWait(runWaitStateStore, request.Id, continuationRunId: null);
+        RunWaitState? packedWait = PackedToolApproval.FindActiveWait(runWaitStateStore, request.Id, continuationRunId: null);
         IReadOnlyList<string> packedIds = PackedToolApproval.ReadPackedRequestIds(packedWait, request.Id);
         string interruptId = PackedToolApproval.ResolveJournalInterruptId(packedWait, request.Id);
-        string waitId = NaradEventBodies.ApprovalWaitId(interruptId);
 
-        return BuildResolutionEvent(
-            request,
-            PackedToolApproval.ResolvePackedInterruptStorageDecision(
-                approvalStore,
-                packedIds,
-                request.Id,
-                approved,
-                string.Equals(resolutionSource, "system_timeout", StringComparison.Ordinal),
-                stopRun),
-            decidedByDisplayName,
-            resolutionSource,
-            stopRun,
-            context,
-            stopThreadId,
-            interruptId,
-            waitId,
-            packedIds);
-    }
-
-    private ApprovalResolutionEventWork BuildResolutionEvent(
-        GatewayToolApprovalRequest request,
-        string storageDecision,
-        string? decidedByDisplayName,
-        string resolutionSource,
-        bool stopRun,
-        NaradEventContext context,
-        string? stopThreadId,
-        string interruptId,
-        string waitId,
-        IReadOnlyList<string> packedRequestIds)
-    {
-        return new(
+        return new ApprovalResolutionEventWork(
             $"approval-resolution:{interruptId}",
             interruptId,
             NaradEventBodies.InterruptResolved(
                 interruptId,
-                waitId,
-                PackedToolApproval.ToProtocolDecision(storageDecision),
-                members: PackedToolApproval.ToInterruptResolvedMembers(
-                    approvalStore,
-                    packedRequestIds,
-                    request.Id,
-                    storageDecision,
-                    overlayRemainingPendingAsStopped: stopRun)),
+                NaradEventBodies.ApprovalWaitId(interruptId),
+                PackedToolApproval.ToProtocolDecision(storageDecision)),
             context,
             request.ToolCallId,
             request.CheckpointId,
@@ -519,7 +495,7 @@ internal sealed class ApprovalResolutionService(
             StopThreadId: stopThreadId,
             StopChannel: string.Equals(resolutionSource, "chat", StringComparison.Ordinal) ? "chat" : "system",
             Actor: decidedByDisplayName,
-            PackedRequestIds: packedRequestIds);
+            PackedRequestIds: packedIds);
     }
 }
 

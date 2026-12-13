@@ -1,17 +1,20 @@
 using System.Net;
 using System.Reflection;
 
+using Kautuka.Gateway.Infrastructure.Egress;
+
 using var databaseWriterLease = KautukaDatabaseWriterLease.AcquireForMode(
     Environment.GetEnvironmentVariable("Kautuka__Mode"));
 
 KautukaAspNetCoreStartupPolicy.SanitizeHostingStartupAssemblies();
 
 var builder = WebApplication.CreateSlimBuilder(args);
-var logLevelSwitch = builder.AddKautukaLogging(LogLevel.Debug);
+builder.AddKautukaLogging(LogLevel.Debug);
 GatewayAppBootstrap.ConfigureProductionServer(builder, IPAddress.Loopback);
 GatewayAppBootstrap.ConfigureServices(builder);
 
 var app = builder.Build();
+_ = app.Services.GetRequiredService<GatewayOutboundHttpTransport>();
 string buildVersion = typeof(GatewayProgramLog).Assembly
     .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
     .InformationalVersion
@@ -25,27 +28,6 @@ GatewayProgramLog.StartupDatabaseResolved(app.Logger);
 GatewayAppBootstrap.ConfigureApp(app, database);
 GatewayProgramLog.StartupConfigureAppCompleted(app.Logger);
 
-if (app.Environment.IsDevelopment())
-{
-    logLevelSwitch.SetLevel(LogLevel.Debug);
-}
-else
-{
-    // Keep host startup non-blocking; apply persisted log level in the background.
-    _ = Task.Run(() =>
-    {
-        try
-        {
-            GatewayState gatewayState = app.Services.GetRequiredService<GatewayState>();
-            logLevelSwitch.SetLevel(KautukaLogLevelSwitch.Parse(gatewayState.SystemSettings.LogLevel, LogLevel.Debug));
-        }
-        catch (InvalidOperationException ex)
-        {
-            GatewayProgramLog.LogLevelLoadFailed(app.Logger, ex);
-        }
-    });
-}
-
 await app.RunAsync().ConfigureAwait(false);
 
 static partial class GatewayProgramLog
@@ -58,10 +40,4 @@ static partial class GatewayProgramLog
 
     [LoggerMessage(EventId = 4, Level = LogLevel.Information, Message = "[GatewayStartup] ConfigureApp completed. Starting host run")]
     public static partial void StartupConfigureAppCompleted(ILogger logger);
-
-    [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Gateway host started with effective log level code {LogLevelCode}")]
-    public static partial void HostStarted(ILogger logger, int logLevelCode);
-
-    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Failed to apply persisted system log level during startup")]
-    public static partial void LogLevelLoadFailed(ILogger logger, Exception exception);
 }

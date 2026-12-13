@@ -8,7 +8,7 @@ namespace Kautuka.Gateway.Domain.Stores;
 
 internal static class GatewayAgentSettingsMapper
 {
-    public static GatewayAgentListItem ToListItem(GatewayAgent agent, JsonObject persona)
+    public static GatewayAgentListItem ToListItem(GatewayAgent agent, JsonObject persona, IReadOnlyList<string>? notices = null, string? viewerUserId = null)
     {
         GatewayAgentSessionPayload session = NormalizeStoredSession(agent.Session);
         GatewayAgentPlanningPayload planning = NormalizeStoredPlanning(agent.Planning);
@@ -41,7 +41,9 @@ internal static class GatewayAgentSettingsMapper
             agent.OwnerUserId,
             runtime,
             CallerAgentIds: null,
-            Revision: agent.Revision);
+            Revision: agent.Revision,
+            Notices: notices is { Count: > 0 } ? [.. notices] : null,
+            CanAcknowledgeNotices: !string.IsNullOrEmpty(viewerUserId) && string.Equals(viewerUserId, agent.OwnerUserId, StringComparison.Ordinal));
     }
 
     public static GatewayAgentSessionPayload NormalizeStoredSession(JsonObject? existing)
@@ -323,10 +325,21 @@ internal static class GatewayAgentSettingsMapper
                 continue;
             }
 
+            string skillId = item.SkillId.Trim();
+            string context = item.Context?.Trim() is { Length: > 0 } requested
+                ? requested
+                : current?.FirstOrDefault(attachment => string.Equals(attachment.SkillId, skillId, StringComparison.OrdinalIgnoreCase))?.Context
+                    ?? SkillExecutionContext.Isolated;
+            if (context is not (SkillExecutionContext.Isolated or SkillExecutionContext.WithAgentFiles or SkillExecutionContext.AgentSandbox))
+            {
+                throw new ArgumentException("Invalid skill execution context.");
+            }
+
             attachments.Add(new AgentSkillAttachmentDefinition
             {
-                SkillId = item.SkillId.Trim(),
+                SkillId = skillId,
                 Mode = ParseSkillAttachmentMode(item.Mode),
+                Context = context,
             });
         }
 

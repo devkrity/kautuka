@@ -13,6 +13,8 @@ using Kautuka.ChannelHost.Grpc;
 using Kautuka.NetworkAccess.Client;
 using Kautuka.Protos;
 
+using Microsoft.Data.Sqlite;
+
 namespace Kautuka.ChannelHost.Providers.Slack;
 
 internal static class SlackFileDownloadPolicy
@@ -379,11 +381,32 @@ internal sealed class SlackSocketModeWorker(
                     if (!currentIds.Contains(failedAttachmentId)) identitySyncFailures.TryRemove(failedAttachmentId, out _);
                 }
 
+                var socketPermissions = new Dictionary<string, bool>(StringComparer.Ordinal);
                 foreach ((string attachmentId, ActiveSlackConnection connection) in activeConnections.ToArray())
                 {
-                    if (currentIds.Contains(attachmentId) && connection.Task is { IsCompleted: false })
+                    if (currentIds.Contains(attachmentId) && connection.Task is { IsCompleted: false }
+                        && connection.UsesAppToken(runtimeCredentials.Get(attachmentId, "app_token")))
                     {
-                        continue;
+                        Uri? endpoint = connection.Endpoint;
+                        if (endpoint is null || webSocketChecker is null)
+                            continue;
+
+                        string authority = endpoint.GetLeftPart(UriPartial.Authority);
+                        if (!socketPermissions.TryGetValue(authority, out bool allowed))
+                        {
+                            try
+                            {
+                                await webSocketChecker.CheckAsync(endpoint, cancellationToken).ConfigureAwait(false);
+                                allowed = true;
+                            }
+                            catch (NetworkAccessDeniedException)
+                            {
+                                allowed = false;
+                            }
+                            socketPermissions.Add(authority, allowed);
+                        }
+                        if (allowed || !ReferenceEquals(connection.Endpoint, endpoint))
+                            continue;
                     }
 
                     if (activeConnections.TryGetValue(attachmentId, out ActiveSlackConnection? current)
@@ -442,7 +465,7 @@ internal sealed class SlackSocketModeWorker(
                     CancellationTokenSource? linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     try
                     {
-                        ActiveSlackConnection connection = new(linkedCts);
+                        ActiveSlackConnection connection = new(linkedCts, appToken);
                         if (activeConnections.TryAdd(attachment.AttachmentId, connection))
                         {
                             CancellationTokenSource connectionCts = linkedCts;
@@ -483,12 +506,13 @@ internal sealed class SlackSocketModeWorker(
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Provider failures must be logged and retried without terminating Socket Mode supervision.")]
     internal async Task RunConnectionLoopSafeAsync(string attachmentId, string ownerUserId, string appToken, CancellationToken cancellationToken)
     {
+        activeConnections.TryGetValue(attachmentId, out ActiveSlackConnection? connection);
         int failures = 0;
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
-                bool connectionWasStable = await RunConnectionLoopAsync(attachmentId, ownerUserId, appToken, cancellationToken).ConfigureAwait(false);
+                bool connectionWasStable = await RunConnectionLoopAsync(attachmentId, ownerUserId, appToken, connection, cancellationToken).ConfigureAwait(false);
                 if (connectionWasStable)
                 {
                     failures = 0;
@@ -505,6 +529,10 @@ internal sealed class SlackSocketModeWorker(
                 SlackSocketModeWorkerLog.ConnectionLoopError(logger, ex, attachmentId);
                 failures++;
             }
+            finally
+            {
+                if (connection is not null) connection.Endpoint = null;
+            }
             try { await Task.Delay(getConnectionBackoffDelay(failures), cancellationToken).ConfigureAwait(false); }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { break; }
         }
@@ -520,7 +548,8 @@ internal sealed class SlackSocketModeWorker(
         return TimeSpan.FromSeconds(Math.Min(60, baseSeconds + jitterSeconds));
     }
 
-    private async Task<bool> RunConnectionLoopAsync(string attachmentId, string ownerUserId, string appToken, CancellationToken cancellationToken)
+    private async Task<bool> RunConnectionLoopAsync(string attachmentId, string ownerUserId, string appToken,
+        ActiveSlackConnection? connection, CancellationToken cancellationToken)
     {
         using HttpRequestMessage request = new(HttpMethod.Post, "https://slack.com/api/apps.connections.open");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", appToken);
@@ -551,6 +580,7 @@ internal sealed class SlackSocketModeWorker(
             return false;
         }
 
+        if (connection is not null) connection.Endpoint = socketUri;
         long connectedAt = connectionClock.GetTimestamp();
         SlackSocketModeWorkerLog.SocketModeConnected(logger, attachmentId);
 
@@ -595,6 +625,8 @@ internal sealed class SlackSocketModeWorker(
 
     internal async Task HandleWebSocketMessageAsync(string attachmentId, string ownerUserId, MemoryStream payloadStream, WebSocket webSocket, CancellationToken cancellationToken)
     {
+        ChannelInboundEventMessage? admittedOwnerMessage = null;
+        string envelopeId = string.Empty;
         try
         {
             using JsonDocument document = await JsonDocument.ParseAsync(payloadStream, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -602,6 +634,12 @@ internal sealed class SlackSocketModeWorker(
             string envelopeType = root.TryGetProperty("type", out JsonElement typeElement)
                 ? typeElement.GetString() ?? string.Empty
                 : string.Empty;
+
+            if (string.Equals(envelopeType, "hello", StringComparison.Ordinal))
+            {
+                LogSocketHello(attachmentId, root);
+                return;
+            }
 
             if (string.Equals(envelopeType, "disconnect", StringComparison.OrdinalIgnoreCase))
             {
@@ -616,7 +654,7 @@ internal sealed class SlackSocketModeWorker(
                 return;
             }
 
-            string envelopeId = root.TryGetProperty("envelope_id", out JsonElement envelopeIdElement)
+            envelopeId = root.TryGetProperty("envelope_id", out JsonElement envelopeIdElement)
                 ? envelopeIdElement.GetString() ?? string.Empty
                 : string.Empty;
 
@@ -629,6 +667,7 @@ internal sealed class SlackSocketModeWorker(
             JsonElement? attachmentSettings = attachmentStore.TryGetActiveAttachment(attachmentId, out ChannelAttachmentRecord? activeAttachment)
                 ? activeAttachment?.Settings
                 : null;
+            bool awaitingPairing = !string.IsNullOrWhiteSpace(GetStringSetting(attachmentSettings, "slack_pairing_code_hash"));
 
             ChannelInboundEventMessage? inboundMessage = string.Equals(envelopeType, eventsApiEnvelopeType, StringComparison.Ordinal)
                 ? TryCreateEventsApiMessage(attachmentId, ownerUserId, payloadElement, attachmentSettings)
@@ -638,6 +677,7 @@ internal sealed class SlackSocketModeWorker(
 
             if (inboundMessage is null)
             {
+                if (awaitingPairing) SlackSocketModeWorkerLog.PairingEvent(logger, attachmentId, "filtered_before_pairing");
                 await AcknowledgeEnvelopeAsync(webSocket, envelopeId, cancellationToken).ConfigureAwait(false);
                 return;
             }
@@ -658,6 +698,7 @@ internal sealed class SlackSocketModeWorker(
                     || pairingText.Length != 6
                     || pairingText.Any(static character => !char.IsAsciiDigit(character)))
                 {
+                    if (awaitingPairing) SlackSocketModeWorkerLog.PairingEvent(logger, attachmentId, "not_a_plain_dm_code");
                     await AcknowledgeEnvelopeAsync(webSocket, envelopeId, cancellationToken).ConfigureAwait(false);
                     return;
                 }
@@ -700,32 +741,64 @@ internal sealed class SlackSocketModeWorker(
                         await AcknowledgeEnvelopeAsync(webSocket, envelopeId, cancellationToken).ConfigureAwait(false);
                     return;
                 }
+                admittedOwnerMessage = inboundMessage;
             }
 
             await EnrichSlackInboundContextAsync(attachmentId, inboundMessage, cancellationToken).ConfigureAwait(false);
             resourceGovernor?.EnforceProviderIngress(ProviderKey, attachmentId);
             _ = ingressStore.Enqueue(inboundMessage, inboundMessage.EventId);
+            admittedOwnerMessage = null;
+            if (awaitingPairing) SlackSocketModeWorkerLog.PairingEvent(logger, attachmentId, "queued_for_gateway");
 
             // Slack must not observe the envelope acknowledgement before a normalized
             // inbound event is durably committed.
             await AcknowledgeEnvelopeAsync(webSocket, envelopeId, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is JsonException or WebSocketException or InvalidOperationException or RpcException or HttpRequestException)
+        catch (Exception ex) when (ex is JsonException or WebSocketException or InvalidOperationException or RpcException or HttpRequestException or SqliteException)
         {
             SlackSocketModeWorkerLog.MessageProcessingError(logger, ex, attachmentId);
+            if (admittedOwnerMessage is null) return;
             try
             {
-                payloadStream.Position = 0;
-                using JsonDocument envelope = await JsonDocument.ParseAsync(payloadStream, cancellationToken: cancellationToken).ConfigureAwait(false);
-                string envelopeId = envelope.RootElement.TryGetProperty("envelope_id", out JsonElement id) ? id.GetString() ?? string.Empty : string.Empty;
-                if (!string.IsNullOrWhiteSpace(envelopeId)) await AcknowledgeEnvelopeAsync(webSocket, envelopeId, cancellationToken).ConfigureAwait(false);
+                // This is a control event with the same delivery identity. It carries no
+                // message text and can only be handled as a notice by Gateway.
+                var failure = new ChannelInboundEventMessage
+                {
+                    EventId = admittedOwnerMessage.EventId,
+                    ChannelType = ProviderKey,
+                    RegistrationId = attachmentId,
+                    OwnerUserId = ownerUserId,
+                    ExternalUserId = admittedOwnerMessage.ExternalUserId,
+                    ConversationId = admittedOwnerMessage.ConversationId,
+                    ConversationThreadId = string.IsNullOrWhiteSpace(admittedOwnerMessage.ConversationThreadId)
+                        ? admittedOwnerMessage.SourceTransportMessageId : admittedOwnerMessage.ConversationThreadId,
+                    EventType = ChannelInboundEventTypes.SlackIntakeFailed,
+                };
+                _ = ingressStore.Enqueue(failure);
+                await AcknowledgeEnvelopeAsync(webSocket, envelopeId, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ackException) when (ackException is JsonException or WebSocketException or OperationCanceledException)
+            catch (Exception receiptError) when (receiptError is SqliteException or InvalidOperationException or WebSocketException)
             {
-                if (ackException is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-                    SlackSocketModeWorkerLog.MessageProcessingError(logger, ackException, attachmentId);
+                // If even the notice could not be saved, Slack may retry the delivery.
+                SlackSocketModeWorkerLog.MessageProcessingError(logger, receiptError, attachmentId);
             }
         }
+    }
+
+    private void LogSocketHello(string attachmentId, JsonElement envelope)
+    {
+        string expectedApp = attachmentStore.TryGetActiveAttachment(attachmentId, out ChannelAttachmentRecord? attachment)
+            ? GetStringSetting(attachment?.Settings, "app_id")
+            : string.Empty;
+        string app = envelope.TryGetProperty("connection_info", out JsonElement connection) && connection.ValueKind == JsonValueKind.Object
+            ? GetStringSetting(connection, "app_id")
+            : string.Empty;
+        bool? appMatches = string.IsNullOrWhiteSpace(expectedApp) || string.IsNullOrWhiteSpace(app)
+            ? null
+            : string.Equals(expectedApp, app, StringComparison.Ordinal);
+        int? connectionCount = envelope.TryGetProperty("num_connections", out JsonElement count)
+            && count.ValueKind == JsonValueKind.Number && count.TryGetInt32(out int value) ? value : null;
+        SlackSocketModeWorkerLog.SocketHello(logger, attachmentId, appMatches, connectionCount);
     }
 
     private static Func<Uri, CancellationToken, Task<WebSocket>> CreateSocketConnector(
@@ -1622,10 +1695,18 @@ internal sealed class SlackSocketModeWorker(
     private static string TokenFingerprint(string token)
         => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
-    private sealed class ActiveSlackConnection(CancellationTokenSource cancellation)
+    private sealed class ActiveSlackConnection(CancellationTokenSource cancellation, string appToken)
     {
+        private Uri? endpoint;
+
         public CancellationTokenSource Cancellation { get; } = cancellation;
         public Task? Task { get; set; }
+        public bool UsesAppToken(string currentToken) => string.Equals(appToken, currentToken, StringComparison.Ordinal);
+        public Uri? Endpoint
+        {
+            get => Volatile.Read(ref endpoint);
+            set => Volatile.Write(ref endpoint, value);
+        }
     }
 
     private sealed record IdentitySyncFailure(string TokenFingerprint, string? Detail, bool Permanent, DateTimeOffset RetryAfter, int Attempts);

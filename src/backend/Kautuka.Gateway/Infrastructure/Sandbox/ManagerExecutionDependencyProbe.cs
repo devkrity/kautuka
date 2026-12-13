@@ -50,6 +50,10 @@ internal sealed class ManagerExecutionDependencyProbe(IManagerGrpcService manage
                         Message: "Manager and container runtime are ready.");
                 }
 
+                if (status.ApplianceTelemetryIntakeFailed)
+                    return new AgentExecutionDependencyStatus(dependencyName, Ready: false, Code: "TELEMETRY_INTAKE_UNAVAILABLE",
+                        Message: "Agent execution is waiting because Observability could not accept telemetry.");
+
                 return new AgentExecutionDependencyStatus(
                     dependencyName,
                     Ready: false,

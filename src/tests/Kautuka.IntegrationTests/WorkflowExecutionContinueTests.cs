@@ -6,6 +6,8 @@ using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Stores;
 using Kautuka.Gateway.Domain.Workflows;
 
+using Microsoft.Agents.AI.Workflows;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -15,6 +17,49 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class WorkflowExecutionContinueTests
 {
+    [Fact]
+    public async Task CheckpointAppendKeepsLegacyEntriesAndLogsWhenTheInstanceIsMissing()
+    {
+        using var database = new TestGatewayDatabase();
+        var workflows = new GatewayWorkflowStore(database.Database);
+        GatewayWorkflowInstance instance = PausedInstance();
+        workflows.CreateDefinition(instance.Snapshot);
+        workflows.CreateInstance(instance);
+        using (var connection = new SqliteConnection(database.Database.ConnectionString))
+        {
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "UPDATE workflow_instances SET maf_checkpoint_json = $json WHERE id = $id";
+            command.Parameters.AddWithValue("$id", instance.Id);
+            command.Parameters.AddWithValue("$json", """
+                {"index":[{"sessionId":"wf-session","checkpointId":"old","extra":"keep"}],
+                 "values":{"old":{"property":"saved"}},"other":{"keep":true}}
+                """);
+            Assert.Equal(1, await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken));
+        }
+
+        using var loggerProvider = new CapturingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(loggerProvider));
+        ILogger<WorkflowExecutionService> logger = loggerFactory.CreateLogger<WorkflowExecutionService>();
+        WorkflowInstanceJsonCheckpointStore checkpoints = WorkflowExecutionService.CreateCheckpointStore(workflows, instance.Id, logger);
+        var old = new CheckpointInfo("wf-session", "old");
+        using JsonDocument value = JsonDocument.Parse("""{"property":"new"}""");
+        CheckpointInfo next = await checkpoints.CreateCheckpointAsync("wf-session", value.RootElement, old);
+        WorkflowInstanceJsonCheckpointStore reopened = WorkflowExecutionService.CreateCheckpointStore(workflows, instance.Id, logger);
+        Assert.Equal("saved", (await reopened.RetrieveCheckpointAsync("wf-session", old)).GetProperty("property").GetString());
+        Assert.Equal("new", (await reopened.RetrieveCheckpointAsync("wf-session", next)).GetProperty("property").GetString());
+        Assert.Equal(next.CheckpointId, Assert.Single(await reopened.RetrieveIndexAsync("wf-session", old)).CheckpointId);
+        using JsonDocument persisted = JsonDocument.Parse(workflows.GetMafCheckpointJson(instance.Id)!);
+        Assert.Equal("keep", persisted.RootElement.GetProperty("index")[0].GetProperty("extra").GetString());
+        Assert.True(persisted.RootElement.GetProperty("other").GetProperty("keep").GetBoolean());
+
+        WorkflowInstanceJsonCheckpointStore missing = WorkflowExecutionService.CreateCheckpointStore(workflows, "missing-instance", logger);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => missing.CreateCheckpointAsync("wf-session", value.RootElement).AsTask());
+        Assert.Contains(loggerProvider.Messages, message =>
+            message.Contains("Could not save workflow checkpoint", StringComparison.Ordinal)
+            && message.Contains("missing-instance", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task RecoveryContinuesWhenListingRecoverableInstancesFails()
     {
@@ -264,7 +309,7 @@ public sealed class WorkflowExecutionContinueTests
 
         public string? GetMafCheckpointJson(string instanceId) => null;
 
-        public bool TrySaveMafCheckpointJson(string instanceId, string checkpointJson, DateTimeOffset nowUtc) => false;
+        public bool TryAppendMafCheckpoint(string instanceId, string sessionId, string checkpointId, string? parentCheckpointId, string checkpointJson, DateTimeOffset nowUtc) => false;
 
         public NaradPersistedEvent AppendNaradEvent(NaradPersistedEvent persistedEvent) => persistedEvent;
 

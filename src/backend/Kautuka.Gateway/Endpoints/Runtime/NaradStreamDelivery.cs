@@ -105,7 +105,9 @@ internal static class NaradStreamDelivery
                     // Different roots can publish out of session order. Reconnect from
                     // the last delivered cursor so durable history restores the order
                     // before the projection consumes the later event.
-                    if (liveEvent.SessionSequence > lastDeliveredSequence + 1)
+                    // A repaired older child event also requires a fresh graph fold on attach.
+                    if (liveEvent.SessionSequence > lastDeliveredSequence + 1
+                        || (includeHydrate && NaradChildProjectionOrder.IsRecoveredParentProjection(liveEvent)))
                     {
                         break;
                     }
@@ -308,7 +310,7 @@ internal static class NaradStreamDelivery
         long cursor = afterSessionSequence;
         while (true)
         {
-            IReadOnlyList<NaradPersistedEvent> page = definitionStore.ListNaradSessionHistory(
+            IReadOnlyList<NaradPersistedEvent> page = definitionStore.ListNaradSessionHistoryForDelivery(
                 storageLocatorKey,
                 sessionId,
                 cursor,

@@ -24,7 +24,7 @@ internal interface IWorkflowExecutionService
     void Cancel(string instanceId);
 }
 
-internal sealed class WorkflowExecutionService(
+internal sealed partial class WorkflowExecutionService(
     IGatewayWorkflowStore workflowStore,
     IChatGatewayService chatGatewayService,
     IWorkflowNaradPublisher naradPublisher,
@@ -36,6 +36,9 @@ internal sealed class WorkflowExecutionService(
 {
     private readonly ConcurrentDictionary<string, CancellationTokenSource> runs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> executing = new(StringComparer.Ordinal);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not save workflow checkpoint {CheckpointId}: instance {InstanceId} was not found")]
+    private static partial void LogCheckpointInstanceMissing(ILogger logger, string instanceId, string checkpointId);
 
     public void Enqueue(string instanceId)
     {
@@ -212,6 +215,20 @@ internal sealed class WorkflowExecutionService(
         }
     }
 
+    internal static WorkflowInstanceJsonCheckpointStore CreateCheckpointStore(
+        IGatewayWorkflowStore workflowStore, string instanceId, ILogger<WorkflowExecutionService> logger)
+        => new(
+            () => workflowStore.GetMafCheckpointJson(instanceId),
+            (checkpoint, parent, value) =>
+            {
+                if (!workflowStore.TryAppendMafCheckpoint(instanceId, checkpoint.SessionId, checkpoint.CheckpointId,
+                    parent?.CheckpointId, value.GetRawText(), DateTimeOffset.UtcNow))
+                {
+                    LogCheckpointInstanceMissing(logger, instanceId, checkpoint.CheckpointId);
+                    throw new InvalidOperationException($"Workflow instance '{instanceId}' was not found when saving its checkpoint.");
+                }
+            });
+
     private async Task ExecuteAsync(string instanceId, bool resume, string? retryNodeId, CancellationToken cancellationToken)
     {
         GatewayWorkflowInstance instance = workflowStore.GetInstance(instanceId)
@@ -221,9 +238,7 @@ internal sealed class WorkflowExecutionService(
             return;
         }
 
-        var checkpointStore = new WorkflowInstanceJsonCheckpointStore(
-            () => workflowStore.GetMafCheckpointJson(instanceId),
-            json => _ = workflowStore.TrySaveMafCheckpointJson(instanceId, json, DateTimeOffset.UtcNow));
+        WorkflowInstanceJsonCheckpointStore checkpointStore = CreateCheckpointStore(workflowStore, instanceId, logger);
         CheckpointManager manager = CheckpointManager.CreateJson(checkpointStore);
         InProcessExecutionEnvironment environment = InProcessExecution.Default.WithCheckpointing(manager);
         Workflow workflow = WorkflowMafGraphFactory.Build(

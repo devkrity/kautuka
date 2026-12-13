@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Runtime.CompilerServices;
 
 using Kautuka.Gateway.Domain.Execution;
@@ -14,8 +13,6 @@ namespace Kautuka.Gateway.Infrastructure.AI;
 /// </summary>
 internal sealed class ModelTurnProgressChatClient(IChatClient inner) : DelegatingChatClient(inner)
 {
-    private const string captureEnvName = "KAUTUKA_CAPTURE_MODEL_TOOL_CALLS";
-
     public override async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> chatMessages,
         ChatOptions? options = null,
@@ -45,7 +42,6 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
         }
         finally
         {
-            CaptureIfEnabled(stats, status);
             await ModelTurnProgressContext.RecordTurnFinishedAsync(
                     status,
                     stats.ToSnapshot(),
@@ -93,7 +89,6 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
                 status = cancellationToken.IsCancellationRequested ? "cancelled" : "failed";
             }
 
-            CaptureIfEnabled(stats, status);
             await ModelTurnProgressContext.RecordTurnFinishedAsync(
                     status,
                     stats.ToSnapshot(),
@@ -101,39 +96,6 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
                     stats.TokenOut,
                     CancellationToken.None)
                 .ConfigureAwait(false);
-        }
-    }
-
-    [System.Diagnostics.CodeAnalysis.SuppressMessage(
-        "Design",
-        "CA1031:Do not catch general exception types",
-        Justification = "Optional diagnostic capture must not fail the model turn.")]
-    private static void CaptureIfEnabled(ToolCallStats stats, string status)
-    {
-        if (!string.Equals(Environment.GetEnvironmentVariable(captureEnvName), "1", StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        try
-        {
-            string directory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".kautuka",
-                "runtime");
-            Directory.CreateDirectory(directory);
-            ModelTurnToolCallSnapshot snapshot = stats.ToSnapshot();
-            string unique = string.Join(" | ", snapshot.UniqueToolSummaries);
-            string line = string.Create(
-                CultureInfo.InvariantCulture,
-                $"{DateTimeOffset.UtcNow:O}\t{status}\tstreamed={snapshot.StreamedCount}\tunique={unique}");
-            File.AppendAllText(
-                Path.Combine(directory, "model-tool-calls.log"),
-                line + Environment.NewLine);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _ = ex;
         }
     }
 
@@ -164,13 +126,12 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
                 }
 
                 StreamedCount++;
-                string args = SerializeArgs(functionCall.Arguments);
-                string key = functionCall.Name + "\n" + args;
+                string key = string.IsNullOrWhiteSpace(functionCall.CallId)
+                    ? "name:" + functionCall.Name
+                    : "id:" + functionCall.CallId;
                 if (uniqueKeys.Add(key))
                 {
-                    uniqueSummaries.Add(string.IsNullOrWhiteSpace(args) || args == "{}"
-                        ? functionCall.Name
-                        : functionCall.Name + " " + args);
+                    uniqueSummaries.Add(functionCall.Name);
                 }
             }
         }
@@ -195,19 +156,5 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
 
         public ModelTurnToolCallSnapshot ToSnapshot()
             => new(StreamedCount, uniqueSummaries.ToArray());
-
-        private static string SerializeArgs(IDictionary<string, object?>? arguments)
-        {
-            if (arguments is null || arguments.Count == 0)
-            {
-                return "{}";
-            }
-
-            return string.Join(
-                ",",
-                arguments
-                    .OrderBy(static pair => pair.Key, StringComparer.Ordinal)
-                    .Select(static pair => pair.Key + "=" + Convert.ToString(pair.Value, CultureInfo.InvariantCulture)));
-        }
     }
 }

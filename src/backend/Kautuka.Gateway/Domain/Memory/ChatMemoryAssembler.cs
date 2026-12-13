@@ -1,6 +1,7 @@
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Domain.Memory;
 
-using Microsoft.Extensions.AI;
 
 internal interface IChatMemoryAssembler
 {
@@ -8,7 +9,7 @@ internal interface IChatMemoryAssembler
 }
 
 internal sealed partial class ChatMemoryAssembler(
-    IGatewayMemoryStore memoryStore,
+    IAgentMemoryFactRepository repository,
     IMemoryScopePolicy scopePolicy,
     IPlatformConfigurationProvider configProvider,
     GatewayState state,
@@ -16,165 +17,70 @@ internal sealed partial class ChatMemoryAssembler(
     IAgentDefinitionStore agentDefinitionStore,
     ILogger<ChatMemoryAssembler> logger) : IChatMemoryAssembler
 {
-    private const int maxFacts = 40;
-    private const int maxVectorFacts = 12;
+
 
     public async Task<IReadOnlyList<InjectedMemoryFact>> AssembleAsync(string targetType, string targetId, string? queryText, string? actingUserId, CancellationToken cancellationToken = default)
     {
         IReadOnlyList<GatewayMemoryScope> scopes = scopePolicy.GetReadScopes(targetType, targetId);
-        double injectThreshold = configProvider.GetCurrent().Memory.FactInjectThreshold;
-
+        if (string.IsNullOrWhiteSpace(actingUserId) || string.IsNullOrWhiteSpace(queryText)) return [];
+        MemorySettings limits = configProvider.GetCurrent().Memory;
         var facts = new List<InjectedMemoryFact>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        IReadOnlyDictionary<string, GatewayMemoryFact> rankedFacts = await RankFactsAsync(targetType, targetId, queryText, actingUserId, scopes, cancellationToken).ConfigureAwait(false);
-
         foreach (GatewayMemoryScope scope in scopes)
         {
-            IReadOnlyList<GatewayMemoryFact> scopedFacts = rankedFacts.Count > 0
-                ? [.. rankedFacts.Values.Where(fact => string.Equals(fact.TargetType, scope.TargetType, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(fact.TargetId, scope.TargetId, StringComparison.Ordinal))]
-                : memoryStore.List(scope.TargetType, scope.TargetId);
-
-            foreach (GatewayMemoryFact fact in scopedFacts)
+            string locator = state.AgentStorageLocators.TryGetValue(scope.TargetId, out string? registered)
+                ? registered : agentDefinitionStore.GetStorageLocatorKey(scope.TargetId);
+            int limit = Math.Clamp(limits.MaxInjectedFacts, 0, 100);
+            var candidates = repository.Search(locator, scope.TargetId, actingUserId, queryText, limits.FactInjectThreshold, limit, []);
+            var profile = MemorySearchModel.Resolve(state, limits);
+            if (limit > 0 && candidates.Count == 0 && profile is not null && limits.EmbeddingStatus == "ready"
+                && profile.Key == limits.EmbeddingIndexKey)
             {
-                if (!BelongsToActingUser(fact, actingUserId) || fact.Confidence < injectThreshold)
-                    continue;
-
-                var injected = new InjectedMemoryFact(
-                    SourceScope: scope.TargetType,
-                    SourceId: scope.TargetId,
+                try
+                {
+#pragma warning disable CA2000 // Scoped using disposes the linked timeout after the awaited lookup.
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+#pragma warning restore CA2000
+                    timeout.CancelAfter(TimeSpan.FromMilliseconds(800));
+                    var hits = await FindMemoryHitsAsync(profile, scope.TargetId, locator, queryText, actingUserId, limits.EmbeddingCutoff, timeout.Token).ConfigureAwait(false);
+                    if (hits.Count > 0 && MemorySearchModel.Resolve(state, configProvider.GetCurrent().Memory)?.Key == profile.Key)
+                        candidates = repository.Search(locator, scope.TargetId, actingUserId, queryText, limits.FactInjectThreshold, 1, hits);
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested && (IsRecoverableEmbeddingFailure(ex, cancellationToken)
+                    || ex is System.ClientModel.ClientResultException or IOException or InvalidOperationException))
+                {
+                    profile.Publish(state, "unavailable", limits.EmbeddingCutoff);
+                    GatewayFailureDiagnostics.Record(logger, "memory.retrieve", ex, scope.TargetId);
+                }
+            }
+            foreach (GatewayMemoryFact fact in candidates)
+            {
+                facts.Add(new InjectedMemoryFact(
+                    SourceScope: fact.TargetType,
+                    SourceId: fact.TargetId,
                     Title: fact.Title,
                     Content: fact.Content,
                     Category: fact.Category,
-                    UpdatedAt: fact.UpdatedAt);
-
-                string dedupeKey = BuildDedupeKey(injected);
-                if (!seen.Add(dedupeKey))
-                {
-                    continue;
-                }
-
-                facts.Add(injected);
+                    UpdatedAt: fact.UpdatedAt,
+                    ObservedAt: ReferencedMemory.ObservationDate(fact.Source)));
             }
         }
 
-        return facts
-            .OrderBy(static fact => GetScopeRank(fact.SourceScope))
-            .ThenBy(fact => fact.SourceId, StringComparer.OrdinalIgnoreCase)
-            .ThenByDescending(GetSortTimestamp)
-            .Take(maxFacts)
-            .ToList();
+        return [.. facts.DistinctBy(BuildDedupeKey, StringComparer.OrdinalIgnoreCase)];
     }
 
-    private async Task<IReadOnlyDictionary<string, GatewayMemoryFact>> RankFactsAsync(
-        string targetType,
-        string targetId,
-        string? queryText,
-        string? actingUserId,
-        IReadOnlyList<GatewayMemoryScope> scopes,
-        CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<string>> FindMemoryHitsAsync(MemorySearchModel profile, string targetId, string locator,
+        string query, string owner, double cutoff, CancellationToken ct)
     {
-        if (!IsEmbeddingRankingEnabled(configProvider.GetCurrent().Memory.EmbeddingsEnabled, targetType, queryText)
-            || !string.Equals(targetType, "agent", StringComparison.OrdinalIgnoreCase)
-            || !state.Agents.TryGetValue(targetId, out GatewayAgent? agent)
-            || !state.Models.TryGetValue(agent.ModelId, out GatewayModel? model)
-            || !state.Providers.TryGetValue(model.ProviderId, out GatewayProvider? provider)
-            || !state.AgentStorageLocators.TryGetValue(targetId, out string? storageLocatorKey))
-        {
-            return new Dictionary<string, GatewayMemoryFact>(StringComparer.Ordinal);
-        }
-
-        IEmbeddingGenerator<string, Embedding<float>>? generator = await aiClientFactory
-            .TryCreateEmbeddingGeneratorAsync(provider.Id, provider.Type, provider.Settings, model.ModelName, cancellationToken)
-            .ConfigureAwait(false);
-        if (generator is null)
-        {
-            LogEmbeddingRetrievalUnavailable(logger, targetId, model.ModelName);
-            return new Dictionary<string, GatewayMemoryFact>(StringComparer.Ordinal);
-        }
-
-        using IDisposable? nacScope = Kautuka.NetworkAccess.Client.NetworkAccessContext.Current is null
-            ? Kautuka.NetworkAccess.Client.NetworkAccessContext.BeginScope(
-                userId: !string.IsNullOrWhiteSpace(actingUserId)
-                    ? actingUserId
-                    : (!string.IsNullOrWhiteSpace(agent.OwnerUserId) ? agent.OwnerUserId : "system"),
-                agentId: agent.Id,
-                purpose: "memory-retrieval",
-                service: "ai-model")
-            : null;
-
-        GeneratedEmbeddings<Embedding<float>> generated;
-        try
-        {
-            generated = await generator
-                .GenerateAsync([queryText!], options: null, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (System.ClientModel.ClientResultException ex)
-        {
-            LogEmbeddingRetrievalFailed(logger, ex, targetId, model.ModelName);
-            return new Dictionary<string, GatewayMemoryFact>(StringComparer.Ordinal);
-        }
-        catch (InvalidOperationException ex)
-        {
-            LogEmbeddingRetrievalFailed(logger, ex, targetId, model.ModelName);
-            return new Dictionary<string, GatewayMemoryFact>(StringComparer.Ordinal);
-        }
-        catch (IOException ex)
-        {
-            LogEmbeddingRetrievalFailed(logger, ex, targetId, model.ModelName);
-            return new Dictionary<string, GatewayMemoryFact>(StringComparer.Ordinal);
-        }
-        catch (Exception ex) when (IsRecoverableEmbeddingFailure(ex, cancellationToken))
-        {
-            LogEmbeddingRetrievalFailed(logger, ex, targetId, model.ModelName);
-            return new Dictionary<string, GatewayMemoryFact>(StringComparer.Ordinal);
-        }
-
-        if (generated.Count == 0)
-        {
-            return new Dictionary<string, GatewayMemoryFact>(StringComparer.Ordinal);
-        }
-
-        string modelKey = $"{provider.Id}:{model.ModelName}";
-        IReadOnlyList<AgentMemorySearchHit> hits = agentDefinitionStore.SearchMemoryEmbeddings(
-            storageLocatorKey,
-            modelKey,
-            generated[0].Vector.Span,
-            maxVectorFacts);
-        if (hits.Count == 0)
-        {
-            return new Dictionary<string, GatewayMemoryFact>(StringComparer.Ordinal);
-        }
-
-        var factsById = new Dictionary<string, GatewayMemoryFact>(StringComparer.Ordinal);
-        foreach (GatewayMemoryScope scope in scopes)
-        {
-            foreach (GatewayMemoryFact fact in memoryStore.List(scope.TargetType, scope.TargetId))
-            {
-                if (BelongsToActingUser(fact, actingUserId))
-                {
-                    factsById[fact.Id] = fact;
-                }
-            }
-        }
-
-        var ranked = new Dictionary<string, GatewayMemoryFact>(StringComparer.Ordinal);
-        foreach (AgentMemorySearchHit hit in hits)
-        {
-            if (factsById.TryGetValue(hit.FactId, out GatewayMemoryFact? fact))
-            {
-                ranked[hit.FactId] = fact;
-            }
-        }
-
-        return ranked;
+        using IDisposable? scope = Kautuka.NetworkAccess.Client.NetworkAccessContext.Current is null
+            ? Kautuka.NetworkAccess.Client.NetworkAccessContext.BeginScope(userId: owner, agentId: targetId, purpose: "memory-retrieval", service: "ai-model") : null;
+        using var generator = await aiClientFactory.TryCreateEmbeddingGeneratorAsync(profile.Provider.Id, profile.Provider.Type,
+            profile.Provider.Settings, profile.Model.ModelName, ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("Memory search model unavailable.");
+        var generated = await generator.GenerateAsync([profile.Query(query)], cancellationToken: ct).WaitAsync(ct).ConfigureAwait(false);
+        var vector = MemorySearchModel.UnitVector(generated.Single().Vector);
+        var hits = agentDefinitionStore.SearchMemoryEmbeddings(locator, profile.Key, vector, 1, owner);
+        return hits.Where(h => 1 - Math.Pow(1 - h.Score, 2) / 2 >= cutoff).Select(h => h.FactId).ToArray();
     }
-
-    private static bool BelongsToActingUser(GatewayMemoryFact fact, string? actingUserId)
-        => !string.IsNullOrWhiteSpace(actingUserId)
-            && string.Equals(fact.OwnerUserId, actingUserId, StringComparison.Ordinal);
 
     internal static bool IsEmbeddingRankingEnabled(bool embeddingsEnabled, string targetType, string? queryText)
         => embeddingsEnabled
@@ -207,20 +113,7 @@ internal sealed partial class ChatMemoryAssembler(
             fact.Title,
             fact.Content);
 
-    private static int GetScopeRank(string sourceScope)
-    {
-        _ = sourceScope;
-        return 0;
-    }
-
-    private static DateTimeOffset GetSortTimestamp(InjectedMemoryFact fact)
-        => DateTimeOffset.TryParse(fact.UpdatedAt, out DateTimeOffset parsed)
-            ? parsed
-            : DateTimeOffset.MinValue;
-
     [LoggerMessage(EventId = 163, Level = LogLevel.Debug, Message = "Embedding retrieval unavailable for agent {AgentId} using model {ModelName}; falling back to non-vector memory injection")]
     private static partial void LogEmbeddingRetrievalUnavailable(ILogger logger, string agentId, string modelName);
 
-    [LoggerMessage(EventId = 164, Level = LogLevel.Warning, Message = "Embedding retrieval failed for agent {AgentId} using model {ModelName}; falling back to non-vector memory injection")]
-    private static partial void LogEmbeddingRetrievalFailed(ILogger logger, Exception exception, string agentId, string modelName);
 }

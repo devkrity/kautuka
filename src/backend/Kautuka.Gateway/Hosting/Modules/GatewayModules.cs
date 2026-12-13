@@ -28,6 +28,7 @@ using Kautuka.Gateway.Infrastructure.Auth;
 using Kautuka.Gateway.Infrastructure.Catalog;
 using Kautuka.Gateway.Infrastructure.Channels;
 using Kautuka.Gateway.Infrastructure.Connectors;
+using Kautuka.Gateway.Infrastructure.Egress;
 using Kautuka.NetworkAccess.Client;
 
 using Mediator;
@@ -118,7 +119,6 @@ internal static class GatewaySecurityModule
         builder.Services.AddSingleton<IGatewayUserStore, GatewayUserStore>();
         builder.Services.AddHostedService<GatewayUserRolePrivilegesStartupSyncService>();
         builder.Services.AddSingleton<IGatewayAuthGuard, GatewayAuthGuard>();
-        builder.Services.AddHttpClient(HttpExternalIdentityClient.HttpClientName).AddHttpMessageHandler<NetworkAccessCheckHandler>();
         builder.Services.AddSingleton(static provider => ExternalLoginProviders.Create(
             provider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(),
             provider.GetRequiredService<ConnectorAuthEndpoint>(), provider.GetRequiredService<GatewayState>().SystemSettings));
@@ -139,6 +139,8 @@ internal static class GatewayCatalogModule
     {
         services.AddSingleton<IGatewaySettingsStore, GatewaySettingsStore>();
         services.AddSingleton<IGatewayCatalogStore, GatewayCatalogStore>();
+        services.AddSingleton<ConnectorUserEnablement>();
+        services.AddSingleton<IConnectorUserEnablement>(services => services.GetRequiredService<ConnectorUserEnablement>());
         services.AddSingleton<IGatewayHostedCatalogProvider, UpdateServiceHostedCatalogProvider>();
         services.AddSingleton<IGatewayHostedCatalogInstaller, GatewayHostedCatalogInstaller>();
         services.AddHostedService<BuiltInMcpPackageBootstrapService>();
@@ -147,7 +149,8 @@ internal static class GatewayCatalogModule
             ?? provider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Kautuka:ConnectorAuth:Host"]));
         services.AddSingleton(static provider => ConnectorAuthCatalog.Load(provider.GetRequiredService<IWebHostEnvironment>().ContentRootPath));
         services.AddSingleton<ConnectorOAuthSessionStore>();
-        services.AddSingleton(static provider => new ConnectorAuthorizationClient(provider.GetRequiredService<INetworkAccessChecker>()));
+        services.AddSingleton(static provider => new ConnectorAuthorizationClient(provider.GetRequiredService<INetworkAccessChecker>(),
+            outbound: provider.GetRequiredService<GatewayOutboundHttpTransport>()));
         services.AddSingleton<IConnectorRefreshTokenStore, CredentialsHostConnectorRefreshTokenStore>();
         services.AddSingleton<IBrokerMailCredentialStorage, CredentialsHostBrokerMailCredentialStorage>();
         services.AddSingleton<BrokerMailCredentialStore>();
@@ -158,11 +161,15 @@ internal static class GatewayCatalogModule
         services.AddSingleton<BrokerInstallationIdentityProvider>();
         services.AddSingleton(static provider => new BrokerInstallationRegistration(
             provider.GetRequiredService<BrokerInstallationIdentityProvider>(),
-            new HttpClient(new NetworkAccessCheckHandler(provider.GetRequiredService<INetworkAccessChecker>(), new SocketsHttpHandler { AllowAutoRedirect = false }), disposeHandler: true)));
+            new HttpClient(new NetworkAccessCheckHandler(provider.GetRequiredService<INetworkAccessChecker>(),
+                provider.GetRequiredService<GatewayOutboundHttpTransport>().CreateApplicationTransport()
+                    ?? new SocketsHttpHandler { AllowAutoRedirect = false }), disposeHandler: true)));
         services.AddSingleton(static provider => new BrokerHandoffClient(
             provider.GetRequiredService<BrokerInstallationIdentityProvider>(),
             provider.GetRequiredService<BrokerInstallationRegistration>(),
-            new HttpClient(new NetworkAccessCheckHandler(provider.GetRequiredService<INetworkAccessChecker>(), new SocketsHttpHandler { AllowAutoRedirect = false }), disposeHandler: true)));
+            new HttpClient(new NetworkAccessCheckHandler(provider.GetRequiredService<INetworkAccessChecker>(),
+                provider.GetRequiredService<GatewayOutboundHttpTransport>().CreateApplicationTransport()
+                    ?? new SocketsHttpHandler { AllowAutoRedirect = false }), disposeHandler: true)));
         services.AddSingleton<ConnectorOAuthService>();
         services.AddHostedService<BuiltInConnectorCatalogService>();
         services.AddHostedService<RemoteMcpPresetBootstrapService>();
@@ -190,7 +197,6 @@ internal static class GatewayExecutionModule
     {
         builder.Services.AddKautukaAiClients();
         builder.Services.AddKautukaMAF();
-        builder.Services.AddSingleton<IModelTurnOrdinalCounter, ModelTurnOrdinalCounter>();
         builder.Services.AddSingleton<IAgentChatService, AgentChatService>();
         builder.Services.AddSingleton<ISessionTitleService, SessionTitleService>();
         builder.Services.AddSingleton<IAgentFilePathAuthorizationService, AgentFilePathAuthorizationService>();
@@ -377,7 +383,8 @@ internal static class GatewayOperationsModule
     {
         services.AddHttpClient();
         services.ConfigureHttpClientDefaults(clientBuilder => clientBuilder
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })
+            .ConfigurePrimaryHttpMessageHandler(provider => provider.GetRequiredService<GatewayOutboundHttpTransport>().CreateApplicationTransport()
+                ?? new SocketsHttpHandler { AllowAutoRedirect = false })
             .AddHttpMessageHandler<NetworkAccessCheckHandler>());
         services.AddSingleton<IWorkspaceRuntimeTool, GrpcWorkspaceRuntimeTool>();
         services.AddSingleton<IWorkspaceUserIdentityResolver, GatewayWorkspaceUserIdentityResolver>();
@@ -387,7 +394,8 @@ internal static class GatewayOperationsModule
             provider.GetRequiredService<IGatewayMemoryStore>(),
             provider.GetRequiredService<IAgentDefinitionStore>(),
             provider.GetRequiredService<IConfiguration>(),
-            provider.GetRequiredService<IWorkspaceRuntimeTool>()));
+            provider.GetRequiredService<IWorkspaceRuntimeTool>(),
+            provider.GetRequiredService<ConnectorAuthCatalog>()));
     }
 
     public static void MapEndpoints(WebApplication app)

@@ -13,6 +13,7 @@ export function useOrganizationTab() {
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<OrganizationSettingsEntry>({ name: null, industry: null });
   const [dirty, setDirty] = useState(false);
+  const [error, setError] = useState('');
 
   const load = async () => {
     setLoading(true);
@@ -22,7 +23,7 @@ export function useOrganizationTab() {
       setOrganization(org);
       setDraft(org);
     } catch (err) {
-      toast.error(apiError(err));
+      setError(apiError(err));
     } finally {
       setLoading(false);
     }
@@ -33,16 +34,20 @@ export function useOrganizationTab() {
   }, []);
 
   const patch = (updates: Partial<OrganizationSettingsEntry>) => {
+    setError('');
     setDraft((prev) => ({ ...prev, ...updates }));
     setDirty(true);
   };
 
   const save = async () => {
     setSaving(true);
+    setError('');
     try {
       const res = await settingsAdmin.saveOrganization({
         name: draft.name?.trim() || null,
         industry: draft.industry?.trim() || null,
+        ...(draft.locale !== organization.locale ? { locale: draft.locale } : {}),
+        ...(draft.timeZone !== organization.timeZone ? { timeZone: draft.timeZone } : {}),
       });
       const org = res.data.organization;
       setOrganization(org);
@@ -50,11 +55,11 @@ export function useOrganizationTab() {
       setDirty(false);
       toast.success('Organization settings saved.');
     } catch (err) {
-      toast.error(apiError(err));
+      setError(apiError(err));
     } finally {
       setSaving(false);
     }
   };
 
-  return { organization, draft, loading, saving, dirty, patch, save };
+  return { organization, draft, loading, saving, dirty, patch, save, error };
 }

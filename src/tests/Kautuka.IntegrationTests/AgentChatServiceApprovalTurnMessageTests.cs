@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 using Kautuka.Gateway.Domain.Execution;
 
 using Microsoft.Extensions.AI;
@@ -134,7 +132,7 @@ public sealed class AgentChatServiceApprovalTurnMessageTests
             "roll a d100, then set the patio lights",
             response,
             NullLogger.Instance,
-            resultCompletesExistingToolCall: true);
+            openToolCallIds: new HashSet<string>(StringComparer.Ordinal) { response.ToolCallId });
 
         Assert.Equal(2, messages.Count);
         Assert.Equal(ChatRole.User, messages[0].Role);
@@ -164,7 +162,7 @@ public sealed class AgentChatServiceApprovalTurnMessageTests
             string.Empty,
             response,
             NullLogger.Instance,
-            resultCompletesExistingToolCall: true);
+            openToolCallIds: new HashSet<string>(StringComparer.Ordinal) { response.ToolCallId });
 
         ChatMessage message = Assert.Single(messages);
         Assert.Equal(ChatRole.Tool, message.Role);
@@ -174,56 +172,14 @@ public sealed class AgentChatServiceApprovalTurnMessageTests
     }
 
     [Fact]
-    public void SessionHistoryContainsToolCallIdFindsMatchingFunctionCall()
+    public void OnlyAnUnansweredTypedFunctionCallCanOwnAResult()
     {
-        using JsonDocument document = JsonDocument.Parse("""
-            {
-              "stateBag": {
-                "InMemoryChatHistoryProvider": {
-                  "messages": [
-                    {
-                      "role": "assistant",
-                      "contents": [
-                        {
-                          "$type": "functionCall",
-                          "callId": "call-agent-tool-1",
-                          "name": "invoke_agent_roller"
-                        }
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-            """);
-
-        Assert.True(AgentChatService.SessionHistoryContainsToolCallId(document.RootElement, "call-agent-tool-1"));
-    }
-
-    [Fact]
-    public void SessionHistoryContainsToolCallIdDoesNotTreatAnyHistoryAsMatch()
-    {
-        using JsonDocument document = JsonDocument.Parse("""
-            {
-              "stateBag": {
-                "InMemoryChatHistoryProvider": {
-                  "messages": [
-                    {
-                      "role": "user",
-                      "contents": [
-                        {
-                          "$type": "text",
-                          "text": "roll a d100"
-                        }
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-            """);
-
-        Assert.False(AgentChatService.SessionHistoryContainsToolCallId(document.RootElement, "call-agent-tool-1"));
+        ChatMessage call = new(ChatRole.Assistant, [new FunctionCallContent("call-1", "lookup")]);
+        ChatMessage completed = new(ChatRole.Tool, [new FunctionResultContent("call-1", "done")]);
+        ChatMessage userText = new(ChatRole.User, "call-1");
+        Assert.Contains("call-1", AgentChatService.ReadOpenToolCallIds([call]));
+        Assert.Empty(AgentChatService.ReadOpenToolCallIds([call, completed, userText]));
+        Assert.Contains("call-1", AgentChatService.ReadOpenToolCallIds([call, completed, userText, call]));
     }
 
     [Fact]

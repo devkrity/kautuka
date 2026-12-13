@@ -14,6 +14,7 @@ internal enum AgentRuntimeError
     ProviderNotFound,
     ProviderUnavailable,
     ClientCreationFailed,
+    InitializationFailed,
 }
 
 internal sealed class AgentRuntime(
@@ -28,10 +29,13 @@ internal sealed class AgentRuntime(
     string superExecMode,
     bool sandboxEnabled,
     EffectiveRunBehavior effectiveBehavior,
-    bool requireApprovalForAllTools)
+    bool requireApprovalForAllTools,
+    bool captureMessageContent = false)
 {
     public AIAgent Agent { get; } = agent;
     public AgentSession Session { get; } = session;
+    internal InMemoryChatHistoryProvider HistoryProvider { get; } = agent.GetService<InMemoryChatHistoryProvider>()
+        ?? throw new InvalidOperationException("The helper agent did not expose its configured history provider.");
     internal string SessionId { get; } = sessionId;
     internal string AgentId { get; } = agentId;
     internal string AgentName { get; } = agentName;
@@ -43,6 +47,7 @@ internal sealed class AgentRuntime(
     internal string SuperExecMode { get; } = superExecMode;
     internal bool SandboxEnabled { get; } = sandboxEnabled;
     internal EffectiveRunBehavior EffectiveBehavior { get; } = effectiveBehavior;
+    internal bool CaptureMessageContent { get; } = captureMessageContent;
     internal bool RequireApprovalForAllTools { get; } = requireApprovalForAllTools;
 }
 

@@ -33,6 +33,6 @@
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "@devkrity/narad-spec": "0.1.0",
-    "lefthook": "2.2.2"
+    "lefthook": "2.2.4"
   }
 }

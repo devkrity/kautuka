@@ -5,6 +5,8 @@ import { Input } from '@/components/ui/input';
 
 interface PersonaDefinitionsSectionProps {
   companyName?: string;
+  categories?: string;
+  onCategoriesChange?: (value: string) => void;
   styles: string;
   tones: string;
   verbosityLevels: string;
@@ -18,6 +20,8 @@ interface PersonaDefinitionsSectionProps {
 }
 
 export function PersonaDefinitionsSection({
+  categories,
+  onCategoriesChange,
   companyName,
   styles,
   tones,
@@ -40,6 +44,7 @@ export function PersonaDefinitionsSection({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {onCategoriesChange && <div><label htmlFor="persona-categories">Categories</label><Input id="persona-categories" value={categories ?? 'general'} onChange={event => onCategoriesChange(event.target.value)} /><p className="text-xs text-muted-foreground">Labels for organizing helpers. They do not change permissions or response variety.</p></div>}
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {typeof companyName === 'string' && onCompanyNameChange ? (
             <div className="md:col-span-2">

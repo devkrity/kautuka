@@ -1,5 +1,7 @@
 using System.Threading.Channels;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Domain.Memory;
 
 internal enum AgentMemoryEmbeddingOperation
@@ -47,57 +49,81 @@ internal sealed partial class AgentMemoryEmbeddingReconciliationService(
     IAgentDefinitionStore agentDefinitionStore,
     IAgentMemoryEmbeddingService embeddingService,
     IPlatformConfigurationProvider configProvider,
-    ILogger<AgentMemoryEmbeddingReconciliationService> logger) : BackgroundService
+    ILogger<AgentMemoryEmbeddingReconciliationService> logger,
+    KautukaAiClientFactory aiClientFactory) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await ReconcileAsync(stoppingToken).ConfigureAwait(false);
-        using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
-        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        try
         {
-            await ReconcileAsync(stoppingToken).ConfigureAwait(false);
+            do
+            {
+                await ReconcileAsync(stoppingToken).ConfigureAwait(false);
+            } while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Normal host shutdown.
         }
     }
+
+    private DateTimeOffset lastSweep;
 
     internal async Task ReconcileAsync(CancellationToken cancellationToken)
     {
-        if (!configProvider.GetCurrent().Memory.EmbeddingsEnabled)
+        var settings = configProvider.GetCurrent().Memory;
+        var profile = MemorySearchModel.Resolve(state, settings);
+        if (profile is null) return;
+        bool sameProfile = settings.EmbeddingIndexKey == profile.Key;
+        if (sameProfile && settings.EmbeddingStatus == "ready" && DateTimeOffset.UtcNow - lastSweep < TimeSpan.FromHours(1)) return;
+        double cutoff = sameProfile ? settings.EmbeddingCutoff : 2;
+        try
         {
-            return;
-        }
-
-        foreach ((string agentId, string storageLocator) in state.AgentStorageLocators.ToArray())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            GatewayMemoryFact[] facts = [.. state.MemoryStore.List("agent", agentId)];
-            HashSet<string> authoritativeIds = facts.Select(static fact => fact.Id).ToHashSet(StringComparer.Ordinal);
-            IReadOnlyDictionary<string, AgentMemoryEmbeddingState> existing = agentDefinitionStore.ListMemoryEmbeddingStates(storageLocator);
-            foreach (string existingId in existing.Keys)
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromMinutes(5));
+            if (!sameProfile || cutoff > 1 || settings.EmbeddingStatus == "unavailable")
             {
-                if (!authoritativeIds.Contains(existingId))
-                {
-                    agentDefinitionStore.DeleteMemoryEmbedding(storageLocator, existingId);
-                }
+                using var scope = Kautuka.NetworkAccess.Client.NetworkAccessContext.BeginScope(userId: "system",
+                    agentId: "gateway", purpose: "memory-embedding", service: "ai-model");
+                using var generator = await aiClientFactory.TryCreateEmbeddingGeneratorAsync(profile.Provider.Id, profile.Provider.Type,
+                    profile.Provider.Settings, profile.Model.ModelName, timeout.Token).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException("Memory search model unavailable.");
+                if (!sameProfile || cutoff > 1)
+                    cutoff = await profile.CalibrateAsync(generator, timeout.Token).ConfigureAwait(false);
+                else
+                    await generator.GenerateAsync([profile.Query("connection check")], cancellationToken: timeout.Token).ConfigureAwait(false);
             }
-
-            string? expectedModelKey = ResolveModelKey(agentId);
-            GatewayMemoryFact[] missingOrStale = [.. facts.Where(fact =>
-                !existing.TryGetValue(fact.Id, out AgentMemoryEmbeddingState? embedding)
-                || !string.Equals(embedding.UpdatedAt, fact.UpdatedAt, StringComparison.Ordinal)
-                || (expectedModelKey is not null && !string.Equals(embedding.ModelKey, expectedModelKey, StringComparison.Ordinal)))];
-            await embeddingService.PersistFactsAsync("agent", agentId, missingOrStale, cancellationToken).ConfigureAwait(false);
-            LogReconciled(logger, agentId, facts.Length, missingOrStale.Length);
+            profile.Publish(state, "building", cutoff);
+            foreach (var (agent, locator) in state.AgentStorageLocators.ToArray())
+            {
+                var facts = state.MemoryStore.List("agent", agent);
+                var existing = agentDefinitionStore.ListMemoryEmbeddingStates(locator);
+                var ids = facts.Select(f => f.Id).ToHashSet(StringComparer.Ordinal);
+                foreach (var id in existing.Keys.Where(id => !ids.Contains(id)))
+                    agentDefinitionStore.DeleteMemoryEmbedding(locator, id);
+                var stale = facts.Where(f => !existing.TryGetValue(f.Id, out var indexed)
+                    || indexed.ModelKey != profile.Key || indexed.UpdatedAt != f.UpdatedAt).ToArray();
+                foreach (var batch in stale.Chunk(32))
+                {
+                    if (MemorySearchModel.Resolve(state, configProvider.GetCurrent().Memory)?.Key != profile.Key) return;
+                    await embeddingService.PersistFactsAsync("agent", agent, batch, timeout.Token).ConfigureAwait(false);
+                    var written = agentDefinitionStore.ListMemoryEmbeddingStates(locator);
+                    if (batch.Any(f => !written.TryGetValue(f.Id, out var entry) || entry.ModelKey != profile.Key))
+                        throw new InvalidOperationException("Memory index could not be prepared.");
+                }
+                LogReconciled(logger, agent, facts.Count, stale.Length);
+            }
+            if (MemorySearchModel.Resolve(state, configProvider.GetCurrent().Memory)?.Key == profile.Key)
+                profile.Publish(state, "ready", cutoff);
+            lastSweep = DateTimeOffset.UtcNow;
         }
-    }
-
-    private string? ResolveModelKey(string agentId)
-    {
-        if (!state.Agents.TryGetValue(agentId, out GatewayAgent? agent)
-            || !state.Models.TryGetValue(agent.ModelId, out GatewayModel? model))
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            return null;
+            if (MemorySearchModel.Resolve(state, configProvider.GetCurrent().Memory)?.Key == profile.Key)
+                profile.Publish(state, "unavailable", cutoff);
+            GatewayFailureDiagnostics.Record(logger, "memory.index", ex, profile.Model.Id);
         }
-        return $"{model.ProviderId}:{model.ModelName}";
     }
 
     [LoggerMessage(EventId = 172, Level = LogLevel.Information, Message = "Reconciled memory embeddings for agent {AgentId}; authoritativeFactCount={FactCount}, refreshedCount={RefreshedCount}")]
@@ -107,7 +133,8 @@ internal sealed partial class AgentMemoryEmbeddingReconciliationService(
 internal sealed partial class AgentMemoryEmbeddingDispatcherService(
     IAgentMemoryEmbeddingQueue queue,
     IAgentMemoryEmbeddingService embeddingService,
-    ILogger<AgentMemoryEmbeddingDispatcherService> logger) : BackgroundService
+    ILogger<AgentMemoryEmbeddingDispatcherService> logger,
+    GatewayState? state = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -133,7 +160,8 @@ internal sealed partial class AgentMemoryEmbeddingDispatcherService(
                 catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
                     // Provider timeouts arrive as TaskCanceledException; do not stop the host.
-                    LogEmbeddingWorkFailed(logger, ex, work.Operation, work.Fact.Id, work.Fact.TargetId);
+                    GatewayFailureDiagnostics.Record(logger, "memory.embedding-work", ex, work.Fact.Id,
+                        GatewayFailureDiagnostics.CaptureEnabled(state?.SystemSettings.CaptureMessageContent ?? false));
                 }
             }
         }
@@ -142,8 +170,6 @@ internal sealed partial class AgentMemoryEmbeddingDispatcherService(
         }
     }
 
-    [LoggerMessage(EventId = 170, Level = LogLevel.Warning, Message = "Embedding reconciliation failed for {Operation} on fact {FactId} for agent {AgentId}")]
-    private static partial void LogEmbeddingWorkFailed(ILogger logger, Exception exception, AgentMemoryEmbeddingOperation operation, string factId, string agentId);
 
     [LoggerMessage(EventId = 171, Level = LogLevel.Warning, Message = "Embedding reconciliation skipped unknown operation {Operation} for fact {FactId} on agent {AgentId}")]
     private static partial void LogUnknownOperation(ILogger logger, AgentMemoryEmbeddingOperation operation, string factId, string agentId);

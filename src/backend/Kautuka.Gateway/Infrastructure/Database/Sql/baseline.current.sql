@@ -67,6 +67,13 @@ CREATE TABLE mcp_servers (
             healthcheck_url                TEXT NULL,
             healthcheck_interval_milliseconds INTEGER NULL
         , runtime_artifact_type TEXT NULL, runtime_artifact_source_digest TEXT NULL, runtime_artifact_build_status TEXT NULL, mcp_protocol_version TEXT NULL);
+CREATE TABLE connector_user_enablement (
+    user_id TEXT NOT NULL REFERENCES runtime_users(user_id) ON DELETE CASCADE,
+    connector_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    PRIMARY KEY (user_id, connector_id)
+);
+CREATE INDEX idx_connector_user_enablement_connector ON connector_user_enablement(connector_id);
 CREATE TABLE skills (
             id                   TEXT PRIMARY KEY,
             name                 TEXT NOT NULL,
@@ -188,6 +195,14 @@ CREATE TABLE maf_sessions (
         );
 CREATE INDEX idx_maf_sessions_entity
             ON maf_sessions(entityId, entityType);
+CREATE TABLE maf_session_context (
+    session_id TEXT PRIMARY KEY REFERENCES maf_sessions(session_id) ON DELETE CASCADE,
+    text_tokens INTEGER NULL,
+    image_count INTEGER NULL,
+    pdf_pages INTEGER NULL,
+    prompt_tokens INTEGER NULL,
+    auto_suspended INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE model_capability_profiles (
             profileKey         TEXT    PRIMARY KEY,
             provider_id         TEXT    NOT NULL,
@@ -610,6 +625,9 @@ CREATE TABLE memory_extraction_jobs (
 );
 CREATE INDEX idx_memory_extraction_jobs_due
     ON memory_extraction_jobs(status,next_attempt_at,lease_expires_at);
+CREATE TABLE memory_extraction_raw_capture (
+    job_id TEXT PRIMARY KEY REFERENCES memory_extraction_jobs(id) ON DELETE CASCADE
+);
 CREATE TABLE usage_staging (
     id TEXT PRIMARY KEY,
     run_id TEXT NOT NULL UNIQUE,

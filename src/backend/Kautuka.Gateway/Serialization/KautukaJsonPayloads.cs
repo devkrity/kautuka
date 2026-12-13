@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
+using Kautuka.Gateway.Domain.Runtime;
+
 namespace Kautuka.Gateway.Serialization;
 
 internal sealed record GatewaySlackPairingStatusResponse(bool Paired, string? Reason);
@@ -222,6 +224,8 @@ internal sealed class GatewayAgentSkillAttachmentPayload
     public string SkillId { get; init; } = string.Empty;
 
     public string Mode { get; init; } = "disabled";
+
+    public string? Context { get; init; }
 }
 
 internal sealed class GatewayAgentSessionPayload
@@ -377,6 +381,8 @@ internal sealed class GatewayAgentUpsertRequest
     public GatewayAgentToolExposurePayload? ToolExposure { get; init; }
 
     public GatewayAgentRuntimePayload? Runtime { get; init; }
+    public string[]? AcknowledgedNotices { get; init; }
+
 }
 
 internal sealed class GatewayUserRoleUpdateRequest
@@ -614,7 +620,8 @@ internal sealed record GatewayAgentListItem(
     string OwnerUserId,
     GatewayAgentRuntimePayload? Runtime = null,
     string[]? CallerAgentIds = null,
-    long Revision = 0);
+    long Revision = 0,
+    string[]? Notices = null, bool CanAcknowledgeNotices = false);
 
 internal sealed record GatewayAgentsResponse(GatewayAgentListItem[] Agents);
 
@@ -659,7 +666,6 @@ internal sealed record GatewayAgentToolPolicyProjectionResponse(
     GatewayToolPolicyCategoryProjection[] Categories);
 
 internal sealed record GatewayObservabilitySettingsPayload(
-    bool IncludeBinaryContent,
     bool CaptureMessageContent);
 
 internal sealed record GatewayUpdateSettingsPayload(
@@ -676,7 +682,8 @@ internal sealed record GatewayRuntimeLimitsSettingsPayload(
     string HitlExpiryAction,
     bool AllowMultipleToolCalls = true,
     bool AllowConcurrentInvocation = false,
-    int MaxParallelTools = 0);
+    int MaxParallelTools = 0,
+    int MalformedToolCallRetries = RuntimeSettingKeys.DefaultMalformedToolCallRetries);
 
 internal sealed record GatewaySystemSettingsPayload(
     string LogLevel,
@@ -695,7 +702,7 @@ internal sealed record GatewaySandboxSettingsPayload(
     string? Image,
     int DefaultCpus,
     string? DefaultMemory,
-    int DefaultTimeout);
+    int DefaultTimeout, IReadOnlyDictionary<string, string>? ContainerEnvironment = null, string[]? Notices = null);
 
 internal sealed record GatewayDocumentIngestionSettingsPayload(
     bool Enabled,
@@ -721,21 +728,21 @@ internal sealed record GatewayAdvancedSettingsResponse(
     JsonObject PersonaDefinitions,
     GatewayProviderPathPolicySettingsResponse ProviderPathPolicy,
     GatewayMemorySettingsResponse Memory,
-    GatewayProviderCatalogItem[] ProviderTypeCatalog);
+    GatewayProviderCatalogItem[] ProviderTypeCatalog,
+    JsonObject? HelperSetup = null);
 
-internal sealed record GatewayOrganizationSettingsPayload(string? Name, string? Industry);
+internal sealed record GatewayOrganizationSettingsPayload(string? Name, string? Industry, string Locale = "en-US", string TimeZone = "");
 
 internal sealed record GatewayOrganizationSettingsResponse(GatewayOrganizationSettingsPayload Organization);
 
 internal sealed record GatewayProviderPathPolicySettingsResponse(
-    double ToolNativePromotionThreshold,
     int ToolMinObservations,
     double ToolNativeDemotionThreshold,
     double StructuredJsonStrictPromotionThreshold,
     int StructuredJsonMinObservations,
     double VisionEnableThreshold,
     int ObservationDecayWindowDays,
-    bool ProviderPathFallbackModeEnabled);
+    bool ResponseCompatibilityEnabled);
 
 internal sealed record GatewayMemorySettingsResponse(
     bool EmbeddingsEnabled,
@@ -743,7 +750,15 @@ internal sealed record GatewayMemorySettingsResponse(
     double FactInjectThreshold,
     int MaxInjectedFacts,
     int InjectionTokenBudget,
-    string? SessionCompactionModelId);
+    int CompactionImageTokens,
+    int CompactionPdfPageTokens,
+    int CompactionDefaultWindowTokens,
+    int CompactionAutoTimeoutSeconds,
+    int CompactionAutoRequestLimit,
+    int CompactionRecentExchanges,
+    int CompactionSummaryTokens,
+    string? SessionCompactionModelId,
+    int? NoteLength = null, string? NoteCategories = null, string? EmbeddingModelId = null, string? EmbeddingStatus = null);
 
 internal sealed record GatewayProviderCatalogItem(
     string Type,
@@ -876,7 +891,9 @@ internal sealed record GatewayConnectorListItem(
     string? McpProtocolVersion = null,
     RemoteMcpCredential[]? Credentials = null,
     RemoteMcpHeader[]? HttpHeaders = null,
-    bool RequiresCredentialReentry = false);
+    bool RequiresCredentialReentry = false,
+    bool? DefaultEnabled = null,
+    bool UsesCredentials = false, string[]? Notices = null);
 
 internal sealed record GatewayConnectorsResponse(GatewayConnectorListItem[] Connectors);
 
@@ -963,7 +980,8 @@ internal sealed record GatewayMemoryFactPayload(
     string UpdatedAt,
     string? SessionId);
 
-internal sealed record GatewayMemoriesResponse(GatewaySession[] Sessions, GatewayMemoryFactPayload[] Facts);
+internal sealed record SkippedMemoryExtraction(string? SessionId, int Count);
+internal sealed record GatewayMemoriesResponse(GatewaySession[] Sessions, GatewayMemoryFactPayload[] Facts, SkippedMemoryExtraction[]? SkippedExtractions = null);
 
 internal sealed record GatewayChatRunResponse(
     string Response,
@@ -972,9 +990,11 @@ internal sealed record GatewayChatRunResponse(
     GatewayMetrics Metrics,
     GatewayRunState? Run = null);
 
+internal sealed record ProviderTestTarget(string Host, int Port);
 internal sealed record GatewayProviderTestResponse(
     bool Success,
-    string Message);
+    string Message,
+    ProviderTestTarget? ConfirmationTarget = null);
 
 internal sealed record CredentialCollectionResponse(
     string Scope,

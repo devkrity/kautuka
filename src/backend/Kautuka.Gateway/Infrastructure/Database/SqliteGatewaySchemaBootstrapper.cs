@@ -244,16 +244,41 @@ internal static class SqliteGatewaySchemaBootstrapper
     private static void ApplyCompatibleUpgrades(SqliteConnection connection)
     {
         UpgradeMcpServers(connection);
+        EnsureObject(connection, "table", "memory_extraction_raw_capture", """
+            CREATE TABLE memory_extraction_raw_capture (
+                job_id TEXT PRIMARY KEY REFERENCES memory_extraction_jobs(id) ON DELETE CASCADE
+            )
+            """);
         Domain.Stores.ToolApprovalSchemaCompat.EnsureAgentDefinitionRevisionColumn(connection);
         EnsureHitlStatsIndexes(connection);
         MovePreviousWorkflowJournalToCurrent(connection);
         EnsureWorkflowTables(connection);
+        EnsureObject(connection, "table", "maf_session_context", """
+            CREATE TABLE maf_session_context (
+                session_id TEXT PRIMARY KEY REFERENCES maf_sessions(session_id) ON DELETE CASCADE,
+                text_tokens INTEGER NULL,
+                image_count INTEGER NULL,
+                pdf_pages INTEGER NULL,
+                prompt_tokens INTEGER NULL,
+                auto_suspended INTEGER NOT NULL DEFAULT 0
+            )
+            """);
         Domain.Stores.ToolApprovalSchemaCompat.EnsureWorkflowReviewColumns(connection);
         Domain.Stores.ToolApprovalSchemaCompat.EnsureToolExecutionColumns(connection);
         Domain.Channels.ChannelInteractionSchemaCompat.EnsureInteractionGroupColumn(connection);
         SqliteGatewaySchemaSeeder.EnsureBuiltinProviderCatalogRows(connection, transaction: null);
         Domain.Stores.ExternalLoginSchemaCompat.EnsureIdentityColumns(connection);
         EnsureExternalLoginTables(connection);
+        EnsureObject(connection, "table", "connector_user_enablement", """
+            CREATE TABLE connector_user_enablement (
+                user_id TEXT NOT NULL REFERENCES runtime_users(user_id) ON DELETE CASCADE,
+                connector_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+                enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+                PRIMARY KEY (user_id, connector_id)
+            )
+            """);
+        EnsureObject(connection, "index", "idx_connector_user_enablement_connector",
+            "CREATE INDEX idx_connector_user_enablement_connector ON connector_user_enablement(connector_id)");
         Domain.Stores.ExternalLoginSchemaCompat.EnsureInviteColumns(connection);
         string? schemaId = ReadGatewaySchemaId(connection);
         if (!string.Equals(schemaId, SchemaId, StringComparison.Ordinal)

@@ -91,6 +91,9 @@ internal interface IGatewayApprovalStore
     /// </summary>
     GatewayToolApprovalRequest? GetDecidedByRunToolAndArguments(string runId, string toolName, string? argumentsJson);
 
+    bool HasPendingToolApproval(string sessionId)
+        => ListBySession(sessionId).Concat(ListByOuterSession(sessionId)).Any(request => request.Kind == "tool" && request.Decision is null);
+
     /// <summary>Returns all requests for a given session, ordered by requested_at.</summary>
     IReadOnlyList<GatewayToolApprovalRequest> ListBySession(string sessionId);
 

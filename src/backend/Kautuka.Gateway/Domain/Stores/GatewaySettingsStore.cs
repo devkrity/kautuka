@@ -1,9 +1,11 @@
+using Kautuka.Gateway.Domain.Connectors;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Grpc.Core;
 
+using MemorySearchModel = Kautuka.Gateway.Domain.Memory.MemorySearchModel;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Infrastructure.Updates;
 using Kautuka.UpdateService.Protos;
@@ -55,12 +57,13 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         string releaseChannel = state.SystemSettings.ReleaseChannel;
         string locale = state.SystemSettings.Locale;
         string timeZone = state.SystemSettings.TimeZone;
-        bool includeBinaryContent = state.SystemSettings.IncludeBinaryContent;
         bool captureMessageContent = state.SystemSettings.CaptureMessageContent;
         string? sandboxImage = state.SystemSettings.SandboxImage;
         int sandboxCpus = state.SystemSettings.SandboxDefaultCpus;
         string? sandboxMemory = state.SystemSettings.SandboxDefaultMemory;
         int sandboxTimeout = state.SystemSettings.SandboxDefaultTimeout;
+        IReadOnlyDictionary<string, string> sandboxEnvironment = configurationProvider.GetCurrent().Kautuka.Sandbox.ContainerEnvironment;
+        bool sandboxEnvironmentChanged = false;
         bool documentIngestionEnabled = state.SystemSettings.DocumentIngestionEnabled;
         string documentIngestionInternalParserConnectorId = state.SystemSettings.DocumentIngestionInternalParserConnectorId;
         string documentIngestionInternalParserToolName = state.SystemSettings.DocumentIngestionInternalParserToolName;
@@ -75,6 +78,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         bool allowMultipleToolCalls = state.SystemSettings.AllowMultipleToolCalls;
         bool allowConcurrentInvocation = state.SystemSettings.AllowConcurrentInvocation;
         int maxParallelTools = state.SystemSettings.MaxParallelTools;
+        int malformedToolCallRetries = state.SystemSettings.MalformedToolCallRetries;
 
         if (body.TryGetProperty("system", out JsonElement system) && system.ValueKind == JsonValueKind.Object)
         {
@@ -88,15 +92,16 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
 
             if (system.TryGetProperty("observability", out JsonElement observability) && observability.ValueKind == JsonValueKind.Object)
             {
-                includeBinaryContent = observability.GetBoolProperty("includeBinaryContent", includeBinaryContent);
                 captureMessageContent = observability.GetBoolProperty("captureMessageContent", captureMessageContent);
             }
 
             if (system.TryGetProperty("runtimeGrounding", out JsonElement runtimeGrounding)
                 && runtimeGrounding.ValueKind == JsonValueKind.Object)
             {
-                locale = ValidateLocale(runtimeGrounding.GetStringProperty("locale", locale));
-                timeZone = ValidateTimeZone(runtimeGrounding.GetStringProperty("timeZone", timeZone));
+                string requestedLocale = runtimeGrounding.GetStringProperty("locale", locale);
+                if (requestedLocale != locale) locale = ValidateLocale(requestedLocale);
+                string requestedZone = runtimeGrounding.GetStringProperty("timeZone", timeZone);
+                if (requestedZone != timeZone) timeZone = ValidateTimeZone(requestedZone);
             }
 
             if (system.TryGetProperty("runtimeLimits", out JsonElement runtimeLimits)
@@ -113,6 +118,8 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
                     "allowConcurrentInvocation", allowConcurrentInvocation);
                 maxParallelTools = RuntimeSettingKeys.ClampMaxParallelTools(
                     runtimeLimits.GetIntProperty("maxParallelTools", maxParallelTools));
+                malformedToolCallRetries = RuntimeSettingKeys.ClampMalformedToolCallRetries(
+                    runtimeLimits.GetIntProperty("malformedToolCallRetries", malformedToolCallRetries));
             }
         }
 
@@ -124,6 +131,26 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
                 sandboxCpus = sandbox.GetIntProperty("defaultCpus", sandboxCpus);
                 sandboxMemory = sandbox.GetNullableStringProperty("defaultMemory") ?? sandboxMemory;
                 sandboxTimeout = sandbox.GetIntProperty("defaultTimeout", sandboxTimeout);
+                if (sandbox.TryGetProperty("containerEnvironment", out JsonElement environment))
+                {
+                    if (environment.ValueKind != JsonValueKind.Object)
+                        throw new ArgumentException("Sandbox settings need names and text values. " + ConnectorEnvironmentKeyPolicy.SandboxSettingsLocation + " Use NAME=value entries in Sandbox environment settings.");
+                    var validated = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (JsonProperty entry in environment.EnumerateObject())
+                    {
+                        string? value = entry.Value.ValueKind == JsonValueKind.String ? entry.Value.GetString() : null;
+                        string? error = ConnectorEnvironmentKeyPolicy.SandboxSettingError(entry.Name, value);
+                        bool unchanged = (entry.Value.ValueKind is JsonValueKind.String or JsonValueKind.Null)
+                            && sandboxEnvironment.TryGetValue(entry.Name, out string? existingValue)
+                            && string.Equals(existingValue, value, StringComparison.Ordinal);
+                        if (error is not null && !unchanged) throw new ArgumentException(error);
+                        validated[entry.Name] = value!;
+                    }
+                    sandboxEnvironmentChanged = validated.Count != sandboxEnvironment.Count
+                        || validated.Any(entry => !sandboxEnvironment.TryGetValue(entry.Key, out string? previous)
+                            || !string.Equals(previous, entry.Value, StringComparison.Ordinal));
+                    sandboxEnvironment = validated;
+                }
             }
 
             if (kautuka.TryGetProperty("documentIngestion", out JsonElement documentIngestion)
@@ -172,7 +199,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ReleaseChannel = releaseChannel,
             Locale = locale,
             TimeZone = timeZone,
-            IncludeBinaryContent = includeBinaryContent,
             CaptureMessageContent = captureMessageContent,
             WorkspaceBaseRoot = WorkspaceHostRootPolicy.ResolveWorkspaceBaseRoot(configuration, configuredBaseRoot: null),
             SandboxImage = sandboxImage,
@@ -193,6 +219,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             AllowMultipleToolCalls = allowMultipleToolCalls,
             AllowConcurrentInvocation = allowConcurrentInvocation,
             MaxParallelTools = maxParallelTools,
+            MalformedToolCallRetries = malformedToolCallRetries,
         };
 
         state.PersistRawSettingsAuthoritatively(new Dictionary<string, string>(StringComparer.Ordinal)
@@ -201,7 +228,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ["system.locale"] = locale,
             ["system.time_zone"] = timeZone,
             ["updates.release_channel"] = releaseChannel,
-            ["system.observability.include_binary_content"] = includeBinaryContent ? "true" : "false",
             ["system.observability.capture_message_content"] = captureMessageContent ? "true" : "false",
             ["infra.sandbox.image"] = sandboxImage ?? string.Empty,
             ["infra.sandbox.default_cpus"] = sandboxCpus.ToString(CultureInfo.InvariantCulture),
@@ -221,11 +247,19 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ["runtime.allow_multiple_tool_calls"] = allowMultipleToolCalls ? "true" : "false",
             ["runtime.allow_concurrent_invocation"] = allowConcurrentInvocation ? "true" : "false",
             ["runtime.max_parallel_tools"] = maxParallelTools.ToString(CultureInfo.InvariantCulture),
-        });
+            [RuntimeSettingKeys.MalformedToolCallRetries] = malformedToolCallRetries.ToString(CultureInfo.InvariantCulture),
+        }, sandboxEnvironmentChanged ? new Dictionary<string, string>
+        {
+            ["infra.sandbox.container_env_json"] = JsonSerializer.Serialize(new Dictionary<string, string>(sandboxEnvironment), KautukaJsonContext.Default.DictionaryStringString),
+        } : null);
 
+        if (sandboxEnvironmentChanged)
+        {
+            state.SandboxEnvironmentNotices.Clear();
+            state.SandboxEnvironmentNotices.AddRange(sandboxEnvironment.Select(pair => ConnectorEnvironmentKeyPolicy.SandboxSettingError(pair.Key, pair.Value)).OfType<string>());
+        }
         state.SystemSettings = newSettings;
-        GenAiTelemetryEnvironment.ApplyCaptureMessageContent(captureMessageContent);
-        logLevelSwitch.SetLevel(KautukaLogLevelSwitch.Parse(logLevel, LogLevel.Warning));
+        logLevelSwitch.SetLevel(KautukaLogLevelSwitch.Parse(logLevel, LogLevel.Debug));
         await desiredStatePublisher.TryPublishCurrentAsync("system-settings-save", cancellationToken).ConfigureAwait(false);
     }
 
@@ -234,16 +268,10 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         state.PersistRawSettingsAuthoritatively(BuildProviderPathPolicyRawSettings(body));
     }
 
-    public void SaveMemorySettings(JsonElement body)
-    {
-        state.PersistRawSettingsAuthoritatively(BuildMemoryRawSettings(body));
-    }
-
     public GatewaySystemSettingsResponse GetPayload() => new(
         new GatewaySystemSettingsPayload(
             state.SystemSettings.LogLevel,
             new GatewayObservabilitySettingsPayload(
-                state.SystemSettings.IncludeBinaryContent,
                 state.SystemSettings.CaptureMessageContent),
             new GatewayUpdateSettingsPayload(
                 state.SystemSettings.ReleaseChannel),
@@ -257,14 +285,15 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
                 state.SystemSettings.HitlExpiryAction,
                 state.SystemSettings.AllowMultipleToolCalls,
                 state.SystemSettings.AllowConcurrentInvocation,
-                state.SystemSettings.MaxParallelTools)),
+                state.SystemSettings.MaxParallelTools,
+                state.SystemSettings.MalformedToolCallRetries)),
         new GatewayKautukaInfrastructureSettingsPayload(
             new GatewayWorkspaceSettingsPayload(state.SystemSettings.WorkspaceBaseRoot),
             new GatewaySandboxSettingsPayload(
                 state.SystemSettings.SandboxImage,
                 state.SystemSettings.SandboxDefaultCpus,
                 state.SystemSettings.SandboxDefaultMemory,
-                state.SystemSettings.SandboxDefaultTimeout),
+                state.SystemSettings.SandboxDefaultTimeout, configurationProvider.GetCurrent().Kautuka.Sandbox.ContainerEnvironment, [.. state.SandboxEnvironmentNotices]),
             new GatewayDocumentIngestionSettingsPayload(
                 state.SystemSettings.DocumentIngestionEnabled,
                 state.SystemSettings.DocumentIngestionInternalParserConnectorId,
@@ -336,13 +365,18 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
                     entry.RequiresBaseUrl,
                     entry.SupportsHttpTimeoutSeconds,
                     entry.IsBuiltIn,
-                    entry.SeedVersion))]);
+                    entry.SeedVersion))], HelperSetupTemplates.Payload(this));
     }
 
     public async Task SaveAdvancedSettingsAsync(JsonElement body, CancellationToken cancellationToken = default)
     {
         JsonObject? normalizedPersonaDefinitions = null;
         Dictionary<string, string> rawSettings = new(StringComparer.Ordinal);
+        if (body.TryGetProperty("helperSetup", out JsonElement setup))
+        {
+            JsonObject supplied = JsonNode.Parse(setup.GetRawText()) as JsonObject ?? throw new ArgumentException("Enter valid helper instructions.");
+            rawSettings[HelperSetupTemplates.SettingKey] = HelperSetupTemplates.ValidatePayload(supplied);
+        }
 
         if (body.TryGetProperty("personaDefinitions", out JsonElement personaDefinitions)
             && personaDefinitions.ValueKind is not JsonValueKind.Undefined and not JsonValueKind.Null)
@@ -451,26 +485,41 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
     {
         GatewayProviderPathPolicySettings settings = GatewayProviderPathPolicySettings.FromConfiguration(configurationProvider.GetCurrent());
         return new GatewayProviderPathPolicySettingsResponse(
-            settings.ToolNativePromotionThreshold,
             settings.ToolMinObservations,
             settings.ToolNativeDemotionThreshold,
             settings.StructuredJsonStrictPromotionThreshold,
             settings.StructuredJsonMinObservations,
             settings.VisionEnableThreshold,
             settings.ObservationDecayWindowDays,
-            settings.ProviderPathFallbackModeEnabled);
+            settings.ResponseCompatibilityEnabled);
     }
 
     public GatewayMemorySettingsResponse GetMemorySettingsPayload()
     {
-        GatewayMemorySettings settings = GatewayMemorySettings.FromConfiguration(configurationProvider.GetCurrent());
+        MemorySettings settings = configurationProvider.GetCurrent().Memory;
+        var profile = MemorySearchModel.Resolve(state, settings);
+        string status = (settings.EmbeddingsEnabled, profile) switch
+        {
+            (false, _) => "off",
+            (true, null) => "unavailable",
+            _ when profile.Key != settings.EmbeddingIndexKey => "building",
+            _ => settings.EmbeddingStatus,
+        };
         return new GatewayMemorySettingsResponse(
             settings.EmbeddingsEnabled,
             settings.FactPersistThreshold,
             settings.FactInjectThreshold,
             settings.MaxInjectedFacts,
             settings.InjectionTokenBudget,
-            settings.SessionCompactionModelId);
+            settings.CompactionImageTokens,
+            settings.CompactionPdfPageTokens,
+            settings.CompactionDefaultWindowTokens,
+            settings.CompactionAutoTimeoutSeconds,
+            settings.CompactionAutoRequestLimit,
+            settings.CompactionRecentExchanges,
+            settings.CompactionSummaryTokens,
+            settings.SessionCompactionModelId, settings.NoteLength, settings.NoteCategories, settings.EmbeddingModelId,
+            status);
     }
 
     private static string NormalizeReleaseChannel(string? candidate, string fallback)
@@ -484,42 +533,10 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         => HitlExpiryActions.ToStorage(HitlExpiryActions.Parse(candidate));
 
     private static string ValidateLocale(string? candidate)
-    {
-        if (string.IsNullOrWhiteSpace(candidate))
-        {
-            throw new InvalidOperationException("System locale is required.");
-        }
-
-        try
-        {
-            return CultureInfo.GetCultureInfo(candidate.Trim()).Name;
-        }
-        catch (CultureNotFoundException ex)
-        {
-            throw new InvalidOperationException($"Unsupported locale '{candidate}'.", ex);
-        }
-    }
+        => RegionalSettings.Culture(candidate)?.Name ?? throw new InvalidOperationException("Choose a supported language and region from the list.");
 
     private static string ValidateTimeZone(string? candidate)
-    {
-        if (string.IsNullOrWhiteSpace(candidate))
-        {
-            throw new InvalidOperationException("System time zone is required.");
-        }
-
-        try
-        {
-            return TimeZoneInfo.FindSystemTimeZoneById(candidate.Trim()).Id;
-        }
-        catch (TimeZoneNotFoundException ex)
-        {
-            throw new InvalidOperationException($"Unsupported time zone '{candidate}'.", ex);
-        }
-        catch (InvalidTimeZoneException ex)
-        {
-            throw new InvalidOperationException($"Invalid time zone '{candidate}'.", ex);
-        }
-    }
+        => RegionalSettings.Zone(candidate)?.Id ?? throw new InvalidOperationException("Choose a supported time zone from the list.");
 
     public GatewayPersonaDefinitionsResponse GetPersonaDefinitionsPayload()
         => new(GetPersonaDefinitions());
@@ -572,10 +589,19 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
     public GatewayOrganizationSettingsResponse GetOrganizationPayload()
         => new(new GatewayOrganizationSettingsPayload(
             state.OrganizationSettings.Name,
-            state.OrganizationSettings.Industry));
+            state.OrganizationSettings.Industry, state.SystemSettings.Locale, state.SystemSettings.TimeZone));
 
     public void SaveOrganization(JsonElement body)
     {
+        string locale = body.TryGetProperty("locale", out JsonElement localeValue) ? ValidateLocale(localeValue.GetString()) : state.SystemSettings.Locale;
+        string zone = body.TryGetProperty("timeZone", out JsonElement zoneValue) ? ValidateTimeZone(zoneValue.GetString()) : state.SystemSettings.TimeZone;
+        if (body.TryGetProperty("locale", out _) || body.TryGetProperty("timeZone", out _))
+        {
+            JsonObject regional = new() { ["system"] = new JsonObject { ["runtimeGrounding"] = new JsonObject { ["locale"] = locale, ["timeZone"] = zone } } };
+            using JsonDocument document = JsonDocument.Parse(regional.ToJsonString());
+            Save(document.RootElement);
+        }
+
         string? name = body.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String
             ? (string.IsNullOrWhiteSpace(nameEl.GetString()) ? null : nameEl.GetString()!.Trim())
             : state.OrganizationSettings.Name;
@@ -667,9 +693,6 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
     {
         var defaults = new GatewayProviderPathPolicySettings();
 
-        double toolNativePromotion = body.GetDoubleProperty(
-            "toolNativePromotionThreshold",
-            body.GetDoubleProperty("tool_native_promotion_threshold", defaults.ToolNativePromotionThreshold));
         int toolMinObservations = body.GetIntProperty(
             "toolMinObservations",
             body.GetIntProperty("tool_min_observations", defaults.ToolMinObservations));
@@ -688,26 +711,25 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
         int observationDecayDays = body.GetIntProperty(
             "observationDecayWindowDays",
             body.GetIntProperty("observation_decay_window_days", defaults.ObservationDecayWindowDays));
-        bool fallbackEnabled = body.GetBoolProperty(
-            "providerPathFallbackModeEnabled",
-            body.GetBoolProperty("provider_path_fallback_mode_enabled", defaults.ProviderPathFallbackModeEnabled));
+        bool responseCompatibilityEnabled = body.GetBoolProperty(
+            "responseCompatibilityEnabled",
+            body.GetBoolProperty("response_compatibility_enabled", defaults.ResponseCompatibilityEnabled));
 
         return new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["provider_path.tool_native_promotion_threshold"] = toolNativePromotion.ToString(CultureInfo.InvariantCulture),
             ["provider_path.tool_min_observations"] = toolMinObservations.ToString(CultureInfo.InvariantCulture),
             ["provider_path.tool_native_demotion_threshold"] = toolNativeDemotion.ToString(CultureInfo.InvariantCulture),
             ["provider_path.structured_json_strict_promotion_threshold"] = structuredJsonPromotion.ToString(CultureInfo.InvariantCulture),
             ["provider_path.structured_json_min_observations"] = structuredJsonMinObs.ToString(CultureInfo.InvariantCulture),
             ["provider_path.vision_enable_threshold"] = visionEnable.ToString(CultureInfo.InvariantCulture),
             ["provider_path.observation_decay_window_days"] = observationDecayDays.ToString(CultureInfo.InvariantCulture),
-            ["provider_path.fallback_mode_enabled"] = fallbackEnabled ? "true" : "false",
+            ["provider_path.fallback_mode_enabled"] = responseCompatibilityEnabled ? "true" : "false",
         };
     }
 
-    private static Dictionary<string, string> BuildMemoryRawSettings(JsonElement body)
+    private Dictionary<string, string> BuildMemoryRawSettings(JsonElement body)
     {
-        var defaults = new GatewayMemorySettings();
+        var defaults = configurationProvider.GetCurrent().Memory;
 
         bool embeddingsEnabled = body.GetBoolProperty(
             "embeddingsEnabled",
@@ -728,7 +750,7 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             "sessionCompactionModelId",
             body.GetStringProperty("session_compaction_model_id", defaults.SessionCompactionModelId ?? string.Empty));
 
-        return new Dictionary<string, string>(StringComparer.Ordinal)
+        var result = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["memory.embeddings_enabled"] = embeddingsEnabled ? "true" : "false",
             ["memory.fact_persist_threshold"] = persistThreshold.ToString(CultureInfo.InvariantCulture),
@@ -737,6 +759,70 @@ internal sealed class GatewaySettingsStore : IGatewaySettingsStore
             ["memory.injection_token_budget"] = injectionTokenBudget.ToString(CultureInfo.InvariantCulture),
             ["memory.session_compaction_model_id"] = sessionCompactionModelId.Trim(),
         };
+        if (body.TryGetProperty("embeddingModelId", out var selection))
+        {
+            string selected = selection.ValueKind == JsonValueKind.String ? selection.GetString()!.Trim() : string.Empty;
+            if (embeddingsEnabled && !state.Models.ContainsKey(selected))
+                throw new ArgumentException("Choose a memory search model first.");
+            result["memory.embedding_model_id"] = selected;
+            if (selected != defaults.EmbeddingModelId || embeddingsEnabled != defaults.EmbeddingsEnabled)
+            {
+                result["memory.embedding_status"] = "building";
+                result["memory.embedding_index_key"] = string.Empty;
+                result["memory.embedding_cutoff"] = "2";
+            }
+        }
+        if (body.TryGetProperty("compactionImageTokens", out JsonElement compactionImageTokens))
+        {
+            if (compactionImageTokens.ValueKind != JsonValueKind.Number || !compactionImageTokens.TryGetInt32(out int value) || value <= 0)
+                throw new ArgumentException("compactionImageTokens must be a positive whole number.");
+            result["memory.compaction_image_tokens"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionPdfPageTokens", out JsonElement compactionPdfPageTokens))
+        {
+            if (compactionPdfPageTokens.ValueKind != JsonValueKind.Number || !compactionPdfPageTokens.TryGetInt32(out int value) || value <= 0)
+                throw new ArgumentException("compactionPdfPageTokens must be a positive whole number.");
+            result["memory.compaction_pdf_page_tokens"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionDefaultWindowTokens", out JsonElement compactionDefaultWindowTokens))
+        {
+            if (compactionDefaultWindowTokens.ValueKind != JsonValueKind.Number || !compactionDefaultWindowTokens.TryGetInt32(out int value) || value <= 0)
+                throw new ArgumentException("compactionDefaultWindowTokens must be a positive whole number.");
+            result["memory.compaction_default_window_tokens"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionAutoTimeoutSeconds", out JsonElement compactionAutoTimeoutSeconds))
+        {
+            if (compactionAutoTimeoutSeconds.ValueKind != JsonValueKind.Number || !compactionAutoTimeoutSeconds.TryGetInt32(out int value) || value is < 1 or > 600)
+                throw new ArgumentException("Automatic compaction timeout (seconds) must be between 1 and 600.");
+            result["memory.compaction_auto_timeout_seconds"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionAutoRequestLimit", out JsonElement compactionAutoRequestLimit))
+        {
+            if (compactionAutoRequestLimit.ValueKind != JsonValueKind.Number || !compactionAutoRequestLimit.TryGetInt32(out int value) || value is < 1 or > 32)
+                throw new ArgumentException("Maximum automatic summary requests must be between 1 and 32.");
+            result["memory.compaction_auto_request_limit"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionRecentExchanges", out JsonElement compactionRecentExchanges))
+        {
+            if (compactionRecentExchanges.ValueKind != JsonValueKind.Number || !compactionRecentExchanges.TryGetInt32(out int value) || value <= 0) throw new ArgumentException("Recent exchanges to keep must be a positive whole number.");
+            result["memory.compaction_recent_exchanges"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("compactionSummaryTokens", out JsonElement compactionSummaryTokens))
+        {
+            if (compactionSummaryTokens.ValueKind != JsonValueKind.Number || !compactionSummaryTokens.TryGetInt32(out int value) || value <= 0) throw new ArgumentException("Maximum summary tokens must be a positive whole number.");
+            result["memory.compaction_summary_tokens"] = value.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("noteLength", out JsonElement noteLength))
+        {
+            if (noteLength.ValueKind != JsonValueKind.Number || !noteLength.TryGetInt32(out int length) || length <= 0) throw new ArgumentException("Enter a positive length for each note.");
+            result["memory.note_length"] = length.ToString(CultureInfo.InvariantCulture);
+        }
+        if (body.TryGetProperty("noteCategories", out JsonElement noteCategories))
+        {
+            if (noteCategories.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(noteCategories.GetString())) throw new ArgumentException("Enter at least one note category.");
+            result["memory.note_categories"] = noteCategories.GetString()!;
+        }
+        return result;
     }
 
     private static JsonObject? CreateSystemSettingsBody(JsonElement body)

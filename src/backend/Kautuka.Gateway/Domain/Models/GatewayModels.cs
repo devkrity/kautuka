@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 using Kautuka.Gateway.Domain.Execution;
+using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Stores;
 using Kautuka.Gateway.Domain.Usage;
 
@@ -186,7 +187,8 @@ internal sealed record GatewayMessage(
     string? TraceId = null,
     GatewayRunState? Run = null,
     IReadOnlyList<GatewayExecutedAction>? ExecutedActions = null,
-    IReadOnlyList<GatewayActivityEntry>? ActivityEntries = null);
+    IReadOnlyList<GatewayActivityEntry>? ActivityEntries = null,
+    string? EvidenceRunId = null);
 
 internal sealed record GatewayMetrics(
     int TokenIn,
@@ -319,7 +321,10 @@ internal sealed record GatewayMemoryFact(
     double Confidence,
     string CreatedAt,
     string UpdatedAt,
-    string? SessionId = null);
+    string? SessionId = null)
+{
+    internal string? EvidenceFingerprint { get; init; }
+}
 
 internal sealed record GatewayChatResult(
     string TargetType,
@@ -337,7 +342,8 @@ internal sealed record GatewayChatResult(
     GatewayRunState? Run = null,
     IReadOnlyList<GatewayExecutedAction>? ExecutedActions = null,
     IReadOnlyList<GatewayActivityEntry>? ActivityEntries = null,
-    IReadOnlyList<GatewayUsageTurn>? UsageTurns = null);
+    IReadOnlyList<GatewayUsageTurn>? UsageTurns = null,
+    string? EvidenceRunId = null);
 
 internal abstract record GatewayChatStreamEvent;
 
@@ -715,7 +721,6 @@ internal sealed class GatewaySystemSettings
 
     public string TimeZone { get; init; } = "UTC";
 
-    public bool IncludeBinaryContent { get; init; } = true;
 
     public bool CaptureMessageContent { get; init; }
 
@@ -756,6 +761,7 @@ internal sealed class GatewaySystemSettings
     public bool AllowConcurrentInvocation { get; init; }
 
     public int MaxParallelTools { get; init; }
+    public int MalformedToolCallRetries { get; init; } = RuntimeSettingKeys.DefaultMalformedToolCallRetries;
 
     public static GatewaySystemSettings FromConfiguration(PlatformConfiguration configuration) => new()
     {
@@ -763,7 +769,6 @@ internal sealed class GatewaySystemSettings
         ReleaseChannel = "stable",
         Locale = configuration.System.Locale,
         TimeZone = configuration.System.TimeZone,
-        IncludeBinaryContent = configuration.System.Observability.IncludeBinaryContent,
         CaptureMessageContent = configuration.System.Observability.CaptureMessageContent,
         WorkspaceBaseRoot = string.Empty,
         SandboxImage = configuration.Kautuka.Sandbox.Image,
@@ -788,28 +793,26 @@ internal sealed class GatewayOrganizationSettings
 
 internal sealed class GatewayProviderPathPolicySettings
 {
-    public double ToolNativePromotionThreshold { get; init; } = 0.80;
     public int ToolMinObservations { get; init; } = 5;
     public double ToolNativeDemotionThreshold { get; init; } = 0.40;
     public double StructuredJsonStrictPromotionThreshold { get; init; } = 0.90;
     public int StructuredJsonMinObservations { get; init; } = 5;
     public double VisionEnableThreshold { get; init; } = 0.80;
     public int ObservationDecayWindowDays { get; init; } = 30;
-    public bool ProviderPathFallbackModeEnabled { get; init; } = true;
+    public bool ResponseCompatibilityEnabled { get; init; } = true;
 
     public static GatewayProviderPathPolicySettings FromConfiguration(PlatformConfiguration configuration)
     {
         var p = configuration.ProviderPathPolicy;
         return new GatewayProviderPathPolicySettings
         {
-            ToolNativePromotionThreshold = p.ToolNativePromotionThreshold,
             ToolMinObservations = p.ToolMinObservations,
             ToolNativeDemotionThreshold = p.ToolNativeDemotionThreshold,
             StructuredJsonStrictPromotionThreshold = p.StructuredJsonStrictPromotionThreshold,
             StructuredJsonMinObservations = p.StructuredJsonMinObservations,
             VisionEnableThreshold = p.VisionEnableThreshold,
             ObservationDecayWindowDays = p.ObservationDecayWindowDays,
-            ProviderPathFallbackModeEnabled = p.ProviderPathFallbackModeEnabled,
+            ResponseCompatibilityEnabled = p.ResponseCompatibilityEnabled,
         };
     }
 }

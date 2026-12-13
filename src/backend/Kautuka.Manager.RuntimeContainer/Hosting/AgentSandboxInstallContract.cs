@@ -1,45 +1,21 @@
-using System.Security.Cryptography;
-
 namespace Kautuka.Manager.RuntimeContainer.Hosting;
 
 internal static class AgentSandboxInstallContract
 {
     private const string installRoot = "/home/node/.kautuka/connectors";
 
-    public static bool Equals(
-        WorkspaceContainerConnectorExecutionService.AgentSandboxInstalledManifest? left,
-        WorkspaceContainerConnectorExecutionService.AgentSandboxInstalledManifest right)
-        => left is not null
-            && left.NormalizationVersion == right.NormalizationVersion
-            && left.Contracts.Count == right.Contracts.Count
-            && left.Contracts.Zip(right.Contracts, static (l, r) => (Left: l, Right: r)).All(static pair =>
-                string.Equals(pair.Left.ConnectorId, pair.Right.ConnectorId, StringComparison.Ordinal)
-                && string.Equals(pair.Left.ArtifactDigest, pair.Right.ArtifactDigest, StringComparison.Ordinal)
-                && string.Equals(pair.Left.RuntimeImage, pair.Right.RuntimeImage, StringComparison.Ordinal)
-                && string.Equals(pair.Left.ServerType, pair.Right.ServerType, StringComparison.Ordinal)
-                && string.Equals(pair.Left.InstallRoot, pair.Right.InstallRoot, StringComparison.Ordinal)
-                && string.Equals(pair.Left.ExecutablePath, pair.Right.ExecutablePath, StringComparison.Ordinal)
-                && string.Equals(pair.Left.WorkingDirectory, pair.Right.WorkingDirectory, StringComparison.Ordinal)
-                && pair.Left.NormalizationVersion == pair.Right.NormalizationVersion
-                && pair.Left.ArgsTemplate.SequenceEqual(pair.Right.ArgsTemplate, StringComparer.Ordinal)
-                && pair.Left.EnvTemplate.SequenceEqual(pair.Right.EnvTemplate));
-
-    public static string BuildInstallRoot(WorkspaceMcpContainerConnectorDefinition connector)
+    public static string BuildInstallRoot(WorkspaceMcpContainerConnectorDefinition connector, string? bundleDigest = null)
     {
         ArgumentNullException.ThrowIfNull(connector);
         string digest = ExtractDigest(McpbImageMaterializer.BuildSandboxArtifactImageReference(
             connector.ServerType ?? throw new InvalidOperationException($"Container connector '{connector.ConnectorId}' is missing server_type."),
-            ComputeBundleDigest(connector)));
+            bundleDigest ?? McpbImageMaterializer.ComputeSha256Hex(connector.BundlePath
+                ?? throw new InvalidOperationException($"Container connector '{connector.ConnectorId}' is missing bundle_path."))));
         return $"{installRoot}/by-digest/{digest}";
     }
 
     public static string QuoteShell(string value)
         => $"'{value.Replace("'", "'\"'\"'", StringComparison.Ordinal)}'";
-
-    public static string RewriteRuntimePath(string value, string replacementRoot)
-        => string.IsNullOrWhiteSpace(value)
-            ? value
-            : value.Replace(McpbImageMaterializer.BundleWorkdir, replacementRoot, StringComparison.Ordinal);
 
     public static WorkspaceMcpContainerConnectorDefinition ApplyRuntime(
         WorkspaceMcpContainerConnectorDefinition connector,
@@ -99,14 +75,6 @@ internal static class AgentSandboxInstallContract
         string entryPoint = remaining[0];
         remaining.RemoveAt(0);
         return ($"{bundleRoot}/.venv/bin/{entryPoint}", remaining);
-    }
-
-    private static string ComputeBundleDigest(WorkspaceMcpContainerConnectorDefinition connector)
-    {
-        string path = connector.BundlePath
-            ?? throw new InvalidOperationException($"Container connector '{connector.ConnectorId}' is missing bundle_path.");
-        using FileStream stream = File.OpenRead(path);
-        return Convert.ToHexStringLower(SHA256.HashData(stream));
     }
 
     private static string ExtractDigest(string runtimeImage)

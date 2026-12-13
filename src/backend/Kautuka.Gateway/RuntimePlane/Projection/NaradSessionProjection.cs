@@ -49,13 +49,14 @@ internal sealed class NaradSessionProjection
         IEnumerable<NaradPersistedEvent> sessionHistory,
         Func<string, bool>? isRootAdmissionClosed = null)
     {
-        foreach (NaradPersistedEvent persistedEvent in sessionHistory.OrderBy(static item => item.SessionSequence))
+        NaradPersistedEvent[] orderedHistory = NaradChildProjectionOrder.OrderForProjection(sessionHistory);
+        foreach (NaradPersistedEvent persistedEvent in orderedHistory)
         {
             ApplyEvent(sessionId, persistedEvent, isRootAdmissionClosed);
         }
 
         progressEntries.Clear();
-        progressEntries.AddRange(NaradProgressLedger.Fold(sessionHistory));
+        progressEntries.AddRange(NaradProgressLedger.Fold(orderedHistory));
     }
 
     public NaradGraphApplyResult? ApplyEvent(

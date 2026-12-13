@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -449,6 +450,12 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
 
         foreach (AgentMemoryEmbeddingRecord embedding in embeddings)
         {
+            using var current = connection.CreateCommand();
+            current.Transaction = transaction;
+            current.CommandText = "SELECT 1 FROM runtime_memory_facts WHERE id=$id AND updated_at=$updated";
+            current.Parameters.AddWithValue("$id", embedding.FactId);
+            current.Parameters.AddWithValue("$updated", embedding.UpdatedAt);
+            if (current.ExecuteScalar() is null) continue;
             ExistingEmbeddingEntry? existing = TryGetExistingEmbeddingEntry(connection, transaction, embedding.FactId);
             long embeddingId;
             if (existing is null)
@@ -511,7 +518,7 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
         return result;
     }
 
-    public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit)
+    public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit, string? ownerUserId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(storageLocatorKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(modelKey);
@@ -544,12 +551,16 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
             INNER JOIN runtime_memory_embeddings AS metadata
                 ON metadata.embedding_id = vectors.rowid
             WHERE vectors.model_key = $modelKey
+              AND vectors.rowid IN (SELECT e.embedding_id FROM runtime_memory_embeddings e
+                  JOIN runtime_memory_facts f ON f.id = e.fact_id WHERE f.updated_at=e.updated_at AND ($owner IS NULL OR f.owner_user_id = $owner))
               AND vectors.embedding MATCH $queryVector
+              AND vectors.k = $limit
             ORDER BY vectors.distance ASC, metadata.updated_at DESC
             LIMIT $limit;
             """;
 #pragma warning restore CA2100
         command.Parameters.AddWithValue("$modelKey", modelKey);
+        command.Parameters.AddWithValue("$owner", (object?)ownerUserId ?? DBNull.Value);
         command.Parameters.AddWithValue("$queryVector", queryVectorJson);
         command.Parameters.AddWithValue("$limit", limit);
 
@@ -1120,6 +1131,7 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
                 ["skillId"] = attachment.SkillId,
                 ["skillName"] = skillName,
                 ["mode"] = attachment.Mode.ToString(),
+                ["context"] = attachment.Context,
             });
         }
 
@@ -1189,20 +1201,16 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
 
     private static IReadOnlyList<string> GetDefaultSqliteVecPaths()
     {
-        if (OperatingSystem.IsWindows())
+        string platform = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsMacOS() ? "osx"
+            : throw new PlatformNotSupportedException("The SQLite vector extension is unavailable on this platform.");
+        string architecture = RuntimeInformation.ProcessArchitecture switch
         {
-            return
-            [
-                Path.Combine(AppContext.BaseDirectory, "sqlite-vec", "win-x64", "vec0.dll"),
-                Path.Combine(AppContext.BaseDirectory, "sqlite-vec", "linux-x64", "vec0.so")
-            ];
-        }
-
-        return
-        [
-            Path.Combine(AppContext.BaseDirectory, "sqlite-vec", "linux-x64", "vec0.so"),
-            Path.Combine(AppContext.BaseDirectory, "sqlite-vec", "win-x64", "vec0.dll")
-        ];
+            Architecture.X64 => "x64",
+            Architecture.Arm64 => "arm64",
+            _ => throw new PlatformNotSupportedException("The SQLite vector extension is unavailable on this architecture."),
+        };
+        string fileName = OperatingSystem.IsWindows() ? "vec0.dll" : OperatingSystem.IsMacOS() ? "vec0.dylib" : "vec0.so";
+        return [Path.Combine(AppContext.BaseDirectory, "sqlite-vec", $"{platform}-{architecture}", fileName)];
     }
 
     private static void ExecuteNonQuery(SqliteConnection connection, SqliteTransaction transaction, string sql)

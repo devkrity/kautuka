@@ -288,7 +288,6 @@ public sealed class NaradIntentEarlyLifecycleTests
             platformConfigurationProvider: null!,
             toolExecutionPolicyService: null!,
             runtimeEventPublisher: publisher,
-            modelTurnOrdinalCounter: new ModelTurnOrdinalCounter(),
             runtimeEventHistoryReader: historyReader,
             executionReadinessService: new FixedReadinessService(UnavailableReadiness()),
             configuration: new ConfigurationBuilder().Build());
@@ -361,7 +360,7 @@ public sealed class NaradIntentEarlyLifecycleTests
             bool requireApprovalForAllTools,
             string? sessionStateOverrideJson,
             string? effectiveBehaviorOverrideJson,
-            CancellationToken ct)
+            CancellationToken ct, string? executionSource = null)
             => throw new InvalidOperationException("Runtime should not be constructed for this test.");
 
         public ValueTask SaveSessionAsync(AgentRuntime runtime, CancellationToken ct)

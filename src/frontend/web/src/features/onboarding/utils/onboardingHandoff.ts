@@ -1,3 +1,5 @@
+import { createClientUuid } from '@/lib/utils';
+
 export interface OnboardingHandoffState {
   onboardingHandoffToken: string;
 }
@@ -10,7 +12,7 @@ let activeHandoffToken: string | null = null;
  * UI process: router history survives reloads, but an onboarding bypass must not.
  */
 export function createOnboardingHandoffState(): OnboardingHandoffState {
-  activeHandoffToken = globalThis.crypto.randomUUID();
+  activeHandoffToken = createClientUuid();
   return { onboardingHandoffToken: activeHandoffToken };
 }
 

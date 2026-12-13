@@ -225,58 +225,21 @@ internal partial class SqlitePlatformConfigurationProvider
         new()
         {
             LogLevel = LoadSetting(connection, "system.log_level") ?? "DEBUG",
-            Locale = NormalizeLocale(LoadSetting(connection, "system.locale"), "en-US"),
-            TimeZone = NormalizeTimeZone(LoadSetting(connection, "system.time_zone"), "UTC"),
+            Locale = LoadSetting(connection, "system.locale") ?? RegionalSettings.DefaultLocale,
+            TimeZone = LoadSetting(connection, "system.time_zone") ?? string.Empty,
             Observability = new ObservabilityDefinition
             {
-                IncludeBinaryContent = !string.Equals(
-                    LoadSetting(connection, "system.observability.include_binary_content"), "false",
-                    StringComparison.OrdinalIgnoreCase),
                 CaptureMessageContent = string.Equals(
                     LoadSetting(connection, "system.observability.capture_message_content"), "true",
                     StringComparison.OrdinalIgnoreCase),
             },
         };
 
-    private static string NormalizeLocale(string? candidate, string fallback)
-    {
-        string value = string.IsNullOrWhiteSpace(candidate) ? fallback : candidate.Trim();
-        try
-        {
-            return CultureInfo.GetCultureInfo(value).Name;
-        }
-        catch (CultureNotFoundException)
-        {
-            return fallback;
-        }
-    }
-
-    private static string NormalizeTimeZone(string? candidate, string fallback)
-    {
-        string value = string.IsNullOrWhiteSpace(candidate) ? fallback : candidate.Trim();
-        try
-        {
-            return TimeZoneInfo.FindSystemTimeZoneById(value).Id;
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            return fallback;
-        }
-        catch (InvalidTimeZoneException)
-        {
-            return fallback;
-        }
-    }
-
     private static ProviderPathPolicySettings LoadProviderPathPolicySettings(SqliteConnection connection)
     {
         var defaults = new ProviderPathPolicySettings();
         return new ProviderPathPolicySettings
         {
-            ToolNativePromotionThreshold = LoadDouble(
-                connection,
-                "provider_path.tool_native_promotion_threshold",
-                defaults.ToolNativePromotionThreshold),
             ToolMinObservations = LoadInt(
                 connection,
                 "provider_path.tool_min_observations",
@@ -301,7 +264,7 @@ internal partial class SqlitePlatformConfigurationProvider
                 connection,
                 "provider_path.observation_decay_window_days",
                 defaults.ObservationDecayWindowDays),
-            ProviderPathFallbackModeEnabled = !string.Equals(
+            ResponseCompatibilityEnabled = !string.Equals(
                 LoadSetting(connection, "provider_path.fallback_mode_enabled"),
                 "false",
                 StringComparison.OrdinalIgnoreCase),
@@ -313,6 +276,10 @@ internal partial class SqlitePlatformConfigurationProvider
         var defaults = new MemorySettings();
         return new MemorySettings
         {
+            EmbeddingModelId = NormalizeOptionalSetting(LoadSetting(connection, "memory.embedding_model_id")),
+            EmbeddingIndexKey = LoadSetting(connection, "memory.embedding_index_key"),
+            EmbeddingStatus = LoadSetting(connection, "memory.embedding_status") ?? "building",
+            EmbeddingCutoff = LoadDouble(connection, "memory.embedding_cutoff", 2),
             EmbeddingsEnabled = string.Equals(
                 LoadSetting(connection, "memory.embeddings_enabled"),
                 "true",
@@ -329,6 +296,15 @@ internal partial class SqlitePlatformConfigurationProvider
             InjectionTokenBudget = LoadInt(connection,
                 "memory.injection_token_budget",
                 defaults.InjectionTokenBudget),
+            NoteLength = LoadInt(connection, "memory.note_length", defaults.NoteLength),
+            NoteCategories = LoadSetting(connection, "memory.note_categories") ?? defaults.NoteCategories,
+            CompactionRecentExchanges = Math.Max(1, LoadInt(connection, "memory.compaction_recent_exchanges", defaults.CompactionRecentExchanges)),
+            CompactionSummaryTokens = Math.Max(1, LoadInt(connection, "memory.compaction_summary_tokens", defaults.CompactionSummaryTokens)),
+            CompactionImageTokens = Math.Max(1, LoadInt(connection, "memory.compaction_image_tokens", defaults.CompactionImageTokens)),
+            CompactionPdfPageTokens = Math.Max(1, LoadInt(connection, "memory.compaction_pdf_page_tokens", defaults.CompactionPdfPageTokens)),
+            CompactionDefaultWindowTokens = Math.Max(1, LoadInt(connection, "memory.compaction_default_window_tokens", defaults.CompactionDefaultWindowTokens)),
+            CompactionAutoTimeoutSeconds = Math.Clamp(LoadInt(connection, "memory.compaction_auto_timeout_seconds", defaults.CompactionAutoTimeoutSeconds), 1, 600),
+            CompactionAutoRequestLimit = Math.Clamp(LoadInt(connection, "memory.compaction_auto_request_limit", defaults.CompactionAutoRequestLimit), 1, 32),
             SessionCompactionModelId = NormalizeOptionalSetting(
                 LoadSetting(connection, "memory.session_compaction_model_id")),
         };

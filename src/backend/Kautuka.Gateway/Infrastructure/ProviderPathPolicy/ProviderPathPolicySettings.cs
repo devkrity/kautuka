@@ -9,18 +9,12 @@ internal sealed class ProviderPathPolicySettings
     // --- Tool execution ---
 
     /// <summary>
-    /// Native tool success rate required to promote a path from PromptedJson → Native.
-    /// Range 0–1. Default 0.8 (80 % success over min observations).
-    /// </summary>
-    public double ToolNativePromotionThreshold { get; init; } = 0.80;
-
-    /// <summary>
-    /// Minimum tool-call observations before promotion/demotion decisions are made.
+    /// Minimum actual tool-calling failures before showing model advice.
     /// </summary>
     public int ToolMinObservations { get; init; } = 5;
 
     /// <summary>
-    /// Native tool success rate at which a path is demoted from Native → PromptedJson.
+    /// Native tool success rate below which repeated failures show model advice.
     /// Range 0–1. Default 0.4.
     /// </summary>
     public double ToolNativeDemotionThreshold { get; init; } = 0.40;
@@ -55,11 +49,11 @@ internal sealed class ProviderPathPolicySettings
     /// </summary>
     public int ObservationDecayWindowDays { get; init; } = 30;
 
-    // --- Global kill-switch ---
+    // --- Model response compatibility ---
 
     /// <summary>
-    /// When false, all provider-path adaptation is disabled and every path
-    /// uses its default modes (Native/Relaxed/Disabled/TextFirst).
+    /// When false, structured-output, vision and reasoning use their default modes.
+    /// Native tooling and its failure diagnostics are independent of this switch.
     /// </summary>
-    public bool ProviderPathFallbackModeEnabled { get; init; } = true;
+    public bool ResponseCompatibilityEnabled { get; init; } = true;
 }

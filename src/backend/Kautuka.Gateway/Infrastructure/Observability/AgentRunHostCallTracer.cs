@@ -2,6 +2,8 @@ using System.Diagnostics;
 
 using Kautuka.Gateway.Domain.Execution;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Infrastructure.Observability;
 
 internal static class AgentRunHostCallTracer
@@ -215,16 +217,11 @@ internal static class AgentRunHostCallTracer
     public static void MarkSuccess(Activity? activity)
         => activity?.SetStatus(ActivityStatusCode.Ok);
 
-    public static void MarkFailure(Activity? activity, Exception exception)
-    {
-        if (activity is null)
-        {
-            return;
-        }
-
-        activity.SetStatus(ActivityStatusCode.Error, exception.Message);
-        activity.SetTag("error.type", exception.GetType().FullName ?? exception.GetType().Name);
-    }
+    public static void MarkFailure(Activity? activity, Exception exception,
+        [System.Runtime.CompilerServices.CallerMemberName] string member = "",
+        [System.Runtime.CompilerServices.CallerFilePath] string file = "",
+        [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+        => GatewayFailureDiagnostics.MarkFailure(activity, exception, member, file, line);
 
     private static Activity? FindActiveAgentRunActivity()
     {

@@ -506,18 +506,21 @@ internal sealed class GatewayWorkflowStore(KautukaDatabase database) : IGatewayW
             new { instanceId });
     }
 
-    public bool TrySaveMafCheckpointJson(string instanceId, string checkpointJson, DateTimeOffset nowUtc)
+    public bool TryAppendMafCheckpoint(string instanceId, string sessionId, string checkpointId, string? parentCheckpointId, string checkpointJson, DateTimeOffset nowUtc)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(checkpointJson);
         using var connection = OpenConnection();
         return connection.Execute(
             """
             UPDATE workflow_instances
-            SET maf_checkpoint_json = @checkpointJson,
+            SET maf_checkpoint_json = json_insert(
+                json_insert(COALESCE(NULLIF(trim(maf_checkpoint_json), ''), '{}'), '$.index', json('[]'), '$.values', json('{}')),
+                '$.index[#]', json_object('sessionId', @sessionId, 'checkpointId', @checkpointId, 'parentCheckpointId', @parentCheckpointId),
+                @valuePath, json(@checkpointJson)),
                 updated_at = @now
             WHERE id = @instanceId
             """,
-            new { instanceId, checkpointJson, now = nowUtc.ToString("O") }) > 0;
+            new { instanceId, sessionId, checkpointId, parentCheckpointId, checkpointJson, valuePath = "$.values." + checkpointId, now = nowUtc.ToString("O") }) > 0;
     }
 
     public NaradPersistedEvent AppendNaradEvent(NaradPersistedEvent persistedEvent)

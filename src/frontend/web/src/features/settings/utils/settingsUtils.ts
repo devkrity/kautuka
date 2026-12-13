@@ -34,6 +34,8 @@ export function normalizeToolExposure(input?: Record<string, unknown> | null): A
 }
 
 export const MAX_PARALLEL_TOOLS_CAP = 64;
+export const MALFORMED_TOOL_CALL_RETRIES_CAP = 32;
+export const DEFAULT_MALFORMED_TOOL_CALL_RETRIES = 3;
 
 export const defaultSystemRuntimeLimits: SystemRuntimeLimitsSettings = {
   modelTimeoutSeconds: 300,
@@ -43,6 +45,7 @@ export const defaultSystemRuntimeLimits: SystemRuntimeLimitsSettings = {
   allowMultipleToolCalls: true,
   allowConcurrentInvocation: false,
   maxParallelTools: 0,
+  malformedToolCallRetries: DEFAULT_MALFORMED_TOOL_CALL_RETRIES,
 };
 
 export function normalizeHitlExpiryAction(value: unknown): HitlExpiryAction {
@@ -53,6 +56,7 @@ export function normalizeSystemRuntimeLimits(
   input?: Partial<SystemRuntimeLimitsSettings> | null
 ): SystemRuntimeLimitsSettings {
   const maxParallel = Number(input?.maxParallelTools);
+  const malformedRetries = input?.malformedToolCallRetries;
   return {
     ...defaultSystemRuntimeLimits,
     modelTimeoutSeconds: Math.max(1, Number(input?.modelTimeoutSeconds) || 300),
@@ -64,6 +68,9 @@ export function normalizeSystemRuntimeLimits(
     maxParallelTools: Number.isFinite(maxParallel)
       ? Math.min(MAX_PARALLEL_TOOLS_CAP, Math.max(0, Math.trunc(maxParallel)))
       : 0,
+    malformedToolCallRetries: typeof malformedRetries === 'number' && Number.isFinite(malformedRetries)
+      ? Math.min(MALFORMED_TOOL_CALL_RETRIES_CAP, Math.max(0, Math.trunc(malformedRetries)))
+      : DEFAULT_MALFORMED_TOOL_CALL_RETRIES,
   };
 }
 
@@ -136,6 +143,7 @@ export function normalizePersonaDefinitions(input: unknown): PersonaDefinitions 
   const source = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
 
   return {
+    categories: normalizeStringArray(source.categories, ['general']),
     styles: normalizeStringArray(source.styles, ['professional']),
     tones: normalizeStringArray(source.tones, ['neutral']),
     verbosity_levels: normalizeStringArray(source.verbosity_levels, ['concise']),
@@ -156,6 +164,9 @@ export function normalizePersonaProfile(
   const color = typeof source.color === 'string' && colors.includes(source.color) ? source.color : '#0F766E';
 
   return {
+    category: readString(source.category, 'general'),
+    companyName: typeof source.companyName === 'string' ? source.companyName : null,
+    industry: typeof source.industry === 'string' ? source.industry : null,
     temperature: readTemperature(source.temperature),
     style: readString(source.style, fallbackStyle),
     tone: readString(source.tone, fallbackTone),

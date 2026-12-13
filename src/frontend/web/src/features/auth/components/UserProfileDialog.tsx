@@ -1,3 +1,4 @@
+import { PersonalTimeZoneSection } from './PersonalTimeZoneSection';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -511,6 +512,7 @@ export function UserProfileDialog({
           </TabsList>
           <TabsContent value="account" className="min-h-0 flex-1 overflow-y-auto">
         <div className="space-y-4">
+          <PersonalTimeZoneSection />
           <section className="workspace-block space-y-4">
             <div className="flex items-start gap-3">
               <div className="rounded-lg bg-accent p-2 text-primary">

@@ -28,6 +28,7 @@ export interface SystemHealthSummary {
     coreReady: boolean;
     agentsPending: boolean;
     agentsReady: boolean;
+    readinessReason?: string | null;
   };
   actionHints: string[];
   driftActions: string[];
@@ -87,6 +88,7 @@ export async function fetchSystemHealth(): Promise<SystemHealthSummary> {
       coreReady: readApiBoolean(lifecycleSource, 'coreReady') ?? false,
       agentsPending: readApiBoolean(lifecycleSource, 'agentsPending') ?? false,
       agentsReady: readApiBoolean(lifecycleSource, 'agentsReady') ?? false,
+      readinessReason: readApiNullableString(lifecycleSource, 'readinessReason'),
     },
     actionHints: readApiStringArray(response.data, 'actionHints') ?? [],
     driftActions: readApiStringArray(response.data, 'driftActions') ?? [],

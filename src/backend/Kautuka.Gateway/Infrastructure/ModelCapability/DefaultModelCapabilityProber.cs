@@ -118,6 +118,11 @@ internal sealed class DefaultModelCapabilityProber(ILogger<DefaultModelCapabilit
         {
             DefaultModelCapabilityProberLog.ToolCallProbeTimedOut(logger);
         }
+        catch (OllamaSharp.Models.Exceptions.ModelDoesNotSupportToolsException ex)
+        {
+            DefaultModelCapabilityProberLog.ToolCallProbeFailed(logger, ex);
+            supportsFunctionCalling = false;
+        }
         catch (HttpRequestException ex)
         {
             DefaultModelCapabilityProberLog.ToolCallProbeFailed(logger, ex);

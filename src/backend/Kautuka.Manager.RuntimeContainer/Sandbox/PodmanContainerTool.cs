@@ -54,6 +54,8 @@ public sealed class PodmanContainerTool(
     {
         ArgumentNullException.ThrowIfNull(context);
         context = NormalizeDesiredRuntimeContext(context, requireDesired: true);
+        if (context.HasReadOnlyWorkspace())
+            throw new InvalidOperationException("A skill cannot rebuild the agent workspace.");
         string containerName = BuildContainerName(context);
         await using var lease = (await containerLocks.AcquireAsync(containerName, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
         await StopAndDeleteContainerCoreAsync(context, cancellationToken).ConfigureAwait(false);
@@ -66,6 +68,8 @@ public sealed class PodmanContainerTool(
     {
         ArgumentNullException.ThrowIfNull(context);
         context = NormalizeDesiredRuntimeContext(context);
+        if (context.HasReadOnlyWorkspace())
+            throw new InvalidOperationException("A skill cannot delete the agent workspace.");
         string containerName = BuildContainerName(context);
         await using var lease = (await containerLocks.AcquireAsync(containerName, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
         await StopAndDeleteContainerCoreAsync(context, cancellationToken).ConfigureAwait(false);
@@ -265,17 +269,27 @@ public sealed class PodmanContainerTool(
             throw new InvalidOperationException($"Sandbox '{containerName}' could not claim its allocated workload address without replacing another registry identity.");
         }
 
-        IReadOnlyList<string> runArguments = BuildRunArguments(
+        List<string> runArguments = BuildRunArguments(
             context,
             containerName,
             allocatedIp,
-            workloadLaunchGate?.IsBraked(context.UserId) ?? true);
-        ContainerExecutionResult createResult = await RunPodmanAsync(
-            runArguments,
-            context.DefaultTimeoutSeconds,
-            cancellationToken,
-            containerName,
-            context.ContainerEnvironment).ConfigureAwait(false);
+            workloadLaunchGate?.IsBraked(context.UserId) ?? true).ToList();
+        string? environmentFile = null;
+        ContainerExecutionResult createResult;
+        try
+        {
+            if (context.ContainerEnvironment.Count > 0)
+            {
+                environmentFile = await WriteEphemeralEnvironmentFileAsync(context.ContainerEnvironment, cancellationToken).ConfigureAwait(false);
+                runArguments.InsertRange(1, ["--env-file", environmentFile]);
+            }
+            createResult = await RunPodmanAsync(runArguments, context.DefaultTimeoutSeconds,
+                cancellationToken, containerName).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (environmentFile is not null) DeleteSecretFile(environmentFile);
+        }
 
         bool hasCreatedId = Hosting.PodmanContainerIdentity.TryReadCanonicalLaunchOutput(createResult.StdOut, out string createdId);
         if (hasCreatedId && workloadRegistry is not null
@@ -325,7 +339,7 @@ public sealed class PodmanContainerTool(
             PromoteSandboxAfterVerification(context, allocatedIp, createdId);
         }
 
-        return new OciSandboxSession(containerName, true, context.ScopeType, context.ScopeId, context.UserId);
+        return new OciSandboxSession(containerName, true, context.ScopeType, context.ScopeId, context.UserId) { Created = true };
     }
 
     private async Task EnsureExistingSandboxVerifiedAsync(
@@ -597,7 +611,7 @@ public sealed class PodmanContainerTool(
 
             content = Encoding.UTF8.GetBytes(builder.ToString());
             using FileStream stream = CreateOwnerOnlyFile(path);
-            RestrictSecretFile(path);
+
 
             await stream.WriteAsync(content, cancellationToken).ConfigureAwait(false);
             await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -623,6 +637,16 @@ public sealed class PodmanContainerTool(
 
     private static FileStream CreateOwnerOnlyFile(string path)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            var security = new FileSecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            security.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!,
+                FileSystemRights.FullControl, AccessControlType.Allow));
+            return new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.FullControl,
+                FileShare.None, 4096, FileOptions.Asynchronous | FileOptions.WriteThrough, security);
+        }
+
         var options = new FileStreamOptions
         {
             Mode = FileMode.CreateNew,
@@ -639,30 +663,11 @@ public sealed class PodmanContainerTool(
         return new FileStream(path, options);
     }
 
-    private static void RestrictSecretFile(string path)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            var security = new FileSecurity();
-            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-            security.AddAccessRule(new FileSystemAccessRule(
-                WindowsIdentity.GetCurrent().User!,
-                FileSystemRights.Read | FileSystemRights.Write,
-                InheritanceFlags.None,
-                PropagationFlags.None,
-                AccessControlType.Allow));
-            new FileInfo(path).SetAccessControl(security);
-            return;
-        }
-
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-    }
-
     private static void ValidateEnvironmentEntry(string key, string value)
     {
         if (string.IsNullOrWhiteSpace(key)
-            || !(char.IsLetter(key[0]) || key[0] == '_')
-            || key.Skip(1).Any(static character => !(char.IsLetterOrDigit(character) || character == '_')))
+            || !(char.IsAsciiLetter(key[0]) || key[0] == '_')
+            || key.Skip(1).Any(static character => !(char.IsAsciiLetterOrDigit(character) || character == '_')))
         {
             throw new ArgumentException("Environment variable names must be portable identifiers.", nameof(key));
         }
@@ -673,7 +678,7 @@ public sealed class PodmanContainerTool(
         }
     }
 
-    private static void DeleteSecretFile(string path)
+    internal static void DeleteSecretFile(string path)
     {
         try
         {
@@ -870,31 +875,21 @@ public sealed class PodmanContainerTool(
 
         ArgumentException.ThrowIfNullOrWhiteSpace(allocatedIp);
         string ip = allocatedIp;
-        var envList = new List<KeyValuePair<string, string>>();
-        foreach (KeyValuePair<string, string> kv in context.ContainerEnvironment)
-        {
-            if (!string.IsNullOrWhiteSpace(kv.Value))
-            {
-                // Pass --env KEY (without value) so Podman inherits values from ProcessStartInfo.Environment without CLI exposure.
-                envList.Add(new KeyValuePair<string, string>(kv.Key, string.Empty));
-            }
-        }
-
         string image = QualifyLocalImage(context.Image);
         bool hasUserAgentIdentity = !string.IsNullOrWhiteSpace(context.UserId)
-            && IsAgentScope(context)
+            && HasAgentIdentity(context)
             && !string.IsNullOrWhiteSpace(context.ScopeId);
 
         var spec = new Hosting.NetworkAccess.WorkloadContainerSpec(containerName, image, ip)
         {
             UserId = context.UserId ?? string.Empty,
-            AgentId = IsAgentScope(context) ? context.AgentId ?? context.ScopeId : string.Empty,
+            AgentId = HasAgentIdentity(context) ? context.AgentId ?? context.ScopeId : string.Empty,
             ExecContext = "agent-sandbox",
             Kind = "agent-sandbox",
             Egress = hasUserAgentIdentity ? "normal" : "deny-all",
             Persistent = true,
             WorkingDirectory = context.ContainerWorkspacePath,
-            Mounts = [new Hosting.NetworkAccess.WorkloadMount(context.HostWorkspacePath, context.ContainerWorkspacePath)],
+            Mounts = [new Hosting.NetworkAccess.WorkloadMount(context.HostWorkspacePath, context.ContainerWorkspacePath, ReadOnly: context.HasReadOnlyWorkspace())],
             AllowedMountRoots = context.WorkspaceBaseRoot is null ? [] : [context.WorkspaceBaseRoot],
             // The hardened default user is 65532, while /home/node in the base image
             // belongs to UID 1000. Mount the home path itself so the sandbox user can
@@ -908,11 +903,14 @@ public sealed class PodmanContainerTool(
             CpuLimit = context.DefaultCpuLimit,
             MemoryLimit = !string.IsNullOrWhiteSpace(context.DefaultMemoryLimit) ? context.DefaultMemoryLimit : null,
             PidsLimit = 256,
-            Environment = envList,
+            Environment = [],
             AddHosts = [$"kautuka-pkgs-proxy:{Kautuka.NetworkAccessController.NetworkAddressClassifier.PackageProxyServiceAddress}"],
         };
 
-        return spec.Render().ToList();
+        List<string> arguments = spec.Render().ToList();
+        // In the rootless namespace, GID 0 maps to the service account's workspace group.
+        arguments.Insert(1, "--group-add=0");
+        return arguments;
     }
 
     /// <summary>
@@ -923,8 +921,9 @@ public sealed class PodmanContainerTool(
     private static string QualifyLocalImage(string image)
         => image.Contains('/', StringComparison.Ordinal) ? image : $"localhost/{image}";
 
-    private static bool IsAgentScope(ContainerContext context)
-        => string.Equals(context.ScopeType, "agent", StringComparison.OrdinalIgnoreCase);
+    private static bool HasAgentIdentity(ContainerContext context)
+        => string.Equals(context.ScopeType, "agent", StringComparison.OrdinalIgnoreCase)
+            || (context.IsSkillScope() && !string.IsNullOrWhiteSpace(context.AgentId));
 
     internal static Kautuka.NetworkAccessController.RegistryEntry BuildSandboxRegistryEntry(
         ContainerContext context,
@@ -933,8 +932,8 @@ public sealed class PodmanContainerTool(
     {
         ArgumentNullException.ThrowIfNull(context);
         bool hasUserIdentity = !string.IsNullOrWhiteSpace(context.UserId);
-        bool hasAgentIdentity = hasUserIdentity && IsAgentScope(context) && !string.IsNullOrWhiteSpace(context.ScopeId);
-        bool hasAgentScope = IsAgentScope(context) && !string.IsNullOrWhiteSpace(context.ScopeId);
+        bool hasAgentScope = HasAgentIdentity(context) && !string.IsNullOrWhiteSpace(context.ScopeId);
+        bool hasAgentIdentity = hasUserIdentity && hasAgentScope;
         return new Kautuka.NetworkAccessController.RegistryEntry(
             allocatedIp,
             hasUserIdentity ? context.UserId : null,
@@ -1027,7 +1026,8 @@ public sealed class PodmanContainerTool(
     {
         public bool Matches(ContainerContext context)
             => string.IsNullOrEmpty(Drift)
-                && DesiredStateVersion == context.DesiredStateVersion
+                && (DesiredStateVersion == context.DesiredStateVersion
+                    || (DesiredStateVersion > 0 && DesiredStateVersion < context.DesiredStateVersion))
                 && !string.IsNullOrWhiteSpace(context.SpecFingerprint)
                 && string.Equals(SpecFingerprint, context.SpecFingerprint, StringComparison.Ordinal);
     }

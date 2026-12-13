@@ -1,21 +1,17 @@
+import { AgentContextEditor } from './AgentContextEditor';
 import { Input } from '@/components/ui/input';
 import { TabsContent } from '@/components/ui/tabs';
-import type { AgentSettingsEntry, PersonaDefinitions } from '../types/settingsTypes';
+import type { AgentContextEditorProps } from './AgentContextEditor';
 import { CustomAgentIconField } from './CustomAgentIconField';
-
-interface AgentPersonaEditorProps {
-  agent: AgentSettingsEntry;
-  definitions: PersonaDefinitions;
-  onPatch: (updater: (previous: AgentSettingsEntry) => AgentSettingsEntry) => void;
-}
 
 export function AgentPersonaEditor({
   agent,
   definitions,
   onPatch,
-}: Readonly<AgentPersonaEditorProps>) {
+}: Readonly<AgentContextEditorProps>) {
   return (
     <TabsContent value="persona" className="space-y-3">
+      <AgentContextEditor agent={agent} definitions={definitions} onPatch={onPatch} />
       <div className="settings-subpanel-compact">
         <div className="mb-3 text-sm font-medium">Agent identity</div>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

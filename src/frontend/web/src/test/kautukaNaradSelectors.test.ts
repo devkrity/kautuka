@@ -9,6 +9,7 @@ import {
   selectRunSummary,
   selectTranscriptTurns,
 } from '@/features/chat/kautuka/selectors';
+import { projectAuthorityTrace } from '@/features/chat/api/runTrace';
 import { activityEntryProjectionIdentity } from '@/features/chat/activity/activityProjection';
 
 const ALL_PROFILES = Object.values(NARAD_PROFILE_IDS);
@@ -287,6 +288,20 @@ describe('kautuka Narad selectors', () => {
       'invoke_agent_roller',
       'kautuka_web_fetch',
     ]);
+    const interrupt = snapshot.interrupts.get('ficc_1')!;
+    const selectInput = (input: Record<string, unknown>) =>
+      mergeOpenInterruptsWithPendingApprovals({
+        ...snapshot,
+        interrupts: new Map([[interrupt.interruptId, { ...interrupt, input }]]),
+      }, []);
+    const paired = selectInput({ members: [
+      { requestId: 'ficc_2', toolCallId: 'call-2', toolName: 'lookup' },
+      { toolCallId: 'call-3', toolName: 'lookup' },
+    ] });
+    expect(paired.map(({ id }) => id)).toEqual(['ficc_2', '']);
+    expect(paired[1].actions).toEqual([]);
+    expect(selectInput({ members: [{ toolName: 'lookup' }] })[0].id).toBe('');
+    expect(selectInput({ toolName: 'legacy-singleton' })[0].id).toBe('ficc_1');
   });
 
   it('drops REST-decided packed members from the journal dock before pack close', () => {
@@ -1592,6 +1607,69 @@ describe('kautuka Narad selectors', () => {
     expect(turn?.assistant?.thinking).toBe('I will invoke the roller tool.');
   });
 
+  it('numbers each reply separately when live history is replayed after restart', () => {
+    const createReducer = () => createNaradReducer({ sessionId: 'session-1', activeProfiles: ALL_PROFILES });
+    let sessionSequence = 0;
+    const reply = (runId: string, ordinals: readonly number[]) => {
+      let sequence = 0;
+      const event = (type: string, body: object = {}) => ({
+        type,
+        protocolVersion: 'narad/v1',
+        eventId: `event-${++sessionSequence}`,
+        timestamp: new Date(Date.UTC(2026, 11, 1, 0, 0, sessionSequence)).toISOString(),
+        sessionId: 'session-1',
+        sessionSequence,
+        rootRunId: runId,
+        runId,
+        sequence: ++sequence,
+        ...body,
+      });
+      const turn = (ordinal: number, status: string) => event('progress.recorded', {
+        progressId: `agent-turn:${runId}:${ordinal}`,
+        category: 'agent.turn',
+        label: `Agent turn ${ordinal}`,
+        privacy: 'public',
+        status,
+      });
+      return [
+        event('run.started'),
+        event('message.user.recorded', { messageId: `user-${runId}`, content: 'Question', messageScope: 'run' }),
+        ...ordinals.flatMap((ordinal) => [turn(ordinal, 'active'), turn(ordinal, 'completed')]),
+        event('message.text.started', { messageId: `answer-${runId}`, role: 'assistant', messageScope: 'run' }),
+        event('message.text.delta', { messageId: `answer-${runId}`, delta: 'Answer', messageScope: 'run' }),
+        event('message.text.completed', { messageId: `answer-${runId}` }),
+        event('run.finished'),
+      ];
+    };
+    const readTurns = (snapshot: ReturnType<ReturnType<typeof createReducer>['getSnapshot']>) =>
+      selectTranscriptTurns(snapshot).map(({ activityEntries }) =>
+        activityEntries?.filter((entry) => entry.kind === 'turn').map(({ id, name }) => ({ id, name })),
+      );
+
+    const history = [
+      ...reply('legacy', [1, 2]),
+      ...reply('before-restart', [9, 10]),
+    ];
+    const expected = [
+      [{ id: 'agent-turn:legacy:1', name: 'Agent turn 1' }, { id: 'agent-turn:legacy:2', name: 'Agent turn 2' }],
+      [{ id: 'agent-turn:before-restart:9', name: 'Agent turn 1' }, { id: 'agent-turn:before-restart:10', name: 'Agent turn 2' }],
+    ];
+    expect(readTurns(replay(createReducer(), history))).toEqual(expected);
+
+    const restarted = createReducer();
+    expect(readTurns(replay(restarted, history))).toEqual(expected);
+    const next = reply('after-restart', [11, 12]);
+    expect(readTurns(replay(restarted, next))).toEqual([
+      ...expected,
+      [{ id: 'agent-turn:after-restart:11', name: 'Agent turn 1' }, { id: 'agent-turn:after-restart:12', name: 'Agent turn 2' }],
+    ]);
+    const trace = projectAuthorityTrace([...history, ...next], 'after-restart').spans;
+    expect(trace.filter((span) => span.type === 'agent.turn').map(({ id, name }) => ({ id, name }))).toEqual([
+      { id: 'progress:agent-turn:after-restart:11', name: 'Agent turn 1' },
+      { id: 'progress:agent-turn:after-restart:12', name: 'Agent turn 2' },
+    ]);
+  });
+
   it('projects agent.turn progress as ledger turn rows including nested runs', () => {
     const reducer = createNaradReducer({ sessionId: 'session-1', activeProfiles: ALL_PROFILES });
     const snapshot = replay(reducer, [
@@ -1630,9 +1708,9 @@ describe('kautuka Narad selectors', () => {
         rootRunId: 'run-1',
         runId: 'run-1',
         sequence: 3,
-        progressId: 'agent-turn:run-1:1',
+        progressId: 'agent-turn:run-1:71',
         category: 'agent.turn',
-        label: 'Agent turn 1',
+        label: 'Agent turn 71',
         status: 'active',
         privacy: 'public',
       },
@@ -1646,9 +1724,9 @@ describe('kautuka Narad selectors', () => {
         rootRunId: 'run-1',
         runId: 'run-1',
         sequence: 4,
-        progressId: 'agent-turn:run-1:1',
+        progressId: 'agent-turn:run-1:71',
         category: 'agent.turn',
-        label: 'Agent turn 1',
+        label: 'Agent turn 71',
         status: 'completed',
         privacy: 'public',
         detail: '1 tool call',
@@ -1675,9 +1753,9 @@ describe('kautuka Narad selectors', () => {
         rootRunId: 'run-1',
         runId: 'run-child',
         sequence: 2,
-        progressId: 'agent-turn:run-child:1',
+        progressId: 'agent-turn:run-child:45',
         category: 'agent.turn',
-        label: 'Nested agent turn 1',
+        label: 'Nested agent turn 45',
         status: 'completed',
         privacy: 'public',
         detail: '1 tool call',
@@ -1688,7 +1766,7 @@ describe('kautuka Narad selectors', () => {
     expect(turns[0]?.activityEntries).toEqual([
       expect.objectContaining({
         kind: 'turn',
-        id: 'agent-turn:run-1:1',
+        id: 'agent-turn:run-1:71',
         name: 'Agent turn 1',
         status: 'completed',
         startedAt: '2026-08-05T00:00:01Z',
@@ -1697,7 +1775,7 @@ describe('kautuka Narad selectors', () => {
       }),
       expect.objectContaining({
         kind: 'turn',
-        id: 'agent-turn:run-child:1',
+        id: 'agent-turn:run-child:45',
         name: 'Nested agent turn 1',
       }),
     ]);

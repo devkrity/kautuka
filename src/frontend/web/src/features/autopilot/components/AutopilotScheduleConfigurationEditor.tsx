@@ -1,3 +1,5 @@
+import { apiClient } from '@/lib/apiClient';
+import { RegionalPicker } from '@/features/settings';
 import type { SaveAutopilotScheduleRequest } from '../api/autopilot';
 import React from 'react';
 
@@ -62,7 +64,9 @@ export function AutopilotScheduleConfigurationEditor({
   );
   const modeIsOff = draft.mode === 'off';
   const activeCronHint = CRON_PRESETS.find((preset) => preset.value === cronPreset)?.hint;
-  const systemTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'system local time';
+  const [defaultZone, setDefaultZone] = React.useState('');
+  React.useEffect(() => { apiClient.get<{ timeZone: string }>('/autopilot/default-time-zone').then(response => setDefaultZone(response.data.timeZone)).catch(() => setDefaultZone('')); }, []);
+  const systemTimeZone = draft.timeZoneId ?? defaultZone;
 
   React.useEffect(() => {
     const matchingPreset = CRON_PRESETS.find(
@@ -80,6 +84,7 @@ export function AutopilotScheduleConfigurationEditor({
 
   return (
     <>
+      {draft.timeZoneId ? <RegionalPicker label="Schedule time zone" kind="zones" value={draft.timeZoneId} onChange={timeZoneId => setDraft(previous => ({ ...previous, timeZoneId }))} /> : <p className="text-xs text-muted-foreground">New schedule time zone: {defaultZone || 'Loading…'}. Your saved personal time zone takes priority, then the organization default.</p>}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="space-y-1">
           <label className="text-sm font-medium" htmlFor="autopilot-target-type">

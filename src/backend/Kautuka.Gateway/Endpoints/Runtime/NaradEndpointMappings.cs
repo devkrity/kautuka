@@ -90,7 +90,7 @@ internal static class NaradEndpointMappings
             long cursor = Math.Max(0, afterSessionSequence ?? 0);
             int boundedLimit = Math.Clamp(limit ?? NaradProfileDiscovery.DefaultHistoryLimit, 1, NaradProfileDiscovery.MaxHistoryLimit);
             string storageLocatorKey = definitionStore.GetStorageLocatorKey(agent.Id);
-            IReadOnlyList<NaradPersistedEvent> fetched = definitionStore.ListNaradSessionHistory(storageLocatorKey, sessionId, cursor, boundedLimit + 1);
+            IReadOnlyList<NaradPersistedEvent> fetched = definitionStore.ListNaradSessionHistoryForDelivery(storageLocatorKey, sessionId, cursor, boundedLimit + 1);
             bool hasMore = fetched.Count > boundedLimit;
             NaradPersistedEvent[] events = hasMore ? fetched.Take(boundedLimit).ToArray() : fetched.ToArray();
             long? nextSessionSequence = hasMore && events.Length > 0 ? events[^1].SessionSequence : null;

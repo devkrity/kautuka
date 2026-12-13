@@ -1306,7 +1306,7 @@ public sealed class ApprovalContinuationDispatcherServiceTests
             Assert.Equal("continuation-caller-1", chatGateway.ApprovalResponses[1].ContinuationRunId);
             Assert.Equal("tool-call-caller-1", chatGateway.ApprovalResponses[1].ToolCallId);
             Assert.Equal("{\"result\":\"Inner continuation output.\"}", chatGateway.ApprovalResponses[1].ResultJson);
-            Assert.Equal("""{"message":"roll a d222"}""", chatGateway.ApprovalResponses[1].ArgumentsJson);
+            Assert.Null(chatGateway.ApprovalResponses[1].ArgumentsJson);
         }
         finally
         {
@@ -1367,6 +1367,9 @@ public sealed class ApprovalContinuationDispatcherServiceTests
             TargetId = "agent-inner-1",
             AgentId = "agent-inner-1",
             CorrelationId = "req-inner-1",
+            ApprovalRequestId = "req-inner-1",
+            ToolCallId = "tool-call-inner-1",
+            ToolName = "run_skill_script",
         };
         var sessionStore = new FakeSessionStore();
         var runWaitStateStore = new FakeRunWaitStateStore(CreateParentWaitState(), childApprovalWait);
@@ -1701,7 +1704,7 @@ public sealed class ApprovalContinuationDispatcherServiceTests
         ToolApprovalResponseInfo callerResponse = Assert.Single(chatGateway.ApprovalResponses);
         Assert.True(callerResponse.Approved);
         Assert.Equal("{\"result\":\"73\"}", callerResponse.ResultJson);
-        Assert.Equal("""{"message":"roll a d222"}""", callerResponse.ArgumentsJson);
+        Assert.Null(callerResponse.ArgumentsJson);
         Assert.Equal(AgentToolInvocationStates.Completed, invocationStore.Get("invocation-1")!.State);
     }
 
@@ -2302,7 +2305,7 @@ public sealed class ApprovalContinuationDispatcherServiceTests
         public void DeleteBySession(string sessionId)
             => currentStates.RemoveAll(state => string.Equals(state.SessionId, sessionId, StringComparison.Ordinal));
 
-        public void PutPackedToolResult(string waitId, string requestId, string resultJson, bool journaledStart)
+        public void PutPackedToolResult(string waitId, string requestId, string resultJson, bool journaledStart, TimeSpan? activeElapsed = null)
         {
             int index = currentStates.FindIndex(state => string.Equals(state.WaitId, waitId, StringComparison.Ordinal));
             if (index < 0)
@@ -2316,7 +2319,7 @@ public sealed class ApprovalContinuationDispatcherServiceTests
                     currentStates[index].BehaviorJson,
                     requestId,
                     resultJson,
-                    journaledStart),
+                    journaledStart, activeElapsed),
             };
         }
 

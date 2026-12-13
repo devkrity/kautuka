@@ -14,7 +14,7 @@ internal sealed class AutopilotSchedulerService(
     IAutopilotNotificationDispatcher notificationDispatcher,
     IGatewayWorkflowStore workflowStore,
     ILogger<AutopilotSchedulerService> logger,
-    IApprovalResolutionService? approvalResolutionService = null) : BackgroundService
+    IApprovalResolutionService? approvalResolutionService = null, TimeProvider? clock = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -22,6 +22,8 @@ internal sealed class AutopilotSchedulerService(
         {
             await RunSafelyAsync(logger, "startup workflow synchronization", () => SyncWorkflowRunsAsync(stoppingToken), stoppingToken).ConfigureAwait(false);
             await RunSafelyAsync(logger, "startup run reconciliation", () => ReconcileNonTerminalRunsAsync(stoppingToken), stoppingToken).ConfigureAwait(false);
+
+            CheckScheduleTimeZones();
 
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
             while (!stoppingToken.IsCancellationRequested
@@ -66,9 +68,27 @@ internal sealed class AutopilotSchedulerService(
         await ProcessAwaitingPreRunApprovalsAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    internal void CheckScheduleTimeZones()
+    {
+        for (int offset = 0; ; offset += 100)
+        {
+            IReadOnlyList<GatewayAutopilotSchedule> schedules = autopilotStore.ListAllSchedules(100, offset);
+            foreach (GatewayAutopilotSchedule schedule in schedules)
+            {
+                bool invalid = RegionalSettings.Zone(schedule.TimeZoneId) is null;
+                DateTimeOffset now = (clock ?? TimeProvider.System).GetUtcNow();
+                bool hadWarning = autopilotStore.SetScheduleZoneWarning(schedule, invalid, now);
+                if (!invalid && hadWarning) RestoreScheduleTimetable(schedule, now);
+                else if (invalid && schedule.NextDueAt is null)
+                    autopilotStore.UpdateSchedule(schedule with { NextDueAt = now.ToString("O"), LeaseOwner = null, LeaseExpiresAt = null });
+            }
+            if (schedules.Count < 100) break;
+        }
+    }
+
     private async Task ProcessDueSchedulesAsync(CancellationToken cancellationToken)
     {
-        DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
+        DateTimeOffset nowUtc = (clock ?? TimeProvider.System).GetUtcNow();
         IReadOnlyList<GatewayAutopilotSchedule> schedules = autopilotStore.LeaseDueSchedules(
             leaseOwner: Environment.MachineName,
             nowUtc: nowUtc,
@@ -100,6 +120,17 @@ internal sealed class AutopilotSchedulerService(
 
         try
         {
+            if (RegionalSettings.Zone(schedule.TimeZoneId) is null)
+            {
+                autopilotStore.SetScheduleZoneWarning(schedule, true, nowUtc);
+                if (autopilotStore.GetLatestNonTerminalRunBySchedule(schedule.Id) is { } blocked)
+                    await runLaunchService.LaunchAsync(schedule, blocked, cancellationToken).ConfigureAwait(false);
+                // Keep its due time and existing lease. A later due evaluation can
+                // discover restored zone support without polling every schedule.
+                return;
+            }
+            if (autopilotStore.SetScheduleZoneWarning(schedule, false, nowUtc)
+                && RestoreScheduleTimetable(schedule, nowUtc)) return;
             if (!TryGetActiveOwner(schedule.OwnerUserId, out _))
             {
                 autopilotStore.RecordSuppression(new GatewayAutopilotSuppression(
@@ -288,7 +319,7 @@ internal sealed class AutopilotSchedulerService(
     private async Task ProcessAwaitingPreRunApprovalsAsync(CancellationToken cancellationToken)
     {
         IReadOnlyList<GatewayScheduledRun> awaitingRuns = autopilotStore.ListRunsByStatus(AutopilotRunStatuses.AwaitingPreRunApproval, 100);
-        DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
+        DateTimeOffset nowUtc = (clock ?? TimeProvider.System).GetUtcNow();
 
         foreach (GatewayScheduledRun run in awaitingRuns)
         {
@@ -482,6 +513,16 @@ internal sealed class AutopilotSchedulerService(
             StartedAt: null,
             EndedAt: nowUtc.ToString("O"));
 
+    private bool RestoreScheduleTimetable(GatewayAutopilotSchedule schedule, DateTimeOffset nowUtc)
+    {
+        // Cron slots are minute-based. Keep a current or future slot, but do not
+        // replay an old occurrence missed while the zone was unavailable.
+        DateTimeOffset currentMinute = nowUtc.AddTicks(-(nowUtc.Ticks % TimeSpan.TicksPerMinute));
+        if (DateTimeOffset.TryParse(schedule.NextDueAt, out DateTimeOffset due) && due >= currentMinute) return false;
+        UpdateScheduleAfterEvaluation(schedule, nowUtc);
+        return true;
+    }
+
     private void UpdateScheduleAfterEvaluation(GatewayAutopilotSchedule schedule, DateTimeOffset nowUtc)
     {
         TimeZoneInfo timeZone = ResolveTimeZone(schedule.TimeZoneId);
@@ -500,29 +541,11 @@ internal sealed class AutopilotSchedulerService(
     }
 
     private static TimeZoneInfo ResolveTimeZone(string timeZoneId)
-    {
-        if (string.IsNullOrWhiteSpace(timeZoneId))
-        {
-            return TimeZoneInfo.Utc;
-        }
-
-        try
-        {
-            return TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            return TimeZoneInfo.Utc;
-        }
-        catch (InvalidTimeZoneException)
-        {
-            return TimeZoneInfo.Utc;
-        }
-    }
+        => RegionalSettings.Zone(timeZoneId) ?? throw new InvalidOperationException("The schedule time zone is unrecognised. Choose a time zone before running it.");
 
     private async Task ReconcileNonTerminalRunsAsync(CancellationToken cancellationToken)
     {
-        DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
+        DateTimeOffset nowUtc = (clock ?? TimeProvider.System).GetUtcNow();
         IReadOnlyList<GatewayScheduledRun> runs = autopilotStore.ListNonTerminalRuns(limit: 500);
         foreach (GatewayScheduledRun run in runs)
         {
@@ -656,7 +679,7 @@ internal sealed class AutopilotSchedulerService(
                     bool transitioned = autopilotStore.TransitionRunState(
                         run.Id, run.Status, nextStatus, error, outputJson,
                         run.SessionId, run.RuntimeRunId, run.PreRunApprovalRequestId,
-                        DateTimeOffset.UtcNow, false, terminal);
+                        (clock ?? TimeProvider.System).GetUtcNow(), false, terminal);
                     if (transitioned && terminal)
                     {
                         string message = nextStatus switch
@@ -665,7 +688,7 @@ internal sealed class AutopilotSchedulerService(
                             AutopilotRunStatuses.NoOp => "Auto-Pilot workflow completed with no output.",
                             _ => $"Auto-Pilot workflow failed: {error}",
                         };
-                        await notificationDispatcher.DispatchNotificationsAsync(run, run.ScheduleId, null, message, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
+                        await notificationDispatcher.DispatchNotificationsAsync(run, run.ScheduleId, null, message, (clock ?? TimeProvider.System).GetUtcNow(), cancellationToken).ConfigureAwait(false);
                     }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

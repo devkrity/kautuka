@@ -21,7 +21,8 @@ internal sealed record ThreadCommandResult(
     string? Decision = null,
     string? RequestId = null,
     int ResolvedCount = 0,
-    string? Detail = null);
+    string? Detail = null,
+    bool ApprovalPackStillWaiting = false);
 
 internal sealed record ResolveThreadInterruptCommand(
     string InterruptId,
@@ -167,6 +168,8 @@ internal sealed class ThreadCommandService(
             }
         }
 
+        RunWaitState? approvalWait = PackedToolApproval.FindActiveWait(runWaitStateStore, request.Id, continuationRunId: null);
+        bool packed = PackedToolApproval.ReadPackedRequestIds(approvalWait, request.Id).Count > 1;
         ThreadCommandGateResult<ThreadCommandResult> gate = await coordinator.ExecuteAsync(
             agentId,
             threadId,
@@ -179,7 +182,18 @@ internal sealed class ThreadCommandService(
             ? new ThreadCommandResult(ThreadCommandStatus.Conflict, Detail: gate.Detail)
             : gate.Value ?? new ThreadCommandResult(ThreadCommandStatus.NotFound);
 
-        if (ShouldResumeAfterBrowserResolve(command, request, result)
+        if (result.Status is ThreadCommandStatus.Accepted or ThreadCommandStatus.AlreadyApplied)
+        {
+            RunWaitState? wait = PackedToolApproval.FindActiveWait(runWaitStateStore, request.Id, continuationRunId: null);
+            IReadOnlyList<string> packedIds = PackedToolApproval.ReadPackedRequestIds(wait, request.Id);
+            result = result with
+            {
+                ApprovalPackStillWaiting = PackedToolApproval.HasUndecidedHumanSiblings(approvalStore, packedIds, request.Id),
+            };
+        }
+
+        if (!packed && ShouldResumeAfterBrowserResolve(command, request, result)
+            && (result.Status != ThreadCommandStatus.AlreadyApplied || approvalWait is not null)
             && agentToolApprovalWaiter?.IsWaiting(request.Id) != true
             && !IsOwnedByInProcessAgentToolAwait(request.Id))
         {
@@ -676,7 +690,7 @@ internal sealed class ThreadCommandService(
         return false;
     }
 
-    private bool ShouldResumeAfterBrowserResolve(
+    private static bool ShouldResumeAfterBrowserResolve(
         ResolveThreadInterruptCommand command,
         GatewayToolApprovalRequest request,
         ThreadCommandResult result)
@@ -700,13 +714,7 @@ internal sealed class ThreadCommandService(
             return false;
         }
 
-        RunWaitState? wait = PackedToolApproval.FindActiveWait(
-            runWaitStateStore,
-            request.Id,
-            continuationRunId: null);
-        IReadOnlyList<string> packedIds = PackedToolApproval.ReadPackedRequestIds(wait, request.Id);
-        return packedIds.Count <= 1
-            || !PackedToolApproval.HasUndecidedHumanSiblings(approvalStore, packedIds, request.Id);
+        return !result.ApprovalPackStillWaiting;
     }
 
     private static bool TryResolveCommandOwner(

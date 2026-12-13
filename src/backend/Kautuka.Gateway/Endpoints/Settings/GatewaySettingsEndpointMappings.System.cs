@@ -85,7 +85,8 @@ internal static partial class GatewaySettingsEndpointMappings
                 return unauthorized;
             }
 
-            await settings.SaveAsync(body, ct).ConfigureAwait(false);
+            try { await settings.SaveAsync(body, ct).ConfigureAwait(false); }
+            catch (InvalidOperationException ex) { return Results.Json(new GatewayErrorResponse(ex.Message), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: 400); }
             return Results.Json(await settings.GetEffectiveSettingsAsync(ct).ConfigureAwait(false), KautukaJsonContext.Default.GatewaySystemSettingsResponse);
         });
 

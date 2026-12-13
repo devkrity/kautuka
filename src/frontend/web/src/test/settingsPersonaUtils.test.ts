@@ -56,6 +56,9 @@ describe('persona normalization helpers', () => {
 
     expect(normalized.temperature).toBe(0.7);
     expect(normalized).toEqual({
+      category: 'general',
+      companyName: null,
+      industry: null,
       temperature: 0.7,
       style: 'professional',
       tone: 'neutral',

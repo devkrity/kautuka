@@ -6,22 +6,16 @@ using Microsoft.Agents.AI.Workflows.Checkpointing;
 
 namespace Kautuka.Gateway.Domain.Workflows;
 
-internal sealed class WorkflowInstanceJsonCheckpointStore(Func<string?> load, Action<string> save) : ICheckpointStore<JsonElement>
+internal sealed class WorkflowInstanceJsonCheckpointStore(Func<string?> load, Action<CheckpointInfo, CheckpointInfo?, JsonElement> append) : ICheckpointStore<JsonElement>
 {
     private readonly Lock gate = new();
 
     public ValueTask<CheckpointInfo> CreateCheckpointAsync(string sessionId, JsonElement value, CheckpointInfo? parent = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        lock (gate)
-        {
-            CheckpointDocument document = Load();
-            var info = new CheckpointInfo(sessionId, Guid.NewGuid().ToString("N"));
-            document.Index.Add(new CheckpointIndexEntry(info.SessionId, info.CheckpointId, parent?.CheckpointId));
-            document.Values[info.CheckpointId] = value.GetRawText();
-            Save(document);
-            return new ValueTask<CheckpointInfo>(info);
-        }
+        var info = new CheckpointInfo(sessionId, Guid.NewGuid().ToString("N"));
+        append(info, parent, value);
+        return new ValueTask<CheckpointInfo>(info);
     }
 
     public ValueTask<JsonElement> RetrieveCheckpointAsync(string sessionId, CheckpointInfo key)
@@ -95,33 +89,6 @@ internal sealed class WorkflowInstanceJsonCheckpointStore(Func<string?> load, Ac
         }
 
         return document;
-    }
-
-    private void Save(CheckpointDocument document)
-    {
-        var index = new JsonArray();
-        foreach (CheckpointIndexEntry entry in document.Index)
-        {
-            var item = new JsonObject
-            {
-                ["sessionId"] = entry.SessionId,
-                ["checkpointId"] = entry.CheckpointId,
-            };
-            if (!string.IsNullOrWhiteSpace(entry.ParentCheckpointId))
-            {
-                item["parentCheckpointId"] = entry.ParentCheckpointId;
-            }
-
-            index.Add((JsonNode)item);
-        }
-
-        var values = new JsonObject();
-        foreach (KeyValuePair<string, string> pair in document.Values)
-        {
-            values[pair.Key] = JsonNode.Parse(pair.Value);
-        }
-
-        save(new JsonObject { ["index"] = index, ["values"] = values }.ToJsonString());
     }
 
     private sealed class CheckpointDocument

@@ -238,7 +238,7 @@ public sealed class WorkspaceDesiredStatePublicationTests
         Assert.Equal("https://gateway.example.invalid/uv/simple", environment["UV_INDEX_URL"]);
         Assert.Equal("https://gateway.example.invalid/pip/simple", environment["PIP_INDEX_URL"]);
         Assert.False(environment.ContainsKey("PIP_TRUSTED_HOST"));
-        Assert.Equal("http://shared-proxy.example.invalid:3128", environment["HTTPS_PROXY"]);
+        Assert.False(environment.ContainsKey("HTTPS_PROXY"));
     }
 
     [Fact]
@@ -446,30 +446,113 @@ public sealed class WorkspaceDesiredStatePublicationTests
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 ["SPLOSE_ROOT"] = "/opt/kautuka/mcpb/config",
+                ["PYTHONPATH"] = "/opt/kautuka/mcpb/src",
+                ["NODE_PATH"] = "/opt/kautuka/mcpb/node_modules",
+                ["PATH"] = "/opt/kautuka/mcpb/bin:/usr/bin",
+                ["DOCKER_HOST"] = "tcp://127.0.0.1:2375",
+                ["CONTAINER_HOST"] = "unix:///tmp/podman.sock",
+                ["PODMAN_CUSTOM"] = "enabled",
                 ["NPM_CONFIG_REGISTRY"] = "https://override.example.invalid/npm/",
                 ["HTTPS_PROXY"] = "http://attacker.example.invalid:3128",
-                ["LD_PRELOAD"] = "/tmp/lib.so",
-                ["PATH"] = "/tmp",
-                ["CONTAINERS_CONF"] = "/tmp/containers.conf",
-                ["CONTAINERS_HELPER_BINARY_DIR"] = "/tmp/helpers",
-                ["STORAGE_OPTS"] = "overlay.mount_program=/tmp/mount",
                 ["HOME"] = "/tmp/home",
-                ["CONTAINER_HOST"] = "unix:///tmp/podman.sock",
             });
 
         Assert.Equal("https://gateway.example.invalid/npm/", environment["NPM_CONFIG_REGISTRY"]);
         Assert.Equal("https://gateway.example.invalid/uv/simple", environment["UV_INDEX_URL"]);
         Assert.Equal("https://gateway.example.invalid/pip/simple", environment["PIP_INDEX_URL"]);
         Assert.False(environment.ContainsKey("PIP_TRUSTED_HOST"));
-        Assert.Equal("http://shared-proxy.example.invalid:3128", environment["HTTPS_PROXY"]);
+        Assert.False(environment.ContainsKey("HTTPS_PROXY"));
         Assert.Equal("/opt/kautuka/mcpb/config", environment["SPLOSE_ROOT"]);
-        Assert.False(environment.ContainsKey("LD_PRELOAD"));
-        Assert.False(environment.ContainsKey("PATH"));
-        Assert.False(environment.ContainsKey("CONTAINERS_CONF"));
-        Assert.False(environment.ContainsKey("CONTAINERS_HELPER_BINARY_DIR"));
-        Assert.False(environment.ContainsKey("STORAGE_OPTS"));
+        Assert.Equal("/opt/kautuka/mcpb/src", environment["PYTHONPATH"]);
+        Assert.Equal("/opt/kautuka/mcpb/node_modules", environment["NODE_PATH"]);
+        Assert.Equal("/opt/kautuka/mcpb/bin:/usr/bin", environment["PATH"]);
+        Assert.Equal("tcp://127.0.0.1:2375", environment["DOCKER_HOST"]);
+        Assert.Equal("unix:///tmp/podman.sock", environment["CONTAINER_HOST"]);
+        Assert.Equal("enabled", environment["PODMAN_CUSTOM"]);
         Assert.False(environment.ContainsKey("HOME"));
-        Assert.False(environment.ContainsKey("CONTAINER_HOST"));
+    }
+
+    [Fact]
+    public void UnsupportedConnectorSettingsAreRefusedOnSaveAndFlaggedAtStartup()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        IConfiguration configuration = CreateConfiguration(temp.SqlitePath);
+        var database = new KautukaDatabase(configuration);
+        database.EnsureReady();
+        var definitionStore = new SqliteAgentDefinitionStore(configuration, database);
+        GatewayState state = GatewayState.FromDatabase(
+            database,
+            NullLogger<GatewayState>.Instance,
+            new GatewayMemoryStore(),
+            definitionStore,
+            configuration,
+            new NoOpWorkspaceRuntimeTool());
+        var topologyWriter = new SqliteTopologyConfigurationWriter(
+            database,
+            new SqlitePlatformConfigurationProvider(database, definitionStore));
+        var store = new GatewayCatalogStore(
+            state,
+            definitionStore,
+            topologyWriter,
+            new NoOpWorkspaceRuntimeTool(),
+            new NoOpSkillPackageService(),
+            new RecordingDesiredStatePublisher(),
+            new NoOpContinuationStore(),
+            new NoOpConversationAssetStore());
+
+        GatewayMcpServer supported = store.SaveMcpServer(
+            "supported-container",
+            new GatewayConnectorUpsertRequest
+            {
+                Name = "Supported Container",
+                Transport = "container",
+                ContainerImage = "example/supported@sha256:" + new string('a', 64),
+                EnvKeys = ["PYTHONPATH", "DOCKER_HOST", "NODE_PATH"],
+            },
+            "user",
+            "owner");
+        Assert.Equal(["PYTHONPATH", "DOCKER_HOST", "NODE_PATH"], supported.EnvKeys);
+
+        int suffix = 0;
+        foreach (string unsupported in new[] { "HTTP_PROXY", "NPM_CONFIG_REGISTRY", "HOME", "BAD-KEY" })
+        {
+            suffix++;
+            ArgumentException refused = Assert.Throws<ArgumentException>(() => store.SaveMcpServer(
+                "bad-" + suffix,
+                new GatewayConnectorUpsertRequest
+                {
+                    Name = "Unsupported",
+                    Transport = "container",
+                    ContainerImage = "example/unsupported@sha256:" + new string('b', 64),
+                    EnvKeys = [unsupported],
+                },
+                "user",
+                "owner"));
+            Assert.Contains(unsupported, refused.Message, StringComparison.Ordinal);
+        }
+
+        // Simulate a v0.1.27 database row that already stored an unsupported setting name.
+        topologyWriter.SaveMcpServer(new McpServerDefinition
+        {
+            Id = "legacy-proxy-connector",
+            Name = "Legacy Proxy Connector",
+            Transport = McpTransport.Container,
+            ContainerImage = "example/legacy@sha256:" + new string('c', 64),
+            EnvKeys = ["HTTPS_PROXY", "PYTHONPATH"],
+        });
+
+        GatewayState reloaded = GatewayState.FromDatabase(
+            database,
+            NullLogger<GatewayState>.Instance,
+            new GatewayMemoryStore(),
+            definitionStore,
+            configuration,
+            new NoOpWorkspaceRuntimeTool());
+        string note = Assert.Single(reloaded.StartupDriftNotes);
+        Assert.Contains("Legacy Proxy Connector", note, StringComparison.Ordinal);
+        Assert.Contains("HTTPS_PROXY", note, StringComparison.Ordinal);
+        var ownerPayload = Kautuka.Gateway.Endpoints.Connectors.GatewayConnectorEndpointMappings.ToConnectorPayload(reloaded.McpServers["legacy-proxy-connector"]);
+        Assert.Equal("This connector still works without 'HTTPS_PROXY'. Select the pencil Edit button on this card, remove the setting from Environment credentials, then select Save changes.", Assert.Single(ownerPayload.Notices!));
     }
 
     [Fact]
@@ -831,6 +914,181 @@ public sealed class WorkspaceDesiredStatePublicationTests
         Assert.Contains(diff.Changes, static change => change.SettingId == "persona");
         Assert.Contains(diff.Changes, static change => change.SettingId == "tool_exposure");
         Assert.DoesNotContain(diff.Changes, static change => change.SettingId == "scope");
+    }
+
+    [Fact]
+    public void UpgradeIsolatesCredentialedBindingsOnceAndRejectsNewSandboxBindings()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        IConfiguration configuration = CreateConfiguration(temp.SqlitePath);
+        var database = new KautukaDatabase(configuration);
+        database.EnsureReady();
+        var definitionStore = new SqliteAgentDefinitionStore(configuration, database);
+        GatewayState state = GatewayState.FromDatabase(
+            database,
+            NullLogger<GatewayState>.Instance,
+            new GatewayMemoryStore(),
+            definitionStore,
+            configuration,
+            new NoOpWorkspaceRuntimeTool());
+        var topologyWriter = new SqliteTopologyConfigurationWriter(
+            database,
+            new SqlitePlatformConfigurationProvider(database, definitionStore));
+        var store = new GatewayCatalogStore(
+            state,
+            definitionStore,
+            topologyWriter,
+            new NoOpWorkspaceRuntimeTool(),
+            new NoOpSkillPackageService(),
+            new RecordingDesiredStatePublisher(),
+            new NoOpContinuationStore(),
+            new NoOpConversationAssetStore());
+
+        var request = new GatewayAgentUpsertRequest
+        {
+            Sandbox = new GatewayAgentSandboxPayload { Enabled = true },
+            McpBindings = [new GatewayAgentMcpBindingPayload { ConnectorId = "secret", Context = "AgentContext" }]
+        };
+        var previous = store.SaveAgent("agent", request, "owner");
+        var sandboxDisabledAgent = store.SaveAgent(
+            "agent-no-sandbox",
+            new GatewayAgentUpsertRequest
+            {
+                Sandbox = new GatewayAgentSandboxPayload { Enabled = false },
+                McpBindings = [new GatewayAgentMcpBindingPayload { ConnectorId = "secret", Context = "OwnContext" }],
+            },
+            "owner");
+        // Simulate a v0.1.27 stored binding where sandbox was off or remote connector had AgentContext.
+        _ = definitionStore.SaveDefinition(
+            definitionStore.GetStorageLocatorKey("agent-no-sandbox"),
+            new AgentDefinition
+            {
+                Id = "agent-no-sandbox",
+                Name = "agent-no-sandbox",
+                Scope = GatewayOwnershipScopes.User,
+                Enabled = true,
+                Sandbox = new AgentSandboxDefinition { Enabled = false },
+                McpBindings = [new AgentMcpBindingDefinition { ConnectorId = "secret", Context = "AgentContext" }],
+            });
+        topologyWriter.SaveMcpServer(new McpServerDefinition
+        {
+            Id = "secret",
+            Name = "Secret",
+            Transport = McpTransport.Container,
+            ContainerImage = "example/secret@sha256:" + new string('b', 64),
+            EnvKeys = ["TOKEN"]
+        });
+        GatewayState Reload() => GatewayState.FromDatabase(database, NullLogger<GatewayState>.Instance,
+            new GatewayMemoryStore(), definitionStore, configuration, new NoOpWorkspaceRuntimeTool());
+        var upgraded = Reload();
+        Assert.Equal("OwnContextWithAgentFiles", Assert.Single(upgraded.Agents["agent"].McpBindings!).Context);
+        Assert.Equal("OwnContext", Assert.Single(upgraded.Agents["agent-no-sandbox"].McpBindings!).Context);
+        Assert.Equal(previous.Revision + 1, upgraded.Agents["agent"].Revision);
+        Assert.Equal(sandboxDisabledAgent.Revision + 2, upgraded.Agents["agent-no-sandbox"].Revision);
+        Assert.Equal(2, upgraded.StartupDriftNotes.Count);
+        Assert.Contains(upgraded.StartupDriftNotes, static note => note.Contains("isolated execution with agent files", StringComparison.Ordinal));
+        Assert.Equal(
+            "Connector Secret now runs separately for safety. It can still read the agent's files but can't change them.",
+            Assert.Single(upgraded.AgentOwnerNotices["agent"]));
+        Assert.Equal(
+            "Connector Secret now runs separately for safety.",
+            Assert.Single(upgraded.AgentOwnerNotices["agent-no-sandbox"]));
+
+        // Verify the migrated OwnContextWithAgentFiles binding still mounts the agent workspace read-only (/workspace:ro).
+        var runtimeResolver = new WorkspaceRuntimeContextResolver(
+            new SqlitePlatformConfigurationProvider(database, definitionStore),
+            configuration,
+            database);
+        Assert.Equal(
+            Kautuka.Manager.Protos.WorkspaceMcpExecutionContext.IsolatedWithAgentFiles,
+            McpAgentToolProvider.NormalizeBindingContext(Assert.Single(upgraded.Agents["agent"].McpBindings!).Context));
+        WorkspaceRuntimeContext agentWorkspace = runtimeResolver.ResolveAgentWorkspace("agent", "owner");
+        List<string> connectorRunArgs = Kautuka.Manager.RuntimeContainer.Hosting.ConnectorContainerSpecBuilder.BuildRun(
+            new Kautuka.Manager.RuntimeContainer.Hosting.WorkspaceMcpContainerConnectorDefinition(
+                "owner::secret",
+                "example/secret@sha256:" + new string('b', 64),
+                "node",
+                ["server.js"],
+                true,
+                false,
+                null,
+                "node",
+                [],
+                30,
+                600),
+            "secret-test",
+            Kautuka.Manager.Protos.WorkspaceMcpExecutionContext.IsolatedWithAgentFiles,
+            new Kautuka.Manager.RuntimeContainer.Sandbox.Models.ContainerContext(
+                agentWorkspace.ScopeType,
+                agentWorkspace.ScopeId,
+                agentWorkspace.UserId,
+                agentWorkspace.HostWorkspacePath,
+                agentWorkspace.ContainerWorkspacePath,
+                "example/secret@sha256:" + new string('b', 64),
+                1,
+                "512m",
+                30,
+                [],
+                new Dictionary<string, string>())
+            {
+                WorkspaceBaseRoot = runtimeResolver.ResolveRuntimeSettings().WorkspaceBaseRoot,
+            },
+            persistent: true,
+            allocatedIp: "10.247.1.10",
+            isBraked: false);
+        Assert.Contains($"{agentWorkspace.HostWorkspacePath}:{agentWorkspace.ContainerWorkspacePath}:ro", connectorRunArgs, StringComparer.Ordinal);
+
+        var secondReload = Reload();
+        Assert.Equal(upgraded.Agents["agent"].Revision, secondReload.Agents["agent"].Revision);
+        Assert.Empty(secondReload.StartupDriftNotes);
+        // Owner notice persists across restarts until the non-admin owner saves the agent.
+        var upgradedStore = new GatewayCatalogStore(secondReload, definitionStore, topologyWriter, new NoOpWorkspaceRuntimeTool(),
+            new NoOpSkillPackageService(), new RecordingDesiredStatePublisher(), new NoOpContinuationStore(), new NoOpConversationAssetStore());
+        var nonAdminOwner = new GatewayUser("owner", "owner", "h", "user", true, null, null);
+        var otherNonAdmin = new GatewayUser("other", "other", "h", "user", true, null, null);
+        Assert.False(GatewayOwnershipAccess.IsAdmin(nonAdminOwner));
+        Assert.True(GatewayOwnershipAccess.CanManageAgent(nonAdminOwner, secondReload.Agents["agent"]));
+        Assert.False(GatewayOwnershipAccess.CanManageAgent(otherNonAdmin, secondReload.Agents["agent"]));
+        GatewayAgentListItem ownerItem = GatewayAgentSettingsMapper.ToListItem(
+            secondReload.Agents["agent"],
+            new System.Text.Json.Nodes.JsonObject(),
+            GatewayOwnershipAccess.CanManageAgent(nonAdminOwner, secondReload.Agents["agent"]) ? upgradedStore.GetAgentOwnerNotices("agent") : null, nonAdminOwner.Id);
+        Assert.NotNull(ownerItem.Notices);
+        Assert.True(ownerItem.CanAcknowledgeNotices);
+        var adminItem = GatewayAgentSettingsMapper.ToListItem(secondReload.Agents["agent"], new JsonObject(),
+            upgradedStore.GetAgentOwnerNotices("agent"), "another-administrator");
+        Assert.False(adminItem.CanAcknowledgeNotices);
+        Assert.DoesNotContain("your agent", Assert.Single(adminItem.Notices!), StringComparison.Ordinal);
+        Assert.Equal(
+            ["Connector Secret now runs separately for safety. It can still read the agent's files but can't change them."],
+            ownerItem.Notices);
+
+        Assert.Contains("isolated execution", Assert.Throws<ArgumentException>(() => upgradedStore.SaveAgent("agent", request, "owner")).Message, StringComparison.Ordinal);
+
+        upgradedStore.SaveMcpServer("plain", new GatewayConnectorUpsertRequest { Name = "Plain", Transport = "container", ContainerImage = "example/plain@sha256:" + new string('a', 64) }, "user", "owner");
+        upgradedStore.SaveAgent("agent", new GatewayAgentUpsertRequest
+        {
+            Sandbox = new GatewayAgentSandboxPayload { Enabled = true },
+            McpBindings = [new GatewayAgentMcpBindingPayload { ConnectorId = "plain", Context = "AgentContext" }]
+        }, "owner");
+        upgradedStore.SaveAgent("agent", new GatewayAgentUpsertRequest
+        {
+            Name = "Updated by administrator",
+            AcknowledgedNotices = [.. upgradedStore.GetAgentOwnerNotices("agent")],
+            Sandbox = new GatewayAgentSandboxPayload { Enabled = true }
+        }, "administrator");
+        Assert.True(upgradedStore.TryGetAgent("agent", out var ownerPreserved));
+        Assert.Equal("owner", ownerPreserved!.OwnerUserId);
+        Assert.Single(upgradedStore.GetAgentOwnerNotices("agent"));
+        upgradedStore.SaveAgent("agent", new GatewayAgentUpsertRequest
+        {
+            Sandbox = new GatewayAgentSandboxPayload { Enabled = true },
+            McpBindings = [new GatewayAgentMcpBindingPayload { ConnectorId = "plain", Context = "AgentContext" }],
+            AcknowledgedNotices = [.. upgradedStore.GetAgentOwnerNotices("agent")]
+        }, "owner");
+        Assert.Empty(upgradedStore.GetAgentOwnerNotices("agent"));
+        Assert.Contains("isolated execution", Assert.Throws<ArgumentException>(() =>
+            upgradedStore.SaveMcpServer("plain", new GatewayConnectorUpsertRequest { Name = "Plain", Transport = "container", ContainerImage = "example/plain@sha256:" + new string('a', 64), EnvKeys = ["API_KEY"] }, "user", "owner")).Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1945,6 +2203,60 @@ public sealed class WorkspaceDesiredStatePublicationTests
     }
 
     [Fact]
+    public void SkillScopesUseSeparateWorkspacesOrTheSameUsersAgentFiles()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        IConfiguration configuration = CreateConfiguration(temp.SqlitePath);
+        var database = new KautukaDatabase(configuration);
+        database.EnsureReady();
+        var platform = new PlatformConfiguration
+        {
+            Kautuka = new InfrastructureDefinition
+            {
+                Workspace = new WorkspaceDefinition { BaseRoot = Path.Combine(temp.Root, "workspaces") },
+                Sandbox = new SandboxRuntimeDefinition { Image = "kautuka-base:latest", DefaultCpus = 2, DefaultMemory = "2g" },
+            },
+            Agents =
+            [
+                new AgentDefinition
+                {
+                    Id = "notes",
+                    OwnerUserId = "user-a",
+                    Scope = "user",
+                    Sandbox = new AgentSandboxDefinition { Enabled = true },
+                    SkillAttachments =
+                    [
+                        new AgentSkillAttachmentDefinition { SkillId = "legacy", Mode = SkillAttachmentMode.Trusted },
+                        new AgentSkillAttachmentDefinition { SkillId = "own", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.Isolated },
+                        new AgentSkillAttachmentDefinition { SkillId = "files", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.WithAgentFiles },
+                        new AgentSkillAttachmentDefinition { SkillId = "private", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.Isolated },
+                    ],
+                },
+            ],
+            Skills =
+            [
+                new SkillDefinition { SkillId = "legacy" },
+                new SkillDefinition { SkillId = "own" },
+                new SkillDefinition { SkillId = "files" },
+                new SkillDefinition { SkillId = "private", Scope = "user", OwnerUserId = "user-b" },
+            ],
+        };
+        var resolver = new WorkspaceRuntimeContextResolver(new StaticPlatformConfigurationProvider(platform), configuration, database);
+
+        WorkspaceDesiredStatePayload desired = resolver.ResolveDesiredState();
+        WorkspaceRuntimeContext agent = Assert.Single(desired.Workspaces, item => item.ScopeType == "agent");
+        WorkspaceRuntimeContext isolated = Assert.Single(desired.Workspaces, item => item.ScopeType == "skill");
+        WorkspaceRuntimeContext withFiles = Assert.Single(desired.Workspaces, item => item.ScopeType == "skill-with-agent-files");
+        Assert.Equal(3, desired.Workspaces.Count);
+        Assert.Equal(agent.HostWorkspacePath, withFiles.HostWorkspacePath);
+        Assert.NotEqual(agent.HostWorkspacePath, isolated.HostWorkspacePath);
+        Assert.Throws<InvalidOperationException>(() => resolver.ResolveSkillWorkspace("notes", "user-b", "own", SkillExecutionContext.Isolated));
+        Assert.Throws<InvalidOperationException>(() => resolver.ResolveSkillWorkspace("notes", "user-a", "own", SkillExecutionContext.AgentSandbox));
+        Assert.Equal(isolated.ScopeId, resolver.ResolveSkillWorkspace("notes", "user-a", "own", SkillExecutionContext.Isolated).ScopeId);
+        Assert.Equal(agent.ScopeId, resolver.ResolveSkillWorkspace("notes", "user-a", "legacy", SkillExecutionContext.AgentSandbox).ScopeId);
+    }
+
+    [Fact]
     public void ResolveDesiredStateKeepsALongAgentIdWithinTheWorkspaceIdLimit()
     {
         using var temp = new TemporaryGatewayStateDirectory();
@@ -2259,6 +2571,112 @@ public sealed class WorkspaceDesiredStatePublicationTests
     }
 
     [Fact]
+    public void LegacySandboxSettingsAreFlaggedAtStartupAndInvalidEntriesDoNotReachLaunch()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        GatewayState original = CreateState(temp.SqlitePath);
+        // The v0.1.27 JSON format is retained; refuse entries without rewriting stored data.
+        original.PersistRawSettingsAuthoritatively(new Dictionary<string, string>(), new Dictionary<string, string>
+        {
+            ["infra.sandbox.container_env_json"] = """{"BAD-NAME":"old","HTTP_PROXY":"old","VALID":"bad\nline","PYTHONPATH":"/custom/python"}"""
+        });
+        GatewayState reloaded = CreateState(temp.SqlitePath);
+        Assert.Equal(3, reloaded.SandboxEnvironmentNotices.Count);
+        Assert.All(reloaded.SandboxEnvironmentNotices, notice => Assert.Contains("In Settings, open Advanced, then Workspace.", notice, StringComparison.Ordinal));
+        Assert.Contains(reloaded.StartupDriftNotes, note => note.Contains("BAD-NAME", StringComparison.Ordinal));
+        var configuration = CreateConfiguration(temp.SqlitePath);
+        var database = new KautukaDatabase(configuration);
+        var provider = new SqlitePlatformConfigurationProvider(database, new SqliteAgentDefinitionStore(configuration, database));
+        var settings = new GatewaySettingsStore(reloaded, new KautukaLogLevelSwitch(LogLevel.Warning),
+            new RecordingDesiredStatePublisher(), new NoOpUpdateServiceGrpcService(), configuration, provider);
+        Assert.Equal(3, settings.GetPayload().Kautuka.Sandbox.Notices!.Length);
+        var method = typeof(WorkspaceRuntimeContextResolver).GetMethod("BuildResolvedContainerEnvironment", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var resolver = new WorkspaceRuntimeContextResolver(provider, configuration, database);
+        var environment = (Dictionary<string, string>)method.Invoke(resolver, [provider.GetCurrent().Kautuka.Sandbox.ContainerEnvironment, null])!;
+        Assert.DoesNotContain("BAD-NAME", environment.Keys);
+        Assert.DoesNotContain("VALID", environment.Keys);
+        Assert.NotEqual("old", environment.GetValueOrDefault("HTTP_PROXY"));
+        Assert.Equal("/custom/python", environment["PYTHONPATH"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LegacySandboxSettingsDoNotBlockUnrelatedAdvancedSaves(bool includeEnvironment)
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        GatewayState original = CreateState(temp.SqlitePath);
+        const string key = "infra.sandbox.container_env_json";
+        const string legacy = """{"HTTP_PROXY":"http://legacy.invalid","BAD-NAME":"old","BROKEN":"one\nline","PYTHONPATH":"/custom/python"}""";
+        original.PersistRawSettingsAuthoritatively(new Dictionary<string, string>(), new Dictionary<string, string> { [key] = legacy });
+        GatewayState reloaded = CreateState(temp.SqlitePath);
+        var configuration = CreateConfiguration(temp.SqlitePath);
+        var database = new KautukaDatabase(configuration);
+        var provider = new SqlitePlatformConfigurationProvider(database, new SqliteAgentDefinitionStore(configuration, database));
+        var settings = new GatewaySettingsStore(reloaded, new KautukaLogLevelSwitch(LogLevel.Warning),
+            new RecordingDesiredStatePublisher(), new NoOpUpdateServiceGrpcService(), configuration, provider);
+        string environment = includeEnvironment ? ""","kautuka":{"sandbox":{"containerEnvironment":""" + legacy + "}}" : "";
+        using var unrelated = JsonDocument.Parse("""{"system":{"logLevel":"INFO"}""" + environment + "}");
+        await settings.SaveAdvancedSettingsAsync(unrelated.RootElement, TestContext.Current.CancellationToken);
+        Assert.Equal("INFO", settings.GetPayload().System.LogLevel);
+        Assert.Equal(legacy, settings.ReadSettingJson(key));
+        Assert.Equal(3, settings.GetPayload().Kautuka.Sandbox.Notices!.Length);
+        Assert.Equal("old", settings.GetPayload().Kautuka.Sandbox.ContainerEnvironment!["BAD-NAME"]);
+
+        using var changed = JsonDocument.Parse("""{"kautuka":{"sandbox":{"containerEnvironment":{"HTTP_PROXY":"changed"}}}}""");
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => settings.SaveAdvancedSettingsAsync(changed.RootElement, TestContext.Current.CancellationToken));
+        Assert.Contains("Kautuka handles network connections itself", error.Message, StringComparison.Ordinal);
+        Assert.Contains("You don't need to replace it.", error.Message, StringComparison.Ordinal);
+        Assert.Contains("In Settings, open Advanced, then Workspace.", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Sandbox environment settings", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("→", error.Message, StringComparison.Ordinal);
+        Assert.Equal(legacy, settings.ReadSettingJson(key));
+
+        // Removing a refused proxy is allowed while other unchanged legacy entries remain visible.
+        using var removeProxy = JsonDocument.Parse("""{"kautuka":{"sandbox":{"containerEnvironment":{"BAD-NAME":"old","BROKEN":"one\nline","PYTHONPATH":"/custom/python"}}}}""");
+        await settings.SaveAdvancedSettingsAsync(removeProxy.RootElement, TestContext.Current.CancellationToken);
+        Assert.Equal(2, settings.GetPayload().Kautuka.Sandbox.Notices!.Length);
+        Assert.False(settings.GetPayload().Kautuka.Sandbox.ContainerEnvironment!.ContainsKey("HTTP_PROXY"));
+        using var corrected = JsonDocument.Parse("""{"kautuka":{"sandbox":{"containerEnvironment":{"PYTHONPATH":"/custom/python"}}}}""");
+        await settings.SaveAdvancedSettingsAsync(corrected.RootElement, TestContext.Current.CancellationToken);
+        Assert.Empty(settings.GetPayload().Kautuka.Sandbox.Notices!);
+    }
+
+    [Fact]
+    public void SandboxEnvironmentSettingsRoundTripAndRefuseUnsafeEntriesBeforeSaving()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        IConfiguration configuration = CreateConfiguration(temp.SqlitePath);
+        var database = new KautukaDatabase(configuration);
+        database.EnsureReady();
+        var definitions = new SqliteAgentDefinitionStore(configuration, database);
+        var provider = new SqlitePlatformConfigurationProvider(database, definitions);
+        var state = CreateState(temp.SqlitePath);
+        var store = new GatewaySettingsStore(state, new KautukaLogLevelSwitch(LogLevel.Warning),
+            new RecordingDesiredStatePublisher(), new NoOpUpdateServiceGrpcService(), configuration, provider);
+        using var supported = JsonDocument.Parse("""
+            {"kautuka":{"sandbox":{"containerEnvironment":{"PATH":"/custom/bin","PYTHONPATH":"/custom/python","DOCKER_HOST":"tcp://connector:2375","EMPTY":""}}}}
+            """);
+        store.Save(supported.RootElement);
+        var environment = provider.GetCurrent().Kautuka.Sandbox.ContainerEnvironment;
+        Assert.Equal("/custom/bin", environment["PATH"]);
+        Assert.Equal("/custom/python", environment["PYTHONPATH"]);
+        Assert.Equal("tcp://connector:2375", environment["DOCKER_HOST"]);
+        Assert.Equal("", environment["EMPTY"]);
+        foreach (string invalid in new[] { """{"HTTP_PROXY":"bad"}""", """{"BAD-KEY":"bad"}""", """{"VALID":"bad\nline"}""" })
+        {
+            using var request = JsonDocument.Parse("""{"kautuka":{"sandbox":{"containerEnvironment":""" + invalid + "}}}");
+            var error = Assert.Throws<ArgumentException>(() => store.Save(request.RootElement));
+            Assert.Contains("In Settings, open Advanced, then Workspace.", error.Message, StringComparison.Ordinal);
+            Assert.Equal("/custom/bin", provider.GetCurrent().Kautuka.Sandbox.ContainerEnvironment["PATH"]);
+        }
+        // Existing v0.1.27 container_env_json storage keeps its names and values on unrelated saves.
+        using var unrelated = JsonDocument.Parse("""{"system":{"logLevel":"INFO"}}""");
+        store.Save(unrelated.RootElement);
+        Assert.Equal(environment.OrderBy(pair => pair.Key), provider.GetCurrent().Kautuka.Sandbox.ContainerEnvironment.OrderBy(pair => pair.Key));
+    }
+
+    [Fact]
     public void SaveSystemSettingsPublishesDesiredStateAndIgnoresWorkspaceOverride()
     {
         using var temp = new TemporaryGatewayStateDirectory();
@@ -2438,57 +2856,43 @@ public sealed class WorkspaceDesiredStatePublicationTests
     [Fact]
     public async Task SaveSystemSettingsPersistsCaptureMessageContentAndRoundTripsAsync()
     {
-        string? previousValue = Environment.GetEnvironmentVariable(
-            GenAiTelemetryEnvironment.CaptureMessageContentEnvVar,
-            EnvironmentVariableTarget.Process);
+        using var temp = new TemporaryGatewayStateDirectory();
+        IConfiguration configuration = CreateConfiguration(temp.SqlitePath);
+        GatewayState state = CreateState(temp.SqlitePath, configuration);
+        var publisher = new RecordingDesiredStatePublisher();
+        var store = new GatewaySettingsStore(
+            state,
+            new KautukaLogLevelSwitch(LogLevel.Warning),
+            publisher,
+            new NoOpUpdateServiceGrpcService(),
+            configuration,
+            new StaticPlatformConfigurationProvider(CreatePlatformConfiguration()));
 
-        try
-        {
-            using var temp = new TemporaryGatewayStateDirectory();
-            IConfiguration configuration = CreateConfiguration(temp.SqlitePath);
-            GatewayState state = CreateState(temp.SqlitePath, configuration);
-            var publisher = new RecordingDesiredStatePublisher();
-            var store = new GatewaySettingsStore(
-                state,
-                new KautukaLogLevelSwitch(LogLevel.Warning),
-                publisher,
-                new NoOpUpdateServiceGrpcService(),
-                configuration,
-                new StaticPlatformConfigurationProvider(CreatePlatformConfiguration()));
-
-            using JsonDocument body = JsonDocument.Parse(
-                """
-                {
-                  "system": {
-                    "observability": {
-                      "captureMessageContent": true
-                    }
-                  }
+        using JsonDocument body = JsonDocument.Parse(
+            """
+            {
+              "system": {
+                "observability": {
+                  "captureMessageContent": true
                 }
-                """);
+              }
+            }
+            """);
 
-            await store.SaveAsync(body.RootElement, TestContext.Current.CancellationToken).ConfigureAwait(true);
+        await store.SaveAsync(body.RootElement, TestContext.Current.CancellationToken).ConfigureAwait(true);
 
-            Assert.True(state.SystemSettings.CaptureMessageContent);
-            Assert.True(store.GetPayload().System.Observability.CaptureMessageContent);
+        Assert.True(state.SystemSettings.CaptureMessageContent);
+        Assert.True(store.GetPayload().System.Observability.CaptureMessageContent);
 
-            GatewayState hydratedState = GatewayState.FromDatabase(
-                new KautukaDatabase(configuration),
-                NullLogger<GatewayState>.Instance,
-                new GatewayMemoryStore(),
-                new SqliteAgentDefinitionStore(configuration),
-                configuration,
-                new NoOpWorkspaceRuntimeTool());
+        GatewayState hydratedState = GatewayState.FromDatabase(
+            new KautukaDatabase(configuration),
+            NullLogger<GatewayState>.Instance,
+            new GatewayMemoryStore(),
+            new SqliteAgentDefinitionStore(configuration),
+            configuration,
+            new NoOpWorkspaceRuntimeTool());
 
-            Assert.True(hydratedState.SystemSettings.CaptureMessageContent);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(
-                GenAiTelemetryEnvironment.CaptureMessageContentEnvVar,
-                previousValue,
-                EnvironmentVariableTarget.Process);
-        }
+        Assert.True(hydratedState.SystemSettings.CaptureMessageContent);
     }
 
     [Fact]
@@ -3367,8 +3771,14 @@ public sealed class WorkspaceDesiredStatePublicationTests
         public IReadOnlyList<GatewayMemoryFact> ListMemoryFacts(string storageLocatorKey)
             => ((IAgentMemoryFactRepository)innerStore).ListMemoryFacts(storageLocatorKey);
 
-        public void UpsertMemoryFacts(string storageLocatorKey, IReadOnlyList<GatewayMemoryFact> facts)
-            => ((IAgentMemoryFactRepository)innerStore).UpsertMemoryFacts(storageLocatorKey, facts);
+        public IReadOnlyList<GatewayMemoryFact> UpsertMemoryFacts(string storageLocatorKey, IReadOnlyList<GatewayMemoryFact> facts, string? queuedAt = null, bool explicitCommand = false)
+            => ((IAgentMemoryFactRepository)innerStore).UpsertMemoryFacts(storageLocatorKey, facts, queuedAt, explicitCommand);
+
+        public IReadOnlyList<GatewayMemoryFact> Search(string locator, string targetId, string owner, string query, double confidence, int limit, IReadOnlyList<string> hitIds)
+            => ((IAgentMemoryFactRepository)innerStore).Search(locator, targetId, owner, query, confidence, limit, hitIds);
+
+        public SkippedMemoryExtraction[] ListSkippedExtractions(string locator, string owner)
+            => ((IAgentMemoryFactRepository)innerStore).ListSkippedExtractions(locator, owner);
 
         public bool DeleteMemoryFact(string storageLocatorKey, string factId)
             => ((IAgentMemoryFactRepository)innerStore).DeleteMemoryFact(storageLocatorKey, factId);
@@ -3390,12 +3800,6 @@ public sealed class WorkspaceDesiredStatePublicationTests
 
         public NaradPersistedEvent AppendNaradAuthorityEvent(string rootStorageLocatorKey, string sourceStorageLocatorKey, NaradAuthorityEventDraft draft)
             => innerStore.AppendNaradAuthorityEvent(rootStorageLocatorKey, sourceStorageLocatorKey, draft);
-
-        public NaradPersistedEvent AppendNaradParentSessionProjection(
-            string rootStorageLocatorKey,
-            NaradPersistedEvent sourceEvent,
-            string parentSessionId)
-            => innerStore.AppendNaradParentSessionProjection(rootStorageLocatorKey, sourceEvent, parentSessionId);
 
         public void MirrorNaradAuthorityEvent(string sourceStorageLocatorKey, NaradPersistedEvent persistedEvent)
             => innerStore.MirrorNaradAuthorityEvent(sourceStorageLocatorKey, persistedEvent);
@@ -3472,8 +3876,8 @@ public sealed class WorkspaceDesiredStatePublicationTests
         public IReadOnlyDictionary<string, AgentMemoryEmbeddingState> ListMemoryEmbeddingStates(string storageLocatorKey)
             => innerStore.ListMemoryEmbeddingStates(storageLocatorKey);
 
-        public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit)
-            => innerStore.SearchMemoryEmbeddings(storageLocatorKey, modelKey, queryVector, limit);
+        public IReadOnlyList<AgentMemorySearchHit> SearchMemoryEmbeddings(string storageLocatorKey, string modelKey, ReadOnlySpan<float> queryVector, int limit, string? ownerUserId = null)
+            => innerStore.SearchMemoryEmbeddings(storageLocatorKey, modelKey, queryVector, limit, ownerUserId);
 
         public bool DeleteStore(string storageLocatorKey) => innerStore.DeleteStore(storageLocatorKey);
 

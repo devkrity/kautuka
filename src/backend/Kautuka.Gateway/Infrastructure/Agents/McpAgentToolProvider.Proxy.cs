@@ -10,6 +10,8 @@ using Microsoft.Extensions.AI;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
+using Kautuka.Gateway.Domain.Observability;
+
 namespace Kautuka.Gateway.Infrastructure.Agents;
 
 internal sealed partial class McpAgentToolProvider
@@ -28,7 +30,7 @@ internal sealed partial class McpAgentToolProvider
         List<(McpServerDefinition Definition, ResolvedAgentConnectorBinding Binding)> activeDefs = bindings
             .Select(binding => (Definition: config.McpServers.FirstOrDefault(s =>
                 string.Equals(s.Id, binding.ConnectorId, StringComparison.Ordinal)), Binding: binding))
-            .Where(static pair => pair.Definition is not null && (pair.Definition.Enabled || pair.Definition.IsInternalSystemConnector))
+            .Where(pair => pair.Definition is not null && IsConnectorEnabled(pair.Definition, context.UserId))
             .Where(pair => GatewayOwnershipAccess.CallerCanUse(context.UserId, pair.Definition!.Scope, pair.Definition.OwnerUserId))
             .Select(static pair => (pair.Definition!, pair.Binding))
             .ToList();
@@ -103,7 +105,7 @@ internal sealed partial class McpAgentToolProvider
 
             McpServerDefinition? server = config.McpServers.FirstOrDefault(candidate =>
                 string.Equals(candidate.Id, group.Key, StringComparison.Ordinal));
-            if (server is null || !(server.Enabled || server.IsInternalSystemConnector)
+            if (server is null || !IsConnectorEnabled(server, context.UserId)
                 || !GatewayOwnershipAccess.CallerCanUse(context.UserId, server.Scope, server.OwnerUserId))
             {
                 continue;
@@ -159,7 +161,7 @@ internal sealed partial class McpAgentToolProvider
                 McpServerDefinition serverDef = config.McpServers.FirstOrDefault(candidate =>
                     string.Equals(candidate.Id, connectorId, StringComparison.Ordinal))
                     ?? throw new InvalidOperationException($"MCP connector '{connectorId}' is no longer registered.");
-                if (!(serverDef.Enabled || serverDef.IsInternalSystemConnector)
+                if (!IsConnectorEnabled(serverDef, context.UserId)
                     || !GatewayOwnershipAccess.CallerCanUse(context.UserId, serverDef.Scope, serverDef.OwnerUserId))
                     throw new InvalidOperationException($"MCP connector '{connectorId}' is not available to this caller.");
 
@@ -218,10 +220,14 @@ internal sealed partial class McpAgentToolProvider
                     }
                     catch (RemoteMcpConfigurationException ex)
                     {
+                        GatewayFailureDiagnostics.Record(logger, "connector.call", ex, connectorId,
+                            GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false));
                         throw new InvalidOperationException(ex.Message);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
+                        GatewayFailureDiagnostics.Record(logger, "connector.call", ex, connectorId,
+                            GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false));
                         throw new InvalidOperationException(RemoteMcpFailureMessages.Describe(ex) + " If the connector's tools have changed, start a new run.");
                     }
                 }
@@ -258,6 +264,12 @@ internal sealed partial class McpAgentToolProvider
             CallToolResult result = await client.CallToolAsync(toolName, toolInput, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
             IReadOnlyList<string> textBlocks = [.. result.Content.OfType<TextContentBlock>().Select(static block => block.Text)];
+            if (result.IsError == true)
+            {
+                bool capture = GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false);
+                GatewayFailureDiagnostics.RecordOutcome(logger, "connector.call", "mcp_tool_error", serverDef.Id,
+                    capture ? string.Join("\n", textBlocks) : null, capture);
+            }
             return McpToolInvocationCodec.ToInvokeResult(result.StructuredContent, result.IsError, textBlocks);
         }
     }
@@ -280,6 +292,9 @@ internal sealed partial class McpAgentToolProvider
                 $"Connector execution denied by policy ({executionDecision.ReasonCode}): {executionDecision.Message}");
         }
 
+        if (binding.ExecutionContext == WorkspaceMcpExecutionContext.AgentSandbox && serverDef.RequiresIsolation(connectorOAuth?.Catalog))
+            throw new InvalidOperationException(serverDef.IsolationMessage);
+
         Dictionary<string, string> env = await ResolveEnvAsync(serverDef, context.UserId ?? string.Empty, cancellationToken)
             .ConfigureAwait(false);
         ValidateRequiredEnv(serverDef, env);
@@ -297,7 +312,6 @@ internal sealed partial class McpAgentToolProvider
             TimeoutSeconds = serverDef.ReadinessTimeoutSeconds ?? 30,
             AllowInternalSystemConnector = allowInternalSystemConnector,
             ExecutionContext = binding.ExecutionContext,
-            HostArtifactDirectory = ResolveHostArtifactDirectory(context) ?? string.Empty,
             ExpectedImageDigest = expectedImageDigest,
             ExpectedSourceDigest = serverDef.LocalArtifactDigest ?? string.Empty,
             VerifyExecutionCommand = true,
@@ -318,6 +332,8 @@ internal sealed partial class McpAgentToolProvider
             .ConfigureAwait(false);
         if (!callResponse.Ok)
         {
+            GatewayFailureDiagnostics.RecordOutcome(logger, "connector.call", callResponse.UnavailabilityReason.ToString(),
+                serverDef.Id, callResponse.Message, GatewayFailureDiagnostics.CaptureEnabled(gatewayState?.SystemSettings.CaptureMessageContent ?? false));
             throw new InvalidOperationException($"Container MCP tool '{toolName}' failed: {callResponse.Message}");
         }
 

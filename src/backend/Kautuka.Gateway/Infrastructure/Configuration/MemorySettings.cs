@@ -10,6 +10,11 @@ internal sealed class MemorySettings
     /// Enables experimental embedding generation for persisted memory facts.
     /// When false, facts are still extracted and stored, but vectors are not generated.
     /// </summary>
+    public string? EmbeddingModelId { get; init; }
+    public string? EmbeddingIndexKey { get; init; }
+    public string EmbeddingStatus { get; init; } = "building";
+    public double EmbeddingCutoff { get; init; } = 2;
+
     public bool EmbeddingsEnabled { get; init; }
 
     /// <summary>
@@ -34,9 +39,26 @@ internal sealed class MemorySettings
     /// </summary>
     public int InjectionTokenBudget { get; init; } = 1024;
 
-    /// <summary>
-    /// Optional model id used for summarization-based session compaction.
-    /// When unset, only non-LLM compaction strategies are available.
-    /// </summary>
+    public int NoteLength { get; init; } = 320;
+
+    public string NoteCategories { get; init; } = "general, preference, environment, workflow, identity, constraint";
+
+    public const int DefaultCompactionRecentExchanges = 4;
+    public int CompactionRecentExchanges { get; init; } = DefaultCompactionRecentExchanges;
+
+    public const int DefaultCompactionSummaryTokens = 512;
+    public int CompactionSummaryTokens { get; init; } = DefaultCompactionSummaryTokens;
+
+    public int CompactionImageTokens { get; init; } = 512;
+
+    public int CompactionPdfPageTokens { get; init; } = 768;
+
+    public int CompactionDefaultWindowTokens { get; init; } = 32_000;
+
+    public int CompactionAutoTimeoutSeconds { get; init; } = 60;
+
+    public int CompactionAutoRequestLimit { get; init; } = 6;
+
+    /// <summary>Optional summarization model. Defaults to the assigned helper model.</summary>
     public string? SessionCompactionModelId { get; init; }
 }

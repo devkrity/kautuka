@@ -58,7 +58,7 @@ internal static partial class GatewayRuntimeEndpointMappings
             IGatewayCatalogStore catalog,
             IGatewayAutopilotStore autopilotStore,
             IGatewayWorkflowStore workflowStore,
-            IAgentFilePathAuthorizationService fileAuthorization) =>
+            IAgentFilePathAuthorizationService fileAuthorization, IGatewaySettingsStore settings, IPlatformConfigurationProvider configuration) =>
         {
             if (!auth.TryAuthorize(context, out GatewayUser? user) || user is null)
             {
@@ -101,7 +101,7 @@ internal static partial class GatewayRuntimeEndpointMappings
                 return Results.Json(new GatewayErrorResponse("cronExpression is required."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status400BadRequest);
             }
 
-            TimeZoneInfo timeZone = TimeZoneInfo.Local;
+            TimeZoneInfo timeZone = RegionalSettings.Zone(RegionalSettings.EffectiveZone(settings, user.Id, configuration.GetCurrent().System.TimeZone)) ?? TimeZoneInfo.Utc;
             DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
             DateTimeOffset? nextDue = AutopilotCron.GetNextOccurrence(cron, timeZone, nowUtc);
             if (nextDue is null)
@@ -179,7 +179,8 @@ internal static partial class GatewayRuntimeEndpointMappings
 #pragma warning disable CA1308 // Lowercase is canonical for mode comparison
             string mode = body.GetStringProperty("mode", existing.Mode).Trim().ToLowerInvariant();
 #pragma warning restore CA1308
-            TimeZoneInfo timeZone = TimeZoneInfo.Local;
+            TimeZoneInfo? timeZone = RegionalSettings.Zone(body.GetStringProperty("timeZoneId", existing.TimeZoneId));
+            if (timeZone is null) return Results.Json(new GatewayErrorResponse("This schedule's time zone is unrecognised. Choose a supported time zone."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: 400);
             DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
             DateTimeOffset? nextDue = AutopilotCron.GetNextOccurrence(cron, timeZone, nowUtc);
             if (nextDue is null)
@@ -233,6 +234,7 @@ internal static partial class GatewayRuntimeEndpointMappings
             };
 
             bool saved = autopilotStore.UpdateSchedule(updated);
+            if (saved) autopilotStore.SetScheduleZoneWarning(updated, false, nowUtc);
             return saved
                 ? Results.Json(updated, KautukaJsonContext.Default.GatewayAutopilotSchedule)
                 : Results.Json(new GatewayErrorResponse("Failed to update schedule."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status500InternalServerError);
@@ -273,6 +275,9 @@ internal static partial class GatewayRuntimeEndpointMappings
             {
                 return Results.Json(new GatewayErrorResponse("Forbidden."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status403Forbidden);
             }
+
+            TimeZoneInfo? timeZone = RegionalSettings.Zone(existing.TimeZoneId);
+            if (timeZone is null) return Results.Json(new GatewayErrorResponse("This schedule's time zone is unrecognised. Edit it and choose a time zone before running it."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: 400);
 
             GatewayScheduledRun? latestRun = autopilotStore.GetLatestNonTerminalRunBySchedule(existing.Id);
             if (latestRun is not null)
@@ -331,7 +336,7 @@ internal static partial class GatewayRuntimeEndpointMappings
                     statusCode: StatusCodes.Status409Conflict);
             }
 
-            TimeZoneInfo timeZone = TimeZoneInfo.Local;
+
             DateTimeOffset? nextDue = AutopilotCron.GetNextOccurrence(existing.CronExpression, timeZone, nowUtc);
             GatewayAutopilotSchedule refreshed = existing with
             {

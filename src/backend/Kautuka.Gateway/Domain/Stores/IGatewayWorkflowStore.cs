@@ -56,7 +56,7 @@ internal interface IGatewayWorkflowStore
 
     string? GetMafCheckpointJson(string instanceId);
 
-    bool TrySaveMafCheckpointJson(string instanceId, string checkpointJson, DateTimeOffset nowUtc);
+    bool TryAppendMafCheckpoint(string instanceId, string sessionId, string checkpointId, string? parentCheckpointId, string checkpointJson, DateTimeOffset nowUtc);
 
     NaradPersistedEvent AppendNaradEvent(NaradPersistedEvent persistedEvent);
 

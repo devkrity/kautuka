@@ -18,7 +18,11 @@ internal sealed record ApprovalResolutionEventWork(
     string? StopThreadId = null,
     string? StopChannel = null,
     string? Actor = null,
-    IReadOnlyList<string>? PackedRequestIds = null);
+    IReadOnlyList<string>? PackedRequestIds = null)
+{
+    public bool IsPack => Payload.ValueKind == JsonValueKind.Object && Payload.TryGetProperty("members", out JsonElement members)
+        && members.ValueKind == JsonValueKind.Array && members.GetArrayLength() > 1;
+}
 
 internal sealed record ApprovalResolutionEventLease(
     ApprovalResolutionEventWork Work,
@@ -45,6 +49,8 @@ internal interface IApprovalResolutionEventStore
         DateTimeOffset nowUtc,
         DateTimeOffset leaseExpiresAtUtc,
         string? requestId = null);
+
+    bool IsResolutionEventPublished(string requestId);
 
     void MarkResolutionEventPublished(ApprovalResolutionEventLease lease, DateTimeOffset nowUtc);
 
@@ -106,12 +112,18 @@ internal sealed class ApprovalResolutionEventDispatcher(
                     await sideEffectApplier.ApplyAsync(work, cancellationToken).ConfigureAwait(false);
                 }
 
-                await publisher.PublishWithIdAsync(
-                    work.EventId,
-                    NaradEventTypes.InterruptResolved,
-                    work.Payload,
-                    work.Context,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                if (work.IsPack)
+                {
+                    await publisher.PublishRequiredWithIdAsync(
+                        work.EventId, NaradEventTypes.InterruptResolved, work.Payload, work.Context, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    await publisher.PublishWithIdAsync(
+                        work.EventId, NaradEventTypes.InterruptResolved, work.Payload, work.Context, cancellationToken)
+                        .ConfigureAwait(false);
+                }
                 store.MarkResolutionEventPublished(lease, timeProvider.GetUtcNow());
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

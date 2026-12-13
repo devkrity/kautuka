@@ -32,6 +32,14 @@ internal sealed partial class SqliteChannelOutboxStore : IChannelOutboxStore
         string? traceParent = null,
         string? traceState = null,
         string? ownerUserId = null)
+        => EnqueueCore(channelType, registrationId, actionType, payloadJson, availableAtUtc, runId, traceParent, traceState, ownerUserId);
+
+    public void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId)
+        => EnqueueCore(channelType, registrationId, actionType, payloadJson, null, null, null, null, ownerUserId, actionId);
+
+    private ChannelOutboxEntry EnqueueCore(
+        string channelType, string registrationId, string actionType, string payloadJson, DateTimeOffset? availableAtUtc,
+        string? runId, string? traceParent, string? traceState, string? ownerUserId, string? actionId = null)
     {
         lock (syncLock)
         {
@@ -53,6 +61,7 @@ internal sealed partial class SqliteChannelOutboxStore : IChannelOutboxStore
                 traceParent,
                 traceState,
                 ownerUserId);
+            if (actionId is not null) entry = entry with { Id = actionId };
             connection.Execute(
                 """
                 INSERT INTO channelOutbox (
@@ -63,6 +72,7 @@ internal sealed partial class SqliteChannelOutboxStore : IChannelOutboxStore
                     @Id, @ChannelType, @RegistrationId, @ActionType, @PayloadJson, @Status,
                     @AttemptCount, @CreatedAt, @UpdatedAt, @AvailableAt, @LeaseId, @LeaseOwner, @LeasedUntil, @LastError,
                     @RunId, @TraceParent, @TraceState, @OwnerUserId)
+                ON CONFLICT(id) DO NOTHING
                 """,
                 entry);
 

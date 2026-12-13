@@ -36,7 +36,11 @@ internal sealed record HitlApprovalResolved(
     string? TargetId = null,
     string? UserId = null,
     bool StopRun = false,
-    bool TrustThisRun = false) : INotification;
+    bool TrustThisRun = false,
+    IReadOnlyList<string>? PackedRequestIds = null) : INotification
+{
+    public bool Packed => PackedRequestIds is { Count: > 1 };
+}
 
 internal sealed record HitlContinuationCompleted(
     string RequestId,

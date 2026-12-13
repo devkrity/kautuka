@@ -2,6 +2,9 @@ namespace Kautuka.Gateway.Domain.Channels;
 
 internal interface IChannelOutboxStore
 {
+    void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId)
+        => throw new NotSupportedException("This outbox does not support caller-supplied action identities.");
+
     ChannelOutboxEntry Enqueue(
         string channelType,
         string registrationId,

@@ -4,7 +4,8 @@ internal sealed record ResolvedRunLimits(
     TimeSpan ModelTimeout,
     TimeSpan? MaxRunDuration,
     TimeSpan? HitlExpiry,
-    HitlExpiryAction ExpiryAction);
+    HitlExpiryAction ExpiryAction,
+    int MalformedToolCallRetries = RuntimeSettingKeys.DefaultMalformedToolCallRetries);
 
 internal interface IRunLimitResolver
 {
@@ -56,7 +57,7 @@ internal sealed class RunLimitResolver(
         HitlExpiryAction action = ResolveAction(
             agentRuntime?.HitlExpiryAction,
             system.HitlExpiryAction);
-        return new ResolvedRunLimits(modelTimeout, maxRun, hitlExpiry, action);
+        return new ResolvedRunLimits(modelTimeout, maxRun, hitlExpiry, action, system.MalformedToolCallRetries);
     }
 
     internal static TimeSpan? ResolveClock(int? agentSeconds, int systemSeconds)

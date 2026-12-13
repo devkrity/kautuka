@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Kautuka.Gateway.Domain.Execution;
+using Kautuka.Gateway.Domain.Sessions;
 using Kautuka.Gateway.Domain.Stores;
 
 using Narad.Contracts;
@@ -21,6 +22,7 @@ internal interface INaradIntentRequestHandler
 
 internal sealed partial class NaradIntentRequestHandler(
     INaradIntentExecutionQueue intentQueue,
+    ISessionCompactionService compaction,
     IGatewaySessionStore sessions,
     IGatewayCatalogStore catalog,
     IThreadCommandCoordinator coordinator,
@@ -69,6 +71,19 @@ internal sealed partial class NaradIntentRequestHandler(
         if (string.IsNullOrWhiteSpace(messageContent) && requestedAssetIds.Count == 0)
         {
             return NaradIntentResponses.Rejected("A non-empty user message or at least one attachment is required.");
+        }
+
+        // A manual compact must try the session gate immediately, even when ordinary messages are queued.
+        if (SessionCompactionService.IsCommand(messageContent))
+        {
+            var result = await compaction.CompactManualAsync(sessionId, cancellationToken, messageContent).ConfigureAwait(false);
+            return result.Status switch
+            {
+                CompactionStatus.Applied or CompactionStatus.Unchanged => NaradIntentResponses.Accepted(detail: result.Message),
+                CompactionStatus.Busy => NaradIntentResponses.Conflict(result.Message),
+                CompactionStatus.Missing => NaradIntentResponses.Rejected(result.Message, StatusCodes.Status404NotFound),
+                _ => NaradIntentResponses.Rejected(result.Message, StatusCodes.Status503ServiceUnavailable),
+            };
         }
 
         // Appending a waiting prompt does not mutate the run being viewed. Its event

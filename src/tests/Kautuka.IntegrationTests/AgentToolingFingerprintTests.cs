@@ -31,6 +31,34 @@ public sealed class AgentToolingFingerprintTests
         Assert.NotEqual(original, AgentToolingFingerprint.Compute(agent, imageChanged));
     }
 
+    [Theory]
+    [InlineData("""[{"skillId":"roll-dice","mode":2}]""", SkillExecutionContext.Isolated)]
+    [InlineData("""[{"skillId":"roll-dice","mode":2,"context":null}]""", SkillExecutionContext.Isolated)]
+    [InlineData("""[{"skillId":"roll-dice","mode":2,"context":"AgentContext"}]""", SkillExecutionContext.AgentSandbox)]
+    public void SavedSkillUsesItsExplicitContextOrTheIsolatedDefault(string attachmentJson, string expectedContext)
+    {
+        var agent = new AgentDefinition { Id = "agent-alpha", Name = "Agent Alpha" };
+        var saved = AgentDefinitionSerializer.Serialize(agent) with
+        {
+            SkillAttachmentsJson = attachmentJson,
+        };
+        var config = new PlatformConfiguration
+        {
+            Skills = [new SkillDefinition { SkillId = "roll-dice", PackageHash = "dice" }],
+        };
+
+        AgentDefinition restored = AgentDefinitionSerializer.Deserialize(saved);
+        AgentDefinition explicitContext = AgentDefinitionSerializer.Deserialize(saved with
+        {
+            SkillAttachmentsJson = $$"""[{"skillId":"roll-dice","mode":2,"context":"{{expectedContext}}"}]""",
+        });
+
+        Assert.Equal(AgentToolingFingerprint.Compute(explicitContext, config), AgentToolingFingerprint.Compute(restored, config));
+        AgentSkillAttachmentDefinition attachment = Assert.Single(restored.SkillAttachments);
+        Assert.Equal(SkillAttachmentMode.RequireApproval, attachment.Mode);
+        Assert.Equal(expectedContext, attachment.Context);
+    }
+
     [Fact]
     public void CaseVariantSkillIdsAreRejected()
     {

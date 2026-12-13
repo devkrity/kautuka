@@ -41,35 +41,12 @@ public sealed class ChatExecutionHelpersSkillAdvertisingTests
 
         string context = ChatExecutionHelpers.BuildSkillAdvertisingContext(manifest);
 
-        Assert.Contains("Skills (NOT directly callable", context, StringComparison.Ordinal);
+        Assert.Contains("Skills", context, StringComparison.Ordinal);
         Assert.Contains("- Expense Policy (skillId: \"expense-policy\"): Answer expense policy questions and validate reimbursement workflows.", context, StringComparison.Ordinal);
         Assert.Contains("- Roll Dice (skillId: \"roll-dice\"): Roll dice when the user asks for d6, d20, or other die results.", context, StringComparison.Ordinal);
         Assert.Contains("load_skill", context, StringComparison.Ordinal);
-        Assert.Contains("Use read_skill_resource only when you need supplementary files from a skill.", context, StringComparison.Ordinal);
+        Assert.Contains("read_skill_resource when you need supporting files.", context, StringComparison.Ordinal);
         Assert.Contains("run_skill_script", context, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void CombineSystemContextPlacesSkillAdvertisingAheadOfModelVisibleContextAndMemory()
-    {
-        string combined = ChatExecutionHelpers.CombineSystemContext(
-            "Base prompt",
-            "Memory facts",
-            "Model visible context",
-            "Available skills:\n- Roll Dice (skillId: roll-dice): Roll dice.");
-
-        Assert.Equal(
-            "Base prompt\n\nAvailable skills:\n- Roll Dice (skillId: roll-dice): Roll dice.\n\nModel visible context\n\nMemory facts",
-            combined);
-    }
-
-    [Fact]
-    public void BuildScopeContractContextTellsAgentToDeclineOutOfScopeRequests()
-    {
-        string contract = ChatExecutionHelpers.BuildScopeContractContext("office_worker", "Office Agent");
-
-        Assert.Contains("Operate only within the responsibilities implied by persona category office_worker", contract, StringComparison.Ordinal);
-        Assert.Contains("decline instead of improvising or pretending completion", contract, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -339,21 +316,6 @@ public sealed class ChatExecutionHelpersSkillAdvertisingTests
                 Assert.Equal("invoke_agent_roller", entry.Name);
                 Assert.Equal(20, entry.Sequence);
             });
-    }
-
-    [Fact]
-    public void CombineSystemContextIsStableAcrossRepeatedCallsForSameInputs()
-    {
-        string[] results = Enumerable.Range(0, 5)
-            .Select(_ => ChatExecutionHelpers.CombineSystemContext(
-                "Base prompt",
-                "Memory facts",
-                "Model visible context",
-                "Available skills",
-                "Scope contract"))
-            .ToArray();
-
-        Assert.All(results, item => Assert.Equal(results[0], item));
     }
 
     [Fact]

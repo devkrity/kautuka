@@ -24,11 +24,18 @@ internal sealed partial class McpAgentToolProvider(
     IConversationAssetIngestionService? documentIngestion = null,
     GatewayState? gatewayState = null,
     MailImageHandoff? mailImages = null,
-    RemoteMcpCredentialRevisionTracker? credentialRevisions = null) : IAgentToolSurfaceContributor
+    RemoteMcpCredentialRevisionTracker? credentialRevisions = null,
+    ConnectorUserEnablement? connectorEnablement = null) : IAgentToolSurfaceContributor
 {
     private readonly RemoteMcpCredentialRevisionTracker credentialRevisions = credentialRevisions ?? new();
 
     public string SurfaceSource => AgentToolSurfaceSources.Mcp;
+
+    private bool IsConnectorEnabled(McpServerDefinition server, string? userId)
+    {
+        bool defaultEnabled = server.Enabled || server.IsInternalSystemConnector;
+        return connectorEnablement?.IsEnabled(userId, server.Id, defaultEnabled) ?? defaultEnabled;
+    }
 
     public async ValueTask<IEnumerable<AIFunction>> BuildToolsAsync(AgentToolContext context, CancellationToken ct)
     {
@@ -70,8 +77,6 @@ internal sealed record ResolvedAgentConnectorBinding(
 
 internal static partial class McpAgentToolProviderLog
 {
-    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "[MCP] Failed to load tools from connector '{ServerId}': {Message} | InnerException: {InnerMessage}")]
-    public static partial void LoadToolsFailed(ILogger logger, Exception exception, string serverId, string message, string innerMessage);
 
     [LoggerMessage(EventId = 4, Level = LogLevel.Information, Message = "[MCP] Connector '{ServerId}' resolved env keys: {EnvKeys}; executionScope={ExecutionScope}")]
     public static partial void ConnectorEnvResolved(ILogger logger, string serverId, string envKeys, string executionScope);

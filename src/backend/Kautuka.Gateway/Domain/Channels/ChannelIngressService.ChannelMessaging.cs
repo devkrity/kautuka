@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -7,6 +9,28 @@ namespace Kautuka.Gateway.Domain.Channels;
 
 internal sealed partial class ChannelIngressService
 {
+    public async Task<ChannelIngressResult> ReportSlackIntakeFailureAsync(ChannelInboundEvent evt, CancellationToken cancellationToken)
+    {
+        if (evt.ChannelType != "slack" || string.IsNullOrWhiteSpace(evt.OwnerUserId))
+            return new(false, "unsupported_event", "Slack intake notice has no registration owner.");
+
+        await attachmentRegistry.RefreshAttachmentAsync(evt.RegistrationId, evt.OwnerUserId, cancellationToken).ConfigureAwait(false);
+        if (!attachmentRegistry.TryGetRegistration(evt.RegistrationId, out GatewayChannelRegistration? registration))
+            return new(false, "slack_notice_pending", "Slack registration is unavailable.");
+        if (registration is not { IsActive: true, ChannelType: "slack" }
+            || registration.OwnerUserId != evt.OwnerUserId || !evt.ConversationId.StartsWith('D')
+            || registration.Settings.GetStringNodeValue("slack_owner_user_id") != evt.ExternalUserId
+            || registration.Settings.GetStringNodeValue("slack_dm_channel_id") != evt.ConversationId)
+            return new(false, "slack_not_owner_dm", "Slack is restricted to the linked owner's direct message.");
+
+        const string notice = "Kautuka couldn't accept your Slack message. Please send it again.";
+        string actionId = "slack-intake-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{evt.RegistrationId}\0{evt.EventId}")));
+        outboxStore.EnqueueOnce(actionId, registration.ChannelType, registration.Id, "send_text",
+            JsonSerializer.Serialize(new ChannelTextMessageAction(evt.ConversationId, evt.ConversationThreadId, notice),
+                ChannelContractsJsonContext.Default.ChannelTextMessageAction), registration.OwnerUserId);
+        return new(true, ChannelInboundEventTypes.SlackIntakeFailed, notice);
+    }
+
     private async Task<bool> SendChannelMessageAsync(
         GatewayChannelRegistration registration,
         string chatId,

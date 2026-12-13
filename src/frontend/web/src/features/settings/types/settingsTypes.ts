@@ -68,12 +68,16 @@ export interface ApprovalPolicyConfig {
 }
 
 export interface PersonaDefinitions {
+  categories?: string[];
   styles: string[];
   tones: string[];
   verbosity_levels: string[];
 }
 
 export interface AgentPersonaProfile {
+  category?: string;
+  companyName?: string | null;
+  industry?: string | null;
   temperature: number;
   style: string;
   tone: string;
@@ -98,22 +102,32 @@ export interface AgentRuntimeSettings {
 }
 
 export interface ProviderPathPolicySettingsEntry {
-  toolNativePromotionThreshold: number;
   toolMinObservations: number;
   toolNativeDemotionThreshold: number;
   structuredJsonStrictPromotionThreshold: number;
   structuredJsonMinObservations: number;
   visionEnableThreshold: number;
   observationDecayWindowDays: number;
-  providerPathFallbackModeEnabled: boolean;
+  responseCompatibilityEnabled: boolean;
 }
 
 export interface MemorySettingsEntry {
+  noteLength?: number | null;
+  noteCategories?: string | null;
   embeddingsEnabled: boolean;
+  embeddingModelId?: string | null;
+  embeddingStatus?: string;
   factPersistThreshold: number;
   factInjectThreshold: number;
   maxInjectedFacts: number;
   injectionTokenBudget: number;
+  compactionRecentExchanges?: number;
+  compactionImageTokens?: number;
+  compactionPdfPageTokens?: number;
+  compactionDefaultWindowTokens?: number;
+  compactionAutoTimeoutSeconds?: number;
+  compactionAutoRequestLimit?: number;
+  compactionSummaryTokens?: number;
   sessionCompactionModelId?: string | null;
 }
 
@@ -164,6 +178,9 @@ export interface AgentSettingsEntry {
   toolExposure: AgentToolExposure;
   runtime?: AgentRuntimeSettings;
   revision?: number;
+  notices?: string[] | null;
+  acknowledgedNotices?: string[];
+  canAcknowledgeNotices?: boolean;
   session: {
     historyEnabled: boolean;
     maxHistoryRuns: number;
@@ -206,7 +223,6 @@ export interface UserSettingsEntry {
 }
 
 export interface SystemObservabilitySettings {
-  includeBinaryContent: boolean;
   captureMessageContent: boolean;
 }
 
@@ -229,6 +245,7 @@ export interface SystemRuntimeLimitsSettings {
   allowMultipleToolCalls: boolean;
   allowConcurrentInvocation: boolean;
   maxParallelTools: number;
+  malformedToolCallRetries?: number;
 }
 
 export interface SystemSettingsEntry {
@@ -244,10 +261,12 @@ export interface KautukaWorkspaceSettingsEntry {
 }
 
 export interface KautukaSandboxSettingsEntry {
+  notices?: string[];
   image: string;
   defaultCpus: number;
   defaultMemory: string;
   defaultTimeout: number;
+  containerEnvironment?: Record<string, string>;
 }
 
 export interface KautukaDocumentIngestionSettingsEntry {
@@ -266,7 +285,10 @@ export interface KautukaInfrastructureSettingsEntry {
   documentIngestion: KautukaDocumentIngestionSettingsEntry;
 }
 
+export interface HelperSetupSettings { version: number; sections: Record<string, string>; defaults: Record<string, string> }
+
 export interface AdvancedSettingsEntry {
+  helperSetup?: HelperSetupSettings;
   system: SystemSettingsEntry;
   kautuka: KautukaInfrastructureSettingsEntry;
   personaDefinitions: PersonaDefinitions;
@@ -297,6 +319,8 @@ export interface ProviderTypeInfo {
 }
 
 export interface OrganizationSettingsEntry {
+  locale?: string;
+  timeZone?: string;
   name: string | null;
   industry: string | null;
 }

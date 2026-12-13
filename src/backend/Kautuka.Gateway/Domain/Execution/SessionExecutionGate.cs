@@ -12,6 +12,17 @@ internal static class SessionExecutionGate
     private static readonly object sync = new();
     private static readonly Dictionary<string, Entry> entries = new(StringComparer.Ordinal);
 
+    public static IDisposable? TryEnter(string key)
+    {
+        lock (sync)
+        {
+            if (!entries.TryGetValue(key, out Entry? entry)) entries[key] = entry = new Entry();
+            if (!entry.Gate.Wait(0)) return null;
+            entry.Users++;
+            return new Lease(key, entry);
+        }
+    }
+
     public static async ValueTask<IDisposable> EnterAsync(string key, CancellationToken cancellationToken)
     {
         Entry entry;

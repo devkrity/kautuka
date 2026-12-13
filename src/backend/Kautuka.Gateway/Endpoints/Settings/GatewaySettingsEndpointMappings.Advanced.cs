@@ -33,7 +33,7 @@ internal static partial class GatewaySettingsEndpointMappings
             {
                 await settings.SaveAdvancedSettingsAsync(body, ct).ConfigureAwait(false);
             }
-            catch (ArgumentException ex)
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             {
                 return Results.BadRequest(new GatewayErrorResponse(ex.Message));
             }

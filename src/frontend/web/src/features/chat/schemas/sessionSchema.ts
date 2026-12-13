@@ -230,7 +230,9 @@ export type Message = z.infer<typeof messageSchema>;
 export type Session = z.infer<typeof sessionSchema>;
 export type ChatSessionView = z.infer<typeof chatSessionViewSchema>;
 export type ChatSessionViewTurn = z.infer<typeof chatTurnSchema>;
-export type ChatSessionViewApproval = z.infer<typeof approvalResponseSchema>;
+export type ChatSessionViewApproval = z.infer<typeof approvalResponseSchema> & {
+  pack?: { interruptId: string; position: number; size: number };
+};
 export type ConversationAssetPayload = z.infer<typeof conversationAssetSchema>;
 export type ParsedAssetStatusPayload = z.infer<typeof parsedAssetStatusSchema>;
 export type ParsedAssetStatusesPayload = z.infer<typeof parsedAssetStatusesSchema>;

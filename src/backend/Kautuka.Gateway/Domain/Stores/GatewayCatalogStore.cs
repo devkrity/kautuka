@@ -2,15 +2,16 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Kautuka.Gateway.Domain.Assets;
+using Kautuka.Gateway.Domain.Connectors;
 using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Sandbox;
 using Kautuka.Gateway.Domain.Skills;
-using Kautuka.Gateway.Domain.Connectors;
 
 namespace Kautuka.Gateway.Domain.Stores;
 
 internal sealed partial class GatewayCatalogStore : IGatewayCatalogStore
 {
+    private readonly ConnectorAuthCatalog? authCatalog;
     private readonly GatewayState state;
     private readonly IAgentDefinitionStore agentDefinitionStore;
     private readonly ITopologyConfigurationWriter topologyWriter;
@@ -23,6 +24,7 @@ internal sealed partial class GatewayCatalogStore : IGatewayCatalogStore
     private readonly IProviderTypeCatalog? providerTypeCatalog;
     private readonly IRuntimeEventLifecycle? runtimeEventLifecycle;
     private readonly RemoteMcpCredentialRevisionTracker? remoteRevisions;
+    private readonly IConnectorUserEnablement? connectorEnablement;
 
     public GatewayCatalogStore(
         GatewayState state,
@@ -60,8 +62,10 @@ internal sealed partial class GatewayCatalogStore : IGatewayCatalogStore
         IGatewaySettingsStore? settingsStore,
         IProviderTypeCatalog? providerTypeCatalog = null,
         IRuntimeEventLifecycle? runtimeEventLifecycle = null,
-        RemoteMcpCredentialRevisionTracker? remoteRevisions = null)
+        RemoteMcpCredentialRevisionTracker? remoteRevisions = null,
+        IConnectorUserEnablement? connectorEnablement = null, ConnectorAuthCatalog? authCatalog = null)
     {
+        this.authCatalog = authCatalog;
         this.state = state;
         this.agentDefinitionStore = agentDefinitionStore;
         this.topologyWriter = topologyWriter;
@@ -74,10 +78,17 @@ internal sealed partial class GatewayCatalogStore : IGatewayCatalogStore
         this.providerTypeCatalog = providerTypeCatalog;
         this.runtimeEventLifecycle = runtimeEventLifecycle;
         this.remoteRevisions = remoteRevisions;
+        this.connectorEnablement = connectorEnablement;
     }
 
     public bool TryGetProvider(string id, out GatewayProvider? provider) =>
         state.Providers.TryGetValue(id, out provider);
+
+    public IReadOnlyList<string> StartupDriftNotes => state.StartupDriftNotes;
+
+    public IReadOnlyList<string> GetAgentOwnerNotices(string agentId) =>
+        state.AgentOwnerNotices.TryGetValue(agentId, out IReadOnlyList<string>? notices)
+            ? [.. notices.Select(notice => notice.Replace("your agent's files", "the agent's files", StringComparison.Ordinal))] : [];
 
     public IReadOnlyList<GatewayProvider> ListProviders() =>
         [.. state.Providers.Values];

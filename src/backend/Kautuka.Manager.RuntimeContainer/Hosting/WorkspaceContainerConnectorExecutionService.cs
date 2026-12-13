@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -15,6 +16,8 @@ using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
 namespace Kautuka.Manager.RuntimeContainer.Hosting;
+
+public sealed record ConnectorReconciliationResult(bool Complete, IReadOnlyList<string> Notes);
 
 /// <summary>
 /// Executes MCP operations against containerized connector sidecars.
@@ -33,7 +36,8 @@ public sealed class WorkspaceContainerConnectorExecutionService(
     Kautuka.NetworkAccessController.NetworkAccessPolicyStore? probePolicyStore = null,
     string stdioCommand = PodmanCommandRunner.BinaryName,
     IReadOnlyList<string>? stdioArgumentsPrefix = null,
-    IHostApplicationLifetime? hostLifetime = null) : IAsyncDisposable
+    IHostApplicationLifetime? hostLifetime = null,
+    Microsoft.Extensions.Options.IOptions<ViewFileOptions>? viewFileOptions = null) : IAsyncDisposable
 {
     private const string agentSandboxInstallRoot = "/home/node/.kautuka/connectors";
     private const string agentSandboxManifestPath = "/home/node/.kautuka/connectors/.installed.json";
@@ -85,19 +89,22 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         return [.. names];
     }
 
-    public async Task<IReadOnlyList<string>> ReconcileDesiredConnectorsAsync(
+    public async Task<ConnectorReconciliationResult> ReconcileDesiredConnectorsAsync(
         IReadOnlyList<WorkspaceMcpContainerConnectorDefinition> connectors,
-        CancellationToken cancellationToken)
+        WorkspaceDesiredStateSnapshot? capturedSnapshot,
+        CancellationToken cancellationToken,
+        IReadOnlySet<string>? observedContainerNames = null)
     {
         ArgumentNullException.ThrowIfNull(connectors);
-        WorkspaceDesiredStateSnapshot authoritativeSnapshot = desiredStateStore.Snapshot;
+        WorkspaceDesiredStateSnapshot authoritativeSnapshot = capturedSnapshot ?? desiredStateStore.Snapshot;
         var notes = new List<string>();
+        bool complete = true;
         ContainerContext[] workspaces = [.. authoritativeSnapshot.DesiredWorkspaces
             .Where(static workspace => !string.IsNullOrWhiteSpace(workspace.UserId))
             .DistinctBy(static workspace => (workspace.ScopeType, workspace.ScopeId, workspace.UserId))];
-        if (workspaces.Length == 0)
+        if (workspaces.Length == 0 || observedContainerNames is { Count: 0 })
         {
-            return notes;
+            return new ConnectorReconciliationResult(complete, notes);
         }
 
         foreach (WorkspaceMcpContainerConnectorDefinition connector in connectors.Where(static item => item.Enabled && !item.IsInternalSystemConnector))
@@ -113,6 +120,10 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                 foreach (WorkspaceMcpExecutionContext executionContext in executionContexts)
                 {
                     string containerName = BuildContainerName(connector.ConnectorId, executionContext, workspace);
+                    // JIT launches after the inventory are verified on the launch path.
+                    // Reconciliation still inspects the live spec for containers it found.
+                    if (observedContainerNames?.Contains(containerName) == false) continue;
+
                     string runtimeKey = BuildRuntimeKey(connector.ConnectorId, executionContext, workspace);
                     try
                     {
@@ -123,6 +134,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                     }
                     catch (ContainerInspectionUnavailableException ex)
                     {
+                        complete = false;
                         notes.Add("Connector " + connector.ConnectorId + " inspection is unavailable. Reconciliation is deferred.");
                         logger.LogWarning(ex, "[ContainerConnector] Reconcile deferred for connector '{ConnectorId}'.", connector.ConnectorId);
                         continue;
@@ -148,6 +160,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                     }
                     catch (Exception ex) when (ex is InvalidOperationException or IOException)
                     {
+                        complete = false;
                         notes.Add("Connector " + connector.ConnectorId + " could not be prepared for inspection.");
                         logger.LogWarning(ex, "[ContainerConnector] Reconcile could not prepare connector '{ConnectorId}'.", connector.ConnectorId);
                         continue;
@@ -170,6 +183,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                     }
                     catch (ContainerInspectionUnavailableException ex)
                     {
+                        complete = false;
                         notes.Add("Connector " + connector.ConnectorId + " inspection is unavailable. Reconciliation is deferred.");
                         logger.LogWarning(ex, "[ContainerConnector] Reconcile deferred for connector '{ConnectorId}'.", connector.ConnectorId);
                         continue;
@@ -178,7 +192,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                     {
                         try
                         {
-                            await EnsureConnectorContainerRunningAsync(
+                            await EnsureConnectorContainerRunningCoreAsync(
                                 expectedConnector,
                                 runtimeKey,
                                 containerName,
@@ -186,11 +200,12 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                                 mountedWorkspace,
                                 cancellationToken,
                                 identityContext: workspace,
-                                authoritativeSnapshot: authoritativeSnapshot).ConfigureAwait(false);
-                            await ResetConnectorCooldownAsync(expectedConnector, runtimeKey, containerName).ConfigureAwait(false);
+                                authoritativeSnapshot: authoritativeSnapshot,
+                                reconcileOnly: true).ConfigureAwait(false);
                         }
                         catch (Exception ex) when (ex is InvalidOperationException or IOException)
                         {
+                            complete = false;
                             notes.Add("Connector " + connector.ConnectorId + " could not be re-verified after Manager restart.");
                             logger.LogWarning(ex, "[ContainerConnector] Reconcile did not re-verify connector '{ConnectorId}'.", connector.ConnectorId);
                         }
@@ -206,7 +221,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                     string reason = inspection.Drift ?? "its spec label changed";
                     try
                     {
-                        await EnsureConnectorContainerRunningAsync(
+                        string? replacedId = await EnsureConnectorContainerRunningCoreAsync(
                             expectedConnector,
                             runtimeKey,
                             containerName,
@@ -214,12 +229,14 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                             mountedWorkspace,
                             cancellationToken,
                             identityContext: workspace,
-                            authoritativeSnapshot: authoritativeSnapshot).ConfigureAwait(false);
-                        await ResetConnectorCooldownAsync(expectedConnector, runtimeKey, containerName).ConfigureAwait(false);
-                        notes.Add("Connector " + connector.ConnectorId + " was replaced because " + reason + ".");
+                            authoritativeSnapshot: authoritativeSnapshot,
+                            reconcileOnly: true).ConfigureAwait(false);
+                        if (replacedId is not null)
+                            notes.Add("Connector " + connector.ConnectorId + " was replaced because " + reason + ".");
                     }
                     catch (Exception ex) when (ex is InvalidOperationException or IOException)
                     {
+                        complete = false;
                         notes.Add("Connector " + connector.ConnectorId + " could not be replaced.");
                         logger.LogWarning(ex, "[ContainerConnector] Reconcile did not replace connector '{ConnectorId}'.", connector.ConnectorId);
                     }
@@ -227,7 +244,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
             }
         }
 
-        return notes;
+        return new ConnectorReconciliationResult(complete, notes);
     }
 
     public IReadOnlyList<string> TakeSandboxDriftNotes()
@@ -279,10 +296,10 @@ public sealed class WorkspaceContainerConnectorExecutionService(
             : await workloadLaunchGate.AcquireLaunchLeaseAsync(workspaceContext.UserId, cancellationToken).ConfigureAwait(false);
         await using var leaseScope = lease.ConfigureAwait(false);
         using CancellationTokenSource launchCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lease.CancellationToken);
-        return await EnsureAgentSandboxProvisionedUnderLeaseAsync(workspaceContext, desiredConnectorIds, launchCancellation.Token).ConfigureAwait(false);
+        return (await EnsureAgentSandboxProvisionedUnderLeaseAsync(workspaceContext, desiredConnectorIds, launchCancellation.Token).ConfigureAwait(false)).Session;
     }
 
-    private async Task<OciSandboxSession> EnsureAgentSandboxProvisionedUnderLeaseAsync(
+    private async Task<(OciSandboxSession Session, AgentSandboxInstalledManifest DesiredManifest)> EnsureAgentSandboxProvisionedUnderLeaseAsync(
         ContainerContext workspaceContext,
         IReadOnlyList<string> desiredConnectorIds,
         CancellationToken cancellationToken)
@@ -294,15 +311,14 @@ public sealed class WorkspaceContainerConnectorExecutionService(
             .ConfigureAwait(false)).ConfigureAwait(false);
         AgentSandboxInstalledManifest desiredManifest = await BuildDesiredAgentSandboxManifestAsync(desiredConnectorIds, isBraked, cancellationToken).ConfigureAwait(false);
         OciSandboxSession session = await containerTool.SpawnSandboxAsync(workspaceContext, cancellationToken).ConfigureAwait(false);
-        AgentSandboxInstalledManifest? installedManifest = await TryReadAgentSandboxManifestAsync(workspaceContext, cancellationToken).ConfigureAwait(false);
-
-        if (AgentSandboxInstallContract.Equals(installedManifest, desiredManifest))
+        if (!session.Created)
         {
-            return session;
-        }
+            if (await HasDesiredSandboxManifestAsync(workspaceContext, desiredManifest, cancellationToken).ConfigureAwait(false))
+                return (session, desiredManifest);
 
-        await containerTool.CloseSandboxAsync(workspaceContext, cancellationToken).ConfigureAwait(false);
-        session = await containerTool.SpawnSandboxAsync(workspaceContext, cancellationToken).ConfigureAwait(false);
+            await containerTool.CloseSandboxAsync(workspaceContext, cancellationToken).ConfigureAwait(false);
+            session = await containerTool.SpawnSandboxAsync(workspaceContext, cancellationToken).ConfigureAwait(false);
+        }
 
         try
         {
@@ -314,7 +330,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
             }
 
             await WriteAgentSandboxManifestAsync(workspaceContext, desiredManifest, cancellationToken).ConfigureAwait(false);
-            return session;
+            return (session, desiredManifest);
         }
         catch
         {
@@ -357,7 +373,6 @@ public sealed class WorkspaceContainerConnectorExecutionService(
 
         WorkspaceDesiredStateSnapshot authoritativeSnapshot = desiredStateStore.Snapshot;
         string connectorId = connector.ConnectorId;
-        bool containerPrepared = false;
         EphemeralWorkload? ephemeralWorkload = null;
         TransportLaunch? transportLaunch = null;
         ContainerContext? probeContext = !string.IsNullOrWhiteSpace(userId)
@@ -384,7 +399,6 @@ public sealed class WorkspaceContainerConnectorExecutionService(
 
             transportLaunch = await CreateTransportCoreAsync(effectiveConnector, requireEnabled: false, workspaceContext: probeContext, isProbe: true, saveDiscovery: saveDiscovery, cancellationToken: cancellationToken, authoritativeSnapshot: authoritativeSnapshot).ConfigureAwait(false);
             ephemeralWorkload = transportLaunch.EphemeralWorkload;
-            containerPrepared = true;
             var tools = await ListMcpToolsAsync(transportLaunch, ClientOptionsFor(effectiveConnector.McpProtocolVersion), cancellationToken).ConfigureAwait(false);
 
             _ = desiredStateStore.TryTransitionConnectorState(
@@ -393,6 +407,13 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                 "probe-ready");
 
             return (true, tools, null, null, transportLaunch.ImageDigest);
+        }
+        catch (Exception exception) when (exception is ConnectorAdmissionInterruptedException
+            || (exception is OperationCanceledException && transportLaunch?.CancellationToken.IsCancellationRequested == true))
+        {
+            MarkConnectorFailed(connectorId, "probe-admission-interrupted");
+            logger.LogWarning("[ContainerConnector] Network protection interrupted the probe for connector '{ConnectorId}'", connectorId);
+            return (false, [], WorkspaceMcpConnectorUnavailabilityReason.InitializeFailed, ConnectorAdmissionInterruptedException.UserMessage, null);
         }
         catch (OperationCanceledException)
         {
@@ -432,16 +453,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                     logger.LogError(ex, "Could not clear probe authorization for connector '{ConnectorId}'.", connectorId);
                 }
 
-                if (containerPrepared)
-                {
-                    if (!await CompleteEphemeralWorkloadAsync(ephemeralWorkload).ConfigureAwait(false))
-                    {
-                        await ResetConnectorCooldownAsync(
-                            connector,
-                            BuildRuntimeKey(connector.ConnectorId, WorkspaceMcpExecutionContext.Isolated, probeContext),
-                            BuildContainerName(connector.ConnectorId, WorkspaceMcpExecutionContext.Isolated, probeContext)).ConfigureAwait(false);
-                    }
-                }
+                await CompleteConnectorInvocationAsync(transportLaunch).ConfigureAwait(false);
             }
             finally
             {
@@ -479,7 +491,6 @@ public sealed class WorkspaceContainerConnectorExecutionService(
 
         WorkspaceDesiredStateSnapshot authoritativeSnapshot = desiredStateStore.Snapshot;
         WorkspaceMcpContainerConnectorDefinition? connector = null;
-        bool containerPrepared = false;
         EphemeralWorkload? ephemeralWorkload = null;
         TransportLaunch? transportLaunch = null;
 
@@ -487,7 +498,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         {
             connector = ResolveEffectiveConnectorDefinition(
                 connectorId,
-                environmentOverrides,
+                environmentOverrides: null,
                 timeoutSeconds,
                 allowInternalSystemConnector);
 
@@ -501,9 +512,8 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                 WorkspaceMcpContainerLifecycleState.Starting,
                 "list-start");
 
-            transportLaunch = await CreateTransportAsync(connector, requireEnabled: true, allowInternalSystemConnector, workspaceContext, executionContext, isProbe: false, cancellationToken: cancellationToken, authoritativeSnapshot: authoritativeSnapshot).ConfigureAwait(false);
+            transportLaunch = await CreateTransportAsync(connector, requireEnabled: true, allowInternalSystemConnector, workspaceContext, executionContext, isProbe: false, authoritativeSnapshot: authoritativeSnapshot, runtimeEnvironmentOverrides: environmentOverrides, cancellationToken: cancellationToken).ConfigureAwait(false);
             ephemeralWorkload = transportLaunch.EphemeralWorkload;
-            containerPrepared = NormalizeExecutionContext(executionContext) != WorkspaceMcpExecutionContext.AgentSandbox;
             var tools = await ListMcpToolsAsync(transportLaunch, ClientOptionsFor(connector.McpProtocolVersion), cancellationToken).ConfigureAwait(false);
 
             _ = desiredStateStore.TryTransitionConnectorState(
@@ -532,16 +542,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         {
             try
             {
-                if (containerPrepared && connector is not null)
-                {
-                    if (!await CompleteEphemeralWorkloadAsync(ephemeralWorkload).ConfigureAwait(false))
-                    {
-                        await ResetConnectorCooldownAsync(
-                            connector,
-                            BuildRuntimeKey(connector.ConnectorId, executionContext, workspaceContext),
-                            BuildContainerName(connector.ConnectorId, executionContext, workspaceContext)).ConfigureAwait(false);
-                    }
-                }
+                await CompleteConnectorInvocationAsync(transportLaunch).ConfigureAwait(false);
             }
             finally
             {
@@ -563,7 +564,6 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         ContainerContext? workspaceContext,
         WorkspaceMcpExecutionContext executionContext,
         CancellationToken cancellationToken,
-        string? hostArtifactDirectory = null,
         string? expectedImageDigest = null,
         string? expectedSourceDigest = null,
         string? expectedCommand = null,
@@ -576,7 +576,6 @@ public sealed class WorkspaceContainerConnectorExecutionService(
 
         WorkspaceDesiredStateSnapshot authoritativeSnapshot = desiredStateStore.Snapshot;
         WorkspaceMcpContainerConnectorDefinition? connector = null;
-        bool containerPrepared = false;
         EphemeralWorkload? ephemeralWorkload = null;
         TransportLaunch? transportLaunch = null;
 
@@ -584,7 +583,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         {
             connector = ResolveEffectiveConnectorDefinition(
                 connectorId,
-                environmentOverrides,
+                environmentOverrides: null,
                 timeoutSeconds,
                 allowInternalSystemConnector);
 
@@ -610,19 +609,44 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                 WorkspaceMcpContainerLifecycleState.Starting,
                 "call-start");
 
-            transportLaunch = await CreateTransportAsync(connector, requireEnabled: true, allowInternalSystemConnector, workspaceContext, executionContext, isProbe: false, cancellationToken: cancellationToken, authoritativeSnapshot: authoritativeSnapshot, expectedImageDigest: expectedImageDigest).ConfigureAwait(false);
+            long prepareStarted = Stopwatch.GetTimestamp();
+            transportLaunch = await CreateTransportAsync(connector, requireEnabled: true, allowInternalSystemConnector, workspaceContext, executionContext, isProbe: false, authoritativeSnapshot: authoritativeSnapshot, expectedImageDigest: expectedImageDigest, runtimeEnvironmentOverrides: environmentOverrides, cancellationToken: cancellationToken).ConfigureAwait(false);
             ephemeralWorkload = transportLaunch.EphemeralWorkload;
-            containerPrepared = NormalizeExecutionContext(executionContext) != WorkspaceMcpExecutionContext.AgentSandbox;
-            using CancellationTokenSource launchCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, transportLaunch.CancellationToken);
+            using CancellationTokenSource? toolTimeout = executionContext == WorkspaceMcpExecutionContext.AgentSandbox
+                ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
+            toolTimeout?.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 3600)));
+            CancellationToken toolCancellation = toolTimeout?.Token ?? cancellationToken;
+            using CancellationTokenSource launchCancellation = CancellationTokenSource.CreateLinkedTokenSource(toolCancellation, transportLaunch.CancellationToken);
+            long initializeStarted = Stopwatch.GetTimestamp();
             McpClient client = await McpClient.CreateAsync(transportLaunch.Transport, ClientOptionsFor(connector.McpProtocolVersion), cancellationToken: launchCancellation.Token).ConfigureAwait(false);
             await using (client.ConfigureAwait(false))
             {
+                transportLaunch.CleanupEnvironmentFile();
+                long initialized = Stopwatch.GetTimestamp();
                 await ReleaseLaunchLeaseAsync(transportLaunch).ConfigureAwait(false);
                 var toolInput = McpToolContractCodec.ParseInput(toolInputJson);
-                CallToolResult result = await client.CallToolAsync(toolName, toolInput, cancellationToken: cancellationToken).ConfigureAwait(false);
+                long callStarted = Stopwatch.GetTimestamp();
+                CallToolResult result = await client.CallToolAsync(toolName, toolInput, cancellationToken: toolCancellation).ConfigureAwait(false);
+                if (logger.IsEnabled(LogLevel.Debug))
+                {
+                    logger.LogDebug(
+                        "[ContainerConnector] Tool timing for '{ToolName}' on '{ConnectorId}': prepare {PrepareMs:F1} ms, MCP initialize {InitializeMs:F1} ms, tool call {ToolCallMs:F1} ms",
+                        toolName,
+                        connector.ConnectorId,
+                        Stopwatch.GetElapsedTime(prepareStarted, initializeStarted).TotalMilliseconds,
+                        Stopwatch.GetElapsedTime(initializeStarted, initialized).TotalMilliseconds,
+                        Stopwatch.GetElapsedTime(callStarted).TotalMilliseconds);
+                }
+
+                string? hostWorkspacePath = workspaceContext is not null
+                    && !string.IsNullOrWhiteSpace(workspaceContext.ScopeType)
+                    && !string.IsNullOrWhiteSpace(workspaceContext.ScopeId)
+                    && desiredStateStore.TryResolveWorkspace(workspaceContext.ScopeType, workspaceContext.ScopeId, workspaceContext.UserId, out ContainerContext? resolvedWorkspace)
+                    ? resolvedWorkspace?.HostWorkspacePath
+                    : null;
                 string resultJson = ViewFileMaterializer.Materialize(
                     McpToolContractCodec.SerializeResult(result),
-                    hostArtifactDirectory);
+                    hostWorkspacePath, viewFileOptions?.Value);
 
                 _ = desiredStateStore.TryTransitionConnectorState(
                     connector.ConnectorId,
@@ -651,16 +675,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         {
             try
             {
-                if (containerPrepared && connector is not null)
-                {
-                    if (!await CompleteEphemeralWorkloadAsync(ephemeralWorkload).ConfigureAwait(false))
-                    {
-                        await ResetConnectorCooldownAsync(
-                            connector,
-                            BuildRuntimeKey(connector.ConnectorId, executionContext, workspaceContext),
-                            BuildContainerName(connector.ConnectorId, executionContext, workspaceContext)).ConfigureAwait(false);
-                    }
-                }
+                await CompleteConnectorInvocationAsync(transportLaunch).ConfigureAwait(false);
             }
             finally
             {
@@ -766,9 +781,10 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         bool isProbe = false,
         WorkspaceDesiredStateSnapshot? authoritativeSnapshot = null,
         string? expectedImageDigest = null,
+        IReadOnlyDictionary<string, string>? runtimeEnvironmentOverrides = null,
         CancellationToken cancellationToken = default)
         => CreateTransportCoreAsync(connector, requireEnabled, allowInternalSystemConnector, workspaceContext,
-            executionContext, isProbe, false, authoritativeSnapshot, expectedImageDigest, cancellationToken);
+            executionContext, isProbe, false, authoritativeSnapshot, expectedImageDigest, runtimeEnvironmentOverrides, cancellationToken);
 
     private async Task<TransportLaunch> CreateTransportCoreAsync(
         WorkspaceMcpContainerConnectorDefinition connector,
@@ -780,6 +796,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         bool saveDiscovery = false,
         WorkspaceDesiredStateSnapshot? authoritativeSnapshot = null,
         string? expectedImageDigest = null,
+        IReadOnlyDictionary<string, string>? runtimeEnvironmentOverrides = null,
         CancellationToken cancellationToken = default)
     {
         authoritativeSnapshot ??= desiredStateStore.Snapshot;
@@ -813,6 +830,8 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         cancellationToken = launchCancellation.Token;
         bool leaseTransferred = false;
         EphemeralWorkload? ephemeralWorkload = null;
+        PersistentConnectorUse? persistentUse = null;
+        string? environmentFile = null;
         try
         {
             bool isBraked = workloadLaunchGate?.IsBraked(launchUserId) ?? true;
@@ -832,13 +851,26 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                     throw new InvalidOperationException("The connector base image must be pinned to a digest. Test the connection and start a new run.");
 
                 IReadOnlyList<string> desiredConnectorIds = ResolveDesiredSandboxConnectorIds(workspaceContext);
-                OciSandboxSession sandboxSession = await EnsureAgentSandboxProvisionedUnderLeaseAsync(workspaceContext, desiredConnectorIds, cancellationToken).ConfigureAwait(false);
-                AgentSandboxInstalledContract installedContract = await GetInstalledAgentSandboxContractAsync(workspaceContext, connector.ConnectorId, cancellationToken).ConfigureAwait(false);
-                WorkspaceMcpContainerConnectorDefinition sandboxConnector = ApplyInstalledAgentSandboxContract(connector, installedContract);
+                var (sandboxSession, desiredManifest) = await EnsureAgentSandboxProvisionedUnderLeaseAsync(workspaceContext, desiredConnectorIds, cancellationToken).ConfigureAwait(false);
+                AgentSandboxInstalledContract contract = desiredManifest.Contracts.FirstOrDefault(candidate => candidate.ConnectorId == connector.ConnectorId)
+                    ?? throw new InvalidOperationException($"Agent sandbox '{workspaceContext.ScopeId}' has no desired contract for connector '{connector.ConnectorId}'.");
+                var sandboxConnector = connector with
+                {
+                    Command = contract.ExecutablePath,
+                    Args = contract.ArgsTemplate,
+                    Environment = contract.EnvTemplate
+                };
+                Dictionary<string, string> sandboxContainerEnvironment = ConnectorContainerSpecBuilder.FilterContainerEnvironment(sandboxConnector.Environment);
+                if (sandboxContainerEnvironment.Count > 0)
+                {
+                    environmentFile = await PodmanContainerTool.WriteEphemeralEnvironmentFileAsync(sandboxContainerEnvironment, cancellationToken).ConfigureAwait(false);
+                }
+
                 List<string> sandboxArguments = ConnectorContainerSpecBuilder.BuildExec(
                     sandboxConnector,
                     sandboxSession.ContainerName,
-                    installedContract.WorkingDirectory ?? installedContract.InstallRoot);
+                    contract.WorkingDirectory ?? contract.InstallRoot,
+                    environmentFile);
 
                 var sandboxLaunch = new TransportLaunch(new StdioClientTransport(new StdioClientTransportOptions
                 {
@@ -846,7 +878,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                     Arguments = [.. (stdioArgumentsPrefix ?? []), .. sandboxArguments],
                     EnvironmentVariables = ConnectorContainerSpecBuilder.BuildTransportEnvironment(sandboxConnector),
                     Name = $"sandbox-connector-{connector.ConnectorId}"
-                }), null, launchLease);
+                }), null, launchLease, environmentFile: environmentFile);
                 leaseTransferred = true;
                 return sandboxLaunch;
             }
@@ -875,6 +907,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                     throw new InvalidOperationException("The connector image changed. Test the connection and start a new run.");
                 connector = connector with { Image = imageDigest };
             }
+
             string runtimeKey = BuildRuntimeKey(connector.ConnectorId, effectiveExecutionContext, workspaceContext);
             string containerName = BuildContainerName(connector.ConnectorId, effectiveExecutionContext, workspaceContext);
             string? persistentContainerId = null;
@@ -916,6 +949,13 @@ public sealed class WorkspaceContainerConnectorExecutionService(
 
                 ephemeralWorkload = new EphemeralWorkload(containerName, allocatedIp, compatProfile, desiredIdentity);
                 trackedConnectorContainers["ephemeral:" + containerName] = containerName;
+                IReadOnlyList<KeyValuePair<string, string>> ephemeralMergedEnvironment = MergeEnvironment(connector.Environment, runtimeEnvironmentOverrides);
+                Dictionary<string, string> ephemeralEnvironment = ConnectorContainerSpecBuilder.FilterContainerEnvironment(ephemeralMergedEnvironment);
+                if (ephemeralEnvironment.Count > 0)
+                {
+                    environmentFile = await PodmanContainerTool.WriteEphemeralEnvironmentFileAsync(ephemeralEnvironment, cancellationToken).ConfigureAwait(false);
+                }
+
                 arguments = BuildConnectorWorkloadRunArguments(
                     connector,
                     containerName,
@@ -925,10 +965,17 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                     allocatedIp: allocatedIp,
                     isBraked: isBraked,
                     purpose: isProbe ? (saveDiscovery ? "save-discovery" : "probe") : null,
-                    compatProfile: compatProfile);
+                    compatProfile: compatProfile,
+                    environmentFile: environmentFile);
             }
             else
             {
+                if (isProbe && saveDiscovery && workspaceContext?.UserId is not null)
+                {
+                    authoritativeSnapshot = RefreshNewConnectorProbeSnapshot(
+                        connector.ConnectorId, authoritativeSnapshot, desiredStateStore.Snapshot);
+                }
+
                 persistentContainerId = await EnsureConnectorContainerRunningCoreAsync(
                     connector,
                     runtimeKey,
@@ -939,8 +986,17 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                     isProbe: isProbe,
                     saveDiscovery: saveDiscovery,
                     identityContext: workspaceContext,
-                    authoritativeSnapshot: authoritativeSnapshot).ConfigureAwait(false);
-                arguments = ConnectorContainerSpecBuilder.BuildExec(connector, containerName, ResolveExecWorkingDirectory(connector));
+                    authoritativeSnapshot: authoritativeSnapshot,
+                    trackUse: true).ConfigureAwait(false);
+                persistentUse = new PersistentConnectorUse(connector, runtimeKey, containerName);
+                IReadOnlyList<KeyValuePair<string, string>> execMergedEnvironment = MergeEnvironment(connector.Environment, runtimeEnvironmentOverrides);
+                Dictionary<string, string> execEnvironment = ConnectorContainerSpecBuilder.FilterContainerEnvironment(execMergedEnvironment);
+                if (execEnvironment.Count > 0)
+                {
+                    environmentFile = await PodmanContainerTool.WriteEphemeralEnvironmentFileAsync(execEnvironment, cancellationToken).ConfigureAwait(false);
+                }
+
+                arguments = ConnectorContainerSpecBuilder.BuildExec(connector, containerName, ResolveExecWorkingDirectory(connector), environmentFile);
             }
 
             var stdioTransport = new StdioClientTransport(new StdioClientTransportOptions
@@ -953,21 +1009,38 @@ public sealed class WorkspaceContainerConnectorExecutionService(
             IClientTransport transport = ephemeralWorkload is null
                 ? stdioTransport
                 : new VerifiedConnectorTransport(stdioTransport, token => VerifyEphemeralWorkloadAsync(ephemeralWorkload, connector.ReadinessTimeoutSeconds, token));
-            var transportLaunch = new TransportLaunch(transport, ephemeralWorkload, launchLease, imageDigest, persistentContainerId);
+            var transportLaunch = new TransportLaunch(transport, ephemeralWorkload, launchLease, imageDigest, persistentContainerId, persistentUse, environmentFile);
             leaseTransferred = true;
             return transportLaunch;
+        }
+        catch (OperationCanceledException exception) when (isProbe && launchLease.CancellationToken.IsCancellationRequested)
+        {
+            throw new ConnectorAdmissionInterruptedException(ConnectorAdmissionInterruptedException.UserMessage, exception);
         }
         finally
         {
             if (!leaseTransferred)
             {
+                if (environmentFile is not null && File.Exists(environmentFile))
+                {
+                    PodmanContainerTool.DeleteSecretFile(environmentFile);
+                }
+
                 if (ephemeralWorkload is not null)
                 {
                     RemoveNeverStartedEphemeralIdentity(ephemeralWorkload);
                     trackedConnectorContainers.TryRemove("ephemeral:" + ephemeralWorkload.ContainerName, out _);
                 }
 
-                await launchLease.DisposeAsync().ConfigureAwait(false);
+                try
+                {
+                    if (persistentUse is not null)
+                        await ReleasePersistentConnectorUseAsync(persistentUse).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await launchLease.DisposeAsync().ConfigureAwait(false);
+                }
             }
         }
     }
@@ -987,9 +1060,10 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                 throw new InvalidOperationException($"Container connector '{connectorId}' must be bundle-backed to run inside an agent sandbox.");
             }
 
-            string installRoot = AgentSandboxInstallContract.BuildInstallRoot(sourceConnector);
+            string bundleDigest = McpbImageMaterializer.ComputeSha256Hex(sourceConnector.BundlePath);
+            string installRoot = AgentSandboxInstallContract.BuildInstallRoot(sourceConnector, bundleDigest);
             string artifactImage = await mcpbImageMaterializer
-                .EnsureSandboxArtifactImageAsync(sourceConnector, installRoot, isBraked, cancellationToken)
+                .EnsureSandboxArtifactImageAsync(sourceConnector, installRoot, bundleDigest, isBraked, cancellationToken)
                 .ConfigureAwait(false);
 
             (string executablePath, IReadOnlyList<string> argsTemplate) = AgentSandboxInstallContract.RewriteLaunch(
@@ -1027,45 +1101,9 @@ public sealed class WorkspaceContainerConnectorExecutionService(
             .OrderBy(static connectorId => connectorId, StringComparer.Ordinal)
             .ToArray();
 
-    private async Task<AgentSandboxInstalledContract> GetInstalledAgentSandboxContractAsync(
+    private async Task<bool> HasDesiredSandboxManifestAsync(
         ContainerContext workspaceContext,
-        string connectorId,
-        CancellationToken cancellationToken)
-    {
-        AgentSandboxInstalledManifest manifest = await TryReadAgentSandboxManifestAsync(workspaceContext, cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidOperationException($"Agent sandbox '{workspaceContext.ScopeId}' has no installed connector manifest.");
-
-        return manifest.Contracts.FirstOrDefault(contract => string.Equals(contract.ConnectorId, connectorId, StringComparison.Ordinal))
-            ?? throw new InvalidOperationException($"Agent sandbox '{workspaceContext.ScopeId}' is missing installed contract for connector '{connectorId}'.");
-    }
-
-    private static WorkspaceMcpContainerConnectorDefinition ApplyInstalledAgentSandboxContract(
-        WorkspaceMcpContainerConnectorDefinition connector,
-        AgentSandboxInstalledContract installedContract)
-    {
-        Dictionary<string, string> mergedEnvironment = installedContract.EnvTemplate
-            .ToDictionary(static pair => pair.Key, static pair => pair.Value, StringComparer.OrdinalIgnoreCase);
-
-        foreach (KeyValuePair<string, string> pair in connector.Environment)
-        {
-            if (string.IsNullOrWhiteSpace(pair.Key))
-            {
-                continue;
-            }
-
-            mergedEnvironment[pair.Key] = AgentSandboxInstallContract.RewriteRuntimePath(pair.Value, installedContract.InstallRoot);
-        }
-
-        return connector with
-        {
-            Command = installedContract.ExecutablePath,
-            Args = installedContract.ArgsTemplate,
-            Environment = [.. mergedEnvironment.Select(static pair => new KeyValuePair<string, string>(pair.Key, pair.Value))]
-        };
-    }
-
-    private async Task<AgentSandboxInstalledManifest?> TryReadAgentSandboxManifestAsync(
-        ContainerContext workspaceContext,
+        AgentSandboxInstalledManifest desiredManifest,
         CancellationToken cancellationToken)
     {
         ContainerExecutionResult result = await containerTool
@@ -1076,12 +1114,9 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                 cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
-        if (result.ExitCode != 0 || string.IsNullOrWhiteSpace(result.StdOut))
-        {
-            return null;
-        }
-
-        return JsonSerializer.Deserialize(result.StdOut, AgentSandboxContractJsonContext.Default.AgentSandboxInstalledManifest);
+        // The v0.1.27 installer wrote this same canonical JSON. Treat any other bytes as drift.
+        return result.ExitCode == 0 && result.StdOut.AsSpan().TrimEnd().SequenceEqual(
+            JsonSerializer.Serialize(desiredManifest, AgentSandboxContractJsonContext.Default.AgentSandboxInstalledManifest));
     }
 
     private async Task ResetAgentSandboxInstallRootAsync(
@@ -1227,11 +1262,17 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         bool isProbe = false,
         bool saveDiscovery = false,
         ContainerContext? identityContext = null,
-        WorkspaceDesiredStateSnapshot? authoritativeSnapshot = null)
+        WorkspaceDesiredStateSnapshot? authoritativeSnapshot = null,
+        bool reconcileOnly = false,
+        bool trackUse = false)
     {
         await using var connectorLease = (await connectorLocks
             .AcquireAsync(runtimeKey, cancellationToken)
             .ConfigureAwait(false)).ConfigureAwait(false);
+        bool inUse = connectorCooldowns.IsInUse(runtimeKey);
+        if (reconcileOnly && inUse)
+            return null;
+        WorkspaceDesiredStateSnapshot launchSnapshot = authoritativeSnapshot ?? desiredStateStore.Snapshot;
         ConnectorContainerSpecBuilder.ConnectorIdentity identity = ConnectorContainerSpecBuilder.ResolveIdentity(
             connector,
             identityContext ?? workspaceContext,
@@ -1248,8 +1289,15 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                 compatProfile),
         };
         ConnectorContainerInspection inspection = await InspectContainerStateAsync(containerName, connector, workspaceContext, cancellationToken).ConfigureAwait(false);
-        await CancelConnectorCooldownAsync(runtimeKey).ConfigureAwait(false);
-        if (inspection.IsRunning && inspection.Matches(connector))
+        RequireCurrentConnectorSnapshot(launchSnapshot);
+        if (reconcileOnly && !inspection.IsRunning)
+            return null;
+        bool reuse = inspection.IsRunning && inspection.Matches(connector);
+        if (inUse && !reuse)
+            throw new InvalidOperationException($"Connector '{connector.ConnectorId}' changed while a call is active. Retry after it finishes.");
+        if (!reconcileOnly)
+            await CancelConnectorCooldownAsync(runtimeKey).ConfigureAwait(false);
+        if (reuse)
         {
             if (workloadRegistry is not null && !isProbe)
             {
@@ -1267,11 +1315,16 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                     identity,
                     compatProfile,
                     identityContext ?? workspaceContext,
-                    authoritativeSnapshot ?? desiredStateStore.Snapshot,
+                    launchSnapshot,
                     cancellationToken).ConfigureAwait(false);
             }
 
+            RequireCurrentConnectorSnapshot(launchSnapshot);
             trackedConnectorContainers[runtimeKey] = containerName;
+            if (trackUse)
+                connectorCooldowns.BeginUse(runtimeKey);
+            if (reconcileOnly)
+                await ResetConnectorCooldownAsync(connector, runtimeKey, containerName, preserveExisting: true).ConfigureAwait(false);
             return inspection.CanonicalContainerId;
         }
 
@@ -1291,6 +1344,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
 
         if (inspection.Exists)
         {
+            RequireCurrentConnectorSnapshot(launchSnapshot);
             if (!await RemoveConnectorContainerAsync(containerName, inspection, cancellationToken).ConfigureAwait(false))
             {
                 throw new ContainerInspectionUnavailableException($"Connector container '{containerName}' removal did not complete. Recreation is deferred.");
@@ -1323,24 +1377,39 @@ public sealed class WorkspaceContainerConnectorExecutionService(
             throw new InvalidOperationException($"Connector '{connector.ConnectorId}' workload address is already registered.");
         }
 
-        var runArgs = BuildConnectorWorkloadRunArguments(
-            connector,
-            containerName,
-            executionContext,
-            WithConfiguredWorkspaceRoot(identityContext ?? workspaceContext),
-            persistent: true,
-            allocatedIp: allocatedIp,
-            isBraked: isBraked,
-            purpose: isProbe ? (saveDiscovery ? "save-discovery" : "probe") : null,
-            compatProfile: compatProfile);
+        Dictionary<string, string> containerEnvironment = ConnectorContainerSpecBuilder.FilterContainerEnvironment(connector.Environment);
+        string? environmentFile = containerEnvironment.Count > 0
+            ? await PodmanContainerTool.WriteEphemeralEnvironmentFileAsync(containerEnvironment, cancellationToken).ConfigureAwait(false)
+            : null;
+        PodmanCommandResult result;
+        try
+        {
+            var runArgs = BuildConnectorWorkloadRunArguments(
+                connector,
+                containerName,
+                executionContext,
+                WithConfiguredWorkspaceRoot(identityContext ?? workspaceContext),
+                persistent: true,
+                allocatedIp: allocatedIp,
+                isBraked: isBraked,
+                purpose: isProbe ? (saveDiscovery ? "save-discovery" : "probe") : null,
+                compatProfile: compatProfile,
+                environmentFile: environmentFile);
 
-        PodmanCommandResult result = await podmanCommandRunner
-            .RunAsync(
-                runArgs,
-                Math.Max(10, connector.ReadinessTimeoutSeconds),
-                cancellationToken,
-                BuildPodmanEnvironment(connector))
-            .ConfigureAwait(false);
+            result = await podmanCommandRunner
+                .RunAsync(
+                    runArgs,
+                    Math.Max(10, connector.ReadinessTimeoutSeconds),
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            if (environmentFile is not null && File.Exists(environmentFile))
+            {
+                PodmanContainerTool.DeleteSecretFile(environmentFile);
+            }
+        }
 
         if (result.ExitCode != 0)
         {
@@ -1383,10 +1452,12 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                 Kautuka.NetworkAccessController.RegistryEntry? quarantined = workloadRegistry.FindByIp(allocatedIp);
                 cancellationToken.ThrowIfCancellationRequested();
                 workloadLaunchGate?.EnsureLaunchAllowed(identity.UserId);
+                RequireCurrentConnectorSnapshot(launchSnapshot);
                 if (quarantined is null
                     || verified.CanonicalContainerId is not { Length: > 0 } verifiedId
                     || !string.Equals(quarantined.ContainerId, verifiedId, StringComparison.Ordinal)
-                    || !workloadRegistry.TryPromoteVerified(quarantined, desiredIdentity with { ContainerId = verifiedId }))
+                    || !desiredStateStore.TryCommitConnectorAdmission(launchSnapshot,
+                        () => workloadRegistry.TryPromoteVerified(quarantined, desiredIdentity with { ContainerId = verifiedId })))
                 {
                     throw new InvalidOperationException($"Connector '{connector.ConnectorId}' registry identity changed before verification could be promoted.");
                 }
@@ -1394,6 +1465,10 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         }
 
         trackedConnectorContainers[runtimeKey] = containerName;
+        if (trackUse)
+            connectorCooldowns.BeginUse(runtimeKey);
+        if (reconcileOnly)
+            await ResetConnectorCooldownAsync(connector, runtimeKey, containerName, preserveExisting: true).ConfigureAwait(false);
         return hasCreatedId ? createdId : null;
     }
 
@@ -1523,7 +1598,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         desired = desired with { RegisteredUtc = current.RegisteredUtc };
         cancellationToken.ThrowIfCancellationRequested();
         workloadLaunchGate?.EnsureLaunchAllowed(identity.UserId);
-        if (!workloadRegistry.TryPromoteVerified(current, desired))
+        if (!desiredStateStore.TryCommitConnectorAdmission(authoritativeSnapshot, () => workloadRegistry.TryPromoteVerified(current, desired)))
         {
             throw new InvalidOperationException($"Connector '{connector.ConnectorId}' registry identity or policy changed before re-verification could be promoted.");
         }
@@ -1535,6 +1610,36 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         => expected.AcceptedVersion == current.AcceptedVersion
             && string.Equals(expected.PublisherEpoch, current.PublisherEpoch, StringComparison.Ordinal)
             && string.Equals(expected.ContentHash, current.ContentHash, StringComparison.Ordinal);
+
+    private static WorkspaceDesiredStateSnapshot RefreshNewConnectorProbeSnapshot(
+        string connectorId,
+        WorkspaceDesiredStateSnapshot expected,
+        WorkspaceDesiredStateSnapshot current)
+    {
+        // Another import can publish while this candidate's image is being built.
+        // Only consider one publication so we never skip an intervening change to this connector.
+        if (current.AcceptedVersion <= expected.AcceptedVersion
+            || current.AcceptedVersion - expected.AcceptedVersion != 1
+            || !string.Equals(expected.PublisherEpoch, current.PublisherEpoch, StringComparison.Ordinal)
+            || expected.DesiredContainerConnectors.Any(connector => string.Equals(connector.ConnectorId, connectorId, StringComparison.OrdinalIgnoreCase))
+            || current.DesiredContainerConnectors.Any(connector => string.Equals(connector.ConnectorId, connectorId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return expected;
+        }
+
+        var settingsType = WorkspaceDesiredStateJsonContext.Default.ManagerRuntimeSettings;
+        return JsonElement.DeepEquals(
+            JsonSerializer.SerializeToElement(expected.RuntimeSettings, settingsType),
+            JsonSerializer.SerializeToElement(current.RuntimeSettings, settingsType))
+            ? current
+            : expected;
+    }
+
+    private void RequireCurrentConnectorSnapshot(WorkspaceDesiredStateSnapshot expected)
+    {
+        if (!SameDesiredStateIdentity(expected, desiredStateStore.Snapshot))
+            throw new InvalidOperationException("Connector desired state changed during preparation.");
+    }
 
     private static bool SameCompatRelaxations(
         NetworkAccess.ImageCompatProfile? left,
@@ -1548,14 +1653,38 @@ public sealed class WorkspaceContainerConnectorExecutionService(
     private async Task ResetConnectorCooldownAsync(
         WorkspaceMcpContainerConnectorDefinition connector,
         string runtimeKey,
-        string containerName)
+        string containerName,
+        bool preserveExisting = false)
     {
         int cooldownSeconds = connector.JitCooldownSeconds <= 0 ? 600 : connector.JitCooldownSeconds;
         await connectorCooldowns.ScheduleAsync(
             runtimeKey,
             TimeSpan.FromSeconds(cooldownSeconds),
-            cancellationToken => StopConnectorContainerAsync(runtimeKey, connector.ConnectorId, containerName, "connector-cooldown-expired", cancellationToken))
+            cancellationToken => StopConnectorContainerAsync(runtimeKey, connector.ConnectorId, containerName, "connector-cooldown-expired", cancellationToken),
+            preserveExisting)
             .ConfigureAwait(false);
+    }
+
+    private async Task CompleteConnectorInvocationAsync(TransportLaunch? launch)
+    {
+        try
+        {
+            if (launch?.PersistentUse is { } persistentUse)
+                await ReleasePersistentConnectorUseAsync(persistentUse).ConfigureAwait(false);
+            else if (launch?.EphemeralWorkload is { } ephemeralWorkload)
+                await CompleteEphemeralWorkloadAsync(ephemeralWorkload).ConfigureAwait(false);
+        }
+        finally
+        {
+            launch?.CleanupEnvironmentFile();
+        }
+    }
+
+    private async Task ReleasePersistentConnectorUseAsync(PersistentConnectorUse use)
+    {
+        await using var lease = (await connectorLocks.AcquireAsync(use.RuntimeKey, CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+        if (connectorCooldowns.EndUse(use.RuntimeKey) && trackedConnectorContainers.ContainsKey(use.RuntimeKey))
+            await ResetConnectorCooldownAsync(use.Connector, use.RuntimeKey, use.ContainerName, preserveExisting: true).ConfigureAwait(false);
     }
 
     private Task CancelConnectorCooldownAsync(string runtimeKey)
@@ -1580,6 +1709,8 @@ public sealed class WorkspaceContainerConnectorExecutionService(
             .AcquireAsync(runtimeKey, cancellationToken)
             .ConfigureAwait(false)).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
+        if (eventName == "connector-cooldown-expired" && connectorCooldowns.IsInUse(runtimeKey))
+            return;
         ConnectorContainerInspection inspection = await InspectContainerStateAsync(containerName, null, null, cancellationToken).ConfigureAwait(false);
         if (!inspection.Exists)
         {
@@ -1867,12 +1998,9 @@ public sealed class WorkspaceContainerConnectorExecutionService(
             return assignments;
         }
 
-        foreach (KeyValuePair<string, string> pair in connector.Environment)
+        foreach ((string key, string value) in ConnectorContainerSpecBuilder.FilterContainerEnvironment(connector.Environment))
         {
-            if (ConnectorContainerSpecBuilder.ForwardsEnvironmentKey(pair.Key) && !string.IsNullOrWhiteSpace(pair.Value))
-            {
-                assignments.Add(pair.Key + "=" + pair.Value);
-            }
+            assignments.Add(key + "=" + value);
         }
 
         return assignments;
@@ -1995,7 +2123,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         {
             foreach ((string key, string value) in overrides)
             {
-                if (!ConnectorContainerSpecBuilder.AllowsRuntimeEnvironmentOverride(key))
+                if (!ConnectorContainerSpecBuilder.AllowsContainerEnvironment(key))
                 {
                     continue;
                 }
@@ -2018,11 +2146,6 @@ public sealed class WorkspaceContainerConnectorExecutionService(
 
         return null;
     }
-
-    private static Dictionary<string, string> BuildPodmanEnvironment(WorkspaceMcpContainerConnectorDefinition connector)
-        => connector.Environment
-            .Where(static pair => ConnectorContainerSpecBuilder.ForwardsEnvironmentKey(pair.Key))
-            .ToDictionary(static pair => pair.Key, static pair => pair.Value, StringComparer.Ordinal);
 
     private static bool UsesImageDefaultCommand(WorkspaceMcpContainerConnectorDefinition connector)
     {
@@ -2132,7 +2255,8 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         string allocatedIp,
         bool isBraked,
         string? purpose = null,
-        NetworkAccess.ImageCompatProfile? compatProfile = null)
+        NetworkAccess.ImageCompatProfile? compatProfile = null,
+        string? environmentFile = null)
         => ConnectorContainerSpecBuilder.BuildRun(
             connector,
             containerName,
@@ -2143,7 +2267,8 @@ public sealed class WorkspaceContainerConnectorExecutionService(
             isBraked,
             purpose,
             compatProfile,
-            identityContext);
+            identityContext,
+            environmentFile);
 
     private ContainerContext? WithConfiguredWorkspaceRoot(ContainerContext? context)
     {
@@ -2333,7 +2458,8 @@ public sealed class WorkspaceContainerConnectorExecutionService(
 
         public bool Matches(WorkspaceMcpContainerConnectorDefinition connector)
             => string.IsNullOrEmpty(Drift)
-                && DesiredStateVersion == connector.DesiredStateVersion
+                && (DesiredStateVersion == connector.DesiredStateVersion
+                    || (DesiredStateVersion > 0 && DesiredStateVersion < connector.DesiredStateVersion))
                 && !string.IsNullOrWhiteSpace(connector.SpecFingerprint)
                 && string.Equals(SpecFingerprint, connector.SpecFingerprint, StringComparison.Ordinal);
     }
@@ -2352,6 +2478,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         McpClient client = await McpClient.CreateAsync(launch.Transport, clientOptions, cancellationToken: launchCancellation.Token).ConfigureAwait(false);
         await using (client.ConfigureAwait(false))
         {
+            launch.CleanupEnvironmentFile();
             await ReleaseLaunchLeaseAsync(launch).ConfigureAwait(false);
             IList<McpClientTool> tools = await client.ListToolsAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
             return [.. tools];
@@ -2427,13 +2554,8 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         }
     }
 
-    private async Task<bool> CompleteEphemeralWorkloadAsync(EphemeralWorkload? workload)
+    private async Task CompleteEphemeralWorkloadAsync(EphemeralWorkload workload)
     {
-        if (workload is null)
-        {
-            return false;
-        }
-
         string expectedContainerId = workload.VerifiedContainerId ?? workload.ContainerName;
         try
         {
@@ -2511,7 +2633,6 @@ public sealed class WorkspaceContainerConnectorExecutionService(
         }
 
         trackedConnectorContainers.TryRemove("ephemeral:" + workload.ContainerName, out _);
-        return true;
     }
 
     private static string BuildEphemeralContainerName(string baseName)
@@ -2524,9 +2645,20 @@ public sealed class WorkspaceContainerConnectorExecutionService(
     private static bool IsCanonicalContainerId(string? value) =>
         value is { Length: 64 } && value.All(static character => char.IsAsciiHexDigit(character));
 
-    private sealed class TransportLaunch(IClientTransport transport, EphemeralWorkload? ephemeralWorkload, NetworkAccess.IWorkloadLaunchLease? launchLease, string? imageDigest = null, string? containerId = null)
+    private sealed record PersistentConnectorUse(WorkspaceMcpContainerConnectorDefinition Connector, string RuntimeKey, string ContainerName);
+
+    private sealed class ConnectorAdmissionInterruptedException : InvalidOperationException
+    {
+        internal const string UserMessage = "Network protection paused connector startup. Try again when Kautuka is ready.";
+        public ConnectorAdmissionInterruptedException() : base(UserMessage) { }
+        public ConnectorAdmissionInterruptedException(string message) : base(message) { }
+        public ConnectorAdmissionInterruptedException(string message, Exception innerException) : base(message, innerException) { }
+    }
+
+    private sealed class TransportLaunch(IClientTransport transport, EphemeralWorkload? ephemeralWorkload, NetworkAccess.IWorkloadLaunchLease? launchLease, string? imageDigest = null, string? containerId = null, PersistentConnectorUse? persistentUse = null, string? environmentFile = null)
     {
         private NetworkAccess.IWorkloadLaunchLease? launchLease = launchLease;
+        private string? environmentFile = environmentFile;
 
         public IClientTransport Transport { get; } = transport;
 
@@ -2536,7 +2668,18 @@ public sealed class WorkspaceContainerConnectorExecutionService(
 
         public string? ContainerId { get; } = containerId;
 
+        public PersistentConnectorUse? PersistentUse { get; } = persistentUse;
+
         public CancellationToken CancellationToken => launchLease?.CancellationToken ?? System.Threading.CancellationToken.None;
+
+        public void CleanupEnvironmentFile()
+        {
+            string? path = Interlocked.Exchange(ref environmentFile, null);
+            if (path is not null && File.Exists(path))
+            {
+                PodmanContainerTool.DeleteSecretFile(path);
+            }
+        }
 
         public async ValueTask ReleaseLaunchLeaseAsync()
         {

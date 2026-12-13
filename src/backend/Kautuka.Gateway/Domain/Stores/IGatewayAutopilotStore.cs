@@ -79,6 +79,8 @@ internal interface IGatewayAutopilotStore
 
     void RecordSuppression(GatewayAutopilotSuppression suppression);
 
+    bool SetScheduleZoneWarning(GatewayAutopilotSchedule schedule, bool invalid, DateTimeOffset nowUtc) => false;
+
     void RecordNotification(GatewayAutopilotNotification notification);
 
     IReadOnlyList<GatewayAutopilotNotification> ListNotifications(string ownerUserId, int limit, int offset, bool unreadOnly);

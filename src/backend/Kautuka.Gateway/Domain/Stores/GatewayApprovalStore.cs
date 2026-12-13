@@ -188,10 +188,8 @@ internal sealed class GatewayApprovalStore(KautukaDatabase database) : IGatewayA
             reason,
             resolutionSource);
 
-        SuppressIncompletePackWork(
-            connection,
-            transaction,
-            resolutionEvent,
+        PackedToolApproval.PrepareResolutionWork(
+            id => ReadById(connection, id, transaction),
             ref continuation,
             ref resolutionEvent);
 
@@ -240,10 +238,8 @@ internal sealed class GatewayApprovalStore(KautukaDatabase database) : IGatewayA
             return false;
         }
 
-        SuppressIncompletePackWork(
-            connection,
-            transaction,
-            resolutionEvent,
+        PackedToolApproval.PrepareResolutionWork(
+            id => ReadById(connection, id, transaction),
             ref continuation,
             ref resolutionEvent);
 
@@ -344,6 +340,19 @@ internal sealed class GatewayApprovalStore(KautukaDatabase database) : IGatewayA
         return new ApprovalResolutionEventLease(row.ToWork(), leaseOwner, checked((int)row.AttemptCount + 1));
     }
 
+    public bool IsResolutionEventPublished(string requestId)
+    {
+        using var connection = new SqliteConnection(database.ConnectionString);
+        connection.Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT 1 FROM approval_resolution_events
+            WHERE request_id = $requestId AND published_at IS NOT NULL;
+            """;
+        command.Parameters.AddWithValue("$requestId", requestId);
+        return command.ExecuteScalar() is not null;
+    }
+
     public void MarkResolutionEventPublished(ApprovalResolutionEventLease lease, DateTimeOffset nowUtc)
     {
         using var connection = new SqliteConnection(database.ConnectionString);
@@ -376,7 +385,8 @@ internal sealed class GatewayApprovalStore(KautukaDatabase database) : IGatewayA
         using var connection = new SqliteConnection(database.ConnectionString);
         connection.Open();
         string normalized = string.IsNullOrWhiteSpace(safeError) ? "publication_failed" : safeError.ReplaceLineEndings(" ").Trim();
-        bool deadLetter = lease.AttemptCount >= maxAttempts;
+        // A paused pack needs this publication to continue, even after a prolonged outage.
+        bool deadLetter = !lease.Work.IsPack && lease.AttemptCount >= maxAttempts;
         string now = nowUtc.ToString("O");
         using var command = connection.CreateCommand();
         command.CommandText =
@@ -517,37 +527,6 @@ internal sealed class GatewayApprovalStore(KautukaDatabase database) : IGatewayA
             command.Parameters.AddWithValue("$id", requestId);
             command.ExecuteNonQuery();
         }
-    }
-
-    private static void SuppressIncompletePackWork(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        ApprovalResolutionEventWork? candidate,
-        ref ApprovalContinuationWork? continuation,
-        ref ApprovalResolutionEventWork? resolutionEvent)
-    {
-        if (!PackedToolApproval.PackHasPendingMembers(
-            candidate?.PackedRequestIds,
-            id => ReadDecision(connection, transaction, id)))
-        {
-            return;
-        }
-
-        continuation = null;
-        resolutionEvent = null;
-    }
-
-    private static string? ReadDecision(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        string requestId)
-    {
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "SELECT decision FROM tool_approval_requests WHERE id = $id LIMIT 1";
-        command.Parameters.AddWithValue("$id", requestId);
-        object? value = command.ExecuteScalar();
-        return value is string decision ? decision : null;
     }
 
     private static void InsertResolutionEvent(SqliteConnection connection, SqliteTransaction transaction, ApprovalResolutionEventWork work, string now)
@@ -810,7 +789,12 @@ internal sealed class GatewayApprovalStore(KautukaDatabase database) : IGatewayA
     {
         using var connection = new SqliteConnection(database.ConnectionString);
         connection.Open();
-        return connection.QueryFirstOrDefault<GatewayToolApprovalRequest>(
+        return ReadById(connection, requestId);
+    }
+
+    private static GatewayToolApprovalRequest? ReadById(
+        SqliteConnection connection, string requestId, SqliteTransaction? transaction = null)
+        => connection.QueryFirstOrDefault<GatewayToolApprovalRequest>(
             $"""
             SELECT id,
                    session_id AS SessionId,
@@ -841,7 +825,19 @@ internal sealed class GatewayApprovalStore(KautukaDatabase database) : IGatewayA
             FROM tool_approval_requests
             WHERE id = $id
             """,
-            new { id = requestId });
+            new { id = requestId }, transaction);
+
+    public bool HasPendingToolApproval(string sessionId)
+    {
+        using var connection = new SqliteConnection(database.ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT 1 FROM tool_approval_requests WHERE decision IS NULL AND kind = 'tool'
+              AND (session_id = $session OR outer_session_id = $session) LIMIT 1
+            """;
+        command.Parameters.AddWithValue("$session", sessionId);
+        return command.ExecuteScalar() is not null;
     }
 
     public IReadOnlyList<GatewayToolApprovalRequest> ListBySession(string sessionId)

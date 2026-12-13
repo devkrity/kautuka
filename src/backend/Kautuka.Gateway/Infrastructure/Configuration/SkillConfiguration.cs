@@ -40,9 +40,25 @@ internal enum SkillAttachmentMode
 
 internal sealed class AgentSkillAttachmentDefinition
 {
+    private string context = SkillExecutionContext.AgentSandbox;
+
     public string SkillId { get; init; } = string.Empty;
 
     public SkillAttachmentMode Mode { get; init; } = SkillAttachmentMode.Disabled;
+
+    public string Context
+    {
+        get => context;
+        // Older saved attachments can omit context. Use the same isolated default as Settings.
+        init => context = value ?? SkillExecutionContext.Isolated;
+    }
+}
+
+internal static class SkillExecutionContext
+{
+    internal const string Isolated = "OwnContext";
+    internal const string WithAgentFiles = "OwnContextWithAgentFiles";
+    internal const string AgentSandbox = "AgentContext";
 }
 
 internal enum EffectiveSkillSourceScope
@@ -59,6 +75,8 @@ internal sealed class EffectiveSkillManifestEntry
     public string? SourceOwnerId { get; init; }
 
     public SkillAttachmentMode Mode { get; init; } = SkillAttachmentMode.Disabled;
+
+    public string Context { get; init; } = SkillExecutionContext.AgentSandbox;
 
     public bool HasResources { get; init; }
 

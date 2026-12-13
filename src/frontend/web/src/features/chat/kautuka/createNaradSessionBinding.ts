@@ -8,6 +8,8 @@ import {
 } from '@devkrity/narad';
 import type { NaradExternalStore, NaradSessionSnapshot } from '@devkrity/narad';
 
+import { compareChildProjections, isChildProjection, type ChildProjection } from './childProjections';
+
 export function createNaradSessionBinding(options: CreateNaradReducerOptions): Readonly<{
   reducer: NaradReducer;
   store: NaradClientStore;
@@ -17,6 +19,40 @@ export function createNaradSessionBinding(options: CreateNaradReducerOptions): R
     publish(next: NaradSessionSnapshot): void;
   };
   let lastSnapshot = reducer.getSnapshot();
+
+  const childFacts = new Map<string, ChildProjection[]>();
+  const repairedChildren = new Map<string, NaradSessionSnapshot>();
+
+  function recordChildProjection(event: ChildProjection): void {
+    const facts = childFacts.get(event.runId) ?? [];
+    facts.push(event);
+    childFacts.set(event.runId, facts);
+    if (event.projectionRecovered !== true && !repairedChildren.has(event.runId)) return;
+
+    // The journal cursor stays in append order. Fold only this child's facts in source order
+    // so a recovered start or pause cannot undo an already visible finish or resolution.
+    const child = createNaradReducer({ ...options, activeProfiles: reducer.getSnapshot().activeProfiles });
+    const ordered = [...facts].sort(compareChildProjections);
+    ordered.forEach((fact, index) => child.apply({ ...fact, sessionSequence: index + 1 }));
+    repairedChildren.set(event.runId, child.getSnapshot());
+  }
+
+  function withRepairedChildren(snapshot: NaradSessionSnapshot): NaradSessionSnapshot {
+    if (repairedChildren.size === 0) return snapshot;
+
+    const runs = new Map(snapshot.runs);
+    const tools = new Map([...snapshot.tools].filter(([, tool]) => !repairedChildren.has(tool.runId)));
+    const interrupts = new Map([...snapshot.interrupts].filter(([, interrupt]) => interrupt.runId === undefined || !repairedChildren.has(interrupt.runId)));
+    const progressByRun = new Map(snapshot.progressByRun);
+    for (const [runId, child] of repairedChildren) {
+      for (const [id, run] of child.runs) runs.set(id, run);
+      for (const [id, tool] of child.tools) tools.set(id, tool);
+      for (const [id, interrupt] of child.interrupts) interrupts.set(id, interrupt);
+      const progress = child.progressByRun.get(runId);
+      if (progress) progressByRun.set(runId, progress);
+    }
+    return { ...snapshot, runs, tools, interrupts, progressByRun };
+  }
 
   function publishIfChanged(result: ReducerApplyResult): void {
     const nextSnapshot = reducer.getSnapshot();
@@ -28,7 +64,7 @@ export function createNaradSessionBinding(options: CreateNaradReducerOptions): R
       nextSnapshot.sessionGap !== lastSnapshot.sessionGap ||
       nextSnapshot.resyncRequired !== lastSnapshot.resyncRequired;
     if (changed && !Object.is(nextSnapshot, lastSnapshot)) {
-      store.publish(nextSnapshot);
+      store.publish(withRepairedChildren(nextSnapshot));
       lastSnapshot = nextSnapshot;
     }
   }
@@ -40,6 +76,9 @@ export function createNaradSessionBinding(options: CreateNaradReducerOptions): R
       const result = reducer.apply(value);
       if (result.duplicate) {
         return result;
+      }
+      if (result.applied && isChildProjection(value)) {
+        recordChildProjection(value);
       }
       publishIfChanged(result);
       return result;

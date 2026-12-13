@@ -256,6 +256,20 @@ internal sealed class ApprovalContinuationQueue(KautukaDatabase database, TimePr
                 WHERE resolution.request_id = approval_continuation_jobs.request_id
                   AND resolution.published_at IS NULL
               )
+              AND NOT EXISTS (
+                SELECT 1
+                FROM run_wait_states wait
+                JOIN approval_resolution_events resolution
+                  ON resolution.request_id = COALESCE(wait.approval_request_id, wait.correlation_id)
+                JOIN json_each(
+                    CASE WHEN json_valid(wait.behavior_json) THEN wait.behavior_json ELSE '{}' END,
+                    '$.kautukaPackedApprovalRequestIds') member
+                WHERE wait.session_id = approval_continuation_jobs.session_id
+                  AND wait.wait_reason = 'approval'
+                  AND wait.status IN ('ready', 'executing')
+                  AND member.value = approval_continuation_jobs.request_id
+                  AND resolution.published_at IS NULL
+              )
             ORDER BY available_at, created_at
             LIMIT 1
             """;

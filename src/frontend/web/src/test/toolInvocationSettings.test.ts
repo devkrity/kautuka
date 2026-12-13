@@ -15,6 +15,7 @@ describe('tool invocation settings normalize', () => {
       allowMultipleToolCalls: true,
       allowConcurrentInvocation: false,
       maxParallelTools: 0,
+      malformedToolCallRetries: 3,
     });
   });
 

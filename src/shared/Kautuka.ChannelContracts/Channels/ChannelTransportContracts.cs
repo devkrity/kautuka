@@ -2,6 +2,11 @@ using System.Text.Json;
 
 namespace Kautuka.ChannelContracts.Channels;
 
+public static class ChannelInboundEventTypes
+{
+    public const string SlackIntakeFailed = "slack_intake_failed";
+}
+
 public sealed record ChannelInboundMediaDescriptor(
     string MediaId,
     string MediaKind,

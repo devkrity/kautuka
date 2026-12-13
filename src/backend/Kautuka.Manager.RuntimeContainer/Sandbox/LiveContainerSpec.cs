@@ -21,13 +21,13 @@ internal static class LiveContainerSpec
     {
         ArgumentNullException.ThrowIfNull(context);
         string[] env = [.. context.ContainerEnvironment
-            .Where(static pair => !string.IsNullOrWhiteSpace(pair.Key) && !string.IsNullOrWhiteSpace(pair.Value))
+            .Where(static pair => !string.IsNullOrWhiteSpace(pair.Key))
             .Select(static pair => pair.Key + "=" + pair.Value)];
         return new LiveContainerExpectation(
             networkName,
             context.HostWorkspacePath,
             context.ContainerWorkspacePath,
-            MountReadOnly: false,
+            MountReadOnly: context.HasReadOnlyWorkspace(),
             PidsLimit: 256,
             ["/tmp", "/home/node"],
             env,

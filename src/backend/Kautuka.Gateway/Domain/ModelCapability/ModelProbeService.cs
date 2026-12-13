@@ -272,7 +272,6 @@ internal sealed partial class ModelProbeService : IModelProbeService
                 new ChatOptions { MaxOutputTokens = 128, ResponseFormat = ChatResponseFormat.Json }).ConfigureAwait(false);
 
             string text = response.Text?.Trim() ?? string.Empty;
-            ModelProbeServiceLog.StructuredJsonProbeRaw(logger, text);
 
             if (!TryParseJson(text, out JsonDocument? payload))
                 return (false, null);
