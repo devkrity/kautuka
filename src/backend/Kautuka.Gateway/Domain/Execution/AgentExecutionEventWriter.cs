@@ -123,17 +123,8 @@ internal sealed class AgentExecutionEventWriter(IRuntimeEventPublisher runtimeEv
                 break;
             case GatewayChatViewOpened opened:
                 {
-                    JsonNode? parsed = JsonNode.Parse(opened.ViewJson);
-                    if (parsed is JsonObject model)
+                    if (AgentExecutionNaradToolBodies.ViewOpened(opened) is { } payload)
                     {
-                        string viewId = model["viewId"]?.GetValue<string>() ?? opened.EventId ?? Guid.NewGuid().ToString("N")[..12];
-                        model["toolCallId"] = opened.ToolCallId;
-                        var viewBody = new JsonObject
-                        {
-                            ["viewId"] = viewId,
-                            ["model"] = model,
-                        };
-                        JsonElement payload = JsonSerializer.SerializeToElement(viewBody, KautukaJsonContext.Default.JsonObject);
                         if (opened.EventId is { } eventId)
                         {
                             lastEvent = await runtimeEventPublisher.PublishWithIdAsync(eventId, NaradEventTypes.ViewOpened,

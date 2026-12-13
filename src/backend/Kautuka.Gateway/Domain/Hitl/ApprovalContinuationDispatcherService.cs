@@ -774,7 +774,7 @@ internal sealed class ApprovalContinuationDispatcherService(
                  (root.TryGetProperty("isError", out JsonElement isError) && isError.ValueKind == JsonValueKind.True) ||
                  (root.TryGetProperty("is_error", out JsonElement snakeCaseError) && snakeCaseError.ValueKind == JsonValueKind.True)))
                 outcome = "error";
-            else if (ChatToolResultProcessor.MayDeliverOutput(root))
+            else if (ToolResultInspection.MayDeliverOutput(root))
                 // Chat commits the files and view before reporting this tool's terminal outcome.
                 return result;
         }

@@ -102,7 +102,7 @@ Ollama runs through OllamaSharp against the native `/api/chat` endpoint (not the
 
 ## Office file delivery
 
-The [Office connector](../../mcps/kautuka-office/INSTALL.md) creates DOCX, XLSX, PPTX and PDF downloads through the standard connector file result. Bind it with agent-file access to revise uploads. The chat retains the uploaded original and delivers a separately named revision. Download access is checked against the conversation on each request. A later unsuccessful tool action can leave a valid download alongside a mixed turn outcome.
+The [Office connector](../../mcps/kautuka-office/INSTALL.md) creates DOCX, XLSX, PPTX and PDF downloads through the standard connector file result. Bind it with agent-file access to revise uploads. The chat retains the uploaded original and delivers a separately named revision. Download access is checked against the conversation on each request. A later unsuccessful tool action can leave a valid download alongside a mixed turn outcome. For streaming Ollama calls, the Gateway applies the normal network policy handler before opening the connection. Stopping a turn cancels the response stream as well as pending tool dispatch.
 
 ## Configuration
 

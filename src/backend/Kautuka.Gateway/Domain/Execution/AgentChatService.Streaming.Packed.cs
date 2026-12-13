@@ -206,7 +206,7 @@ internal sealed partial class AgentChatService
                     io.AgentId, current.ArgumentsJson);
             }
             string? deliveryError = await PublishToolOutputAsync(io, current.ToolCallId, current.ToolName,
-                ChatToolResultProcessor.ReadSavedResult(current.ResultJson), current.RequestId,
+                ToolResultInspection.ReadSavedResult(current.ResultJson), current.RequestId,
                 current.ToolLifecycleAlreadyJournaled).ConfigureAwait(false);
             pack[index] = current with { ResultJson = deliveryError ?? current.ResultJson, ToolLifecycleAlreadyJournaled = true };
         }
@@ -508,7 +508,7 @@ internal sealed partial class AgentChatService
                         io.Runtime.EffectiveBehavior.Tooling,
                         io.CancellationToken, approvalStore.GetById(autoResponse.RequestId)?.McpServerId).AsTask(), io.CancellationToken).ConfigureAwait(false);
                     string? deliveryError = await PublishToolOutputAsync(io, autoResponse.ToolCallId, autoResponse.ToolName,
-                        ChatToolResultProcessor.ReadSavedResult(executed), autoResponse.RequestId).ConfigureAwait(false);
+                        ToolResultInspection.ReadSavedResult(executed), autoResponse.RequestId).ConfigureAwait(false);
                     if (wait is not null)
                     {
                         GetRunWaitStateStore().PutPackedToolResult(wait.WaitId, autoResponse.RequestId, deliveryError ?? executed, journaledStart: true,

@@ -7,6 +7,21 @@ namespace Kautuka.Gateway.Domain.Execution;
 
 internal static class AgentExecutionNaradToolBodies
 {
+    public static JsonElement? ViewOpened(GatewayChatViewOpened opened)
+    {
+        if (JsonNode.Parse(opened.ViewJson) is not JsonObject model)
+            return null;
+
+        string viewId = model["viewId"]?.GetValue<string>() ?? opened.EventId ?? Guid.NewGuid().ToString("N")[..12];
+        model["toolCallId"] = opened.ToolCallId;
+        var body = new JsonObject
+        {
+            ["viewId"] = viewId,
+            ["model"] = model,
+        };
+        return JsonSerializer.SerializeToElement(body, KautukaJsonContext.Default.JsonObject);
+    }
+
     public static JsonElement ToolCallStarted(GatewayChatToolCall toolCall)
     {
         JsonElement args = string.IsNullOrWhiteSpace(toolCall.ArgumentsJson)

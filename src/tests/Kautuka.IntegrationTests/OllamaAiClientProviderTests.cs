@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
+using Kautuka.NetworkAccess.Client;
+
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -53,8 +55,8 @@ public sealed class OllamaAiClientProviderTests
                 context.RequestAborted);
         });
         await server.StartAsync(timeout.Token);
-        var provider = new OllamaAiClientProvider(defaultBaseUrl: server.Urls.Single(),
-            transportFactory: _ => new SocketsHttpHandler { UseProxy = false });
+        var address = new Uri(server.Urls.Single());
+        var provider = new OllamaAiClientProvider(defaultBaseUrl: address.AbsoluteUri, checker: new FixtureChecker(address));
         using IChatClient client = provider.TryCreate(new JsonObject(), "test", null)!;
         async Task<string> ReadAsync(TaskCompletionSource started, CancellationToken token)
         {
@@ -85,6 +87,14 @@ public sealed class OllamaAiClientProviderTests
         {
             release.TrySetResult();
         }
+    }
+
+    [Fact]
+    public void StreamingRejectsUncheckedTransport()
+    {
+        var provider = new OllamaAiClientProvider(defaultBaseUrl: "http://localhost:11434",
+            transportFactory: _ => new CapturingHandler(string.Empty));
+        Assert.Throws<InvalidOperationException>(() => provider.TryCreate(new JsonObject(), "test", null));
     }
 
     [Fact]
@@ -201,6 +211,14 @@ public sealed class OllamaAiClientProviderTests
         return (JsonSerializerContext)contextType
             .GetProperty("Default", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!
             .GetValue(null)!;
+    }
+
+    private sealed class FixtureChecker(Uri address) : INetworkAccessChecker
+    {
+        public Task<NetworkAccessCheckResult> CheckAsync(OutboundTarget target, CancellationToken cancellationToken = default)
+            => Task.FromResult(target.Host == address.IdnHost && target.Port == address.Port && target.Scheme == address.Scheme
+                ? NetworkAccessCheckResult.CreateAllowed("fixture")
+                : NetworkAccessCheckResult.CreateDenied("fixture"));
     }
 
     private sealed class CapturingHandler(string responseBody) : HttpMessageHandler

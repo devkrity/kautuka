@@ -32,7 +32,7 @@ internal sealed partial class AgentChatService
         using IDisposable decision = await RunStopCommandService.EnterDecisionAsync(
             io.RuntimeEventContext.RootRunId, io.CancellationToken).ConfigureAwait(false);
         io.CancellationToken.ThrowIfCancellationRequested();
-        bool failed = ChatToolResultProcessor.IsReportedFailure(rawResult);
+        bool failed = ToolResultInspection.IsReportedFailure(rawResult);
         ChatToolResultProcessor.ProcessedToolResult result = failed
             ? new(ChatToolResultProcessor.SerializeToolResult(rawResult, toolName), [])
             : ChatToolResultProcessor.ProcessToolResult(rawResult, toolName, workspaceRoot);

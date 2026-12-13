@@ -51,13 +51,11 @@ internal sealed class OllamaAiClientProvider(
         // that drops delta.reasoning.
         var address = new Uri(EnsureTrailingSlash(baseUrl));
 #pragma warning disable CA2000 // StreamingClient owns the native client and HttpClient, which owns the handler.
-        var handler = new StreamingHandler(CreateTransport());
-        var http = new HttpClient(handler, disposeHandler: true);
+        var bodyCancellation = new AsyncLocal<CancellationToken>();
+        var http = CreateHttpClient(ResolveHttpTimeout(settings), address, bodyCancellation);
         try
         {
-            http.BaseAddress = address;
-            http.Timeout = ResolveHttpTimeout(settings);
-            return new StreamingClient(new OllamaApiClient(http, modelName, ollamaJsonContext), handler, http);
+            return new StreamingClient(new OllamaApiClient(http, modelName, ollamaJsonContext), bodyCancellation, http);
         }
         catch
         {
@@ -188,40 +186,44 @@ internal sealed class OllamaAiClientProvider(
 #pragma warning restore CA2000
     }
 
-    private HttpClient CreateHttpClient(TimeSpan timeout, Uri? baseAddress = null)
+    private HttpClient CreateHttpClient(TimeSpan timeout, Uri? baseAddress = null, AsyncLocal<CancellationToken>? bodyCancellation = null)
     {
 #pragma warning disable CA2000 // Caller disposes or client owns
-        var client = new HttpClient(CreateTransport(), disposeHandler: true)
-        {
-            Timeout = timeout,
-        };
-        if (baseAddress is not null)
-        {
-            client.BaseAddress = baseAddress;
-        }
-
-        return client;
-#pragma warning restore CA2000
-    }
-
-#pragma warning disable CA2000 // The returned network handler owns the selected transport.
-    private HttpMessageHandler CreateTransport()
-        => transportFactory is null
+        HttpMessageHandler handler = transportFactory is null
             ? new NetworkAccessCheckHandler(checker ?? FailClosedNetworkAccessChecker.Instance, new SocketsHttpHandler { AllowAutoRedirect = false })
             : transportFactory(checker) ?? throw new InvalidOperationException("Configured model transport returned no handler.");
-
+        var client = new HttpClient(handler, disposeHandler: true);
+        try
+        {
+            if (bodyCancellation is not null)
+            {
+                // Keep NAC outermost for both direct and appliance CONNECT transports.
+                if (handler is not NetworkAccessCheckHandler { InnerHandler: { } inner } access)
+                {
+                    throw new InvalidOperationException("Streaming requires a network access checked model transport.");
+                }
+                access.InnerHandler = new StreamingHandler(inner, bodyCancellation);
+            }
+            client.Timeout = timeout;
+            client.BaseAddress = baseAddress;
+            return client;
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
 #pragma warning restore CA2000
+    }
 
     // OllamaSharp 5.5.2 streams lines without passing the caller token to ReadLineAsync.
     // HttpClient's transport token ends at the headers. Keep the caller's cancellation
     // scoped to this enumeration so stopping one chat cannot close a concurrent chat.
-    private sealed class StreamingHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    private sealed class StreamingHandler(HttpMessageHandler inner, AsyncLocal<CancellationToken> bodyCancellation) : DelegatingHandler(inner)
     {
-        public AsyncLocal<CancellationToken> BodyCancellation { get; } = new();
-
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            CancellationToken bodyToken = BodyCancellation.Value;
+            CancellationToken bodyToken = bodyCancellation.Value;
             HttpResponseMessage response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (bodyToken.CanBeCanceled)
             {
@@ -232,7 +234,7 @@ internal sealed class OllamaAiClientProvider(
         }
     }
 
-    private sealed class StreamingClient(IChatClient inner, StreamingHandler handler, HttpClient http) : DelegatingChatClient(inner)
+    private sealed class StreamingClient(IChatClient inner, AsyncLocal<CancellationToken> bodyCancellation, HttpClient http) : DelegatingChatClient(inner)
     {
         public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
             IEnumerable<ChatMessage> messages,
@@ -240,8 +242,8 @@ internal sealed class OllamaAiClientProvider(
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            CancellationToken previous = handler.BodyCancellation.Value;
-            handler.BodyCancellation.Value = lifetime.Token;
+            CancellationToken previous = bodyCancellation.Value;
+            bodyCancellation.Value = lifetime.Token;
             try
             {
                 var reader = base.GetStreamingResponseAsync(messages, options, cancellationToken)
@@ -266,7 +268,7 @@ internal sealed class OllamaAiClientProvider(
             }
             finally
             {
-                handler.BodyCancellation.Value = previous;
+                bodyCancellation.Value = previous;
             }
         }
 
