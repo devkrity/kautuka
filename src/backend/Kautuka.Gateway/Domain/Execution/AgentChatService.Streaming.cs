@@ -1220,10 +1220,6 @@ internal sealed partial class AgentChatService
                 errorMsg = "The run reached its configured time limit.";
             }
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
         catch (Exception ex)
         {
             NetworkAccessDeniedException? nacEx = ChatToolNetworkAccessHelper.FindNetworkAccessDeniedException(ex);
@@ -1249,9 +1245,12 @@ internal sealed partial class AgentChatService
                 aiCallNacDenial = nacEx;
             }
 
-            result = "failed";
-            errorMsg = ex.Message;
-            runErrorCode = (ex as ModelToolCallException)?.Code;
+            // HttpClient can cancel on its own deadline while the run and caller
+            // tokens are still active. Never unwind through a successful terminal.
+            bool timedOut = ex is TimeoutException or OperationCanceledException { InnerException: TimeoutException };
+            result = timedOut ? "timed_out" : "failed";
+            errorMsg = timedOut ? "The request timed out before the helper could finish." : ex.Message;
+            runErrorCode = timedOut ? "timed_out" : (ex as ModelToolCallException)?.Code;
             GatewayFailureDiagnostics.Record(logger, "reply", ex, agentId, level: LogLevel.Error);
         }
         finally
@@ -1343,19 +1342,25 @@ internal sealed partial class AgentChatService
                         if (tagBasedThinking)
                             (responseText, thinkingText) = ChatExecutionHelpers.ExtractTaggedThinking(responseText);
 
-                        bool reasoningOnly = string.IsNullOrEmpty(responseText) && !string.IsNullOrEmpty(thinkingText);
-                        if (runtime.Capabilities.ReasoningMayBeOnlyOutput && reasoningOnly)
-                            (responseText, thinkingText) = (thinkingText, string.Empty);
-
-                        RuntimeObservation obs = reasoningOnly ? RuntimeObservation.ReasoningWithEmptyText : RuntimeObservation.StreamingSuccess;
-                        await capabilityService.RecordObservationAsync(runtime.CapabilityProfile.Key, obs, CancellationToken.None).ConfigureAwait(false);
+                        // A reasoning channel, usage update or tool invocation alone
+                        // does not give the user an answer. Preserve output-only turns.
+                        bool reasoningOnly = string.IsNullOrWhiteSpace(responseText) && !string.IsNullOrEmpty(thinkingText);
+                        bool emptyReply = result == "completed" && string.IsNullOrWhiteSpace(responseText)
+                            && generatedAssets.Count == 0 && !packedIo.HasDeliveredToolView && !TurnHasDeliveredFile();
+                        if (emptyReply)
+                            result = "failed";
+                        if (reasoningOnly || !emptyReply)
+                        {
+                            RuntimeObservation obs = reasoningOnly ? RuntimeObservation.ReasoningWithEmptyText : RuntimeObservation.StreamingSuccess;
+                            await capabilityService.RecordObservationAsync(runtime.CapabilityProfile.Key, obs, CancellationToken.None).ConfigureAwait(false);
+                        }
                         if (reasoningOnly && tagBasedThinking)
                             await observationStore.RecordReasoningOnlyAsync(runtime.PathKey, CancellationToken.None).ConfigureAwait(false);
 
                         long elapsedMs = (long)Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds;
                         AgentChatServiceLog.AgentStreamCompleted(logger, agentId, tokenIn, tokenOut, elapsedMs);
 
-                        IssuedCheckpointedContinuationResult? completedCheckpoint = suppressTerminalAssistantOutput
+                        IssuedCheckpointedContinuationResult? completedCheckpoint = emptyReply || suppressTerminalAssistantOutput
                             || string.Equals(result, "aborted", StringComparison.OrdinalIgnoreCase)
                             ? null
                             : await TryCreateCheckpointAsync(
@@ -1399,7 +1404,10 @@ internal sealed partial class AgentChatService
                         }
                         else
                         {
-                            runState = unresolvedToolFailure && !reportMixedOutcome
+                            runState = emptyReply
+                                ? new GatewayRunState(GatewayRunPhases.Failed, ErrorCode: "empty_response",
+                                    ErrorMessage: "The model ended its reply without returning an answer or delivering any output.")
+                                : unresolvedToolFailure && !reportMixedOutcome
                                 ? new GatewayRunState(
                                     GatewayRunPhases.Failed,
                                     ErrorCode: GatewayChatToolFailure.ExecutionFailedCode,

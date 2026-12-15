@@ -28,6 +28,8 @@ flowchart LR
 
 A normal delivery records or resumes the user context, streams assistant/reasoning/tool events, commits one paused/finished/failed event, and then commits delivery completion. A continuation is a new delivery under the same root lineage. Stop is a durable server command against the exact agent/session/run. Browser abort is only a local delivery wake-up after the stop command is accepted.
 
+A streamed turn can finish with a visible answer, a delivered file or a nonempty view. If the model ends with only reasoning, whitespace or a tool call that produced no deliverable, the Gateway emits `run.error` with code `empty_response`. A provider request deadline produces `run.error` with code `timed_out`.
+
 ### HITL durable commands
 
 `trustThisRun` and `stopRun` share one authority across `POST /api/narad/v1/commands/resolve-interrupt`, thread commands, channel callbacks, and Narad resume:

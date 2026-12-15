@@ -100,6 +100,7 @@ internal sealed partial class AgentChatService
             await io.EventWriter.WriteAsync(io.Writer, new GatewayChatViewOpened(callId, result.View.ToJsonString(),
                 approvalId is null ? null : $"approval-tool-view:{approvalId}"),
                 io.RuntimeEventContext, io.MessageLifecycle, io.CancellationToken).ConfigureAwait(false);
+            io.HasDeliveredToolView |= result.View["blocks"] is JsonArray { Count: > 0 };
         }
         // Set the receipt only after the entire tool result was saved and its events published.
         if (terminal is GatewayChatToolResult { FileDelivered: true })
