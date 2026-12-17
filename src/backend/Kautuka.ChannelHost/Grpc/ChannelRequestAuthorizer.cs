@@ -176,6 +176,25 @@ internal sealed partial class ChannelRequestAuthorizer
         return true;
     }
 
+    public void ReleaseRejectedFileDelivery(ChannelAuthorizationResult authorization)
+    {
+        // Preserve the digest binding. An explicitly rejected file can reacquire
+        // its lease with the same intent, without replaying a cached failure.
+        if (string.IsNullOrWhiteSpace(authorization.IdempotencyKey)) return;
+        using SqliteConnection connection = database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE channel_security_operations_v2
+            SET state='RESERVED',lease_expires_at_utc=NULL,updated_at_utc=$now
+            WHERE workload_id=$workload AND tenant_id=$tenant AND actor_user_id=$actor AND method_name=$method
+              AND idempotency_key=$key AND request_digest=$digest AND lease_id=$lease AND state='EFFECT_STARTED'
+            """;
+        AddOperationScope(command, "SendOutboundMessage", authorization);
+        command.Parameters.AddWithValue("$lease", authorization.LeaseId);
+        command.Parameters.AddWithValue("$now", timeProvider.GetUtcNow().ToString("O"));
+        if (command.ExecuteNonQuery() != 1) throw new InvalidOperationException("idempotent_operation_lease_lost");
+    }
+
     public void StoreResponse(string method, ChannelAuthorizationResult authorization, IMessage response)
     {
         if (string.IsNullOrWhiteSpace(authorization.IdempotencyKey)) return;
@@ -411,6 +430,7 @@ internal sealed partial class ChannelRequestAuthorizer
         ReadInboundMediaRequest value => value.IdempotencyKey,
         SendOutboundMessageRequest value => value.IdempotencyKey,
         UploadOutboundAssetRequest value => value.Metadata?.IdempotencyKey,
+        ManageAttachmentPairingRequest value => value.IdempotencyKey,
         UpsertAttachmentRequest value => value.IdempotencyKey,
         SyncOwnerTargetsRequest value => value.IdempotencyKey,
         ProvisionAttachmentRequest value => value.IdempotencyKey,

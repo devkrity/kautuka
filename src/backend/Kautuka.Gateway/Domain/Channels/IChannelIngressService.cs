@@ -4,7 +4,7 @@ namespace Kautuka.Gateway.Domain.Channels;
 
 internal interface IChannelIngressService
 {
-    Task<ChannelIngressResult> ReportSlackIntakeFailureAsync(ChannelInboundEvent evt, CancellationToken cancellationToken)
+    Task<ChannelIngressResult> ReportIntakeFailureAsync(ChannelInboundEvent evt, CancellationToken cancellationToken)
         => Task.FromResult(new ChannelIngressResult(false, "unsupported_event", "Inbound event payload was not recognized."));
 
     Task<ChannelIngressResult> ProcessInboundEventAsync(ChannelInboundEvent evt, CancellationToken cancellationToken);

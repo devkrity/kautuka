@@ -16,6 +16,7 @@ internal sealed partial class TelegramLongPollingWorker(
 
     public string ProviderKey => "telegram";
     public string DisplayName => "Telegram";
+    public bool SupportsScopedAttachments => true;
     public string SchemaVersion => "telegram/v1";
     public string CapabilityVersion => "telegram/v1";
     public ChannelProviderCapabilities Capabilities => ChannelProviderCapabilityCatalog.Telegram;
@@ -36,8 +37,8 @@ internal sealed partial class TelegramLongPollingWorker(
     public IReadOnlyList<AttachmentSchemaField> GetSchema()
         =>
         [
-            new AttachmentSchemaField { FieldKey = "channel_device_id", Label = "Telegram Chat ID", Description = "Required. The private chat or group chat ID Kautuka is allowed to use for this Telegram attachment.", FieldType = AttachmentSchemaFieldType.Text, Required = true },
-            new AttachmentSchemaField { FieldKey = "bot_token", Label = "Bot Token", Description = "The Telegram Bot API token.", FieldType = AttachmentSchemaFieldType.SecretText, Required = true, Secret = true },
+            new AttachmentSchemaField { FieldKey = "channel_device_id", ConversationAddress = true, Label = "Telegram Chat ID", Description = "Required. The private chat or group chat ID Kautuka is allowed to use for this Telegram attachment.", FieldType = AttachmentSchemaFieldType.Text, Required = true },
+            new AttachmentSchemaField { FieldKey = "bot_token", PrimaryCredential = true, Label = "Bot Token", Description = "The Telegram Bot API token.", FieldType = AttachmentSchemaFieldType.SecretText, Required = true, Secret = true },
             new AttachmentSchemaField { FieldKey = "poll_timeout_seconds", Label = "Poll Timeout Seconds", Description = "Timeout for long polling in seconds (default 25).", FieldType = AttachmentSchemaFieldType.Number, Required = false, DefaultValue = "25" }
         ];
 

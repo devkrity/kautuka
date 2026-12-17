@@ -34,6 +34,16 @@ internal sealed partial class SqliteChannelOutboxStore : IChannelOutboxStore
         string? ownerUserId = null)
         => EnqueueCore(channelType, registrationId, actionType, payloadJson, availableAtUtc, runId, traceParent, traceState, ownerUserId);
 
+    public bool ContainsAction(string actionId)
+    {
+        using var connection = new SqliteConnection(connectionString);
+        connection.Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM channelOutbox WHERE id=$id";
+        command.Parameters.AddWithValue("$id", actionId);
+        return command.ExecuteScalar() is not null;
+    }
+
     public void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId)
         => EnqueueCore(channelType, registrationId, actionType, payloadJson, null, null, null, null, ownerUserId, actionId);
 

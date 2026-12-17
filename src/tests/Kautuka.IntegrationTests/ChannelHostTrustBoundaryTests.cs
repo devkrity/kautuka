@@ -522,6 +522,39 @@ public sealed class ChannelHostTrustBoundaryTests : IDisposable
     }
 
     [Fact]
+    public void ARejectedFileCanRetryWithTheSameDigestAndOnlyOneSuccessfulProviderReceipt()
+    {
+        using X509Certificate2 signer = LocalCaMtlsBootstrap.EnsureDelegationSigningCertificate(
+            root, "Channel", ".delegation.pfx", ".delegation.cer");
+        ChannelRequestAuthorizer authorizer = CreateAuthorizer(signer);
+        const string method = "SendOutboundMessage";
+        var request = IdempotentSend(Context(), "same-file", "file-1");
+        request.Content.ActionType = "send_file";
+        ChannelAuthorizationResult Begin()
+        {
+            request.Context = Context();
+            ChannelDelegationEnvelope.Sign(request, request.Context, ChannelRequestAuthorizer.Runtime, signer, DateTimeOffset.UtcNow);
+            return authorizer.BeginOperation(method, authorizer.Authorize(request, request.Context, method, ChannelRequestAuthorizer.Runtime));
+        }
+        ChannelAuthorizationResult first = Begin();
+        authorizer.MarkEffectStarted(method, first);
+        Assert.True(Begin().RequiresReconciliation);
+        authorizer.ReleaseRejectedFileDelivery(first);
+        string payload = request.Content.PayloadJson;
+        request.Content.PayloadJson = "{}";
+        Assert.Equal("idempotency_key_digest_conflict", Assert.Throws<RpcException>(() => Begin()).Status.Detail);
+        request.Content.PayloadJson = payload;
+        ChannelAuthorizationResult second = Begin();
+        Assert.False(second.IsIdempotentRetry);
+        authorizer.MarkEffectStarted(method, second);
+        authorizer.StoreResponse(method, second, new SendOutboundMessageResponse { Accepted = true, TransportMessageId = "provider-id" });
+        ChannelAuthorizationResult replay = Begin();
+        Assert.True(replay.IsIdempotentRetry);
+        Assert.True(authorizer.TryGetCachedResponse(method, replay, out byte[] receipt));
+        Assert.Equal("provider-id", SendOutboundMessageResponse.Parser.ParseFrom(receipt).TransportMessageId);
+    }
+
+    [Fact]
     public void IdempotentRetryReturnsDurableOutcomeAndChangedPayloadIsDeniedWithoutSecondEffect()
     {
         using X509Certificate2 signer = LocalCaMtlsBootstrap.EnsureDelegationSigningCertificate(
@@ -581,6 +614,7 @@ public sealed class ChannelHostTrustBoundaryTests : IDisposable
         ChannelRequestAuthorizer authorizer = CreateAuthorizer(signer);
         (string Method, string Operation, Func<ScopedRequestContext, Google.Protobuf.IMessage> Create)[] cases =
         [
+            ("ManageAttachmentPairing", ChannelRequestAuthorizer.Write, context => new ManageAttachmentPairingRequest { Context = context, AttachmentId = "a", Action = "start", IdempotencyKey = "pairing-1" }),
             ("UpsertAttachment", ChannelRequestAuthorizer.Write, context => new UpsertAttachmentRequest { Context = context, AttachmentId = "a", ProviderKey = "telegram", IdempotencyKey = "upsert-1" }),
             ("SyncOwnerTargets", ChannelRequestAuthorizer.Write, context => new SyncOwnerTargetsRequest { Context = context, OwnerUserId = "user-1", IdempotencyKey = "owner-sync-1" }),
             ("ProvisionAttachment", ChannelRequestAuthorizer.Write, context => new ProvisionAttachmentRequest { Context = context, AttachmentId = "a", IdempotencyKey = "provision-1" }),
@@ -1180,6 +1214,7 @@ public sealed class ChannelHostTrustBoundaryTests : IDisposable
 
     private static ScopedRequestContext RequestContext(Google.Protobuf.IMessage request) => request switch
     {
+        ManageAttachmentPairingRequest value => value.Context,
         UpsertAttachmentRequest value => value.Context,
         SyncOwnerTargetsRequest value => value.Context,
         ProvisionAttachmentRequest value => value.Context,

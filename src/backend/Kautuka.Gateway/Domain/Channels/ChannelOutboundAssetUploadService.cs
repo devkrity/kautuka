@@ -11,5 +11,6 @@ internal interface IChannelOutboundAssetUploadService
         string attachmentId,
         string conversationId,
         string? conversationThreadId,
+        string? retryToken,
         CancellationToken cancellationToken);
 }

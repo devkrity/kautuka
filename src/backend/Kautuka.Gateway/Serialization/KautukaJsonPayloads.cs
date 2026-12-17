@@ -6,7 +6,7 @@ using Kautuka.Gateway.Domain.Runtime;
 
 namespace Kautuka.Gateway.Serialization;
 
-internal sealed record GatewaySlackPairingStatusResponse(bool Paired, string? Reason);
+internal sealed record GatewayChannelPairingStatusResponse(bool Paired, string? Reason);
 
 internal sealed record GatewayChatResponse(
     string Response,

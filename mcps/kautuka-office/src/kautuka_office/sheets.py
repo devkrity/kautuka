@@ -32,6 +32,9 @@ AGG = re.compile(
 STRUCTURED = re.compile(r"(SUM|COUNT|MIN|MAX|AVERAGE)\(([\w.]+)\[([^\[\]]+)\]\)", re.I)
 ARG = rf"(?:{SHEET_PREFIX}{CELL_TOKEN}|[-+]?\d+(?:\.\d+)?)"
 BINARY = re.compile(rf"({ARG})\s*([+*/-])\s*({ARG})", re.I)
+# Validate every argument before tokenizing. A quoted worksheet name can contain commas.
+MINMAX = re.compile(rf"(MIN|MAX)\(\s*({ARG}(?:\s*,\s*{ARG}){{1,254}})\s*\)", re.I)
+ARG_TOKEN = re.compile(ARG, re.I)
 MAX_CELLS = 100_000
 
 
@@ -784,6 +787,13 @@ def sheet_name(prefix, current, sheets):
     return match
 
 
+def minmax_operands(expr):
+    if len(expr) > 8192:
+        raise ValueError("Formula exceeds the Excel length limit")
+    match = MINMAX.fullmatch(expr)
+    return ARG_TOKEN.findall(match[2]) if match else ()
+
+
 def recalc(pkg):
     all_cells = {name: pkg.cells(path) for name, path in pkg.sheets.items()}
     pkg.spend(sum(map(len, all_cells.values())))
@@ -819,6 +829,7 @@ def recalc(pkg):
         agg = AGG.fullmatch(expr)
         structured = STRUCTURED.fullmatch(expr)
         binary = BINARY.fullmatch(expr)
+        extrema = minmax_operands(expr)
         if agg or structured:
             if agg:
                 func, prefix, ref = agg.groups()
@@ -850,22 +861,35 @@ def recalc(pkg):
                 "MIN": lambda a: min(a, default=0),
                 "AVERAGE": lambda a: sum(a) / len(a),
             }[func](nums)
-        elif binary or CELL_REF.fullmatch(expr):
+        elif binary or extrema or CELL_REF.fullmatch(expr):
 
             def operand(arg):
                 ref = CELL_REF.fullmatch(arg)
                 if ref is None:
-                    return float(arg)
+                    number = float(arg)
+                    if not math.isfinite(number):
+                        raise ValueError("Invalid number in formula")
+                    return number
+                coords(ref[2].upper())
                 value = evaluate(
                     sheet_name(ref[1], name, all_cells), ref[2], active | {identity}
                 )
+                if extrema:
+                    return value
                 if value is None:
                     return 0
                 if type(value) not in (int, float):
                     raise ValueError("Arithmetic requires numeric cells")
                 return value
 
-            if binary:
+            if extrema:
+                pkg.spend(len(extrema))
+                # Excel ignores blank, text and logical references in MIN and MAX.
+                values = map(operand, extrema)
+                numbers = (v for v in values if type(v) in (int, float))
+                fn = min if expr[:3].upper() == "MIN" else max
+                result = fn(numbers, default=0)
+            elif binary:
                 a, operator, b = binary.groups()
                 a, b = operand(a), operand(b)
                 if operator == "/" and b == 0:
@@ -879,7 +903,10 @@ def recalc(pkg):
             else:
                 result = operand(expr)
         else:
-            raise ValueError(f"Unsupported formula at {name}!{key}")
+            raise ValueError(
+                f"Unsupported formula at {name}!{key}. Use one arithmetic operation per cell, "
+                "SUM/COUNT/AVERAGE/MIN/MAX on one column range, or MIN/MAX of separate cells."
+            )
         if not math.isfinite(result):
             raise ValueError("Invalid formula result")
         if pkg.value(cell) != result or cell.get("t", "n") != "n":
@@ -1385,7 +1412,7 @@ def apply_edit(pkg, op):
         pkg.dirty.add(tablepath)
         for sheet_key, sheet_path in pkg.sheets.items():
             for f in pkg.xml(sheet_path).iter(S + "f"):
-                expr = f.text or ""
+                expr = (f.text or "").strip()
                 match = AGG.fullmatch(expr)
                 if match:
                     func, prefix, old = match.groups()
@@ -1399,7 +1426,9 @@ def apply_edit(pkg, op):
                     "remove_last_rows",
                 ) and not STRUCTURED.fullmatch(expr):
                     binary = BINARY.fullmatch(expr)
-                    operands = (binary[1], binary[3]) if binary else (expr,)
+                    operands = (
+                        (binary[1], binary[3]) if binary else minmax_operands(expr) or (expr,)
+                    )
                     for operand in operands:
                         cell_ref = CELL_REF.fullmatch(operand)
                         if (

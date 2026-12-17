@@ -35,7 +35,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Kautuka.IntegrationTests;
 
-public sealed class ChannelIngressServiceHardeningTests
+public sealed partial class ChannelIngressServiceHardeningTests
 {
     [Fact]
     public async Task WorkflowReviewRecoveryUsesTheWorkflowStepsAgentWhenApprovalAgentIdIsMissing()
@@ -301,7 +301,7 @@ public sealed class ChannelIngressServiceHardeningTests
         });
         const string slackId = "slack:user-1:default";
         fixture.State.ChannelRegistrations[slackId] = new GatewayChannelRegistration(slackId, "slack", "user-1", "bot-1", true,
-            new JsonObject { ["slack_dm_channel_id"] = "D-slack", ["channel_device_id"] = "D-slack" },
+            new JsonObject { ["slack_dm_channel_id"] = "D-slack", ["slack_owner_user_id"] = "U-slack" },
             DateTimeOffset.UtcNow.ToString("O"), DateTimeOffset.UtcNow.ToString("O"));
         const string telegramId = "telegram:user-1:default";
         fixture.State.ChannelRegistrations[telegramId] = new GatewayChannelRegistration(telegramId, "telegram", "user-1", "bot-1", true,
@@ -332,7 +332,7 @@ public sealed class ChannelIngressServiceHardeningTests
         using var fixture = new ChannelIngressFixture();
         const string slackId = "slack:user-1:default";
         fixture.State.ChannelRegistrations[slackId] = new GatewayChannelRegistration(slackId, "slack", "user-1", "slack-bot", true,
-            new JsonObject { ["slack_dm_channel_id"] = "D-SLACK" }, "created", "updated");
+            new JsonObject { ["slack_dm_channel_id"] = "D-SLACK", ["slack_owner_user_id"] = "U-SLACK" }, "created", "updated");
         fixture.State.ChannelIdentityLinks[$"{slackId}:user:U-SLACK"] = new GatewayChannelIdentityLink(
             $"{slackId}:user:U-SLACK", slackId, "user-1", "U-SLACK", "created");
         fixture.State.ChannelTargetBindings[$"{slackId}:agent:agent-1"] = new GatewayChannelTargetBinding(
@@ -358,12 +358,12 @@ public sealed class ChannelIngressServiceHardeningTests
         fixture.State.ChannelRegistrations[slackId] = new GatewayChannelRegistration(slackId, "slack", "user-1", "slack-bot", true,
             new JsonObject { ["slack_dm_channel_id"] = "D-OWNER", ["slack_owner_user_id"] = "U-OWNER" }, "created", "updated");
         ChannelInboundEvent failure = new("failed-owner-event", "slack", slackId, "user-1", "U-OWNER", "D-OWNER", "100.001",
-            ChannelInboundEventTypes.SlackIntakeFailed, "private sample", null, null, null, JsonSerializer.SerializeToElement(new { }));
+            ChannelInboundEventTypes.IntakeFailed, "private sample", null, null, null, JsonSerializer.SerializeToElement(new { }));
         CancellationToken ct = TestContext.Current.CancellationToken;
 
-        Assert.False((await fixture.Ingress.ReportSlackIntakeFailureAsync(failure with { ExternalUserId = "U-OTHER" }, ct)).Success);
-        Assert.True((await fixture.Ingress.ReportSlackIntakeFailureAsync(failure, ct)).Success);
-        Assert.True((await fixture.Ingress.ReportSlackIntakeFailureAsync(failure, ct)).Success);
+        Assert.False((await fixture.Ingress.ReportIntakeFailureAsync(failure with { ExternalUserId = "U-OTHER" }, ct)).Success);
+        Assert.True((await fixture.Ingress.ReportIntakeFailureAsync(failure, ct)).Success);
+        Assert.True((await fixture.Ingress.ReportIntakeFailureAsync(failure, ct)).Success);
 
         ChannelOutboxEntry notice = Assert.Single(fixture.ReopenOutbox().LeasePending("restart", 10,
             TimeSpan.FromMinutes(1), DateTimeOffset.UtcNow));
@@ -409,7 +409,7 @@ public sealed class ChannelIngressServiceHardeningTests
         fixture.State.ChannelRegistrations[telegramId] = new GatewayChannelRegistration(telegramId, "telegram", "user-1", "bot-1", true,
             new JsonObject { ["channel_device_id"] = "chat-telegram" }, "1", "1");
         fixture.State.ChannelRegistrations[slackId] = new GatewayChannelRegistration(slackId, "slack", "user-1", "bot-1", true,
-            new JsonObject { ["slack_dm_channel_id"] = "D-slack" }, "1", "1");
+            new JsonObject { ["slack_dm_channel_id"] = "D-slack", ["slack_owner_user_id"] = "U-slack" }, "1", "1");
         foreach (string registrationId in new[] { telegramId, slackId })
             fixture.State.ChannelTargetBindings[$"{registrationId}:agent:agent-1"] = new GatewayChannelTargetBinding(
                 $"{registrationId}:agent:agent-1", registrationId, "agent", "agent-1", true, "1");
@@ -456,6 +456,7 @@ public sealed class ChannelIngressServiceHardeningTests
         fixture.ChatGateway.EmitRunStarted = true;
         QueuedSessionTurn leased = Assert.IsType<QueuedSessionTurn>(fixture.Ingress.PendingTurns.TryLease(turn));
         await fixture.TurnExecution.ExecuteAsync(leased, TestContext.Current.CancellationToken);
+        Assert.Equal("telegram", fixture.ChatGateway.LastRequestContext?.Channel?.ProviderKey);
         fixture.Ingress.PendingTurns.Complete(leased);
         Assert.Equal(b.Id, fixture.ConversationMapStore.TryResolve("telegram", fixture.RegistrationId, "chat-1", "target:AGENT:agent-1")!.SessionId);
         ChannelIngressResult ordinary = await fixture.Ingress.AdmitInboundEventAsync(Message("ordinary-b", "ordinary prompt", JsonSerializer.SerializeToElement(new { })), TestContext.Current.CancellationToken);
@@ -837,7 +838,7 @@ public sealed class ChannelIngressServiceHardeningTests
         using var fixture = new ChannelIngressFixture();
         fixture.SeedRegistration(new JsonObject { ["target_threads"] = new JsonObject { ["agent:agent-1"] = "101" } }, provider);
         GatewaySession session = fixture.SessionStore.CreateSession("agent", "agent-1", "user-1");
-        fixture.ConversationMapStore.GetOrCreatePermanentTopic(provider, fixture.RegistrationId, "agent", "agent-1", "chat-1", "101", session.Id);
+        fixture.ConversationMapStore.GetOrCreatePermanentTopic(provider, fixture.RegistrationId, "agent", "agent-1", "D-user-1", "101", session.Id);
         JsonElement request = JsonSerializer.SerializeToElement(new
         {
             target_id = "agent-1",
@@ -851,7 +852,7 @@ public sealed class ChannelIngressServiceHardeningTests
         const string viewAction = "session_facts";
         Assert.DoesNotContain(fixture.OutboxStore.Entries, entry => entry.ActionType == viewAction);
         await fixture.Ingress.AdmitInboundEventAsync(new ChannelInboundEvent("open-queue", provider, fixture.RegistrationId,
-            "user-1", "tg-user-1", "chat-1", "101", "message", "/queue", null, null, null,
+            "user-1", "tg-user-1", "D-user-1", "101", "message", "/queue", null, null, null,
             JsonSerializer.SerializeToElement(new { }, jsonOptions)), TestContext.Current.CancellationToken).ConfigureAwait(true);
         fixture.Ingress.PendingTurns.Admit("browser-first-queue", request);
         QueuedSessionTurn turn = Assert.Single(fixture.Ingress.PendingTurns.ListSession("user-1", session.Id));
@@ -859,7 +860,7 @@ public sealed class ChannelIngressServiceHardeningTests
         ChannelOutboxEntry created = fixture.OutboxStore.Entries.Last(entry => entry.ActionType == viewAction);
         Assert.Equal(provider, created.ChannelType);
         ChannelSessionFactsEnvelope action = JsonSerializer.Deserialize(created.PayloadJson, ChannelContractsJsonContext.Default.ChannelSessionFactsEnvelope)!;
-        Assert.Equal("chat-1", action.ConversationId);
+        Assert.Equal("D-user-1", action.ConversationId);
         Assert.Equal("101", action.ConversationThreadId);
         Assert.Equal("browser follow-up", Assert.Single(action.QueueFacts!.Queue).Preview);
         Assert.Equal(1, fixture.Ingress.PendingTurns.RemoveSessionWaiting("user-1", session.Id, turn.Id));
@@ -1384,7 +1385,7 @@ public sealed class ChannelIngressServiceHardeningTests
             fixture.RegistrationId,
             "user-1",
             "tg-user-1",
-            "chat-1",
+            fixture.ApprovalChatId,
             null,
             "callback",
             null,
@@ -1463,7 +1464,7 @@ public sealed class ChannelIngressServiceHardeningTests
             fixture.RegistrationId,
             "user-1",
             "tg-user-1",
-            "chat-1",
+            fixture.ApprovalChatId,
             null,
             "callback",
             null,
@@ -1568,7 +1569,7 @@ public sealed class ChannelIngressServiceHardeningTests
         }
 
         ChannelInboundEvent callback = new(
-            $"{provider}-workflow-review-{action}", provider, fixture.RegistrationId, "user-1", "tg-user-1", "chat-1",
+            $"{provider}-workflow-review-{action}", provider, fixture.RegistrationId, "user-1", "tg-user-1", fixture.ApprovalChatId,
             null, "callback", null, $"hitl:{interactionId}:{action}", $"ack-{provider}-{action}", 732L,
             JsonSerializer.SerializeToElement(new { provider, action }, jsonOptions));
         ChannelIngressResult result = await fixture.Ingress.ProcessInboundEventAsync(callback, CancellationToken.None)
@@ -2181,6 +2182,7 @@ public sealed class ChannelIngressServiceHardeningTests
 
         Assert.NotNull(requestBody);
         Assert.Contains("\"conversationThreadId\":null", requestBody!, StringComparison.Ordinal);
+        Assert.Null(Assert.Single(fixture.State.ChannelInteractions.Values).MessageThreadId);
     }
 
     [Fact]
@@ -4161,7 +4163,7 @@ public sealed class ChannelIngressServiceHardeningTests
         fixture.SeedRegistration(new JsonObject { ["channel_device_id"] = "chat-1" });
         const string slackId = "slack:user-1:default";
         fixture.State.ChannelRegistrations[slackId] = new GatewayChannelRegistration(slackId, "slack", "user-1", "slack-bot", true,
-            new JsonObject { ["slack_dm_channel_id"] = "D-SLACK" }, "created", "updated");
+            new JsonObject { ["slack_dm_channel_id"] = "D-SLACK", ["slack_owner_user_id"] = "U-SLACK" }, "created", "updated");
         fixture.State.ChannelIdentityLinks[$"{slackId}:user:U-SLACK"] = new GatewayChannelIdentityLink(
             $"{slackId}:user:U-SLACK", slackId, "user-1", "U-SLACK", "created");
         GatewaySession session = fixture.SessionStore.CreateSession("agent", "agent-1", "user-1");
@@ -4356,7 +4358,7 @@ public sealed class ChannelIngressServiceHardeningTests
             "agent-1",
             session.Id,
             pendingRun.Id,
-            "chat-1",
+            fixture.ApprovalChatId,
             null,
             "Run shell?",
             [
@@ -4507,7 +4509,7 @@ public sealed class ChannelIngressServiceHardeningTests
             RunWaits = new SqliteRunWaitStateStore(database);
             ActiveApprovalStore = useSqliteApprovalStore ? SqliteApprovalStore : ApprovalStore;
             WorkflowStore = new GatewayWorkflowStore(database);
-            AssetStore = new ConversationAssetStore(database, State, new NoOpWorkspaceRuntimeTool(), NullLogger<ConversationAssetStore>.Instance);
+            AssetStore = new ConversationAssetStore(database, State, new NoOpWorkspaceRuntimeTool(Path.GetDirectoryName(temp.SqlitePath)), NullLogger<ConversationAssetStore>.Instance);
             SessionStore = new GatewaySessionStore(
                 State,
                 new NoOpGatewayContinuationStore(),
@@ -4563,6 +4565,7 @@ public sealed class ChannelIngressServiceHardeningTests
                     ingressOutbox,
                     new ChannelOutboundMessagePublisher(OutboxStore, AttachmentRegistry),
                     AssetStore,
+                    new ChannelOutboundAssetUploadService(AssetStore, ChannelHostGrpc),
                     ChannelHostGrpc,
                     ActiveApprovalStore,
                     ApprovalResolution,
@@ -4646,8 +4649,15 @@ public sealed class ChannelIngressServiceHardeningTests
             public PlatformConfiguration GetCurrent() => config;
         }
 
+        public string ApprovalChatId => State.ChannelRegistrations[RegistrationId].ChannelType == "slack" ? "D-user-1" : "chat-1";
+
         public void SeedRegistration(JsonObject settings, string channelType = "telegram")
         {
+            if (channelType == "slack")
+            {
+                settings["slack_dm_channel_id"] = "D-user-1";
+                settings["slack_owner_user_id"] = "tg-user-1";
+            }
             State.Users["owner"] = new GatewayUser(
                 "user-1",
                 "owner",
@@ -4740,7 +4750,14 @@ public sealed class ChannelIngressServiceHardeningTests
         public Task RefreshUsersAsync(IEnumerable<GatewayUser> users, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public bool TryGetRegistration(string attachmentId, out GatewayChannelRegistration? registration)
-            => state.ChannelRegistrations.TryGetValue(attachmentId, out registration);
+        {
+            if (!state.ChannelRegistrations.TryGetValue(attachmentId, out registration)) return false;
+            registration = WithRoute(registration);
+            return true;
+        }
+
+        private static GatewayChannelRegistration WithRoute(GatewayChannelRegistration registration) =>
+            registration with { Route = ChannelHost.Hosting.ChannelAttachmentStore.BuildRoute(registration.ChannelType, registration.Settings) };
 
         public bool TryResolveIdentity(string attachmentId, string externalUserId, string chatId, out GatewayChannelIdentityLink? identity)
         {
@@ -4771,7 +4788,7 @@ public sealed class ChannelIngressServiceHardeningTests
 
         public GatewayChannelRegistration[] GetActiveChatRegistrations(string userId)
             => [.. state.ChannelRegistrations.Values.Where(item => item.IsActive
-                && item.OwnerUserId == userId && ChannelAttachmentIds.IsChat(item.Id))];
+                && item.OwnerUserId == userId && ChannelAttachmentIds.IsChat(item.Id)).Select(WithRoute)];
 
         public bool TryResolveAgentBot(string userId, string agentId, out string? registrationId, out string? externalUserId)
             => TryResolveRole(ChannelAttachmentIds.Agent("telegram", userId, agentId), out registrationId, out externalUserId);
@@ -4807,7 +4824,8 @@ public sealed class ChannelIngressServiceHardeningTests
         }
 
         private string? ChatIdFor(GatewayChannelRegistration registration)
-            => state.ChannelIdentityLinks.Values.FirstOrDefault(item => string.Equals(item.RegistrationId, registration.Id, StringComparison.Ordinal))?.ExternalUserId
+            => registration.Settings.GetStringNodeValue("slack_dm_channel_id")
+                ?? state.ChannelIdentityLinks.Values.FirstOrDefault(item => string.Equals(item.RegistrationId, registration.Id, StringComparison.Ordinal))?.ExternalUserId
                 ?? registration.Settings.GetStringNodeValue("channel_device_id");
 
         public GatewayChannelTargetBinding[] GetBindings(string attachmentId)
@@ -4862,26 +4880,7 @@ public sealed class ChannelIngressServiceHardeningTests
             return Task.CompletedTask;
         }
 
-        public Task<bool> BindExternalIdentityAsync(string attachmentId, string ownerUserId, string externalUserId, string conversationId, CancellationToken cancellationToken)
-        {
-            if (!string.Equals(externalUserId, conversationId, StringComparison.Ordinal)
-                || !state.ChannelRegistrations.TryGetValue(attachmentId, out GatewayChannelRegistration? registration)
-                || !string.Equals(registration.OwnerUserId, ownerUserId, StringComparison.Ordinal))
-            {
-                return Task.FromResult(false);
-            }
 
-            string id = $"{attachmentId}:user:{externalUserId}";
-            state.ChannelIdentityLinks[id] = new GatewayChannelIdentityLink(
-                id,
-                attachmentId,
-                ownerUserId,
-                externalUserId,
-                DateTimeOffset.UtcNow.ToString("O"));
-            return Task.FromResult(true);
-        }
-
-        public Task<string?> GetSlackPairingFailureReasonAsync(string ownerUserId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 
         public ChannelHitlTetherMode GetChannelHitlTetherMode(string userId, string? sessionId)
         {
@@ -4890,7 +4889,7 @@ public sealed class ChannelIngressServiceHardeningTests
         }
     }
 
-    private sealed class FakeChannelHostGrpcService(
+    private sealed partial class FakeChannelHostGrpcService(
         GatewayState state,
         CapturingChannelOutboxStore outboxStore) : IChannelHostGrpcService
     {
@@ -4951,6 +4950,7 @@ public sealed class ChannelIngressServiceHardeningTests
             GatewayChannelRegistration registration = state.ChannelRegistrations[request.AttachmentId];
             GetAttachmentResponse response = new()
             {
+                Route = ChannelHost.Hosting.ChannelAttachmentStore.BuildRoute(registration.ChannelType, registration.Settings),
                 Attachment = new AttachmentSummary
                 {
                     AttachmentId = registration.Id,
@@ -5068,6 +5068,7 @@ public sealed class ChannelIngressServiceHardeningTests
         public ValueTask<SendOutboundMessageResponse> SendOutboundMessageAsync(SendOutboundMessageRequest request, CancellationToken cancellationToken = default)
         {
             Sent.Add(request.Clone());
+            if (request.Content.ActionType == "send_file" && FileReply is not null) return ValueTask.FromResult(FileReply);
             if (SendRpcException is not null) throw SendRpcException;
             if (request.Content.ActionType == "send_semantic_message" && SendFailure is not null)
                 return ValueTask.FromResult(new SendOutboundMessageResponse { Accepted = false, Detail = SendFailure, DeliveryStatus = DeliveryStatus.RetryableFailure });
@@ -5219,6 +5220,10 @@ public sealed class ChannelIngressServiceHardeningTests
         private int leased;
 
         public TaskCompletionSource<OutboxAcknowledgement> Acknowledged { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public List<(string Action, string Payload)> Notifications { get; } = [];
+
+        public void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId)
+            => Notifications.Add((actionType, payloadJson));
 
         public ChannelOutboxEntry Enqueue(string channelType, string registrationId, string actionType, string payloadJson,
             DateTimeOffset? availableAtUtc = null, string? runId = null, string? traceParent = null, string? traceState = null,
@@ -5285,6 +5290,7 @@ public sealed class ChannelIngressServiceHardeningTests
     private sealed class FakeChatGatewayService(IGatewaySessionStore sessionStore) : IChatGatewayService
     {
         public bool EmitRunStarted { get; set; }
+        public AgentRequestContext? LastRequestContext { get; private set; }
         public IReadOnlyList<string> LastAssetIds { get; private set; } = [];
         public string LastMessage { get; private set; } = string.Empty;
         public System.Collections.Concurrent.ConcurrentQueue<string> Messages { get; } = new();
@@ -5296,6 +5302,7 @@ public sealed class ChannelIngressServiceHardeningTests
             string sessionId = GetString(body, "session_id", "sessionId", "SessionId") ?? "session-fake";
             string message = GetString(body, "message", "Message") ?? string.Empty;
             LastMessage = message;
+            LastRequestContext = requestContext;
             Messages.Enqueue(message);
             LastAssetIds = NaradRequestParsing.ExtractAssetIds(body);
             await Task.CompletedTask.ConfigureAwait(true);
@@ -5668,7 +5675,7 @@ public sealed class ChannelIngressServiceHardeningTests
         }
     }
 
-    private sealed class NoOpWorkspaceRuntimeTool : IWorkspaceRuntimeTool
+    private sealed class NoOpWorkspaceRuntimeTool(string? root = null) : IWorkspaceRuntimeTool
     {
         public WorkspaceRuntimeContext DescribeAgentWorkspace(string agentId, string? userId = null) => CreateContext("agent", agentId, userId);
 
@@ -5684,8 +5691,8 @@ public sealed class ChannelIngressServiceHardeningTests
 
         public Task CloseAgentSandboxAsync(string agentId, string? userId = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-        private static WorkspaceRuntimeContext CreateContext(string scopeType, string scopeId, string? userId)
-            => new(scopeType, scopeId, userId, Path.GetTempPath(), "/workspace", "/workspace", "kautuka-base:latest", 120, [], new Dictionary<string, string>());
+        private WorkspaceRuntimeContext CreateContext(string scopeType, string scopeId, string? userId)
+            => new(scopeType, scopeId, userId, root ?? Path.GetTempPath(), "/workspace", "/workspace", "kautuka-base:latest", 120, [], new Dictionary<string, string>());
 
         private static WorkspaceSandboxSession CreateSession(string scopeType, string scopeId, string? userId)
             => new($"{scopeType}-{scopeId}", false, scopeType, scopeId, userId);

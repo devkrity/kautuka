@@ -68,7 +68,7 @@ internal sealed partial class ProviderPathTelemetryChatClient
 
 internal static partial class ProviderPathTelemetryChatClientLog
 {
-    [LoggerMessage(EventId = 3, Level = LogLevel.Debug, Message = "ProviderPathTelemetry: promoting reasoning-only output ({Len} chars) to text on path {Key}")]
-    public static partial void PromotingReasoningOnlyOutput(ILogger logger, int len, string key);
+    [LoggerMessage(EventId = 3, Level = LogLevel.Debug, Message = "ProviderPathTelemetry: reasoning-only output ({Len} chars) on path {Key}")]
+    public static partial void ReasoningOnlyOutput(ILogger logger, int len, string key);
 
 }

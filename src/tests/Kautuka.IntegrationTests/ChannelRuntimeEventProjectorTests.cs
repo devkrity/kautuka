@@ -13,7 +13,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Kautuka.IntegrationTests;
 
-public sealed class ChannelRuntimeEventProjectorTests
+public sealed partial class ChannelRuntimeEventProjectorTests
 {
     private static readonly string[] responseEventTypes = [NaradEventTypes.MessageTextDelta, NaradEventTypes.MessageTextCompleted, NaradEventTypes.RunFinished];
     [Theory]
@@ -54,7 +54,7 @@ public sealed class ChannelRuntimeEventProjectorTests
         {
             Registrations =
             [
-                CreateChatRegistration("reg-slack", "slack", "slack-chat"),
+                CreateChatRegistration("reg-slack", "slack", "D-SLACK"),
                 CreateChatRegistration("reg-telegram", "telegram", "telegram-chat"),
             ],
         };
@@ -79,11 +79,15 @@ public sealed class ChannelRuntimeEventProjectorTests
     }
 
     private static GatewayChannelRegistration CreateChatRegistration(string id, string channelType, string conversationId)
-        => new(id, channelType, "user-1", $"bot-{id}", true,
-            new JsonObject
-            {
-                [channelType == "slack" ? "slack_dm_channel_id" : "channel_device_id"] = conversationId,
-            }, DateTimeOffset.UtcNow.ToString("O"), DateTimeOffset.UtcNow.ToString("O"));
+    {
+        var settings = channelType == "slack"
+            ? new JsonObject { ["slack_dm_channel_id"] = conversationId, ["slack_owner_user_id"] = "U-slack" }
+            : new JsonObject { ["channel_device_id"] = conversationId };
+        return new(id, channelType, "user-1", $"bot-{id}", true, settings, "", "")
+        {
+            Route = ChannelHost.Hosting.ChannelAttachmentStore.BuildRoute(channelType, settings),
+        };
+    }
 
     [Theory]
     [InlineData("C123", false)]
@@ -123,7 +127,7 @@ public sealed class ChannelRuntimeEventProjectorTests
         var outbox = new CapturingChannelOutboxStore();
         var attachments = new FakeChannelAttachmentRegistry
         {
-            Registrations = [new GatewayChannelRegistration("reg-slack", "slack", "user-1", "Slack", true, new JsonObject(), "", "")],
+            Registrations = [CreateChatRegistration("reg-slack", "slack", "")],
         };
         var map = new ChannelConversationMapEntry("map", "slack", "reg-slack", "agent", "agent-1", "D-OTHER",
             "thread-1", "transient_thread", "session-1", "", "", null);
@@ -1531,6 +1535,8 @@ public sealed class ChannelRuntimeEventProjectorTests
                     DateTimeOffset.UtcNow.ToString("O"),
                     DateTimeOffset.UtcNow.ToString("O"))
                 : null;
+            if (registration is not null)
+                registration = registration with { Route = ChannelHost.Hosting.ChannelAttachmentStore.BuildRoute(registration.ChannelType, registration.Settings) };
             return registration is not null;
         }
 
@@ -1571,8 +1577,6 @@ public sealed class ChannelRuntimeEventProjectorTests
         public Task<GatewayUserChannelsResponse> BuildUserChannelCatalogAsync(GatewayUser user, GatewayChannelSetupPayload? setup, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<ChannelSettingsUpdateResult?> UpdateUserChannelSettingsAsync(GatewayUser user, string providerKey, JsonElement body, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task SetActiveTargetForUserAsync(string attachmentId, string externalUserId, string targetType, string targetId, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task<bool> BindExternalIdentityAsync(string attachmentId, string ownerUserId, string externalUserId, string conversationId, CancellationToken cancellationToken) => Task.FromResult(false);
-        public Task<string?> GetSlackPairingFailureReasonAsync(string ownerUserId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
         public ChannelHitlTetherMode GetChannelHitlTetherMode(string userId, string? sessionId) => HitlTetherMode;
     }
 

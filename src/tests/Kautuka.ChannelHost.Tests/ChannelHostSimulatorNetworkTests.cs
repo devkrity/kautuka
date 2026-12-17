@@ -7,6 +7,7 @@ using System.Text.Json;
 using Kautuka.ChannelContracts.Channels;
 using Kautuka.ChannelContracts.Serialization;
 using Kautuka.ChannelHost.Hosting;
+using Kautuka.ChannelHost.Providers.Slack;
 using Kautuka.ChannelHost.Providers.Telegram;
 using Kautuka.Protos;
 using Kautuka.ProviderSimulator;
@@ -53,6 +54,85 @@ public sealed class ChannelHostSimulatorNetworkTests
             using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5)); Task run = worker.RunAsync(cancellation.Token);
             await using IAsyncEnumerator<ChannelInboundEventMessage> events = ingress.StreamAsync(ChannelIngressStore.GatewaySubscriberId, cancellation.Token).GetAsyncEnumerator(cancellation.Token);
             Assert.True(await events.MoveNextAsync().ConfigureAwait(true)); Assert.Equal("44", events.Current.ConversationId); Assert.Equal("55", events.Current.ExternalUserId); Assert.Equal("8", ingress.GetCursor("telegram", "telegram-bot:1")); await cancellation.CancelAsync().ConfigureAwait(true); await run.ConfigureAwait(true);
+        }
+        finally { ChannelHostSqliteTestCleanup.ReleaseAndDelete(root); }
+    }
+
+    [Theory]
+    [InlineData("telegram", "sendDocument")]
+    [InlineData("slack", "upload:simulated")]
+    public async Task NativeDocumentUploadReachesLoopbackWithIdenticalBytes(string provider, string operation)
+    {
+        var simulator = await SimulatorProcess.StartAsync().ConfigureAwait(true);
+        await using var simulatorLifetime = simulator.ConfigureAwait(false);
+        string root = Directory.CreateTempSubdirectory("channel-multipart-").FullName;
+        try
+        {
+            IConfiguration configuration = CreateSimulatorConfiguration(root, simulator.Address);
+            var database = new ChannelHostDatabase(configuration);
+            database.EnsureReady();
+            var credentials = new ChannelRuntimeCredentialStore();
+            var attachments = new ChannelAttachmentStore(database, credentials);
+            string chat = provider == "slack" ? "D1" : "100";
+            _ = attachments.UpsertAttachment(new UpsertAttachmentRequest
+            {
+                AttachmentId = "file-test",
+                ProviderKey = provider,
+                ExpectedSchemaVersion = provider + "/v1",
+                Settings =
+                {
+                    new AttachmentSettingValue { FieldKey = "owner_user_id", StringValue = "owner" },
+                    new AttachmentSettingValue { FieldKey = "channel_device_id", StringValue = chat },
+                    new AttachmentSettingValue { FieldKey = "bot_user_id", StringValue = "U_BOT" },
+                },
+            });
+            credentials.Replace("file-test", [new RuntimeCredentialValue { FieldKey = "bot_token", SecretValue = "test-token" }]);
+            attachments.MarkProvisioned("file-test", "provisioned", "test");
+            if (provider == "slack")
+            {
+                string code = attachments.ManageSlackPairing("file-test", true).Code;
+                Assert.True(attachments.CompleteSlackPairing("file-test", "owner", "U1", chat, code, "event"));
+            }
+            using var ingress = new ChannelIngressStore(database);
+            var assets = new ChannelOutboundAssetStore(database, configuration);
+            byte[] bytes = [0, 1, 2, 255, 13, 10, 30, 119];
+            string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+            var upload = await assets.ReceiveAsync(new UploadOutboundAssetMetadata
+            {
+                Context = new ScopedRequestContext { ActorUserId = "owner", TenantId = "tenant" },
+                AssetId = "a",
+                AttachmentId = "file-test",
+                ConversationId = chat,
+                SafeFileName = "Report.bin",
+                ContentType = "application/octet-stream",
+                DeclaredSizeBytes = bytes.Length,
+                Sha256Hex = digest,
+                IdempotencyKey = "f1",
+            }, new ReadOnlyMemory<byte>[] { bytes }.ToAsyncEnumerable(), TestContext.Current.CancellationToken);
+            using var handler = new ChannelProviderTransportRewriteHandler(new ChannelProviderTransportProfile(configuration, new TestEnvironment()))
+            { InnerHandler = new HttpClientHandler { AllowAutoRedirect = false } };
+            using var client = new HttpClient(handler);
+            var factory = new SingleFactory(client);
+            IChannelAdapter adapter = provider == "slack"
+                ? new SlackSocketModeWorker(attachments, credentials, ingress, assets, factory, NullLogger<SlackSocketModeWorker>.Instance)
+                : new TelegramLongPollingWorker(attachments, ingress, assets, factory, NullLogger<TelegramLongPollingWorker>.Instance);
+            var file = new ChannelOutboundFileAction(upload.UploadId, chat, null, "Report.bin", "application/octet-stream", bytes.Length, null, null);
+            var result = await adapter.SendOutboundMessageAsync("file-test", new SendOutboundMessageRequest
+            {
+                ConversationId = chat,
+                Content = new OutboundContentEnvelope
+                {
+                    ActionType = "send_file",
+                    PayloadJson = JsonSerializer.Serialize(file, ChannelContractsJsonContext.Default.ChannelOutboundFileAction),
+                },
+            }, TestContext.Current.CancellationToken);
+            Assert.True(result.Accepted, result.Detail);
+            Assert.False(string.IsNullOrWhiteSpace(result.TransportMessageId));
+            using JsonDocument evidence = await simulator.EvidenceAsync().ConfigureAwait(true);
+            JsonElement transferred = Assert.Single(evidence.RootElement.GetProperty("transcript").EnumerateArray(),
+                item => item.GetProperty("operation").GetString() == operation);
+            Assert.Equal(digest, transferred.GetProperty("payloadSha256").GetString());
+            Assert.Equal(bytes.Length, transferred.GetProperty("payloadBytes").GetInt32());
         }
         finally { ChannelHostSqliteTestCleanup.ReleaseAndDelete(root); }
     }

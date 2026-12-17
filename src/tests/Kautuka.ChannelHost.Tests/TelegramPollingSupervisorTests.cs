@@ -17,7 +17,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Kautuka.ChannelHost.Tests;
 
 #pragma warning disable CA2007 // Async fixture disposal intentionally retains xUnit's test context.
-public sealed class TelegramPollingSupervisorTests
+public sealed partial class TelegramPollingSupervisorTests
 {
     private static readonly string[] distinctEventIds = ["telegram:1000:42", "telegram:1001:42"];
     [Fact]
@@ -178,20 +178,22 @@ public sealed class TelegramPollingSupervisorTests
         private readonly ChannelHostDatabase database;
         private readonly ChannelRuntimeCredentialStore credentials = new();
         private readonly ChannelAttachmentStore attachments;
-        private readonly ChannelIngressStore ingress;
+        private ChannelIngressStore ingress;
         private readonly Factory factory;
-        private readonly CancellationTokenSource cancellation = new();
+        private CancellationTokenSource cancellation = new();
         private Task running = Task.CompletedTask;
         public Handler Handler { get; } = new();
-        public TelegramLongPollingWorker Worker { get; }
+        public TelegramLongPollingWorker Worker { get; private set; }
+        public ChannelIngressStore Ingress => ingress;
+        private readonly IConfiguration configuration;
 
-        public Fixture(int bots, ChannelResourceGovernor? governor = null)
+        public Fixture(int bots, ChannelResourceGovernor? governor = null, TimeProvider? clock = null)
         {
-            IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Kautuka:ContainerStateRoot"] = root }).Build();
+            configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Kautuka:ContainerStateRoot"] = root }).Build();
             database = new ChannelHostDatabase(configuration);
             database.EnsureReady();
             attachments = new ChannelAttachmentStore(database, credentials);
-            ingress = new ChannelIngressStore(database);
+            ingress = new ChannelIngressStore(database, clock);
             factory = new Factory(Handler);
             Worker = new TelegramLongPollingWorker(attachments, ingress, new ChannelOutboundAssetStore(database, configuration), factory, NullLogger<TelegramLongPollingWorker>.Instance, governor);
             for (int i = 0; i < bots; i++) Add(i, (1000 + i).ToString(System.Globalization.CultureInfo.InvariantCulture) + ":test-secret");
@@ -223,6 +225,17 @@ public sealed class TelegramPollingSupervisorTests
         {
             await cancellation.CancelAsync().ConfigureAwait(false);
             await running.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
+        public async Task RestartAsync(TimeProvider clock)
+        {
+            await StopAsync().ConfigureAwait(false);
+            cancellation.Dispose();
+            ingress.Dispose();
+            cancellation = new CancellationTokenSource();
+            ingress = new ChannelIngressStore(database, clock);
+            Worker = new TelegramLongPollingWorker(attachments, ingress, new ChannelOutboundAssetStore(database, configuration),
+                factory, NullLogger<TelegramLongPollingWorker>.Instance);
+            Start();
         }
         public string[] EventIds()
         {
@@ -279,6 +292,8 @@ public sealed class TelegramPollingSupervisorTests
             Volatile.Write(ref bots[id].LatestUpdate, update);
             QueueResponse(id, HttpStatusCode.OK, UpdateBody(update));
         }
+        public void Batch(string id, params string[] updates)
+            => QueueResponse(id, HttpStatusCode.OK, "{\"ok\":true,\"result\":[" + string.Join(',', updates) + "]}");
         public void Fail(string id, int status) => QueueResponse(id, (HttpStatusCode)status, "{\"ok\":false,\"parameters\":{\"retry_after\":2}}");
 
         [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Queued responses transfer to HttpClient; rejected writes and remaining responses are disposed by this handler.")]

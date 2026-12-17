@@ -1,5 +1,6 @@
 using Grpc.Core;
 
+using Kautuka.ChannelHost.Grpc;
 using Kautuka.ChannelHost.Hosting;
 using Kautuka.ChannelHost.Providers.Slack;
 using Kautuka.ChannelHost.Providers.Telegram;
@@ -65,6 +66,58 @@ public sealed class ChannelAttachmentSecretHandlingTests
         {
             ChannelHostSqliteTestCleanup.ReleaseAndDelete(root);
         }
+    }
+
+    [Fact]
+    public void FileRetriesRequireCurrentConfiguredDestination()
+    {
+        using AttachmentStoreFixture fixture = new();
+        const string id = "telegram:owner-1:default";
+        fixture.Upsert(id, "telegram", "telegram/v1", "old");
+        Assert.True(fixture.Store.IsCurrentFileRecipient(id, "old"));
+        fixture.Upsert(id, "telegram", "telegram/v1", "new");
+        Assert.False(fixture.Store.IsCurrentFileRecipient(id, "old"));
+        Assert.True(fixture.Store.IsCurrentFileRecipient(id, "new"));
+        Assert.False(fixture.Store.GetAttachment(id)!.Route.SupportsThreads);
+        fixture.Store.DeactivateAttachment(id);
+        Assert.False(fixture.Store.IsCurrentFileRecipient(id, "new"));
+    }
+
+    [Fact]
+    public void FileRetriesCannotOutliveRevocationOfPairedRecipient()
+    {
+        using AttachmentStoreFixture fixture = new();
+        const string id = "slack:owner-1:default";
+        fixture.Upsert(id, "slack", "slack/v1");
+        string code = fixture.Store.ManageSlackPairing(id, true).Code;
+        Assert.True(fixture.Store.CompleteSlackPairing(id, "owner-1", "U1", "D1", code, "event-1"));
+        Assert.True(fixture.Store.IsCurrentFileRecipient(id, "D1"));
+        Assert.True(fixture.Store.GetAttachment(id)!.Route.PairedDirectMessage);
+        string replacement = fixture.Store.ManageSlackPairing(id, true).Code;
+        Assert.False(fixture.Store.IsCurrentFileRecipient(id, "D1"));
+        Assert.True(fixture.Store.CompleteSlackPairing(id, "owner-1", "U2", "D2", replacement, "event-2"));
+        Assert.False(fixture.Store.IsCurrentFileRecipient(id, "D1"));
+        Assert.True(fixture.Store.IsCurrentFileRecipient(id, "D2"));
+    }
+
+    [Theory]
+    [InlineData("chat", "thread", true)]
+    [InlineData("outside", "thread", false)]
+    [InlineData("chat", "other", false)]
+    [InlineData("chat", "", false)]
+    public void FilePayloadMustMatchTheAuthorizedAddress(string chat, string thread, bool accepted)
+    {
+        var request = new SendOutboundMessageRequest
+        {
+            ConversationId = chat,
+            ConversationThreadId = thread,
+            Content = new OutboundContentEnvelope
+            {
+                ActionType = "send_file",
+                PayloadJson = """{"conversationId":"chat","conversationThreadId":"thread"}""",
+            },
+        };
+        Assert.Equal(accepted, ChannelHostGrpcService.FileAddressMatchesEnvelope(request));
     }
 
     [Fact]

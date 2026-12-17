@@ -14,6 +14,8 @@ internal interface IChannelHostGrpcService
     ValueTask<GetAttachmentResponse> GetAttachmentAsync(GetAttachmentRequest request, CancellationToken cancellationToken = default);
     ValueTask<GetAttachmentSchemaResponse> GetAttachmentSchemaAsync(GetAttachmentSchemaRequest request, CancellationToken cancellationToken = default);
     ValueTask<UpsertAttachmentResponse> UpsertAttachmentAsync(UpsertAttachmentRequest request, CancellationToken cancellationToken = default);
+    ValueTask<ManageAttachmentPairingResponse> ManageAttachmentPairingAsync(ManageAttachmentPairingRequest request, CancellationToken cancellationToken = default)
+        => ValueTask.FromException<ManageAttachmentPairingResponse>(new NotSupportedException("ChannelHost pairing is not implemented by this client."));
     ValueTask<SyncOwnerTargetsResponse> SyncOwnerTargetsAsync(SyncOwnerTargetsRequest request, CancellationToken cancellationToken = default);
     ValueTask<ProvisionAttachmentResponse> ProvisionAttachmentAsync(ProvisionAttachmentRequest request, CancellationToken cancellationToken = default);
     ValueTask<DeactivateAttachmentResponse> DeactivateAttachmentAsync(DeactivateAttachmentRequest request, CancellationToken cancellationToken = default);

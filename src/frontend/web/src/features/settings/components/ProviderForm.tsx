@@ -131,7 +131,6 @@ export const ProviderForm: React.FC<{
   }
 
   const saveLabel = variant === 'wizard' ? 'Test and Continue' : 'Save Provider';
-  const httpTimeoutValue = form.http_timeout_seconds || '30';
 
   return (
     <Card>
@@ -279,17 +278,17 @@ export const ProviderForm: React.FC<{
               type="number"
               min="1"
               step="1"
-              value={httpTimeoutValue}
+              value={form.http_timeout_seconds}
               onChange={(e) =>
                 onChange({
                   ...form,
-                  http_timeout_seconds: e.target.value.trim() ? e.target.value : '30',
+                  http_timeout_seconds: e.target.value,
                 })
               }
               title="Controls provider HTTP requests used during validation, model discovery, and runtime initialization"
             />
             <p className="mt-1 text-xs text-muted-foreground">
-              Default is 30 seconds. This timeout applies when Kautuka tests the provider,
+              Leave blank to use the configured default. This timeout applies when Kautuka tests the provider,
               fetches model lists, or initializes a run before model output starts. Lower values
               fail faster but can mark a slow provider unavailable; higher values wait longer
               before surfacing startup failures.

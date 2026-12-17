@@ -53,6 +53,8 @@ def test_workbook_discovery_example_creates_editable_table_total_and_chart():
     Draft202012Validator(tool.inputSchema).validate(args)
     source = render(None, args["operations"], DEFAULT)
     sheet = load_workbook(BytesIO(source)).active
+    assert all(hint in tool.description for hint in ("A5", "A6", "row 3", '{"formula":"=', "=MIN("))
+    assert sheet["A5"].value == "Item" and sheet["A6"].value == "Pen"
     assert list(sheet.tables) == ["Data1"] and len(sheet._charts) == 1
     assert sheet["B3"].data_type == "f"
     assert load_workbook(BytesIO(source), data_only=True).active["B3"].value == 3

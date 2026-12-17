@@ -277,7 +277,7 @@ var gatewayPolicy = new ChannelWorkloadPolicy(
     new HashSet<string>(StringComparer.Ordinal)
     {
         "Ping", "ListProviders", "StreamIngress", "AcknowledgeIngress", "SetRuntimeCredentials", "ReadInboundMedia",
-        "GetAttachments", "GetAttachment", "GetAttachmentSchema", "UpsertAttachment", "SyncOwnerTargets",
+        "GetAttachments", "GetAttachment", "GetAttachmentSchema", "UpsertAttachment", "ManageAttachmentPairing", "SyncOwnerTargets",
         "ProvisionAttachment", "DeactivateAttachment", "TransitionAttachmentLifecycle", "SendOutboundMessage", "UploadOutboundAsset",
     },
     new HashSet<string>(StringComparer.Ordinal)

@@ -213,7 +213,7 @@ public sealed class OllamaAiClientProviderTests
             .GetValue(null)!;
     }
 
-    private sealed class FixtureChecker(Uri address) : INetworkAccessChecker
+    internal sealed class FixtureChecker(Uri address) : INetworkAccessChecker
     {
         public Task<NetworkAccessCheckResult> CheckAsync(OutboundTarget target, CancellationToken cancellationToken = default)
             => Task.FromResult(target.Host == address.IdnHost && target.Port == address.Port && target.Scheme == address.Scheme
@@ -221,7 +221,7 @@ public sealed class OllamaAiClientProviderTests
                 : NetworkAccessCheckResult.CreateDenied("fixture"));
     }
 
-    private sealed class CapturingHandler(string responseBody) : HttpMessageHandler
+    internal sealed class CapturingHandler(string responseBody) : HttpMessageHandler
     {
         public string? LastRequestBody { get; private set; }
 

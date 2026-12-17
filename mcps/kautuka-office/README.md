@@ -17,6 +17,8 @@ Administrators install and bind one MCP bundle. They can leave the design open, 
 
 Word supports paragraph typography and continuous sections with up to three columns. A workbook can place multiple editable charts beside or below its table and include an attached picture. PowerPoint and PDF can position the title, text, artwork and theme-coloured shapes independently. An image can show the whole photograph or fill its frame with a centred crop. Both options retain the original image. The helper can also use ready-made layouts for simpler requests.
 
+New worksheets start table headers at A5 and data at A6. Requested totals appear on row 3. Formula cells use objects such as `{"formula":"=B6*C6"}`. Plain strings stay text. The connector recalculates numeric cell references, one arithmetic operation per formula and `SUM`, `COUNT`, `AVERAGE`, `MIN` or `MAX` on a single column range or table column. `MIN` and `MAX` can also compare separate cells and numbers across sheets, as in `=MIN(B6,Inputs!$C$6)`. Use intermediate columns for longer calculations.
+
 An explicit restyle can change the palette and typeface of supported connector-generated slide decks and PDFs. Those formats keep layout information with the generated material. Imported, mixed and older files may require individual edits. A PDF restyle checks that every line fits its original region before returning a revision.
 
 A PDF page has fixed geometry. Replacing a phrase cannot make surrounding paragraphs reflow as they do in Word. Generated PDF text uses standard PDF typefaces, with a serif, sans-serif or monospace face selected from the theme family. Word, Excel and PowerPoint use font-family references. The bundle supplies no standalone font files.

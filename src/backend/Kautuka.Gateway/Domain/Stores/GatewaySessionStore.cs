@@ -510,7 +510,6 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
         {
             "CHAT" => "chat",
             "AUTOPILOT" => "autopilot",
-            "TELEGRAM" => "telegram",
             "HITL" => "hitl",
             var _ => originator.Trim(),
         };

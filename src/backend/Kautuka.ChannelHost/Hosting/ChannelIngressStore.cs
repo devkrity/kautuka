@@ -1,5 +1,3 @@
-using Google.Protobuf;
-
 using Kautuka.Protos;
 
 using Microsoft.Data.Sqlite;
@@ -7,28 +5,23 @@ using Microsoft.Data.Sqlite;
 namespace Kautuka.ChannelHost.Hosting;
 
 /// <summary>Durable, idempotent provider ingress and cursor store.</summary>
-internal sealed class ChannelIngressStore(ChannelHostDatabase database) : IDisposable
+internal sealed partial class ChannelIngressStore(ChannelHostDatabase database, TimeProvider? clock = null) : IDisposable
 {
     public const string GatewaySubscriberId = "gateway-ingress";
     private static readonly TimeSpan deliveryLeaseDuration = TimeSpan.FromSeconds(30);
     private readonly SemaphoreSlim signal = new(0, 1);
+    private readonly TimeProvider time = clock ?? TimeProvider.System;
 
-    public bool Enqueue(ChannelInboundEventMessage message, string? cursor = null, string? cursorScope = null)
+    public bool Enqueue(ChannelInboundEventMessage message, string? cursor = null, string? cursorScope = null, string? mediaGroupId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(message.EventId);
         using SqliteConnection connection = database.OpenConnection();
         using SqliteTransaction transaction = connection.BeginTransaction();
         EnsureSchema(connection, transaction);
-        using SqliteCommand insert = connection.CreateCommand();
-        insert.Transaction = transaction;
-        insert.CommandText =
-            "INSERT OR IGNORE INTO channel_ingress_outbox(event_id, provider_key, attachment_id, payload, created_at_utc) VALUES($id,$provider,$attachment,$payload,$now)";
-        insert.Parameters.AddWithValue("$id", message.EventId);
-        insert.Parameters.AddWithValue("$provider", message.ChannelType);
-        insert.Parameters.AddWithValue("$attachment", message.RegistrationId);
-        insert.Parameters.AddWithValue("$payload", message.ToByteArray());
-        insert.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
-        bool inserted = insert.ExecuteNonQuery() == 1;
+        DateTimeOffset now = time.GetUtcNow();
+        if (message.InboundMedia.Count == 0 || string.IsNullOrWhiteSpace(mediaGroupId)) mediaGroupId = null;
+        if (mediaGroupId is not null && IsReplayedPart(connection, transaction, message, cursor, cursorScope)) return false;
+        bool inserted = StoreEvent(connection, transaction, message, cursorScope, mediaGroupId, now);
         if (inserted && !string.IsNullOrWhiteSpace(message.RegistrationId) && !string.IsNullOrWhiteSpace(message.ConversationId))
         {
             using SqliteCommand bindConversation = connection.CreateCommand();
@@ -36,7 +29,7 @@ internal sealed class ChannelIngressStore(ChannelHostDatabase database) : IDispo
             bindConversation.CommandText = "INSERT OR IGNORE INTO channel_attachment_conversations(attachment_id,conversation_id,binding_source,observed_at_utc) VALUES($attachment,$conversation,'observed',$now)";
             bindConversation.Parameters.AddWithValue("$attachment", message.RegistrationId);
             bindConversation.Parameters.AddWithValue("$conversation", message.ConversationId);
-            bindConversation.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+            bindConversation.Parameters.AddWithValue("$now", now.ToString("O"));
             _ = bindConversation.ExecuteNonQuery();
         }
         if (!string.IsNullOrWhiteSpace(cursor))
@@ -48,7 +41,7 @@ internal sealed class ChannelIngressStore(ChannelHostDatabase database) : IDispo
             upsertCursor.Parameters.AddWithValue("$provider", message.ChannelType);
             upsertCursor.Parameters.AddWithValue("$attachment", cursorScope ?? message.RegistrationId);
             upsertCursor.Parameters.AddWithValue("$cursor", cursor);
-            upsertCursor.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+            upsertCursor.Parameters.AddWithValue("$now", now.ToString("O"));
             _ = upsertCursor.ExecuteNonQuery();
         }
         transaction.Commit();
@@ -145,13 +138,22 @@ internal sealed class ChannelIngressStore(ChannelHostDatabase database) : IDispo
     private List<ChannelInboundEventMessage> ReadPending(int limit)
     {
         using SqliteConnection connection = database.OpenConnection();
-        EnsureSchema(connection);
         using SqliteCommand command = connection.CreateCommand();
         using SqliteTransaction transaction = connection.BeginTransaction();
         EnsureSchema(connection, transaction);
-        string now = DateTimeOffset.UtcNow.ToString("O");
+        string now = time.GetUtcNow().ToString("O");
         command.Transaction = transaction;
-        command.CommandText = "SELECT sequence,payload FROM channel_ingress_outbox WHERE delivery_lease_id IS NULL OR delivery_lease_expires_at_utc <= $now ORDER BY sequence LIMIT $limit";
+        // A later prompt from the same sender must not overtake its attachments.
+        // Other senders, chats and bots remain independently available.
+        command.CommandText = """
+            SELECT item.sequence, item.payload FROM channel_ingress_outbox AS item
+            WHERE (item.delivery_lease_id IS NULL OR item.delivery_lease_expires_at_utc <= $now)
+              AND NOT EXISTS (
+                SELECT 1 FROM channel_ingress_outbox AS pending
+                WHERE pending.delivery_partition = item.delivery_partition
+                  AND pending.sequence <= item.sequence AND pending.ready_at_utc > $now)
+            ORDER BY item.sequence LIMIT $limit
+            """;
         command.Parameters.AddWithValue("$now", now);
         command.Parameters.AddWithValue("$limit", limit);
         using SqliteDataReader reader = command.ExecuteReader();
@@ -166,7 +168,7 @@ internal sealed class ChannelIngressStore(ChannelHostDatabase database) : IDispo
             claim.Transaction = transaction;
             claim.CommandText = "UPDATE channel_ingress_outbox SET delivery_lease_id=$lease,delivery_lease_expires_at_utc=$expires WHERE sequence=$sequence AND (delivery_lease_id IS NULL OR delivery_lease_expires_at_utc <= $now)";
             claim.Parameters.AddWithValue("$lease", leaseId);
-            claim.Parameters.AddWithValue("$expires", DateTimeOffset.UtcNow.Add(deliveryLeaseDuration).ToString("O"));
+            claim.Parameters.AddWithValue("$expires", time.GetUtcNow().Add(deliveryLeaseDuration).ToString("O"));
             claim.Parameters.AddWithValue("$sequence", sequence);
             claim.Parameters.AddWithValue("$now", now);
             if (claim.ExecuteNonQuery() != 1) continue;
@@ -193,7 +195,10 @@ internal sealed class ChannelIngressStore(ChannelHostDatabase database) : IDispo
                 payload BLOB NOT NULL,
                 created_at_utc TEXT NOT NULL,
                 delivery_lease_id TEXT NULL,
-                delivery_lease_expires_at_utc TEXT NULL);
+                delivery_lease_expires_at_utc TEXT NULL,
+                delivery_partition TEXT NULL,
+                media_group TEXT NULL,
+                ready_at_utc TEXT NULL);
             CREATE TABLE IF NOT EXISTS channel_provider_cursors(
                 provider_key TEXT NOT NULL,
                 attachment_id TEXT NOT NULL,
@@ -206,36 +211,49 @@ internal sealed class ChannelIngressStore(ChannelHostDatabase database) : IDispo
                 observed_at_utc TEXT NOT NULL, PRIMARY KEY(attachment_id,conversation_id));
             """;
         _ = command.ExecuteNonQuery();
-        EnsureDeliveryLeaseColumns(connection, transaction);
+        EnsureDeliveryColumns(connection, transaction);
+        command.CommandText = """
+            CREATE INDEX IF NOT EXISTS idx_channel_ingress_waiting
+            ON channel_ingress_outbox(delivery_partition, sequence) WHERE ready_at_utc IS NOT NULL
+            """;
+        _ = command.ExecuteNonQuery();
     }
 
-    private static void EnsureDeliveryLeaseColumns(SqliteConnection connection, SqliteTransaction? transaction)
+    private static void EnsureDeliveryColumns(SqliteConnection connection, SqliteTransaction? transaction)
     {
         using SqliteCommand inspect = connection.CreateCommand();
         inspect.Transaction = transaction;
         inspect.CommandText = "PRAGMA table_info(channel_ingress_outbox)";
         using SqliteDataReader reader = inspect.ExecuteReader();
-        bool hasLeaseId = false;
-        bool hasLeaseExpiry = false;
-        while (reader.Read())
-        {
-            hasLeaseId |= string.Equals(reader.GetString(1), "delivery_lease_id", StringComparison.Ordinal);
-            hasLeaseExpiry |= string.Equals(reader.GetString(1), "delivery_lease_expires_at_utc", StringComparison.Ordinal);
-        }
+        HashSet<string> columns = new(StringComparer.Ordinal);
+        while (reader.Read()) columns.Add(reader.GetString(1));
         reader.Close();
-        if (!hasLeaseId)
+        using SqliteCommand add = connection.CreateCommand();
+        add.Transaction = transaction;
+        if (!columns.Contains("delivery_lease_id"))
         {
-            using SqliteCommand addLeaseId = connection.CreateCommand();
-            addLeaseId.Transaction = transaction;
-            addLeaseId.CommandText = "ALTER TABLE channel_ingress_outbox ADD COLUMN delivery_lease_id TEXT NULL";
-            _ = addLeaseId.ExecuteNonQuery();
+            add.CommandText = "ALTER TABLE channel_ingress_outbox ADD COLUMN delivery_lease_id TEXT NULL";
+            _ = add.ExecuteNonQuery();
         }
-        if (!hasLeaseExpiry)
+        if (!columns.Contains("delivery_lease_expires_at_utc"))
         {
-            using SqliteCommand addLeaseExpiry = connection.CreateCommand();
-            addLeaseExpiry.Transaction = transaction;
-            addLeaseExpiry.CommandText = "ALTER TABLE channel_ingress_outbox ADD COLUMN delivery_lease_expires_at_utc TEXT NULL";
-            _ = addLeaseExpiry.ExecuteNonQuery();
+            add.CommandText = "ALTER TABLE channel_ingress_outbox ADD COLUMN delivery_lease_expires_at_utc TEXT NULL";
+            _ = add.ExecuteNonQuery();
+        }
+        if (!columns.Contains("delivery_partition"))
+        {
+            add.CommandText = "ALTER TABLE channel_ingress_outbox ADD COLUMN delivery_partition TEXT NULL";
+            _ = add.ExecuteNonQuery();
+        }
+        if (!columns.Contains("media_group"))
+        {
+            add.CommandText = "ALTER TABLE channel_ingress_outbox ADD COLUMN media_group TEXT NULL";
+            _ = add.ExecuteNonQuery();
+        }
+        if (!columns.Contains("ready_at_utc"))
+        {
+            add.CommandText = "ALTER TABLE channel_ingress_outbox ADD COLUMN ready_at_utc TEXT NULL";
+            _ = add.ExecuteNonQuery();
         }
     }
 }

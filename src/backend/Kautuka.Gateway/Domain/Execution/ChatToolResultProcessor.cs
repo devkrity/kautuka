@@ -16,7 +16,8 @@ internal static class ChatToolResultProcessor
         string FileName,
         string ContentType,
         string Disposition,
-        byte[] ContentBytes);
+        byte[] ContentBytes,
+        string? SourcePath = null);
 
     internal sealed record ProcessedToolResult(
         string? ResultJson,
@@ -393,7 +394,7 @@ internal static class ChatToolResultProcessor
             && resolvedFileName is not null
             && resolvedContentType is not null)
         {
-            asset = new PendingConversationAsset(resolvedFileName, resolvedContentType, disposition, contentBytes);
+            asset = new PendingConversationAsset(resolvedFileName, resolvedContentType, disposition, contentBytes, path);
             summary = BuildAssetSummaryNode(asset);
             return true;
         }

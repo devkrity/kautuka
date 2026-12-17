@@ -55,14 +55,8 @@ internal interface IChannelAttachmentRegistry
         CancellationToken cancellationToken)
         => Task.FromResult(new ChannelLifecycleTransitionResult(false, "UNSUPPORTED", "Channel lifecycle transitions are not available."));
     Task SetActiveTargetForUserAsync(string attachmentId, string externalUserId, string targetType, string targetId, CancellationToken cancellationToken);
-    Task<bool> BindExternalIdentityAsync(string attachmentId, string ownerUserId, string externalUserId, string conversationId, CancellationToken cancellationToken);
-    Task<string?> StartSlackPairingAsync(string ownerUserId, CancellationToken cancellationToken)
-        => Task.FromResult<string?>(null);
-    Task<bool> CompleteSlackPairingAsync(string attachmentId, string ownerUserId, string externalUserId, string conversationId, string code, CancellationToken cancellationToken)
-        => Task.FromResult(false);
-    Task<bool> IsSlackPairedAsync(string ownerUserId, CancellationToken cancellationToken)
-        => Task.FromResult(false);
-    Task<string?> GetSlackPairingFailureReasonAsync(string ownerUserId, CancellationToken cancellationToken);
+    Task<ManageAttachmentPairingResponse> ManageAttachmentPairingAsync(string ownerUserId, string providerKey, string action, CancellationToken cancellationToken)
+        => Task.FromResult(new ManageAttachmentPairingResponse());
     ChannelHitlTetherMode GetChannelHitlTetherMode(string userId, string? sessionId);
 }
 
@@ -75,8 +69,6 @@ internal sealed class ChannelAttachmentRegistry(
     IChannelConversationMapStore? conversationMapStore = null) : IChannelAttachmentRegistry
 {
     private const string agentTargetType = "agent";
-    private const string botTokenKey = "bot_token";
-    private const string channelDeviceIdKey = "channel_device_id";
     private const string hitlTetherModeKey = "hitl_tether_mode";
     private const string defaultTargetTypeKey = "default_target_type";
     private const string defaultTargetIdKey = "default_target_id";
@@ -268,17 +260,14 @@ internal sealed class ChannelAttachmentRegistry(
                 return false;
             }
 
-            bool linkedSlackOwner = string.Equals(cached.Registration.ChannelType, "slack", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(cached.Registration.Settings.GetStringNodeValue("slack_owner_user_id"), externalUserId, StringComparison.Ordinal);
-            if (linkedSlackOwner
-                || string.Equals(cached.ExternalUserId, externalUserId, StringComparison.Ordinal)
-                || (!string.IsNullOrWhiteSpace(chatId) && string.Equals(cached.ExternalUserId, chatId, StringComparison.Ordinal)))
+            if (cached.Registration.IsActive
+                && ChannelOutboundDestinations.MatchesRecipient(cached.Registration, chatId, externalUserId))
             {
                 identity = new GatewayChannelIdentityLink(
-                    $"{attachmentId}:user:{cached.ExternalUserId}",
+                    $"{attachmentId}:user:{cached.Registration.Route.ExternalUserId}",
                     attachmentId,
                     cached.OwnerUserId,
-                    cached.ExternalUserId,
+                    cached.Registration.Route.ExternalUserId,
                     cached.Registration.CreatedAt);
                 return true;
             }
@@ -292,11 +281,17 @@ internal sealed class ChannelAttachmentRegistry(
     {
         lock (sync)
         {
-            if (activeAttachmentByUserId.TryGetValue(userId, out string? attachmentId)
-                && attachmentsById.TryGetValue(attachmentId, out CachedAttachment? cached)
-                && cached.Registration.IsActive)
+            // An active but unpaired attachment is still visible in setup. It cannot
+            // receive an approval or hide another provider's configured destination.
+            CachedAttachment? cached = activeAttachmentByUserId.TryGetValue(userId, out string? attachmentId)
+                && attachmentsById.TryGetValue(attachmentId, out CachedAttachment? preferred)
+                && IsRoutableChat(preferred, userId)
+                ? preferred
+                : attachmentsById.Values.Where(item => IsRoutableChat(item, userId))
+                    .MaxBy(static item => item.Registration.UpdatedAt, StringComparer.Ordinal);
+            if (cached is not null)
             {
-                registrationId = attachmentId;
+                registrationId = cached.Registration.Id;
                 externalUserId = cached.ExternalUserId;
                 return true;
             }
@@ -307,30 +302,32 @@ internal sealed class ChannelAttachmentRegistry(
         return false;
     }
 
+    private static bool IsRoutableChat(CachedAttachment item, string userId)
+        => item.OwnerUserId == userId && ChannelAttachmentIds.IsChat(item.Registration.Id)
+            && ChannelOutboundDestinations.CanRoute(item.Registration);
+
     public GatewayChannelRegistration[] GetActiveChatRegistrations(string userId)
     {
         lock (sync)
         {
             return [.. attachmentsById.Values
-                .Where(item => item.OwnerUserId == userId && item.Registration.IsActive
-                    && ChannelAttachmentIds.IsChat(item.Registration.Id)
-                    && !string.IsNullOrWhiteSpace(item.ExternalUserId))
+                .Where(item => IsRoutableChat(item, userId))
                 .Select(static item => item.Registration)];
         }
     }
 
     public bool TryResolveAgentBot(string userId, string agentId, out string? registrationId, out string? externalUserId)
-        => TryResolveActiveCached(ChannelAttachmentIds.Agent("telegram", userId, agentId), out registrationId, out externalUserId);
+        => TryResolveScopedRegistration(userId, ChannelAttachmentRole.Agent, agentId, out registrationId, out externalUserId);
 
     public bool TryResolveWorkflowReviewBot(string userId, string? workflowId, out string? registrationId, out string? externalUserId)
     {
         if (!string.IsNullOrWhiteSpace(workflowId)
-            && TryResolveActiveCached(ChannelAttachmentIds.Workflow("telegram", userId, workflowId), out registrationId, out externalUserId))
+            && TryResolveScopedRegistration(userId, ChannelAttachmentRole.Workflow, workflowId, out registrationId, out externalUserId))
         {
             return true;
         }
 
-        return TryResolveActiveCached(ChannelAttachmentIds.Workflows("telegram", userId), out registrationId, out externalUserId);
+        return TryResolveScopedRegistration(userId, ChannelAttachmentRole.Workflows, null, out registrationId, out externalUserId);
     }
 
     public GatewayChannelTargetBinding[] GetBindings(string attachmentId)
@@ -374,7 +371,7 @@ internal sealed class ChannelAttachmentRegistry(
                 attachment.Registration.CreatedAt)];
 
         GatewayChannelTargetBinding? defaultBinding = attachment?.Bindings.FirstOrDefault(static item => item.IsDefault);
-        bool channelBotTokenSet = attachment is not null && attachment.CredentialReferences.ContainsKey(botTokenKey);
+        bool channelBotTokenSet = attachment is not null && attachment.CredentialReferences.ContainsKey(attachment.Registration.Route.PrimaryCredentialField);
 
         return new GatewayUserListItem(
             user.Id,
@@ -482,6 +479,9 @@ internal sealed class ChannelAttachmentRegistry(
             return null;
         }
 
+        if (role != ChannelAttachmentRole.Chat && !provider.SupportsScopedAttachments)
+            return null;
+
         string? subjectId = body.GetNullableStringProperty("attachmentSubject")?.Trim();
         string? registrationId = ChannelAttachmentIds.For(provider.ProviderKey, user.Id, role, subjectId);
         if (registrationId is null || !OwnsRequestedSubject(user, role, subjectId))
@@ -496,23 +496,20 @@ internal sealed class ChannelAttachmentRegistry(
 
         TryGetRegistration(registrationId, out GatewayChannelRegistration? existing);
         JsonObject settings = existing?.Settings.DeepClone() as JsonObject ?? [];
-        if (string.Equals(provider.ProviderKey, "slack", StringComparison.OrdinalIgnoreCase))
-        {
-            settings.Remove(channelDeviceIdKey);
-            settings.Remove("workspace_id");
-        }
         JsonObject requestedSettings = body.TryGetProperty("settings", out JsonElement settingsElement) && settingsElement.ValueKind == JsonValueKind.Object
             ? JsonNode.Parse(settingsElement.GetRawText()) as JsonObject ?? []
             : [];
-        if (string.Equals(provider.ProviderKey, "slack", StringComparison.OrdinalIgnoreCase))
+        foreach (string key in requestedSettings.Select(static entry => entry.Key).ToArray())
         {
-            requestedSettings.Remove(channelDeviceIdKey);
-            requestedSettings.Remove("workspace_id");
+            if (!provider.Fields.Any(field => field.FieldKey == key))
+                requestedSettings.Remove(key);
         }
+        string? addressField = provider.Fields.FirstOrDefault(static field => field.ConversationAddress)?.FieldKey;
         string accountDeviceId = string.Empty;
         if (role != ChannelAttachmentRole.Chat)
         {
-            requestedSettings.Remove(channelDeviceIdKey);
+            if (addressField is null) return null;
+            requestedSettings.Remove(addressField);
             if (!TryGetAccountDeviceId(provider.ProviderKey, user.Id, out accountDeviceId))
             {
                 return null;
@@ -529,9 +526,9 @@ internal sealed class ChannelAttachmentRegistry(
                 && !string.IsNullOrWhiteSpace(plaintext))
             {
                 string credentialKey = $"channel.{registrationId}.{secretField.FieldKey}";
-                if (string.Equals(secretField.FieldKey, botTokenKey, StringComparison.Ordinal))
+                if (secretField.PrimaryCredential)
                 {
-                    await RejectDuplicateBotTokenAsync(user.Id, registrationId, plaintext, cancellationToken).ConfigureAwait(false);
+                    await RejectDuplicateBotTokenAsync(user.Id, registrationId, secretField.FieldKey, plaintext, cancellationToken).ConfigureAwait(false);
                 }
 
                 _ = await credentialResolver.SetUserAsync(user.Id, new Dictionary<string, string> { [credentialKey] = plaintext }, cancellationToken).ConfigureAwait(false);
@@ -552,9 +549,7 @@ internal sealed class ChannelAttachmentRegistry(
                 defaultTargetId = settings.GetStringNodeValue(defaultTargetIdKey)?.Trim();
             }
 
-            string[] effectiveAgentIds = string.Equals(provider.ProviderKey, "telegram", StringComparison.OrdinalIgnoreCase)
-                ? GetAccountBotAgentIds(user)
-                : GetEffectiveAgentIds(user);
+            string[] effectiveAgentIds = GetAccountBotAgentIds(user, provider.ProviderKey);
             if (string.IsNullOrWhiteSpace(defaultTargetId) || !effectiveAgentIds.Contains(defaultTargetId, StringComparer.Ordinal))
             {
                 defaultTargetType = effectiveAgentIds.Length == 0 ? null : agentTargetType;
@@ -574,24 +569,20 @@ internal sealed class ChannelAttachmentRegistry(
 
         ChannelHitlTetherMode tetherMode = ChannelHitlTetherModeExtensions.Parse(
             requestedTetherModeValue ?? settings.GetStringNodeValue(hitlTetherModeKey));
-        string previousDeviceId = settings.GetStringNodeValue(channelDeviceIdKey) ?? string.Empty;
+        string? previousDeviceId = addressField is null ? null : settings.GetStringNodeValue(addressField);
         foreach ((string key, JsonNode? value) in requestedSettings)
         {
             settings[key] = value?.DeepClone();
         }
 
-        RemoveInvalidOptionalString(settings, channelDeviceIdKey);
-        if (role != ChannelAttachmentRole.Chat)
+        if (addressField is not null)
         {
-            settings[channelDeviceIdKey] = accountDeviceId;
+            RemoveInvalidOptionalString(settings, addressField);
+            if (role != ChannelAttachmentRole.Chat) settings[addressField] = accountDeviceId;
         }
-
-        if (role != ChannelAttachmentRole.Chat
-            && (string.IsNullOrWhiteSpace(settings.GetStringNodeValue(channelDeviceIdKey))
-                || !credentialReferences.ContainsKey(botTokenKey)))
-        {
+        if (role != ChannelAttachmentRole.Chat && provider.Fields.Any(field =>
+                field.Required && IsSecretField(field) && !credentialReferences.ContainsKey(field.FieldKey)))
             return null;
-        }
 
         settings["owner_user_id"] = user.Id;
         settings["display_name"] = provider.DisplayName + " " + user.Id;
@@ -637,11 +628,12 @@ internal sealed class ChannelAttachmentRegistry(
             await RefreshAttachmentAsync(registrationId, user.Id, cancellationToken).ConfigureAwait(false);
         }
 
+        string? newDeviceId = addressField is null ? null : settings.GetStringNodeValue(addressField);
         return new ChannelSettingsUpdateResult(
             BuildUserPayload(user),
-            !string.Equals(previousDeviceId, settings.GetStringNodeValue(channelDeviceIdKey) ?? string.Empty, StringComparison.Ordinal),
+            !string.Equals(previousDeviceId, newDeviceId, StringComparison.Ordinal),
             registrationId,
-            settings.GetStringNodeValue(channelDeviceIdKey),
+            newDeviceId,
             defaultTargetType,
             defaultTargetId);
     }
@@ -756,188 +748,21 @@ internal sealed class ChannelAttachmentRegistry(
         await RefreshAttachmentAsync(attachmentId, registration.OwnerUserId, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<bool> BindExternalIdentityAsync(
-        string attachmentId,
-        string ownerUserId,
-        string externalUserId,
-        string conversationId,
-        CancellationToken cancellationToken)
+
+    public async Task<ManageAttachmentPairingResponse> ManageAttachmentPairingAsync(string ownerUserId, string providerKey, string action, CancellationToken cancellationToken)
     {
-        await RefreshAttachmentAsync(attachmentId, ownerUserId, cancellationToken).ConfigureAwait(false);
-        if (!string.Equals(externalUserId, conversationId, StringComparison.Ordinal)
-            || !TryGetRegistration(attachmentId, out GatewayChannelRegistration? registration)
-            || registration is null
-            || !registration.IsActive
-            || !string.Equals(registration.OwnerUserId, ownerUserId, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        string? existingIdentity = registration.Settings.GetStringNodeValue(channelDeviceIdKey);
-        if (!string.IsNullOrWhiteSpace(existingIdentity)
-            && !string.Equals(existingIdentity, externalUserId, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        JsonObject settings = registration.Settings.DeepClone() as JsonObject ?? [];
-        settings[channelDeviceIdKey] = externalUserId;
-        UpsertAttachmentRequest request = new()
+        string? attachmentId = ChannelAttachmentIds.Chat(providerKey, ownerUserId);
+        if (attachmentId is null) return new ManageAttachmentPairingResponse();
+        ManageAttachmentPairingResponse response = await channelHost.ManageAttachmentPairingAsync(new ManageAttachmentPairingRequest
         {
             Context = BuildContext(ownerUserId, "channels.write"),
             AttachmentId = attachmentId,
-            ProviderKey = registration.ChannelType,
-            ExpectedSchemaVersion = registration.Settings.GetStringNodeValue("schema_version") ?? registration.ChannelType + "/v1",
-        };
-        request.Settings.AddRange(ToSettingValues(settings));
-        request.CredentialReferences.AddRange(GetCredentialReferences(attachmentId).Select(static item => new AttachmentCredentialReference
-        {
-            FieldKey = item.Key,
-            CredentialKey = item.Value,
-        }));
-        _ = await channelHost.UpsertAttachmentAsync(request, cancellationToken).ConfigureAwait(false);
-        await RefreshAttachmentAsync(attachmentId, ownerUserId, cancellationToken).ConfigureAwait(false);
-        return TryResolveIdentity(attachmentId, externalUserId, conversationId, out _);
-    }
-
-    public async Task<string?> StartSlackPairingAsync(string ownerUserId, CancellationToken cancellationToken)
-    {
-        await RefreshUserAsync(ownerUserId, cancellationToken).ConfigureAwait(false);
-        string? registrationId = ChannelAttachmentIds.Chat("slack", ownerUserId);
-        if (registrationId is null || !TryGetRegistration(registrationId, out GatewayChannelRegistration? registration)
-            || registration is null || !registration.IsActive)
-        {
-            return null;
-        }
-
-        string code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
-        JsonObject settings = registration.Settings.DeepClone() as JsonObject ?? [];
-        settings["slack_pairing_code_hash"] = HashSlackPairingCode(registrationId, ownerUserId, code);
-        settings["slack_pairing_expires_at"] = DateTimeOffset.UtcNow.AddMinutes(5).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
-        settings["slack_pairing_failed_attempts"] = 0;
-        settings.Remove("slack_pairing_failure_reason");
-        settings.Remove("slack_owner_user_id");
-        settings.Remove("slack_dm_channel_id");
-        settings.Remove(channelDeviceIdKey);
-        await UpsertSettingsAsync(registration, ownerUserId, settings, cancellationToken).ConfigureAwait(false);
-        await RefreshAttachmentAsync(registrationId, ownerUserId, cancellationToken).ConfigureAwait(false);
-        return code;
-    }
-
-    public async Task<bool> CompleteSlackPairingAsync(
-        string attachmentId,
-        string ownerUserId,
-        string externalUserId,
-        string conversationId,
-        string code,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(externalUserId)
-            || code.Length != 6
-            || !code.All(char.IsAsciiDigit)
-            || !conversationId.StartsWith('D'))
-        {
-            return false;
-        }
-
-        if (!TryGetRegistration(attachmentId, out GatewayChannelRegistration? registration)
-            || registration is null || !registration.IsActive
-            || !string.Equals(registration.ChannelType, "slack", StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(registration.OwnerUserId, ownerUserId, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        string? savedHash = registration.Settings.GetStringNodeValue("slack_pairing_code_hash");
-        string? expiresAt = registration.Settings.GetStringNodeValue("slack_pairing_expires_at");
-        string? pairedOwner = registration.Settings.GetStringNodeValue("slack_owner_user_id");
-        if (!string.IsNullOrWhiteSpace(pairedOwner)) return false;
-        if (string.IsNullOrWhiteSpace(savedHash)
-            || !DateTimeOffset.TryParse(expiresAt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out DateTimeOffset expiry)
-            || expiry <= DateTimeOffset.UtcNow)
-        {
-            return false;
-        }
-
-        bool matches = CryptographicOperations.FixedTimeEquals(
-            Encoding.UTF8.GetBytes(savedHash),
-            Encoding.UTF8.GetBytes(HashSlackPairingCode(attachmentId, ownerUserId, code)));
-        if (!matches)
-        {
-            JsonObject failedSettings = registration.Settings.DeepClone() as JsonObject ?? [];
-            int failures = int.TryParse(failedSettings["slack_pairing_failed_attempts"]?.ToString(), out int count) ? count : 0;
-            failures++;
-            failedSettings["slack_pairing_failed_attempts"] = failures;
-            if (failures >= 5)
-            {
-                failedSettings.Remove("slack_pairing_code_hash");
-                failedSettings["slack_pairing_failure_reason"] = "Too many incorrect codes. Generate a new pairing code to try again.";
-            }
-            await UpsertSettingsAsync(registration, ownerUserId, failedSettings, cancellationToken).ConfigureAwait(false);
+            Action = action,
+        }, cancellationToken).ConfigureAwait(false);
+        if (action == "start" && response.Accepted)
             await RefreshAttachmentAsync(attachmentId, ownerUserId, cancellationToken).ConfigureAwait(false);
-            return false;
-        }
-
-        JsonObject settings = registration.Settings.DeepClone() as JsonObject ?? [];
-        settings["slack_owner_user_id"] = externalUserId;
-        settings["slack_dm_channel_id"] = conversationId;
-        settings.Remove(channelDeviceIdKey);
-        settings.Remove("slack_pairing_code_hash");
-        settings.Remove("slack_pairing_expires_at");
-        settings.Remove("slack_pairing_failed_attempts");
-        await UpsertSettingsAsync(registration, ownerUserId, settings, cancellationToken).ConfigureAwait(false);
-        await RefreshAttachmentAsync(attachmentId, ownerUserId, cancellationToken).ConfigureAwait(false);
-        return true;
+        return response;
     }
-
-    public Task<bool> IsSlackPairedAsync(string ownerUserId, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        string? registrationId = ChannelAttachmentIds.Chat("slack", ownerUserId);
-        bool isPaired = registrationId is not null
-            && TryGetRegistration(registrationId, out GatewayChannelRegistration? registration)
-            && registration is not null
-            && !string.IsNullOrWhiteSpace(registration.Settings.GetStringNodeValue("slack_owner_user_id"))
-            && registration.Settings.GetStringNodeValue("slack_dm_channel_id")?.StartsWith('D') == true;
-        return Task.FromResult(isPaired);
-    }
-
-    public Task<string?> GetSlackPairingFailureReasonAsync(string ownerUserId, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        string? registrationId = ChannelAttachmentIds.Chat("slack", ownerUserId);
-        string? reason = registrationId is not null
-            && TryGetRegistration(registrationId, out GatewayChannelRegistration? registration)
-            && registration is not null
-            ? registration.Settings.GetStringNodeValue("slack_pairing_failure_reason")
-            : null;
-        return Task.FromResult(reason);
-    }
-
-    private async Task UpsertSettingsAsync(GatewayChannelRegistration registration, string ownerUserId, JsonObject settings, CancellationToken cancellationToken)
-    {
-        UpsertAttachmentRequest request = new()
-        {
-            Context = BuildContext(ownerUserId, "channels.write"),
-            AttachmentId = registration.Id,
-            ProviderKey = registration.ChannelType,
-            ExpectedSchemaVersion = registration.Settings.GetStringNodeValue("schema_version") ?? registration.ChannelType + "/v1",
-        };
-        request.Settings.AddRange(ToSettingValues(settings));
-        request.CredentialReferences.AddRange(GetCredentialReferences(registration.Id).Select(static item => new AttachmentCredentialReference
-        {
-            FieldKey = item.Key,
-            CredentialKey = item.Value,
-        }));
-        UpsertAttachmentResponse result = await channelHost.UpsertAttachmentAsync(request, cancellationToken).ConfigureAwait(false);
-        if (result.ValidationStatus != ValidationStatus.Accepted)
-        {
-            throw new InvalidOperationException("Slack setup could not be saved.");
-        }
-    }
-
-    private static string HashSlackPairingCode(string registrationId, string ownerUserId, string code)
-        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{registrationId}\0{ownerUserId}\0{code}")));
 
     public ChannelHitlTetherMode GetChannelHitlTetherMode(string userId, string? sessionId)
     {
@@ -953,6 +778,30 @@ internal sealed class ChannelAttachmentRegistry(
             }
             return ChannelHitlTetherMode.Mirror;
         }
+    }
+
+    private bool TryResolveScopedRegistration(string userId, ChannelAttachmentRole role, string? subjectId,
+        out string? registrationId, out string? externalUserId)
+    {
+        lock (sync)
+        {
+            foreach (CachedAttachment cached in attachmentsById.Values)
+            {
+                if (cached.OwnerUserId == userId && ChannelOutboundDestinations.CanRoute(cached.Registration)
+                    && ChannelAttachmentIds.TryParse(cached.Registration.Id, out ChannelAttachmentIdentity identity)
+                    && identity.OwnerUserId == userId && identity.ProviderKey == cached.Registration.ChannelType
+                    && identity.Role == role && string.Equals(identity.SubjectId, subjectId, StringComparison.Ordinal))
+                {
+                    registrationId = cached.Registration.Id;
+                    externalUserId = cached.ExternalUserId;
+                    return true;
+                }
+            }
+        }
+
+        registrationId = null;
+        externalUserId = null;
+        return false;
     }
 
     private bool TryResolveActiveCached(string attachmentId, out string? registrationId, out string? externalUserId)
@@ -1006,14 +855,15 @@ internal sealed class ChannelAttachmentRegistry(
     private async Task RejectDuplicateBotTokenAsync(
         string userId,
         string registrationId,
+        string credentialField,
         string plaintext,
         CancellationToken cancellationToken)
     {
-        string ownKey = $"channel.{registrationId}.{botTokenKey}";
+        string ownKey = $"channel.{registrationId}.{credentialField}";
         IReadOnlyList<string> keys = await credentialResolver.ListUserKeysAsync(userId, cancellationToken).ConfigureAwait(false);
         string[] otherKeys = [.. keys.Where(key =>
             key.StartsWith("channel.", StringComparison.Ordinal)
-            && key.EndsWith("." + botTokenKey, StringComparison.Ordinal)
+            && key.EndsWith("." + credentialField, StringComparison.Ordinal)
             && !string.Equals(key, ownKey, StringComparison.Ordinal))];
         if (otherKeys.Length == 0)
         {
@@ -1124,7 +974,7 @@ internal sealed class ChannelAttachmentRegistry(
             return false;
         }
 
-        string? stored = registration.Settings.GetStringNodeValue(channelDeviceIdKey)?.Trim();
+        string? stored = registration.Route.ConversationId.Trim();
         if (string.IsNullOrWhiteSpace(stored))
         {
             return false;
@@ -1154,12 +1004,13 @@ internal sealed class ChannelAttachmentRegistry(
             response.Attachment.Status == AttachmentStatus.Active,
             settings,
             string.IsNullOrWhiteSpace(updatedAt) ? DateTimeOffset.UtcNow.ToString("O") : updatedAt,
-            string.IsNullOrWhiteSpace(updatedAt) ? DateTimeOffset.UtcNow.ToString("O") : updatedAt);
+            string.IsNullOrWhiteSpace(updatedAt) ? DateTimeOffset.UtcNow.ToString("O") : updatedAt)
+        {
+            Route = response.Route ?? new(),
+        };
 
         GatewayChannelTargetBinding[] bindings = BuildBindings(registration);
-        string externalUserId = string.Equals(registration.ChannelType, "slack", StringComparison.OrdinalIgnoreCase)
-            ? settings.GetStringNodeValue("slack_dm_channel_id") ?? string.Empty
-            : settings.GetStringNodeValue(channelDeviceIdKey) ?? string.Empty;
+        string externalUserId = registration.Route.ConversationId;
         CachedAttachment cached = new(
         registration,
         ownerUserId,
@@ -1235,8 +1086,7 @@ internal sealed class ChannelAttachmentRegistry(
         }
 
         string[] agentIds = identity.Role == ChannelAttachmentRole.Chat
-            && string.Equals(registration.ChannelType, "telegram", StringComparison.OrdinalIgnoreCase)
-            ? GetAccountBotAgentIds(user)
+            ? GetAccountBotAgentIds(user, registration.ChannelType)
             : GetEffectiveAgentIds(user);
 
         string? defaultTargetType = registration.Settings.GetStringNodeValue(defaultTargetTypeKey)?.Trim();
@@ -1274,9 +1124,9 @@ internal sealed class ChannelAttachmentRegistry(
             .Select(agent => agent.Id)
             .OrderBy(static item => item, StringComparer.Ordinal)];
 
-    private string[] GetAccountBotAgentIds(GatewayUser user)
+    private string[] GetAccountBotAgentIds(GatewayUser user, string providerKey)
         => [.. GetEffectiveAgentIds(user)
-            .Where(agentId => !TryResolveActiveCached(ChannelAttachmentIds.Agent("telegram", user.Id, agentId), out _, out _))];
+            .Where(agentId => !TryResolveActiveCached(ChannelAttachmentIds.Agent(providerKey, user.Id, agentId), out _, out _))];
 
     private void RemoveCachedAttachment(string attachmentId)
     {
@@ -1397,7 +1247,7 @@ internal sealed class ChannelAttachmentRegistry(
         }
     }
 
-    private static ScopedRequestContext BuildContext(string actorUserId, params string[] capabilities)
+    internal static ScopedRequestContext BuildContext(string actorUserId, params string[] capabilities)
     {
         ScopedRequestContext context = new()
         {

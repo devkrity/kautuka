@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using Grpc.Core;
 
 using Kautuka.Protos;
@@ -40,7 +42,7 @@ internal sealed partial class ChannelHostGrpcService(
         ServerCallContext context)
     {
         authorizer.Authorize(request, request.Context, nameof(ListProviders), ChannelRequestAuthorizer.Read, context);
-        return Task.FromResult(providerRegistry.BuildProviderCatalog());
+        return Task.FromResult(providerRegistry.BuildProviderCatalog(request.HasSetupOwnerDisplayName ? request.SetupOwnerDisplayName : null));
     }
 
     public override async Task StreamIngress(
@@ -421,7 +423,7 @@ internal sealed partial class ChannelHostGrpcService(
         ChannelAuthorizationResult authorization = authorizer.Authorize(first, first.Metadata.Context, nameof(UploadOutboundAsset), ChannelRequestAuthorizer.Runtime, context);
         RequireAttachmentScope(authorization, first.Metadata.Context, nameof(UploadOutboundAsset), first.Metadata.AttachmentId, requireActive: true);
         authorizer.RequireResourceScope(authorization, first.Metadata.Context, nameof(UploadOutboundAsset),
-            attachmentStore.IsConversationBound(first.Metadata.AttachmentId, first.Metadata.ConversationId),
+            attachmentStore.IsCurrentFileRecipient(first.Metadata.AttachmentId, first.Metadata.ConversationId),
             StatusCode.PermissionDenied, "conversation_not_bound_to_attachment");
         try
         {
@@ -460,6 +462,21 @@ internal sealed partial class ChannelHostGrpcService(
         }
     }
 
+    internal static bool FileAddressMatchesEnvelope(SendOutboundMessageRequest request)
+    {
+        try
+        {
+            ChannelOutboundFileAction? file = JsonSerializer.Deserialize(request.Content.PayloadJson,
+                ChannelContractsJsonContext.Default.ChannelOutboundFileAction);
+            return file is not null && file.ConversationId == request.ConversationId
+                && (file.ConversationThreadId ?? string.Empty) == request.ConversationThreadId;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     public override async Task<SendOutboundMessageResponse> SendOutboundMessage(
         SendOutboundMessageRequest request,
         ServerCallContext context)
@@ -468,7 +485,9 @@ internal sealed partial class ChannelHostGrpcService(
             request, request.Context, nameof(SendOutboundMessage), ChannelRequestAuthorizer.Runtime, context);
         RequireAttachmentScope(authorization, request.Context, nameof(SendOutboundMessage), request.AttachmentId, requireActive: true);
         authorizer.RequireResourceScope(authorization, request.Context, nameof(SendOutboundMessage),
-            attachmentStore.IsConversationBound(request.AttachmentId, request.ConversationId),
+            request.Content?.ActionType == "send_file"
+                ? FileAddressMatchesEnvelope(request) && attachmentStore.IsCurrentFileRecipient(request.AttachmentId, request.ConversationId)
+                : attachmentStore.IsConversationBound(request.AttachmentId, request.ConversationId),
             StatusCode.PermissionDenied, "conversation_not_bound_to_attachment");
         using IDisposable operationLease = resourceGovernor.AcquireRegistrationOperation(
             request.AttachmentId, nameof(SendOutboundMessage), limit: 8);
@@ -498,6 +517,13 @@ internal sealed partial class ChannelHostGrpcService(
         authorizer.MarkEffectStarted(nameof(SendOutboundMessage), authorization);
         SendOutboundMessageResponse response = request.Content?.ActionType switch
         {
+            "send_file" when !adapter.Capabilities.Files => new SendOutboundMessageResponse
+            {
+                Accepted = false,
+                DeliveryStatus = DeliveryStatus.Rejected,
+                FileFailure = FileDeliveryFailure.Unsupported,
+                Detail = "file_delivery_unsupported",
+            },
             "session_facts" => await sessionFactsExecutor.ExecuteAsync(request.AttachmentId, adapter, request, context.CancellationToken).ConfigureAwait(false),
             "queue_view" or "session_view" or "session_picker_view" => await sessionFactsExecutor.ExecuteLegacyViewAsync(
                 request.AttachmentId, adapter, request, context.CancellationToken).ConfigureAwait(false),
@@ -505,7 +531,11 @@ internal sealed partial class ChannelHostGrpcService(
                 request.AttachmentId, adapter, request, context.CancellationToken).ConfigureAwait(false),
             _ => await adapter.SendOutboundMessageAsync(request.AttachmentId, request, context.CancellationToken).ConfigureAwait(false),
         };
-        authorizer.StoreResponse(nameof(SendOutboundMessage), authorization, response);
+        if (request.Content?.ActionType == "send_file" && !response.Accepted
+            && response.DeliveryStatus == DeliveryStatus.RetryableFailure && response.FileFailure == FileDeliveryFailure.NotSent)
+            authorizer.ReleaseRejectedFileDelivery(authorization);
+        else
+            authorizer.StoreResponse(nameof(SendOutboundMessage), authorization, response);
         return response;
     }
 

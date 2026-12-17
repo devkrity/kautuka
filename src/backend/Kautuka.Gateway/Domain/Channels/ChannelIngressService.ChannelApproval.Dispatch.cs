@@ -38,6 +38,10 @@ internal sealed partial class ChannelIngressService
             return new ChannelInteractionDispatchResult(false, invalidPayloadStatus, "chat_id is required.");
         }
 
+        if (registration.Route.PairedDirectMessage
+            && !ChannelOutboundDestinations.IsOwnerOnlyMirror(registration, chatId, registration.OwnerUserId))
+            return new ChannelInteractionDispatchResult(false, invalidPayloadStatus, "The recipient is not the linked owner.");
+
         string? threadId = payload.GetNullableStringProperty("message_thread_id")
             ?? payload.GetNullableStringProperty("messageThreadId");
         string? userId = payload.GetNullableStringProperty("user_id")

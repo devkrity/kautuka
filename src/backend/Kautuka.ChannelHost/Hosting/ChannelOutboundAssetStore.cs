@@ -81,7 +81,7 @@ internal sealed class ChannelOutboundAssetStore
         }
     }
 
-    public ChannelOutboundAssetLease? OpenAvailable(string uploadId, string attachmentId, string conversationId)
+    public ChannelOutboundAssetLease? OpenAvailable(string uploadId, string attachmentId, string conversationId, string? conversationThreadId = null)
     {
         Cleanup(DateTimeOffset.UtcNow);
         using SqliteConnection connection = database.OpenConnection();
@@ -92,11 +92,12 @@ internal sealed class ChannelOutboundAssetStore
             claim.CommandText = """
                 UPDATE channel_outbound_assets SET state='DELIVERING'
                 WHERE upload_id=$upload AND attachment_id=$attachment AND conversation_id=$conversation
-                  AND state='AVAILABLE' AND expires_at_utc>$now
+                  AND conversation_thread_id=$thread AND state='AVAILABLE' AND expires_at_utc>$now
                 """;
             claim.Parameters.AddWithValue("$upload", uploadId);
             claim.Parameters.AddWithValue("$attachment", attachmentId);
             claim.Parameters.AddWithValue("$conversation", conversationId);
+            claim.Parameters.AddWithValue("$thread", conversationThreadId ?? string.Empty);
             claim.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
             if (claim.ExecuteNonQuery() != 1) return null;
         }
@@ -126,6 +127,10 @@ internal sealed class ChannelOutboundAssetStore
         transaction.Commit();
         return lease;
     }
+
+    // A timeout after issuing the provider's publish request is ambiguous and must
+    // leave DELIVERING intact. Only reopen after a known non-publication.
+    public void ReleaseForRetry(string uploadId) => _ = UpdateStateAndGetPath(uploadId, "AVAILABLE");
 
     public void MarkConsumed(string uploadId)
     {

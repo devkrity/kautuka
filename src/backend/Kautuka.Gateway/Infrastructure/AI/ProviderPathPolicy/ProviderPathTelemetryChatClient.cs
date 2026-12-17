@@ -139,7 +139,7 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
             effectiveOptions = relaxedOptions;
         }
 
-        var reasoningBuffer = new StringBuilder();
+        int reasoningLength = 0;
         var textBuffer = new StringBuilder();
         bool gotText = false;
         bool gotToolCall = false;
@@ -172,8 +172,7 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
             {
                 if (content is TextReasoningContent reasoning && !string.IsNullOrWhiteSpace(reasoning.Text))
                 {
-                    if (reasoningBuffer.Length > 0) reasoningBuffer.Append('\n');
-                    reasoningBuffer.Append(reasoning.Text);
+                    reasoningLength += reasoning.Text.Length;
                     continue;
                 }
 
@@ -196,7 +195,7 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
                 await store.RecordNativeToolSuccessAsync(pathKey, cancellationToken).ConfigureAwait(false);
         }
 
-        bool hadReasoning = reasoningBuffer.Length > 0;
+        bool hadReasoning = reasoningLength > 0;
 
         if (!hadReasoning && gotText && textBuffer.Length > 0 && IsAllTaggedReasoning(textBuffer.ToString()))
         {
@@ -208,16 +207,9 @@ internal sealed partial class ProviderPathTelemetryChatClient : DelegatingChatCl
         {
             await store.RecordReasoningOnlyAsync(pathKey, cancellationToken).ConfigureAwait(false);
 
-            if (mode.ReasoningMode == ReasoningCompatibilityMode.PromoteReasoningWhenEmpty)
-            {
-                string promoted = reasoningBuffer.ToString();
-                ProviderPathTelemetryChatClientLog.PromotingReasoningOnlyOutput(logger, promoted.Length, pathStoreKey);
-
-                yield return new ChatResponseUpdate
-                {
-                    Contents = [new TextContent(promoted)],
-                };
-            }
+            // Streamed reasoning was already sent on its own channel. An empty
+            // reply must not train the next turn to repeat it as assistant text.
+            ProviderPathTelemetryChatClientLog.ReasoningOnlyOutput(logger, reasoningLength, pathStoreKey);
         }
     }
 

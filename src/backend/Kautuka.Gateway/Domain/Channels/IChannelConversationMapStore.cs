@@ -2,7 +2,6 @@ namespace Kautuka.Gateway.Domain.Channels;
 
 internal interface IChannelConversationMapStore
 {
-    private static readonly string[] supportedChannelTypes = ["telegram", "slack"];
     ChannelConversationMapEntry GetOrCreatePermanentTopic(
         string channelType,
         string registrationId,
@@ -31,7 +30,7 @@ internal interface IChannelConversationMapStore
     ChannelConversationMapEntry? TryResolveBySession(string sessionId, string channelType);
 
     IReadOnlyList<ChannelConversationMapEntry> ListBySession(string sessionId)
-        => supportedChannelTypes.Select(type => TryResolveBySession(sessionId, type)).OfType<ChannelConversationMapEntry>().ToArray();
+        => [.. ListAll().Where(entry => entry.SessionId == sessionId)];
 
     ChannelConversationMapEntry? TryResolveLatestByRegistration(string channelType, string registrationId);
 

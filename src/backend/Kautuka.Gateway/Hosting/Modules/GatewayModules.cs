@@ -326,6 +326,7 @@ internal static class GatewayChannelsModule
         services.AddSingleton<IChannelIngressService>(static services => services.GetRequiredService<ChannelIngressService>());
         services.AddSingleton<ISessionTurnProjection>(static services => services.GetRequiredService<ChannelIngressService>());
         services.AddSingleton<IChannelRegistrationProvisioningService, ChannelRegistrationProvisioningService>();
+        services.AddSingleton<ChannelFileDelivery>();
         services.AddSingleton<IChannelOutboundAssetUploadService, ChannelOutboundAssetUploadService>();
         services.AddSingleton<IChannelInteractionTransportUpdater, ChannelInteractionTransportUpdater>();
         services.AddHostedService<ChannelHostOutboxWorker>();

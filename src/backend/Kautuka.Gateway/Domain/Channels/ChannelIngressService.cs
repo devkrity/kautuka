@@ -22,6 +22,7 @@ internal sealed class ChannelIngressInfrastructure(
     IChannelOutboxStore outboxStore,
     IChannelOutboundMessagePublisher outboundMessagePublisher,
     IConversationAssetStore assetStore,
+    IChannelOutboundAssetUploadService fileUploads,
     IChannelHostGrpcService channelHost,
     IGatewayApprovalStore approvalStore,
     IApprovalResolutionService approvalResolutionService,
@@ -34,6 +35,7 @@ internal sealed class ChannelIngressInfrastructure(
     public IChannelOutboxStore OutboxStore { get; } = outboxStore;
     public IChannelOutboundMessagePublisher OutboundMessagePublisher { get; } = outboundMessagePublisher;
     public IConversationAssetStore AssetStore { get; } = assetStore;
+    public IChannelOutboundAssetUploadService FileUploads { get; } = fileUploads;
     public IChannelHostGrpcService ChannelHost { get; } = channelHost;
     public IGatewayApprovalStore ApprovalStore { get; } = approvalStore;
     public IApprovalResolutionService ApprovalResolutionService { get; } = approvalResolutionService;
@@ -80,6 +82,7 @@ internal sealed partial class ChannelIngressService : IChannelIngressService, IS
     private readonly IChannelOutboxStore outboxStore;
     private readonly IChannelOutboundMessagePublisher outboundMessagePublisher;
     private readonly IConversationAssetStore assetStore;
+    private readonly IChannelOutboundAssetUploadService fileUploads;
     private readonly IChannelHostGrpcService channelHost;
     private readonly IGatewayApprovalStore approvalStore;
     private readonly IThreadCommandService threadCommands;
@@ -118,6 +121,7 @@ internal sealed partial class ChannelIngressService : IChannelIngressService, IS
         outboxStore = infrastructure.OutboxStore;
         outboundMessagePublisher = infrastructure.OutboundMessagePublisher;
         assetStore = infrastructure.AssetStore;
+        fileUploads = infrastructure.FileUploads;
         channelHost = infrastructure.ChannelHost;
         approvalStore = infrastructure.ApprovalStore;
         threadCommands = infrastructure.ThreadCommands;
@@ -163,6 +167,7 @@ internal sealed partial class ChannelIngressService : IChannelIngressService, IS
 
         if (registration is null
             || !registration.IsActive
+            || registration.OwnerUserId != evt.OwnerUserId
             || !string.Equals(registration.ChannelType, evt.ChannelType, StringComparison.OrdinalIgnoreCase))
         {
             return new ChannelIngressResult(false, "registration_not_found", "Active Channel registration was not found.");
@@ -174,19 +179,13 @@ internal sealed partial class ChannelIngressService : IChannelIngressService, IS
             return new ChannelIngressResult(false, "unsupported_event", "Inbound event payload was not recognized.");
         }
 
-        if (string.Equals(registration.ChannelType, "slack", StringComparison.OrdinalIgnoreCase))
+        if (registration.Route.PairedDirectMessage
+            && !ChannelOutboundDestinations.MatchesRecipient(registration, envelope.ChatId, envelope.ExternalUserId))
         {
-            string? ownerSlackUserId = registration.Settings.GetStringNodeValue("slack_owner_user_id");
-            string? ownerDmChannelId = registration.Settings.GetStringNodeValue("slack_dm_channel_id");
-            if (!string.IsNullOrWhiteSpace(ownerSlackUserId)
-                && (!string.Equals(envelope.ChatId, ownerDmChannelId, StringComparison.Ordinal)
-                    || !string.Equals(envelope.ExternalUserId, ownerSlackUserId, StringComparison.Ordinal)))
-            {
-                if (envelope.IsCallback)
-                    await AnswerChannelCallbackAsync(registration, envelope.CallbackQueryId,
-                        "This Kautuka assistant is private.", cancellationToken).ConfigureAwait(false);
-                return new ChannelIngressResult(false, "slack_not_owner_dm", "Slack is restricted to the linked owner's direct message.");
-            }
+            if (envelope.IsCallback)
+                await AnswerChannelCallbackAsync(registration, envelope.CallbackQueryId,
+                    "This Kautuka assistant is private.", cancellationToken).ConfigureAwait(false);
+            return new ChannelIngressResult(false, $"{registration.ChannelType}_not_owner_dm", "This chat is restricted to the linked owner's direct message.");
         }
 
         try
@@ -211,28 +210,6 @@ internal sealed partial class ChannelIngressService : IChannelIngressService, IS
         if (duplicateResult is not null)
         {
             return duplicateResult;
-        }
-
-        if (string.Equals(registration.ChannelType, "slack", StringComparison.OrdinalIgnoreCase)
-            && envelope.ChatId.StartsWith('D')
-            && await attachmentRegistry.CompleteSlackPairingAsync(
-                registrationId,
-                registration.OwnerUserId,
-                envelope.ExternalUserId,
-                envelope.ChatId,
-                envelope.MessageText.Trim(),
-                cancellationToken).ConfigureAwait(false))
-        {
-            string providerDisplayName = registration.ChannelType.ToUpperInvariant() switch
-            {
-                "SLACK" => "Slack",
-                "TELEGRAM" => "Telegram",
-                _ => registration.ChannelType,
-            };
-            await outboundMessagePublisher.PublishTextMessageAsync(
-                new ChannelOutboundTextMessage(registration.ChannelType, registrationId, envelope.ChatId, envelope.MessageThreadId, $"Your {providerDisplayName} account is linked to Kautuka. You can send messages here now."),
-                cancellationToken).ConfigureAwait(false);
-            return new ChannelIngressResult(true, $"{registration.ChannelType}_account_paired", $"{providerDisplayName} account pairing completed.");
         }
 
         GatewayChannelIdentityLink? identity = ResolveChannelIdentity(registrationId, envelope);
@@ -521,7 +498,7 @@ internal sealed partial class ChannelIngressService : IChannelIngressService, IS
                 conversationMap.SessionId ?? string.Empty,
                 identity.UserId,
                 cancellationToken,
-                registration.ChannelType).ConfigureAwait(false);
+                ChannelOriginator(registration)).ConfigureAwait(false);
 
             ChannelConversationMapEntry? attachedMap = envelope.ReplySourceMessageId is not null
                 ? conversationMap with { SessionId = session.Id } : conversationMapStore.AttachSession(
@@ -573,7 +550,7 @@ internal sealed partial class ChannelIngressService : IChannelIngressService, IS
         if (admissionOnly && string.IsNullOrWhiteSpace(resolvedConversationMap.SessionId))
         {
             GatewaySession session = await sessionLifecycleService.EnsureSessionAsync(targetBinding.TargetType, targetBinding.TargetId,
-                string.Empty, identity.UserId, cancellationToken, registration.ChannelType).ConfigureAwait(false);
+                string.Empty, identity.UserId, cancellationToken, ChannelOriginator(registration)).ConfigureAwait(false);
             ChannelConversationMapEntry map = conversationMapStore.AttachSession(resolvedConversationMap.Id, session.Id)
                 ?? resolvedConversationMap with { SessionId = session.Id };
             context = context with { ConversationMap = map };
@@ -626,7 +603,7 @@ internal sealed partial class ChannelIngressService : IChannelIngressService, IS
 
         try
         {
-            await foreach (NaradPersistedEvent evt in chatGatewayService.StreamChatAsync(context.Request, cancellationToken: cancellationToken).ConfigureAwait(false))
+            await foreach (NaradPersistedEvent evt in chatGatewayService.StreamChatAsync(context.Request, new AgentRequestContext(Channel: new ChannelExecutionContext(context.Registration.ChannelType, context.Registration.Route.ProviderDisplayName)), cancellationToken: cancellationToken).ConfigureAwait(false))
             {
                 ChannelIngressResult? streamResult = await HandleChannelChatStreamEventAsync(
                     context,

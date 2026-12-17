@@ -36,6 +36,8 @@ public sealed class ChannelProviderProvisioningTests
         Assert.DoesNotContain("xapp-test", response.Detail, StringComparison.Ordinal);
         Assert.Contains(fixture.Http.Requests, request => request.RequestUri?.AbsolutePath == "/api/apps.connections.open");
 
+        string code = fixture.Attachments.ManageSlackPairing("slack-1", true).Code;
+        Assert.True(fixture.Attachments.CompleteSlackPairing("slack-1", "user-1", "U_OWNER", "D1", code, "test"));
         byte[] file = "scope-verified file"u8.ToArray();
         ChannelOutboundAssetUploadResult uploaded = await fixture.OutboundAssets.ReceiveAsync(new UploadOutboundAssetMetadata
         {
@@ -51,7 +53,7 @@ public sealed class ChannelProviderProvisioningTests
         }, SingleChunk(file), CancellationToken.None);
         fixture.Http.Enqueue(HttpStatusCode.OK, "{\"ok\":true,\"upload_url\":\"https://files.slack.com/upload\",\"file_id\":\"F1\"}");
         fixture.Http.Enqueue(HttpStatusCode.OK, "{}");
-        fixture.Http.Enqueue(HttpStatusCode.OK, "{\"ok\":true}");
+        fixture.Http.Enqueue(HttpStatusCode.OK, """{"ok":true,"files":[{"id":"F1"}]}""");
         SendOutboundMessageResponse fileResponse = await worker.SendOutboundMessageAsync("slack-1", new SendOutboundMessageRequest
         {
             Content = new OutboundContentEnvelope
@@ -248,7 +250,6 @@ public sealed class ChannelProviderProvisioningTests
                 CredentialReferences = { credentials.Select(item => new AttachmentCredentialReference { FieldKey = item.Key, CredentialKey = "test." + item.Key }) },
             };
             request.Settings.Add(new AttachmentSettingValue { FieldKey = "owner_user_id", StringValue = ownerUserId });
-            if (provider == "slack") request.Settings.Add(new AttachmentSettingValue { FieldKey = "slack_dm_channel_id", StringValue = "D1" });
             UpsertAttachmentResponse response = Attachments.UpsertAttachment(request);
             RuntimeCredentials.Replace(response.Attachment.AttachmentId,
                 [.. credentials.Select(item => new RuntimeCredentialValue { FieldKey = item.Key, SecretValue = item.Value })]);

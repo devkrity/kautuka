@@ -36,6 +36,7 @@ internal sealed partial class AgentChatService
         public required CancellationTokenSource StopSignal { get; init; }
         public bool SuppressToolFailureAssistantOutput { get; set; }
         public bool HasDeliveredToolFile { get; set; }
+        public bool HasDeliveredToolView { get; set; }
         public bool ApprovalPauseCommitted { get; set; }
     }
 

@@ -159,6 +159,11 @@ internal sealed class AgentRuntimeFactory(
                 && state?.Sessions.TryGetValue(sessionId, out GatewaySession? sourceSession) == true)
                 savedSource = sourceSession.Messages.LastOrDefault(message => message.Role == "user" && !message.Internal)?.Source;
             string source = !string.IsNullOrWhiteSpace(savedSource) ? savedSource : isContinuationResume ? "unknown" : executionSource ?? "web";
+            // Older prompt snapshots persisted the provider id as their presentation source.
+            // Resolve only against current provider metadata; unknown archived sources stay automated.
+            bool historicChannel = isContinuationResume && (serviceProvider.GetService<Kautuka.Gateway.Domain.Channels.IChannelAttachmentRegistry>()
+                ?.GetActiveChatRegistrations(userId ?? string.Empty).Any(registration => string.Equals(registration.ChannelType, source, StringComparison.OrdinalIgnoreCase)) == true);
+            string promptSource = historicChannel ? "channel" : source;
             string zone = RegionalSettings.EffectiveZone(settingsStore, userId, config.System.TimeZone);
             EffectiveRuntimeGrounding runtimeGrounding = HelperPromptComposer.Grounding(config.System.Locale, zone, clock ?? TimeProvider.System, copy);
             string memoryContext = resumedBehavior?.PromptSnapshot?.Notes ?? resumedBehavior?.MemoryContext ?? memoryContextBuilder.Build(memoryFacts);
@@ -174,6 +179,14 @@ internal sealed class AgentRuntimeFactory(
                 providerDef.Type,
                 invocation.AllowMultipleToolCalls);
             EffectiveSamplingPolicy samplingPolicy = resumedBehavior?.SamplingPolicy ?? samplingPolicyResolver.Resolve(ReadPersonaTemperature(personaProfile));
+            bool nativeOllama = string.Equals(providerDef.Type, "ollama", StringComparison.OrdinalIgnoreCase);
+            // Keep the original run's choice across approvals, including pre-setting snapshots.
+            if (nativeOllama && resumedBehavior is null && !isContinuationResume
+                && modelDef.Settings.TryGetValue("disableThinking", out object? disableThinking)
+                && disableThinking is true or JsonElement { ValueKind: JsonValueKind.True })
+            {
+                samplingPolicy = samplingPolicy with { DisableThinking = true };
+            }
 
             AgentToolContext toolContext = WorkspaceTooling.BuildAgentToolContext(
                 workspaceTool, agentDef, agentId, sessionId, userId, stageTransitionId, effectiveSkillManifest: effectiveSkillManifest)
@@ -218,12 +231,15 @@ internal sealed class AgentRuntimeFactory(
             foreach (string key in new[] { "person", "automated_person", "time", "unknown_time" })
                 dynamicTemplates[key] = copy.ToJson()[key]?.DeepClone();
             var snapshot = new HelperPromptSnapshot(1, baseInstructions, memoryContext, source, dynamicTemplates);
-            string suffix = HelperPromptComposer.Suffix(copy, memoryContext, person, source, runtimeGrounding);
+            string suffix = HelperPromptComposer.Suffix(copy, memoryContext, person, promptSource, runtimeGrounding);
             var chatOptions = new ChatOptions
             {
                 Instructions = baseInstructions,
                 Temperature = samplingPolicy.Temperature,
                 TopP = samplingPolicy.TopP,
+                Reasoning = nativeOllama && samplingPolicy.DisableThinking
+                    ? new ReasoningOptions { Effort = ReasoningEffort.None }
+                    : null,
             };
             if (tools.Count > 0)
             {
@@ -326,7 +342,7 @@ internal sealed class AgentRuntimeFactory(
                 SkillAdvertisingContext = null,
                 ScopeContractContext = null,
                 MemoryContext = null,
-                SystemContextSections = [new("runContext", HelperPromptComposer.Suffix(copy, "", person, source, runtimeGrounding))],
+                SystemContextSections = [new("runContext", HelperPromptComposer.Suffix(copy, "", person, promptSource, runtimeGrounding))],
                 PromptSnapshot = snapshot,
             };
             KautukaAgentSession.BindWorkspace(

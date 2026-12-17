@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Kautuka.Gateway.Domain.Execution;
@@ -69,6 +70,25 @@ internal sealed partial class ChannelIngressService
         {
             ChannelUiAction? action = queueViews.ReadAction(envelope.MessageText[3..], identity.UserId,
                 scope, envelope.ChatId, topic);
+            if (action is { Kind: ChannelFileDelivery.RetryKind })
+            {
+                var file = JsonSerializer.Deserialize(action.Value, ChannelContractsJsonContext.Default.ChannelOutboundFileAction);
+                bool queued = false;
+                if (file is { AssetId.Length: > 0 } && file.SessionId == action.SessionId
+                    && file.ConversationId == envelope.ChatId && file.ConversationThreadId == topic
+                    && identity.UserId == registration.OwnerUserId && identity.ExternalUserId == envelope.ExternalUserId
+                    && ChannelOutboundDestinations.MatchesRecipient(registration, envelope.ChatId, identity.ExternalUserId)
+                    && sessionStore.TryGetSession(action.SessionId, out GatewaySession? current)
+                    && current is { ArchivedAt: null } && current.OwnerUserId == identity.UserId)
+                {
+                    queued = await ChannelFileDelivery.QueueAsync(outboxStore, state, assetStore, fileUploads, registration,
+                        action.SessionId, file.AssetId, file.ConversationId, topic, file.ViewId, envelope.MessageText[3..], cancellationToken, ownerRequested: true)
+                        .ConfigureAwait(false);
+                }
+                string status = queued ? "File delivery queued." : "This file could not be queued. Please check Kautuka.";
+                await AnswerChannelCallbackAsync(registration, envelope.CallbackQueryId, status, cancellationToken).ConfigureAwait(false);
+                return new ChannelIngressResult(queued, queued ? "file_retry_queued" : "file_retry_unavailable", status);
+            }
             GatewaySession? session = null;
             if (action is not null && action.Kind is "remove" or "clear"
                 && sessionStore.TryGetSession(action.SessionId, out GatewaySession? candidate)

@@ -229,12 +229,13 @@ internal sealed class ChannelResourceGovernor
     }
 
     private static bool IsMutation(string method) => method is
-        "UpsertAttachment" or "ProvisionAttachment" or "DeactivateAttachment" or
+        "ManageAttachmentPairing" or "UpsertAttachment" or "ProvisionAttachment" or "DeactivateAttachment" or
         "TransitionAttachmentLifecycle" or "SetRuntimeCredentials" or "SendOutboundMessage" or
         "UploadOutboundAsset" or "AcknowledgeIngress";
 
     private static (string? Registration, string? Conversation) ResourceKeys(IMessage request) => request switch
     {
+        ManageAttachmentPairingRequest value => (value.AttachmentId, null),
         GetAttachmentRequest value => (value.AttachmentId, null),
         GetAttachmentSchemaRequest value => (value.AttachmentId, null),
         UpsertAttachmentRequest value => (value.AttachmentId, null),

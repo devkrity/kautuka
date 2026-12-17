@@ -161,7 +161,7 @@ internal sealed partial class ChannelIngressService
                     : new ChannelIngressResult(false, "delivery_failed", "Failed to deliver no-target response.");
             }
 
-            GatewaySession newSession = await sessionLifecycleService.CreateSessionAsync(newBinding.TargetType, newBinding.TargetId, registration.OwnerUserId, cancellationToken, registration.ChannelType).ConfigureAwait(false);
+            GatewaySession newSession = await sessionLifecycleService.CreateSessionAsync(newBinding.TargetType, newBinding.TargetId, registration.OwnerUserId, cancellationToken, ChannelOriginator(registration)).ConfigureAwait(false);
             BindChannelConversationToSession(
                 registrationId,
                 newBinding.TargetType,

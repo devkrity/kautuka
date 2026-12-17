@@ -47,7 +47,7 @@ export const ProviderCard: React.FC<{
       <CardContent className="space-y-1 pt-0 text-sm text-muted-foreground">
         <p>Base URL: {String(provider.settings?.base_url ?? '') || 'n/a'}</p>
         <p>API key: {provider.hasApiKey ? 'set' : 'not set'}</p>
-        <p>HTTP timeout: {String(provider.settings?.http_timeout_seconds ?? '30')} seconds</p>
+        <p>HTTP timeout: {provider.settings?.http_timeout_seconds != null ? `${provider.settings.http_timeout_seconds} seconds` : 'Provider default'}</p>
       </CardContent>
     </Card>
   );

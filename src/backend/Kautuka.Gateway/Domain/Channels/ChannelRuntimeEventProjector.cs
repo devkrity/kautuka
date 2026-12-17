@@ -2,12 +2,9 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-using Kautuka.Gateway.Domain.AgentFiles;
 using Kautuka.Gateway.Domain.Assets;
 using Kautuka.Gateway.Domain.Execution;
-using Kautuka.Gateway.Domain.Sandbox;
 using Kautuka.Gateway.Domain.Stores;
-using Kautuka.Protos;
 
 using Narad.Contracts;
 
@@ -46,7 +43,6 @@ internal sealed partial class ChannelRuntimeEventProjector(
     GatewayState state,
     IGatewaySessionStore sessionStore,
     IConversationAssetStore? assets = null,
-    IWorkspaceRuntimeTool? workspace = null,
     IChannelOutboundAssetUploadService? assetUploads = null,
     IGatewaySettingsStore? settings = null) : IChannelRuntimeEventProjector, IRuntimeEventPublicationObserver
 {
@@ -165,8 +161,7 @@ internal sealed partial class ChannelRuntimeEventProjector(
             }
         }
 
-        bool slackPrivateDm = string.Equals(registration.ChannelType, "slack", StringComparison.OrdinalIgnoreCase);
-        string? conversationId = slackPrivateDm
+        string? conversationId = registration.Route.PairedDirectMessage
             ? configuredChatId
             : map?.ProviderConversationId ?? (string.IsNullOrWhiteSpace(configuredChatId) ? null : configuredChatId);
         if (string.IsNullOrWhiteSpace(conversationId))
@@ -188,7 +183,7 @@ internal sealed partial class ChannelRuntimeEventProjector(
             return;
         }
 
-        string? outboundThreadId = slackPrivateDm
+        string? outboundThreadId = registration.Route.PairedDirectMessage
             ? null
             : map is null
             ? ChannelThreadRouting.OutboundTopic(registration, conversationId, null, "agent", eventAgentId ?? string.Empty)
@@ -206,7 +201,7 @@ internal sealed partial class ChannelRuntimeEventProjector(
 
         if (isView)
         {
-            await EnqueueViewAsync(persistedEvent, registration, conversationId, outboundThreadId, eventAgentId, cancellationToken).ConfigureAwait(false);
+            await EnqueueViewAsync(persistedEvent, registration, conversationId, outboundThreadId, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -230,7 +225,7 @@ internal sealed partial class ChannelRuntimeEventProjector(
         string sessionId,
         CancellationToken cancellationToken)
     {
-        if (attachments.TryResolveIdentity(registration.Id, conversationId, conversationId, out GatewayChannelIdentityLink? identity)
+        if (attachments.TryResolveIdentity(registration.Id, registration.Route.ExternalUserId, conversationId, out GatewayChannelIdentityLink? identity)
             && identity is not null)
         {
             string selected = $"agent:{targetId}";
@@ -269,20 +264,18 @@ internal sealed partial class ChannelRuntimeEventProjector(
         }
 
         GatewayChannelTargetBinding? defaultBinding = attachments.GetDefaultBinding(registration.Id);
-        if (string.Equals(registration.ChannelType, "slack", StringComparison.OrdinalIgnoreCase))
+        if (registration.Route.PairedDirectMessage)
         {
-            conversationId = registration.Settings.GetStringNodeValue("slack_dm_channel_id") ?? string.Empty;
-            conversationThreadId = null;
-            if (!conversationId.StartsWith('D')) return;
+            conversationId = registration.Route.ConversationId;
+            if (!ChannelOutboundDestinations.IsOwnerOnlyMirror(registration, conversationId, registration.OwnerUserId)) return;
         }
         ChannelConversationMapEntry? boundMap = conversationMapStore.TryResolveBySession(persistedEvent.SessionId, registration.ChannelType);
         if (boundMap is not null && !string.Equals(boundMap.RegistrationId, registration.Id, StringComparison.Ordinal)) boundMap = null;
         string? surfaceAgentId = boundMap?.TargetId
             ?? NaradPersistedEventReader.String(persistedEvent, "agentId") ?? defaultBinding?.TargetId;
-        bool slackPrivateDm = string.Equals(registration.ChannelType, "slack", StringComparison.OrdinalIgnoreCase);
-        string? providerTopic = slackPrivateDm ? null : ChannelThreadRouting.ProviderTopic(conversationId, conversationThreadId)
+        string? providerTopic = ChannelThreadRouting.ProviderTopic(conversationId, conversationThreadId)
             ?? ChannelThreadRouting.ProviderTopic(conversationId, boundMap?.ProviderThreadId);
-        conversationThreadId = slackPrivateDm ? null : ChannelThreadRouting.OutboundTopic(registration, conversationId, providerTopic,
+        conversationThreadId = registration.Route.PairedDirectMessage ? null : ChannelThreadRouting.OutboundTopic(registration, conversationId, providerTopic,
             boundMap?.TargetType ?? "agent", surfaceAgentId ?? string.Empty);
         if (!string.IsNullOrWhiteSpace(surfaceAgentId)
             && !string.IsNullOrWhiteSpace(boundMap?.TargetId)
@@ -380,7 +373,6 @@ internal sealed partial class ChannelRuntimeEventProjector(
         GatewayChannelRegistration registration,
         string conversationId,
         string? conversationThreadId,
-        string? agentId,
         CancellationToken cancellationToken)
     {
         if (!projectedEventIds.TryAdd($"{registration.Id}:{persistedEvent.EventId}", 0))
@@ -401,8 +393,8 @@ internal sealed partial class ChannelRuntimeEventProjector(
             ? titleElement.GetString() ?? "Update"
             : "Update";
         var lines = new List<string>();
-        var buttons = new List<ChannelInlineKeyboardButton>();
-        var files = new List<(string Name, string MediaType, string Path)>();
+        var buttons = new List<ChannelSemanticAction>();
+        var files = new HashSet<string>(StringComparer.Ordinal);
         if (model.TryGetProperty("blocks", out JsonElement blocks) && blocks.ValueKind == JsonValueKind.Array)
         {
             foreach (JsonElement block in blocks.EnumerateArray())
@@ -443,20 +435,17 @@ internal sealed partial class ChannelRuntimeEventProjector(
                         lines.Add(body);
                     }
                 }
-                else if (type == "file" && block.TryGetProperty("name", out JsonElement nameElement))
+                else if (type == "file" && ReadBlockString(block, "role") != "source")
                 {
-                    string fileName = nameElement.GetString() ?? "file";
-                    lines.Add(fileName);
-                    bool unavailable = block.TryGetProperty("unavailable", out JsonElement unavailableElement) && unavailableElement.ValueKind == JsonValueKind.True;
-                    if (!unavailable
-                        && block.TryGetProperty("path", out JsonElement pathElement)
-                        && pathElement.GetString() is string relativePath
-                        && relativePath.StartsWith("view-files/", StringComparison.Ordinal))
+                    if (block.TryGetProperty("unavailable", out JsonElement unavailable) && unavailable.ValueKind == JsonValueKind.True)
                     {
-                        string mediaType = block.TryGetProperty("mediaType", out JsonElement mediaElement)
-                            ? mediaElement.GetString() ?? "application/octet-stream"
-                            : "application/octet-stream";
-                        files.Add((fileName, mediaType, relativePath));
+                        lines.Add(ChannelFileDelivery.FailureNotice);
+                    }
+                    else if (ReadBlockString(block, "path").StartsWith("view-files/", StringComparison.Ordinal))
+                    {
+                        string assetId = ReadBlockString(block, "assetId");
+                        if (!string.IsNullOrWhiteSpace(assetId)) files.Add(assetId);
+                        else lines.Add(ChannelFileDelivery.FailureNotice);
                     }
                 }
                 else if (type == "actions" && block.TryGetProperty("items", out JsonElement items) && items.ValueKind == JsonValueKind.Array)
@@ -471,10 +460,7 @@ internal sealed partial class ChannelRuntimeEventProjector(
                         }
 
                         string callback = $"v:{viewId}:{actionName}";
-                        if (callback.Length <= 64)
-                        {
-                            buttons.Add(new ChannelInlineKeyboardButton(actionLabel, callback));
-                        }
+                        buttons.Add(new ChannelSemanticAction(actionName, ChannelSemanticActionTypes.Button, actionLabel, callback));
                     }
                 }
             }
@@ -487,12 +473,12 @@ internal sealed partial class ChannelRuntimeEventProjector(
         }
 
         string? threadId = NormalizeOutboundThreadId(conversationId, conversationThreadId);
-        if (buttons.Any(static button => button.CallbackData.EndsWith(":reply", StringComparison.OrdinalIgnoreCase)))
+        if (buttons.Any(static button => button.CallbackToken.EndsWith(":reply", StringComparison.OrdinalIgnoreCase)))
         {
             new ChannelPromptAnchorStore(state.Database).SaveViewSession(
                 registration, conversationId, threadId, viewId, persistedEvent.SessionId);
         }
-        if (buttons.Count == 0)
+        if (buttons.Count == 0 && (lines.Count > 0 || files.Count == 0))
         {
             outboxStore.Enqueue(
                 registration.ChannelType,
@@ -503,80 +489,27 @@ internal sealed partial class ChannelRuntimeEventProjector(
                 runId: persistedEvent.RootRunId,
                 ownerUserId: registration.OwnerUserId);
         }
-        else
+        else if (buttons.Count > 0)
         {
             outboxStore.Enqueue(
                 registration.ChannelType,
                 registration.Id,
-                "send_inline_keyboard",
+                "send_semantic_message",
                 JsonSerializer.Serialize(
-                    new ChannelInlineKeyboardAction(conversationId, threadId, textBody, [new ChannelInlineKeyboardRow(buttons)]),
-                    ChannelContractsJsonContext.Default.ChannelInlineKeyboardAction),
+                    new ChannelSemanticMessageAction(conversationId, threadId, new ChannelSemanticMessageDocument(
+                        ChannelSemanticContractVersions.MessageDocument, "view", null, textBody,
+                        [new(ChannelSemanticBlockTypes.Section, Text: textBody), new(ChannelSemanticBlockTypes.Actions, Actions: buttons)])),
+                    ChannelContractsJsonContext.Default.ChannelSemanticMessageAction),
                 availableAtUtc: null,
                 runId: persistedEvent.RootRunId,
                 ownerUserId: registration.OwnerUserId);
         }
 
-        await SendViewFilesAsync(persistedEvent, registration, conversationId, threadId, agentId, files, cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task SendViewFilesAsync(
-        NaradPersistedEvent persistedEvent,
-        GatewayChannelRegistration registration,
-        string conversationId,
-        string? threadId,
-        string? agentId,
-        List<(string Name, string MediaType, string Path)> files,
-        CancellationToken cancellationToken)
-    {
-        if (files.Count == 0 || assets is null || workspace is null || assetUploads is null || string.IsNullOrWhiteSpace(agentId))
+        foreach (string assetId in files)
         {
-            return;
-        }
-
-        string root = workspace.DescribeAgentWorkspace(agentId, registration.OwnerUserId).HostWorkspacePath;
-        if (string.IsNullOrWhiteSpace(root))
-        {
-            return;
-        }
-
-        const long maxBytes = 15L * 1024 * 1024;
-        foreach ((string name, string mediaType, string relativePath) in files)
-        {
-            if (!WorkspaceFile.TryReadUnderRoot(root, relativePath, maxBytes, out byte[]? bytes, out _) || bytes is null)
-            {
-                continue;
-            }
-
-            using var stream = new MemoryStream(bytes);
-            GatewayConversationAsset asset = await assets.CreateUploadAsync(
-                persistedEvent.SessionId,
-                registration.OwnerUserId,
-                new AssetUploadCommand(name, mediaType, bytes.LongLength, "agentOutput", "attachment", stream),
-                cancellationToken).ConfigureAwait(false);
-            UploadOutboundAssetResponse upload = await assetUploads.UploadAsync(
-                persistedEvent.SessionId,
-                registration.OwnerUserId,
-                asset.Id,
-                registration.Id,
-                conversationId,
-                threadId,
-                cancellationToken).ConfigureAwait(false);
-            if (!upload.Accepted || string.IsNullOrWhiteSpace(upload.UploadId))
-            {
-                continue;
-            }
-
-            outboxStore.Enqueue(
-                registration.ChannelType,
-                registration.Id,
-                "send_file",
-                JsonSerializer.Serialize(
-                    new ChannelOutboundFileAction(upload.UploadId, conversationId, threadId, name, mediaType, bytes.LongLength, null, null),
-                    ChannelContractsJsonContext.Default.ChannelOutboundFileAction),
-                availableAtUtc: null,
-                runId: persistedEvent.RootRunId,
-                ownerUserId: registration.OwnerUserId);
+            await ChannelFileDelivery.QueueAsync(outboxStore, state, assets, assetUploads, registration,
+                persistedEvent.SessionId, assetId, conversationId, threadId, viewId, null, cancellationToken)
+                .ConfigureAwait(false);
         }
     }
 
@@ -702,36 +635,13 @@ internal sealed partial class ChannelRuntimeEventProjector(
         => persistedEvent.EventType is NaradEventTypes.MessageTextDelta or NaradEventTypes.MessageTextCompleted or NaradEventTypes.RunFinished
             && string.Equals(NaradPersistedEventReader.String(persistedEvent, "sourceChannel"), "autopilot", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsChannelAdmitSource(string? sourceChannel)
-    {
-        if (string.IsNullOrWhiteSpace(sourceChannel))
-        {
-            return false;
-        }
-
-        return sourceChannel.Equals("telegram", StringComparison.OrdinalIgnoreCase)
-            || sourceChannel.Equals("slack", StringComparison.OrdinalIgnoreCase)
-            || sourceChannel.Equals("channel", StringComparison.OrdinalIgnoreCase);
-    }
-
     private string? ResolveChannelMessageSource(string? sourceChannel, string sessionId)
     {
-        if (string.Equals(sourceChannel, "telegram", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(sourceChannel, "slack", StringComparison.OrdinalIgnoreCase))
-        {
-            return string.Equals(sourceChannel, "slack", StringComparison.OrdinalIgnoreCase) ? "slack" : "telegram";
-        }
+        if (!string.IsNullOrWhiteSpace(sourceChannel)
+            && !sourceChannel.Equals("channel", StringComparison.OrdinalIgnoreCase))
+            return sourceChannel;
 
-        if ((string.IsNullOrWhiteSpace(sourceChannel) || IsChannelAdmitSource(sourceChannel))
-            && sessionStore.TryGetSession(sessionId, out GatewaySession? session)
-            && session is not null
-            && (string.Equals(session.Originator, "telegram", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(session.Originator, "slack", StringComparison.OrdinalIgnoreCase)))
-        {
-            return string.Equals(session.Originator, "slack", StringComparison.OrdinalIgnoreCase) ? "slack" : "telegram";
-        }
-
-        return null;
+        return sessionStore.TryGetSession(sessionId, out GatewaySession? session) ? session?.Originator : null;
     }
 
     private bool IsOtherOwnedAgentSession(string sessionId, string? eventAgentId)

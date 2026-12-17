@@ -21,6 +21,24 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class ChatGatewayServiceUsageTests
 {
+    [Theory]
+    [InlineData("telegram")]
+    [InlineData("slack")]
+    [InlineData("new-provider")]
+    [InlineData("narad")]
+    public async Task TrustedChannelContextPreservesProviderJournalSourceAndOverridesSpoofedJson(string provider)
+    {
+        var agent = new FakeAgentChatService();
+        var memories = new NoOpChatMemoryAssembler();
+        var service = CreateService(new CapturingUsageQueue(), agentChatService: agent, memoryAssembler: memories);
+        JsonElement body = JsonSerializer.Deserialize<JsonElement>("""{"target_type":"agent","target_id":"agent-a","session_id":"session-1","message":"hello","source":"workflow_test","sourceKind":"channel"}""");
+        await foreach (NaradPersistedEvent _ in service.StreamChatAsync(body,
+            new AgentRequestContext(Channel: new ChannelExecutionContext(provider, "Example channel")), TestContext.Current.CancellationToken)) { }
+        Assert.Equal(provider, Assert.Single(agent.Invocations).RunTrigger);
+        Assert.Equal(provider, agent.LastRequestContext?.Channel?.ProviderKey);
+        Assert.False(memories.LastPrivateReply);
+    }
+
     [Fact]
     public async Task BackgroundMemoryExtractionUsesOriginalSessionNetworkIdentity()
     {
@@ -1847,9 +1865,11 @@ public sealed class ChatGatewayServiceUsageTests
     private sealed class NoOpChatMemoryAssembler : IChatMemoryAssembler
     {
         public List<string?> Queries { get; } = [];
+        public bool LastPrivateReply { get; private set; }
         public Task<IReadOnlyList<InjectedMemoryFact>> AssembleAsync(string targetType, string targetId, string? queryText, string? actingUserId, string? currentSession = null, bool privateReply = false, CancellationToken cancellationToken = default)
         {
             Queries.Add(queryText);
+            LastPrivateReply = privateReply;
             return Task.FromResult<IReadOnlyList<InjectedMemoryFact>>([]);
         }
     }

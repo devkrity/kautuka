@@ -26,8 +26,17 @@ def test_normalized_defaults_and_adjacent_edges():
     assert (title["size"], body["size"]) == (32, 14)
 
 
+@pytest.mark.parametrize("ext", ["pdf", "pptx"])
+def test_decorations_draw_behind_content_in_stable_order(ext):
+    panel = {"part": "rect", "box": [0, 0, 100, 100], "fill": "foreground"}
+    dot = {"part": "ellipse", "box": [90, 90, 5, 5], "fill": "accent"}
+    frames = validate_frames(OP | {"frames": [BODY, panel, TITLE, dot]}, ext)
+    assert [f["part"] for f in frames] == ["rect", "ellipse", "body", "title"]
+    assert frames[2]["color"] == frames[3]["color"] == "background"
+
+
 @pytest.mark.parametrize("frames", [
-    [], [TITLE], [TITLE, TITLE, BODY], [BODY, TITLE, {"part": "rect", "box": [0, 0, 5, 5]}],
+    [], [TITLE], [TITLE, TITLE, BODY],
     [TITLE, BODY | {"part": "body:0"}], [TITLE, BODY, BODY | {"part": "body:1"}],
     [TITLE, BODY | {"part": "chart"}], [TITLE, BODY | {"part": "image"}],
     [TITLE, BODY | {"box": [4, 31, 50, 50]}], [TITLE, BODY | {"box": [-1, 33, 20, 60]}],

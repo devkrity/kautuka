@@ -28,6 +28,8 @@ flowchart LR
 
 A normal delivery records or resumes the user context, streams assistant/reasoning/tool events, commits one paused/finished/failed event, and then commits delivery completion. A continuation is a new delivery under the same root lineage. Stop is a durable server command against the exact agent/session/run. Browser abort is only a local delivery wake-up after the stop command is accepted.
 
+A streamed turn can finish with a visible answer, a delivered file or a nonempty view. If the model ends with only reasoning, whitespace or a tool call that produced no deliverable, the Gateway emits `run.error` with code `empty_response`. A provider request deadline produces `run.error` with code `timed_out`.
+
 ### HITL durable commands
 
 `trustThisRun` and `stopRun` share one authority across `POST /api/narad/v1/commands/resolve-interrupt`, thread commands, channel callbacks, and Narad resume:
@@ -46,6 +48,16 @@ There is no process-local bypass registry or direct `RegisterStop` authority on 
 The root agent store allocates run and root sequences, inserts the runtime event, and inserts its outbox record in one transaction. `RuntimeEventPublisher` claims committed outbox records, mirrors nested events to the source/child agent store when required, publishes to the in-process stream hub, and marks delivery. Startup/background recovery discovers pending outbox work.
 
 The live writer subscribes to the root stream, replays committed history, merges live and replayed events, deduplicates by event identity, buffers by root sequence, and rejects cross-root or duplicate-sequence input. Delivery ends only at the projected Narad terminal or canonical `run.delivery.completed` boundary.
+
+### Files delivered to linked channels
+
+A generated file belongs to its Kautuka session. The web download and channel deliveries use the same saved asset. The prompt can originate in web chat, Telegram or Slack. Gateway applies the session and owner checks and sends a file action to each authorized destination under the existing mirroring rules.
+
+An explicit delivery request uses the same file-delivery service as automatic mirroring. The endpoint checks session ownership, the saved asset and the selected destination before queuing the transfer.
+
+ChannelHost supplies the destination address and routing capabilities for each registration. Its adapters render the file action as a Telegram document or a Slack file upload and report the delivery outcome. A completed model run confirms creation of the asset. A provider receipt confirms delivery to that destination.
+
+Gateway retries a temporary staging interruption once. After a confirmed temporary provider rejection, the outbox can make up to ten delivery attempts in total. If staging or delivery fails before publication, **Retry delivery** lets the same owner resend the saved file to that conversation and thread. Each button expires after two days and works once. If the provider might have published the file but returned no receipt, the channel reports that delivery is unconfirmed and directs the owner to Kautuka. Unsupported channels also direct the owner to the saved file.
 
 ## Narad projection
 

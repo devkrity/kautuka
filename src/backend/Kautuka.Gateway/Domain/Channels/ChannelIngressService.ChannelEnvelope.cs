@@ -20,10 +20,7 @@ internal sealed partial class ChannelIngressService
             string threadId = string.IsNullOrWhiteSpace(evt.ConversationThreadId)
                 ? "root"
                 : evt.ConversationThreadId;
-            string? messageThreadId = string.Equals(evt.ChannelType, "slack", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(threadId, "root", StringComparison.Ordinal)
-                    ? null
-                    : threadId;
+            string? messageThreadId = string.Equals(threadId, "root", StringComparison.Ordinal) ? null : threadId;
 
             return new ChannelInboundEnvelope(
                 UpdateId: evt.EventId,

@@ -56,6 +56,54 @@ public sealed class ChannelAttachmentRoleTests
         Assert.False(registry.TryResolveWorkflowReviewBot("user-1", "wf-1", out _, out _));
     }
 
+    [Theory]
+    [InlineData("", "owner")]
+    [InlineData("chat", "")]
+    public async Task IncompletePairingCannotReceiveOrDisplaceApprovals(string conversation, string externalUser)
+    {
+        var host = new RoleChannelHost();
+        var registry = CreateRegistry(host);
+        GetAttachmentResponse direct = ActiveAttachment("direct:user-1:default", "user-1", "stale");
+        direct.Attachment.ProviderKey = "direct";
+        direct.Route = new() { PairedDirectMessage = true, ConversationId = conversation, ExternalUserId = externalUser };
+        host.Store(direct);
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await registry.RefreshAttachmentAsync(direct.Attachment.AttachmentId, "user-1", ct);
+        Assert.False(registry.TryResolveActiveRegistration("user-1", out _, out _));
+        Assert.False(registry.TryResolveIdentity(direct.Attachment.AttachmentId, externalUser, conversation, out _));
+
+        const string account = "telegram:user-1:default";
+        host.Store(ActiveAttachment(account, "user-1", "working"));
+        await registry.RefreshAttachmentAsync(account, "user-1", ct);
+        await registry.RefreshAttachmentAsync(direct.Attachment.AttachmentId, "user-1", ct);
+        Assert.True(registry.TryResolveActiveRegistration("user-1", out string? selected, out string? chat));
+        Assert.Equal(account, selected);
+        Assert.Equal("working", chat);
+        Assert.Equal(account, Assert.Single(registry.GetActiveChatRegistrations("user-1")).Id);
+    }
+
+    [Fact]
+    public async Task AgentScopeReplacesOnlyItsOwnProviderAndExactSubject()
+    {
+        var host = new RoleChannelHost();
+        var registry = CreateRegistry(host);
+        foreach (string id in new[] { "telegram:user-1:default", "telegram:user-1:agent:other", "telegram:user-2:agent:a",
+            "telegram:user-1:agent:a", "direct:user-1:default" })
+        {
+            Assert.True(ChannelAttachmentIds.TryParse(id, out ChannelAttachmentIdentity identity));
+            var response = ActiveAttachment(id, identity.OwnerUserId, "chat-" + id);
+            response.Attachment.ProviderKey = identity.ProviderKey;
+            host.Store(response);
+            await registry.RefreshAttachmentAsync(id, identity.OwnerUserId, TestContext.Current.CancellationToken);
+        }
+
+        var routed = ChannelOutboundDestinations.OwnerMirrors(registry, "user-1", "a");
+        Assert.Equal(2, routed.Count);
+        Assert.Contains(routed, item => item.Registration.Id == "telegram:user-1:agent:a");
+        Assert.Contains(routed, item => item.Registration.Id == "direct:user-1:default");
+        Assert.False(registry.TryResolveAgentBot("user-1", "missing", out _, out _));
+    }
+
     [Fact]
     public async Task WorkflowOverrideWinsOverTheSharedWorkflowBot()
     {
@@ -306,6 +354,7 @@ public sealed class ChannelAttachmentRoleTests
         };
         response.Settings.Add(new AttachmentSettingValue { FieldKey = "owner_user_id", StringValue = ownerUserId });
         response.Settings.Add(new AttachmentSettingValue { FieldKey = "channel_device_id", StringValue = chatId });
+        response.Route = new() { ConversationId = chatId, ExternalUserId = chatId, ProviderDisplayName = "Telegram" };
         return response;
     }
 
@@ -347,14 +396,15 @@ public sealed class ChannelAttachmentRoleTests
             ListChannelProvidersResponse response = new();
             response.Providers.Add(new ChannelProviderDefinition
             {
+                SupportsScopedAttachments = true,
                 ProviderKey = "telegram",
                 DisplayName = "Telegram",
                 SchemaVersion = "telegram/v1",
                 CapabilityVersion = "telegram/v1",
                 Fields =
                 {
-                    new AttachmentSchemaField { FieldKey = "channel_device_id", FieldType = AttachmentSchemaFieldType.Text, Required = true },
-                    new AttachmentSchemaField { FieldKey = "bot_token", FieldType = AttachmentSchemaFieldType.SecretText, Required = true, Secret = true },
+                    new AttachmentSchemaField { FieldKey = "channel_device_id", ConversationAddress = true, FieldType = AttachmentSchemaFieldType.Text, Required = true },
+                    new AttachmentSchemaField { FieldKey = "bot_token", PrimaryCredential = true, FieldType = AttachmentSchemaFieldType.SecretText, Required = true, Secret = true },
                 },
             });
             return ValueTask.FromResult(response);
@@ -377,6 +427,8 @@ public sealed class ChannelAttachmentRoleTests
             };
             stored.Settings.AddRange(request.Settings);
             stored.CredentialReferences.AddRange(request.CredentialReferences);
+            string chatId = stored.Settings.FirstOrDefault(value => value.FieldKey == "channel_device_id")?.StringValue ?? string.Empty;
+            stored.Route = new() { ConversationId = chatId, ExternalUserId = chatId, ProviderDisplayName = "Telegram" };
             attachments[request.AttachmentId] = stored;
             return ValueTask.FromResult(new UpsertAttachmentResponse());
         }
