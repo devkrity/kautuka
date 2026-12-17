@@ -32,6 +32,8 @@ After saving a helper in onboarding, select **Chat with my helper** to open that
 
 If the administrator has already been created, sign in with the existing account. Do not repeat the first-run flow to recover access; follow the account recovery guidance for your deployment.
 
+The default helper instructions ask for factual replies using the information provided. For customer-service drafts, include any policy the reply needs to convey, such as whether the shop contacts customers when a repair is ready.
+
 ## Approvals and operational review
 
 Tools can be configured under different approval policies. When an action is configured to ask for approval, Kautuka records a request and pauses the relevant run until an authorized user resolves it or the configured expiry policy applies. Some workflow steps can also pause for review after completing a step. Review the request details and changed outputs before approving or requesting changes. See the [execution model](architecture/execution.md) and [security model](architecture/security.md) for the relevant behavior and limits.

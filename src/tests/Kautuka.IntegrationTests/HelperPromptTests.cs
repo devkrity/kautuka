@@ -126,10 +126,11 @@ public sealed class HelperPromptTests
         persona["companyName"] = "A family business"; persona["industry"] = "Retail"; persona["category"] = "general";
         string text = HelperPromptComposer.BuildBase(new(), agent, persona, null, new(), new(), [], "", "");
         Assert.Contains(ownerText + "\n\n" + HelperSetupTemplates.OwnerBoundary, text, StringComparison.Ordinal);
+        Assert.Contains("Do not offer any help or extra information beyond what you have been provided. You are an AI agent. Be honest and factual only. DO NOT MAKE UP ANYTHING.", text, StringComparison.Ordinal);
         Assert.Contains("share this helper", text, StringComparison.Ordinal);
         Assert.Contains("A family business", text, StringComparison.Ordinal);
         Assert.Contains("Retail", text, StringComparison.Ordinal);
-        Assert.Contains("professional style, a neutral tone and concise answers", text, StringComparison.Ordinal);
+        Assert.Contains("Use concise, neutral, professional wording.", text, StringComparison.Ordinal);
         Assert.DoesNotContain("category", text, StringComparison.Ordinal);
         Assert.DoesNotContain("temperature", text, StringComparison.Ordinal);
         Assert.DoesNotContain("/workspace", text, StringComparison.Ordinal);
