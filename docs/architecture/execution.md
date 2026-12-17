@@ -53,6 +53,8 @@ The live writer subscribes to the root stream, replays committed history, merges
 
 A generated file belongs to its Kautuka session. The web download and channel deliveries use the same saved asset. The prompt can originate in web chat, Telegram or Slack. Gateway applies the session and owner checks and sends a file action to each authorized destination under the existing mirroring rules.
 
+An explicit delivery request uses the same file-delivery service as automatic mirroring. The endpoint checks session ownership, the saved asset and the selected destination before queuing the transfer.
+
 ChannelHost supplies the destination address and routing capabilities for each registration. Its adapters render the file action as a Telegram document or a Slack file upload and report the delivery outcome. A completed model run confirms creation of the asset. A provider receipt confirms delivery to that destination.
 
 Gateway retries a temporary staging interruption once. After a confirmed temporary provider rejection, the outbox can make up to ten delivery attempts in total. If staging or delivery fails before publication, **Retry delivery** lets the same owner resend the saved file to that conversation and thread. Each button expires after two days and works once. If the provider might have published the file but returned no receipt, the channel reports that delivery is unconfirmed and directs the owner to Kautuka. Unsupported channels also direct the owner to the saved file.

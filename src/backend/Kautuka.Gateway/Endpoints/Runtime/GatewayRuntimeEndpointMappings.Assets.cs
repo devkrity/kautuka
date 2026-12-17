@@ -11,8 +11,7 @@ internal static partial class GatewayRuntimeEndpointMappings
         app.MapPost("/api/sessions/{sessionId}/assets/{assetId}/deliveries/{registrationId}", async (
             string sessionId, string assetId, string registrationId, HttpContext context,
             IConversationAssetStore assets, IGatewaySessionStore sessions, IGatewayAuthGuard auth,
-            IChannelAttachmentRegistry registrations, IChannelOutboxStore outbox, GatewayState state,
-            IChannelOutboundAssetUploadService uploads, CancellationToken ct) =>
+            IChannelAttachmentRegistry registrations, ChannelFileDelivery delivery, CancellationToken ct) =>
         {
             if (!auth.TryAuthorize(context, out GatewayUser? owner) || owner is null)
                 return Results.Unauthorized();
@@ -25,9 +24,7 @@ internal static partial class GatewayRuntimeEndpointMappings
                 .Select(destination => destination.Registration).FirstOrDefault(candidate => candidate.Id == registrationId);
             if (registration is null)
                 return Results.NotFound();
-            string conversationId = registration.Route.ConversationId;
-            bool queued = await ChannelFileDelivery.QueueAsync(outbox, state, assets, uploads, registration,
-                sessionId, assetId, conversationId, null, null, null, ct, ownerRequested: true).ConfigureAwait(false);
+            bool queued = await delivery.QueueOwnerDeliveryAsync(registration, sessionId, assetId, ct).ConfigureAwait(false);
             return queued ? Results.Accepted() : Results.Conflict();
         });
 

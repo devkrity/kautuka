@@ -9,7 +9,8 @@ using Kautuka.Protos;
 
 namespace Kautuka.Gateway.Domain.Channels;
 
-internal static class ChannelFileDelivery
+internal sealed class ChannelFileDelivery(IChannelOutboxStore deliveryOutbox, GatewayState deliveryState,
+    IConversationAssetStore assetStore, IChannelOutboundAssetUploadService uploadService)
 {
     internal const string FailureNotice = "I couldn’t confirm file delivery here. Please check the conversation in Kautuka.";
 
@@ -19,6 +20,11 @@ internal static class ChannelFileDelivery
         string conversationId, string? threadId, string? retryToken)
         => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
             string.Join('\n', owner, attachmentId, sessionId, assetId, conversationId, threadId, retryToken))));
+
+    internal Task<bool> QueueOwnerDeliveryAsync(GatewayChannelRegistration registration, string sessionId,
+        string assetId, CancellationToken cancellationToken)
+        => QueueAsync(deliveryOutbox, deliveryState, assetStore, uploadService, registration, sessionId,
+            assetId, registration.Route.ConversationId, null, null, null, cancellationToken, ownerRequested: true);
 
     internal static async Task<bool> QueueAsync(
         IChannelOutboxStore outbox,
