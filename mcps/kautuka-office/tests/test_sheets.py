@@ -244,6 +244,62 @@ class SpreadsheetTests(unittest.TestCase):
         self.assertEqual(formulas["B1"].value, "=SUM('Planning'!$B$2:$B$4)")
         self.assertEqual(formulas["B2"].value, "=SUM(ExternalBudget[Budget])")
 
+    def test_min_max_inputs_update_linked_formulas_totals_and_chart(self):
+        inputs = {
+            "op": "sheet",
+            "sheet": "Sam's rates, USD",
+            "headers": ["Group", "Price"],
+            "rows": [["First", 9], ["Second", 2]],
+        }
+        price = "'Sam''s rates, USD'!$B$6"
+        rows = [
+            ["Red", 4, 8, {"formula": "=MAX(B6,C6)"}],
+            ["Blue", 7, 10, {"formula": f"=MIN(C7, {price}, 12)"}],
+        ]
+        linked = {
+            "op": "sheet",
+            "sheet": "Report",
+            "headers": ["Group", "Value"],
+            "rows": [["Overall", {"formula": f"=MAX({price},'Quarterly sales'!D3)"}]],
+        }
+        original = sheets.render(None, [CREATE | {"rows": rows}, inputs, linked], {})
+        self.assertEqual(read(original)["D7"].value, f"=MIN(C7, {price}, 12)")
+        edited = sheets.render(
+            original,
+            [{"op": "set_cell", "sheet": inputs["sheet"], "cell": "B6", "value": 3}],
+            {},
+        )
+        for data, expected in ((original, 9), (edited, 3)):
+            book = openpyxl.load_workbook(BytesIO(data), data_only=True)
+            self.assertEqual(book.active["D6"].value, 8)
+            self.assertEqual(book.active["D7"].value, expected)
+            self.assertEqual(book.active["D3"].value, 8 + expected)
+            self.assertEqual(book["Report"]["B6"].value, 8 + expected)
+            series = book.active._charts[0].series[0]
+            self.assertEqual([p.v for p in series.val.numRef.numCache.pt], [8, expected])
+
+    def test_min_max_reject_unsupported_operands_and_deleted_references(self):
+        original = external()
+        cell = {"op": "set_cell", "sheet": "Notes", "cell": "B1"}
+        for expr in (
+            "=MIN(B1,1)", "=MAX(Planning!B2,Missing!B3)", "=MIN(1,2+3)",
+            "=MIN(1,,2)", "=MIN(1,)", "=MAX(1,NOW())", "=MAX(A1,XFE1)",
+            "=MIN(1,'[External.xlsx]Planning'!A1)",
+        ):
+            with self.subTest(expr=expr), self.assertRaises(ValueError):
+                sheets.render(original, [cell | {"value": {"formula": expr}}], {})
+        linked = sheets.render(
+            original, [cell | {"value": {"formula": "=min( A1, A2, 'Planning'!$B$3 )"}}], {}
+        )
+        # Blank and text references are ignored, even when the numeric operand is positive.
+        self.assertEqual(openpyxl.load_workbook(BytesIO(linked), data_only=True)["Notes"]["B1"].value, 110)
+        with self.assertRaisesRegex(ValueError, "positional formulas"):
+            sheets.render(
+                linked,
+                [{"op": "remove_last_rows", "sheet": "Planning", "table": "ExternalBudget", "count": 1}],
+                {},
+            )
+
     def test_overlap_partial_ranges_and_formula_dependencies_fail(self):
         for case in ("overlap", "partial", "positional", "bad_formula"):
             book = openpyxl.load_workbook(BytesIO(external()))

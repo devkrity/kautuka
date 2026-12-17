@@ -90,7 +90,10 @@ def validate_frames(op, format, theme=None):
     result = []
     pending = expected.copy()
     content = []
-    for i, item in enumerate(frames, 1):
+    # Decorations form the background layer. Keep the original order within each layer.
+    ordered = sorted(enumerate(frames, 1), key=lambda pair: not (
+        isinstance(pair[1], dict) and pair[1].get("part") in SHAPES))
+    for i, item in ordered:
         if not isinstance(item, dict) or not isinstance(item.get("part"), str):
             raise ValueError(f"Frame {i} needs a part.")
         part = item["part"]
@@ -98,10 +101,7 @@ def validate_frames(op, format, theme=None):
             raise ValueError(f"Frame {i} has an unknown part. Choose a content part or decorative shape.")
         label = f"Frame {i} ({part})"
         box = _geometry(item, label)
-        if part in SHAPES:
-            if content:
-                raise ValueError(f"{label} is decorative. Place rectangles and ellipses before all content.")
-        else:
+        if part not in SHAPES:
             if re.fullmatch(r"body:(0|[1-9][0-9]?)", part) and "body" in pending and isinstance(body, list):
                 if len(body) > len(frames):
                     raise ValueError("Place long lists together in one body frame.")
