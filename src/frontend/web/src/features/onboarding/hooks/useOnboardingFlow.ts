@@ -24,8 +24,6 @@ import {
 import { createOnboardingHandoffState } from '../utils/onboardingHandoff';
 import { useSettingsStatus } from './useSettingsStatus';
 
-const DEFAULT_HTTP_TIMEOUT_SECONDS = '30';
-
 type ProviderTestResult = {
   success: boolean;
   message: string;
@@ -102,7 +100,7 @@ export function useOnboardingFlow() {
     type: 'gemini',
     base_url: '',
     apiCredential: '',
-    http_timeout_seconds: DEFAULT_HTTP_TIMEOUT_SECONDS,
+    http_timeout_seconds: '',
   }));
   const [modelForm, setModelForm] = useState<ModelFormState>(() => ({
     id: '',
@@ -198,7 +196,7 @@ export function useOnboardingFlow() {
       type: provider.type,
       base_url: (provider.settings.base_url as string) ?? '',
       apiCredential: '',
-      http_timeout_seconds: String(provider.settings.http_timeout_seconds ?? DEFAULT_HTTP_TIMEOUT_SECONDS),
+      http_timeout_seconds: String(provider.settings.http_timeout_seconds ?? ''),
     });
     setModelForm({
       id: model?.id ?? '',
@@ -335,7 +333,8 @@ export function useOnboardingFlow() {
     ['azure-openai', 'ollama'].includes(providerType);
 
   const normalizeHttpTimeoutSeconds = (value: string): number | null | 'invalid' => {
-    const trimmed = value.trim() || DEFAULT_HTTP_TIMEOUT_SECONDS;
+    const trimmed = value.trim();
+    if (!trimmed) return null;
 
     const parsed = Number(trimmed);
     if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -413,7 +412,7 @@ export function useOnboardingFlow() {
         if (storedProvider && storedModel && storedModel.modelName === providerModel
             && settings.api_key === null
             && (settings.base_url ?? '') === String(storedProvider.settings.base_url ?? '')
-            && settings.http_timeout_seconds === Number(storedProvider.settings.http_timeout_seconds ?? DEFAULT_HTTP_TIMEOUT_SECONDS)) {
+            && settings.http_timeout_seconds === normalizeHttpTimeoutSeconds(String(storedProvider.settings.http_timeout_seconds ?? ''))) {
           await saveHelper(storedModel.id);
           return;
         }

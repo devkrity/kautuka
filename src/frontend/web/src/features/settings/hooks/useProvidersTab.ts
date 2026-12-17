@@ -6,7 +6,6 @@ import { apiError } from '../utils/settingsUtils';
 import type { ProviderEntry } from '../types/settingsTypes';
 
 const PROVIDER_KIND_TEST = ['te', 'st'].join('');
-const DEFAULT_HTTP_TIMEOUT_SECONDS = '30';
 
 export interface ProviderFormState {
   id: string;
@@ -21,11 +20,12 @@ const DEFAULT_FORM: ProviderFormState = {
   type: 'ollama',
   base_url: '',
   api_key: '',
-  http_timeout_seconds: DEFAULT_HTTP_TIMEOUT_SECONDS,
+  http_timeout_seconds: '',
 };
 
 function normalizeHttpTimeoutSeconds(value: string): number | null | 'invalid' {
-  const trimmed = value.trim() || DEFAULT_HTTP_TIMEOUT_SECONDS;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
 
   const parsed = Number(trimmed);
   if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -93,7 +93,7 @@ export function useProvidersTab() {
       type: provider.type,
       base_url: String(provider.settings?.base_url ?? ''),
       api_key: '',
-      http_timeout_seconds: String(provider.settings?.http_timeout_seconds ?? DEFAULT_HTTP_TIMEOUT_SECONDS),
+      http_timeout_seconds: String(provider.settings?.http_timeout_seconds ?? ''),
     });
     setResult(null);
   };
