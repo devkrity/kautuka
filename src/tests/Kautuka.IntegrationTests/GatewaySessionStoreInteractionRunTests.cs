@@ -254,8 +254,11 @@ public sealed class GatewaySessionStoreInteractionRunTests
         Assert.Equal("action", activityEntry.Kind);
     }
 
-    [Fact]
-    public void CreateSessionPrefixesGeneratedTitleWithOriginator()
+    [Theory]
+    [InlineData("telegram", "Telegram")]
+    [InlineData("slack", "Slack")]
+    [InlineData("new-provider", "New provider")]
+    public void CreateSessionPrefixesGeneratedTitleWithOriginator(string providerKey, string displayName)
     {
         using var temp = new TemporaryGatewayStateDirectory();
         GatewayState state = CreateState(temp.SqlitePath);
@@ -267,10 +270,11 @@ public sealed class GatewaySessionStoreInteractionRunTests
             new SessionTitleService(),
             NullLogger<GatewaySessionStore>.Instance);
 
-        GatewaySession session = store.CreateSession("agent", "ops-agent", "user-123", "telegram");
+        var channel = new ChannelExecutionContext(providerKey, displayName);
+        GatewaySession session = store.CreateSession("agent", "ops-agent", "user-123", channel.Originator);
 
-        Assert.Equal("telegram", session.Originator);
-        Assert.Equal("[Telegram] New Chat", session.Title);
+        Assert.Equal(channel.Originator, session.Originator);
+        Assert.Equal("[" + displayName + "] New Chat", session.Title);
     }
 
     [Fact]

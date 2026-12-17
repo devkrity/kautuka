@@ -17,6 +17,7 @@ internal sealed class ChannelOutboundAssetUploadService(
         string attachmentId,
         string conversationId,
         string? conversationThreadId,
+        string? retryToken,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
@@ -55,7 +56,8 @@ internal sealed class ChannelOutboundAssetUploadService(
             ContentType = download.ContentType,
             DeclaredSizeBytes = authorized[0].Public.SizeBytes,
             Sha256Hex = digest,
-            IdempotencyKey = $"{attachmentId}:{sessionId}:{assetId}:{conversationId}",
+            IdempotencyKey = ChannelFileDelivery.TransferId(ownerUserId, attachmentId, sessionId, assetId,
+                conversationId, conversationThreadId, retryToken),
         };
         return await channelHost.UploadOutboundAssetAsync(metadata, content, cancellationToken).ConfigureAwait(false);
     }

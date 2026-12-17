@@ -4,7 +4,7 @@ namespace Kautuka.ChannelContracts.Channels;
 
 public static class ChannelInboundEventTypes
 {
-    public const string SlackIntakeFailed = "slack_intake_failed";
+    public const string IntakeFailed = "intake_failed";
 }
 
 public sealed record ChannelInboundMediaDescriptor(

@@ -79,6 +79,7 @@ internal sealed class SlackSocketModeWorker(
 
     public string ProviderKey => "slack";
     public string DisplayName => "Slack";
+    public Uri GetSetupUrl(string ownerDisplayName) => SlackSetupManifest.CreateAppUrl(ownerDisplayName);
     public string SchemaVersion => "slack/v1";
     public string CapabilityVersion => "slack/v1";
     public ChannelProviderCapabilities Capabilities => ChannelProviderCapabilityCatalog.Slack;
@@ -86,7 +87,7 @@ internal sealed class SlackSocketModeWorker(
     public IReadOnlyList<AttachmentSchemaField> GetSchema()
         =>
         [
-            new AttachmentSchemaField { FieldKey = "bot_token", Label = "Bot token", Description = "Slack Bot User OAuth Token, usually starts with xoxb-.", FieldType = AttachmentSchemaFieldType.SecretText, Required = true, Secret = true },
+            new AttachmentSchemaField { FieldKey = "bot_token", PrimaryCredential = true, Label = "Bot token", Description = "Slack Bot User OAuth Token, usually starts with xoxb-.", FieldType = AttachmentSchemaFieldType.SecretText, Required = true, Secret = true },
             new AttachmentSchemaField { FieldKey = "app_token", Label = "App token", Description = "Slack App-Level Token for Socket Mode, usually starts with xapp-.", FieldType = AttachmentSchemaFieldType.SecretText, Required = true, Secret = true },
         ];
 
@@ -172,6 +173,23 @@ internal sealed class SlackSocketModeWorker(
             RegistrationsSynced = 0,
         });
     }
+
+    public async Task<ManageAttachmentPairingResponse> ManagePairingAsync(ManageAttachmentPairingRequest request, CancellationToken cancellationToken)
+    {
+        ManageAttachmentPairingResponse status = attachmentStore.ManageSlackPairing(request.AttachmentId, request.Action == "start");
+        if (request.Action != "test" || !status.Accepted || !status.Paired)
+            return request.Action == "test" ? new ManageAttachmentPairingResponse() : status;
+        ChannelAttachmentRecord? attachment = attachmentStore.GetAttachmentForProvisioning(request.AttachmentId, ProviderKey);
+        if (attachment is null) return new ManageAttachmentPairingResponse();
+        string destination = GetStringSetting(attachment.Settings, "slack_dm_channel_id");
+        SendOutboundMessageResponse sent = await SendSlackPairingNoticeAsync(request.AttachmentId, destination,
+            "Kautuka is connected to Slack. Your setup is working.", cancellationToken).ConfigureAwait(false);
+        return new ManageAttachmentPairingResponse { Accepted = sent.Accepted, Paired = true, FailureReason = sent.Accepted ? string.Empty : sent.Detail };
+    }
+
+    private Task<SendOutboundMessageResponse> SendSlackPairingNoticeAsync(string attachmentId, string conversationId, string text, CancellationToken cancellationToken)
+        => SendSlackMessageAsync(runtimeCredentials.Get(attachmentId, "bot_token"), "https://slack.com/api/chat.postMessage",
+            new JsonObject { ["channel"] = conversationId, ["text"] = text }, cancellationToken);
 
     public Task<ProvisionAttachmentResponse> ProvisionAttachmentAsync(string attachmentId, ProvisionAttachmentRequest request, CancellationToken cancellationToken)
         => ProvisionAttachmentCoreAsync(attachmentId, request, cancellationToken);
@@ -259,6 +277,7 @@ internal sealed class SlackSocketModeWorker(
                     Accepted = false,
                     DeliveryStatus = hasFailure && failure!.Permanent ? DeliveryStatus.Rejected : DeliveryStatus.RetryableFailure,
                     Detail = hasFailure ? failure!.Detail ?? "slack_identity_sync_deferred" : "slack_identity_sync_deferred",
+                    FileFailure = actionType == "send_file" ? FileDeliveryFailure.NotSent : FileDeliveryFailure.Unspecified,
                 };
             }
 
@@ -682,6 +701,11 @@ internal sealed class SlackSocketModeWorker(
                 return;
             }
 
+            if (attachmentStore.IsCompletedSlackPairingEvent(attachmentId, inboundMessage.EventId))
+            {
+                await AcknowledgeEnvelopeAsync(webSocket, envelopeId, cancellationToken).ConfigureAwait(false);
+                return;
+            }
             string ownerSlackId = GetStringSetting(attachmentSettings, "slack_owner_user_id");
             string ownerDm = GetStringSetting(attachmentSettings, "slack_dm_channel_id");
             bool isSlash = string.Equals(envelopeType, slashCommandsEnvelopeType, StringComparison.Ordinal);
@@ -695,6 +719,7 @@ internal sealed class SlackSocketModeWorker(
                 string pairingText = inboundMessage.Text.Trim();
                 if (!string.Equals(envelopeType, eventsApiEnvelopeType, StringComparison.Ordinal)
                     || !isPrivateDm
+                    || inboundMessage.InboundMedia.Count != 0
                     || pairingText.Length != 6
                     || pairingText.Any(static character => !char.IsAsciiDigit(character)))
                 {
@@ -702,7 +727,16 @@ internal sealed class SlackSocketModeWorker(
                     await AcknowledgeEnvelopeAsync(webSocket, envelopeId, cancellationToken).ConfigureAwait(false);
                     return;
                 }
-                inboundMessage.Text = pairingText;
+                resourceGovernor?.EnforceProviderIngress(ProviderKey, attachmentId);
+                bool paired = attachmentStore.CompleteSlackPairing(attachmentId, ownerUserId,
+                    inboundMessage.ExternalUserId, inboundMessage.ConversationId, pairingText, inboundMessage.EventId);
+                if (paired)
+                {
+                    _ = await SendSlackPairingNoticeAsync(attachmentId, inboundMessage.ConversationId,
+                        "Your Slack account is linked to Kautuka. You can send messages here now.", cancellationToken).ConfigureAwait(false);
+                }
+                await AcknowledgeEnvelopeAsync(webSocket, envelopeId, cancellationToken).ConfigureAwait(false);
+                return;
             }
             else
             {
@@ -772,7 +806,7 @@ internal sealed class SlackSocketModeWorker(
                     ConversationId = admittedOwnerMessage.ConversationId,
                     ConversationThreadId = string.IsNullOrWhiteSpace(admittedOwnerMessage.ConversationThreadId)
                         ? admittedOwnerMessage.SourceTransportMessageId : admittedOwnerMessage.ConversationThreadId,
-                    EventType = ChannelInboundEventTypes.SlackIntakeFailed,
+                    EventType = ChannelInboundEventTypes.IntakeFailed,
                 };
                 _ = ingressStore.Enqueue(failure);
                 await AcknowledgeEnvelopeAsync(webSocket, envelopeId, cancellationToken).ConfigureAwait(false);
@@ -988,8 +1022,9 @@ internal sealed class SlackSocketModeWorker(
             return null;
         }
 
-        if (eventElement.TryGetProperty("subtype", out JsonElement subtypeElement)
-            && !string.IsNullOrWhiteSpace(subtypeElement.GetString()))
+        string? subtype = eventElement.TryGetProperty("subtype", out JsonElement subtypeElement) ? subtypeElement.GetString() : null;
+        bool isFileShare = string.Equals(subtype, "file_share", StringComparison.Ordinal);
+        if (!string.IsNullOrWhiteSpace(subtype) && !isFileShare)
         {
             return null;
         }
@@ -1034,12 +1069,23 @@ internal sealed class SlackSocketModeWorker(
             PayloadJson = "{}",
         };
         if (eventElement.TryGetProperty("files", out JsonElement files) && files.ValueKind == JsonValueKind.Array)
+        {
             foreach (JsonElement file in files.EnumerateArray().Take(10))
             {
-                string id = file.TryGetProperty("id", out JsonElement fileId) ? fileId.GetString() ?? string.Empty : string.Empty;
-                if (!string.IsNullOrWhiteSpace(id)) result.InboundMedia.Add(new InboundMediaDescriptorMessage { MediaId = id, ProviderUniqueId = id, MediaKind = "file", FileName = file.TryGetProperty("name", out JsonElement name) ? name.GetString() ?? string.Empty : string.Empty, ContentType = file.TryGetProperty("mimetype", out JsonElement mime) ? mime.GetString() ?? string.Empty : string.Empty, SizeBytes = file.TryGetProperty("size", out JsonElement size) && size.TryGetInt64(out long bytes) ? bytes : 0 });
+                string id = GetStringSetting(file, "id");
+                if (string.IsNullOrWhiteSpace(id)) continue;
+                result.InboundMedia.Add(new InboundMediaDescriptorMessage
+                {
+                    MediaId = id,
+                    ProviderUniqueId = id,
+                    MediaKind = "file",
+                    FileName = GetStringSetting(file, "name"),
+                    ContentType = GetStringSetting(file, "mimetype"),
+                    SizeBytes = file.TryGetProperty("size", out JsonElement size) && size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out long bytes) ? bytes : 0,
+                });
             }
-        return result;
+        }
+        return isFileShare && result.InboundMedia.Count == 0 ? null : result;
     }
 
     private static bool IsSlackDeliveryAllowed(JsonElement settings, SendOutboundMessageRequest request)
@@ -1476,34 +1522,77 @@ internal sealed class SlackSocketModeWorker(
     {
         ChannelOutboundFileAction? payload = string.IsNullOrWhiteSpace(request.Content?.PayloadJson) ? null : JsonSerializer.Deserialize(request.Content.PayloadJson, ChannelContractsJsonContext.Default.ChannelOutboundFileAction);
         if (payload is null) return InvalidPayloadResponse();
-        using ChannelOutboundAssetLease? lease = outboundAssets.OpenAvailable(payload.UploadId, attachmentId, payload.ConversationId);
-        if (lease is null || lease.SizeBytes != payload.DeclaredSizeBytes || !string.Equals(lease.SafeFileName, payload.SafeFileName, StringComparison.Ordinal) || !string.Equals(lease.ContentType, payload.ContentType, StringComparison.OrdinalIgnoreCase)) return new SendOutboundMessageResponse { Accepted = false, DeliveryStatus = DeliveryStatus.Rejected, Detail = "outbound_asset_unavailable_or_mismatched" };
-        using HttpRequestMessage getUrl = new(HttpMethod.Get, $"https://slack.com/api/files.getUploadURLExternal?filename={Uri.EscapeDataString(lease.SafeFileName)}&length={lease.SizeBytes}");
-        getUrl.Headers.Authorization = new AuthenticationHeaderValue("Bearer", botToken);
-        using JsonDocument uploadInfo = await SendSlackApiJsonAsync(getUrl, cancellationToken).ConfigureAwait(false);
-        if (!uploadInfo.RootElement.TryGetProperty("ok", out JsonElement ok) || !ok.GetBoolean()) return new SendOutboundMessageResponse { Accepted = false, DeliveryStatus = DeliveryStatus.RetryableFailure, Detail = "slack_upload_url_failed" };
-        string uploadUrl = uploadInfo.RootElement.GetProperty("upload_url").GetString() ?? throw new InvalidOperationException("slack_upload_url_missing");
-        string fileId = uploadInfo.RootElement.GetProperty("file_id").GetString() ?? throw new InvalidOperationException("slack_file_id_missing");
-        if (!Uri.TryCreate(uploadUrl, UriKind.Absolute, out Uri? uploadUri) || !SlackFileDownloadPolicy.IsSlackOwnedHttpsUri(uploadUri))
-        {
-            return new SendOutboundMessageResponse { Accepted = false, DeliveryStatus = DeliveryStatus.Rejected, Detail = "slack_upload_url_rejected" };
-        }
+        using ChannelOutboundAssetLease? lease = outboundAssets.OpenAvailable(payload.UploadId, attachmentId,
+            payload.ConversationId, payload.ConversationThreadId);
+        if (lease is null || lease.SizeBytes != payload.DeclaredSizeBytes
+            || !string.Equals(lease.SafeFileName, payload.SafeFileName, StringComparison.Ordinal)
+            || !string.Equals(lease.ContentType, payload.ContentType, StringComparison.OrdinalIgnoreCase))
+            return Rejected("outbound_asset_unavailable_or_mismatched");
 
-        using MultipartFormDataContent upload = new();
-        using StreamContent fileContent = new(lease.Content); fileContent.Headers.ContentType = new MediaTypeHeaderValue(lease.ContentType);
-        upload.Add(fileContent, "file", lease.SafeFileName);
-        using HttpResponseMessage uploadResponse = await httpClientFactory.CreateClient("slack-api").PostAsync(uploadUri, upload, cancellationToken).ConfigureAwait(false);
-        uploadResponse.EnsureSuccessStatusCode();
-        JsonObject completeBody = new() { ["files"] = new JsonArray((JsonNode?)new JsonObject { ["id"] = fileId, ["title"] = lease.SafeFileName }), ["channel_id"] = payload.ConversationId };
-        if (!string.IsNullOrWhiteSpace(payload.Caption)) completeBody["initial_comment"] = payload.Caption;
-        if (!string.IsNullOrWhiteSpace(payload.ConversationThreadId)) completeBody["thread_ts"] = payload.ConversationThreadId;
-        using HttpRequestMessage complete = new(HttpMethod.Post, "https://slack.com/api/files.completeUploadExternal") { Content = new StringContent(completeBody.ToJsonString(), Encoding.UTF8, "application/json") };
-        complete.Headers.Authorization = new AuthenticationHeaderValue("Bearer", botToken);
-        using JsonDocument completed = await SendSlackApiJsonAsync(complete, cancellationToken).ConfigureAwait(false);
-        if (!completed.RootElement.TryGetProperty("ok", out JsonElement completedOk) || !completedOk.GetBoolean()) return new SendOutboundMessageResponse { Accepted = false, DeliveryStatus = DeliveryStatus.RetryableFailure, Detail = "slack_upload_complete_failed" };
+        string fileName = payload.RecipientFileName();
+        bool completing = false;
+        string fileId;
+        try
+        {
+            using HttpRequestMessage getUrl = new(HttpMethod.Get, $"https://slack.com/api/files.getUploadURLExternal?filename={Uri.EscapeDataString(fileName)}&length={lease.SizeBytes}");
+            getUrl.Headers.Authorization = new AuthenticationHeaderValue("Bearer", botToken);
+            using JsonDocument uploadInfo = await SendSlackApiJsonAsync(getUrl, cancellationToken).ConfigureAwait(false);
+            if (!uploadInfo.RootElement.TryGetProperty("ok", out JsonElement ok) || ok.ValueKind != JsonValueKind.True)
+                return Retry("slack_upload_url_failed");
+            if (!uploadInfo.RootElement.TryGetProperty("upload_url", out JsonElement url)
+                || !Uri.TryCreate(url.GetString(), UriKind.Absolute, out Uri? uploadUri) || !SlackFileDownloadPolicy.IsSlackOwnedHttpsUri(uploadUri))
+                return Rejected("slack_upload_url_rejected", FileDeliveryFailure.NotSent);
+            if (!uploadInfo.RootElement.TryGetProperty("file_id", out JsonElement id) || string.IsNullOrWhiteSpace(id.GetString()))
+                return Rejected("slack_file_id_missing", FileDeliveryFailure.NotSent);
+
+            fileId = id.GetString()!;
+            using MultipartFormDataContent upload = new();
+            using StreamContent fileContent = new(lease.Content);
+            fileContent.Headers.ContentType = MediaTypeHeaderValue.Parse(lease.ContentType);
+            upload.Add(fileContent, "file", fileName);
+            using HttpResponseMessage uploadResponse = await httpClientFactory.CreateClient("slack-api")
+                .PostAsync(uploadUri, upload, cancellationToken).ConfigureAwait(false);
+            uploadResponse.EnsureSuccessStatusCode();
+            JsonObject completeBody = new() { ["files"] = new JsonArray((JsonNode?)new JsonObject { ["id"] = fileId, ["title"] = fileName }), ["channel_id"] = payload.ConversationId };
+            if (!string.IsNullOrWhiteSpace(payload.Caption)) completeBody["initial_comment"] = payload.Caption;
+            if (!string.IsNullOrWhiteSpace(payload.ConversationThreadId)) completeBody["thread_ts"] = payload.ConversationThreadId;
+            using HttpRequestMessage complete = new(HttpMethod.Post, "https://slack.com/api/files.completeUploadExternal")
+            {
+                Content = new StringContent(completeBody.ToJsonString(), Encoding.UTF8, "application/json"),
+            };
+            complete.Headers.Authorization = new AuthenticationHeaderValue("Bearer", botToken);
+            completing = true;
+            using JsonDocument completed = await SendSlackApiJsonAsync(complete, cancellationToken).ConfigureAwait(false);
+            if (completed.RootElement.TryGetProperty("ok", out JsonElement completedOk) && completedOk.ValueKind == JsonValueKind.False)
+                return Retry("slack_upload_complete_failed");
+            if (completedOk.ValueKind != JsonValueKind.True || !completed.RootElement.TryGetProperty("files", out JsonElement files)
+                || files.ValueKind != JsonValueKind.Array
+                || !files.EnumerateArray().Any(item => item.TryGetProperty("id", out JsonElement resultId) && resultId.GetString() == fileId))
+                return Rejected("slack_upload_unconfirmed");
+        }
+        catch (HttpRequestException ex)
+        {
+            // Slack shares the file only on completion. A transport failure at
+            // that last step can be ambiguous, so don't publish the file twice.
+            return !completing || ex.StatusCode == System.Net.HttpStatusCode.TooManyRequests
+                ? Retry("slack_upload_failed") : Rejected("slack_upload_unconfirmed");
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return !completing ? Retry("slack_upload_timeout") : Rejected("slack_upload_unconfirmed");
+        }
         lease.Dispose();
         outboundAssets.MarkConsumed(payload.UploadId);
         return new SendOutboundMessageResponse { Accepted = true, DeliveryStatus = DeliveryStatus.Delivered, Detail = "file_delivered", TransportMessageId = fileId };
+
+        SendOutboundMessageResponse Retry(string detail)
+        {
+            outboundAssets.ReleaseForRetry(payload.UploadId);
+            return new SendOutboundMessageResponse { Accepted = false, DeliveryStatus = DeliveryStatus.RetryableFailure, Detail = detail, FileFailure = FileDeliveryFailure.NotSent };
+        }
+
+        static SendOutboundMessageResponse Rejected(string detail, FileDeliveryFailure failure = FileDeliveryFailure.Unspecified)
+            => new() { Accepted = false, DeliveryStatus = DeliveryStatus.Rejected, Detail = detail, FileFailure = failure };
     }
 
     private async Task<SendOutboundMessageResponse> SendSlackMessageAsync(string botToken, string url, JsonObject body, CancellationToken cancellationToken)

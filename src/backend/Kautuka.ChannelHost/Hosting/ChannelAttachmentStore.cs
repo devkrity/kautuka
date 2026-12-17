@@ -10,7 +10,7 @@ using Microsoft.Data.Sqlite;
 namespace Kautuka.ChannelHost.Hosting;
 
 [SuppressMessage("Performance", "CA1812", Justification = "Constructed through dependency injection in Program.cs")]
-internal sealed class ChannelAttachmentStore(ChannelHostDatabase database, ChannelRuntimeCredentialStore? runtimeCredentials = null)
+internal sealed partial class ChannelAttachmentStore(ChannelHostDatabase database, ChannelRuntimeCredentialStore? runtimeCredentials = null)
 {
     private const string telegramProviderKey = "telegram";
     private const string attachmentSchemaVersion = "telegram/v1";
@@ -50,6 +50,7 @@ internal sealed class ChannelAttachmentStore(ChannelHostDatabase database, Chann
             GetAttachmentResponse response = new()
             {
                 Attachment = ToSummary(state),
+                Route = BuildRoute(state.ProviderKey, state.Settings),
             };
             response.Settings.AddRange(ToSettingValues(state.Settings));
             response.CredentialReferences.AddRange(state.CredentialReferences.Select(static item => new AttachmentCredentialReference
@@ -150,6 +151,19 @@ internal sealed class ChannelAttachmentStore(ChannelHostDatabase database, Chann
                 foreach (string key in new[] { "team_id", "app_id", "bot_user_id", "bot_id" })
                     if (string.IsNullOrWhiteSpace(ReadString(settings, key)) && existing.Settings.TryGetPropertyValue(key, out JsonNode? value))
                         settings[key] = value?.DeepClone();
+            }
+            if (string.Equals(providerKey, "slack", StringComparison.Ordinal))
+            {
+                settings.Remove("channel_device_id");
+                settings.Remove("workspace_id");
+                // Pairing is provider-owned. A stale or crafted Gateway save cannot reset,
+                // replace or forge the verified account, code, expiry or attempt budget.
+                foreach (string key in new[] { "slack_owner_user_id", "slack_dm_channel_id", "slack_pairing_code_hash", "slack_pairing_expires_at", "slack_pairing_failed_attempts", "slack_pairing_failure_reason", "slack_pairing_seen_events", "slack_pairing_completed_events" })
+                {
+                    if (existing is not null && existing.Settings.TryGetPropertyValue(key, out JsonNode? value))
+                        settings[key] = value?.DeepClone();
+                    else settings.Remove(key);
+                }
             }
             ChannelAttachmentState state = new(
                 request.AttachmentId,

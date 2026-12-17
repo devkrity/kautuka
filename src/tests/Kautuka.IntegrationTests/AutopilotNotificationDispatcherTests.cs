@@ -21,7 +21,7 @@ public sealed class AutopilotNotificationDispatcherTests
         var outbox = new CapturingChannelOutboxStore();
         var attachments = new FakeChannelAttachmentRegistry();
         attachments.Register(new GatewayChannelRegistration("slack:user-1:default", "slack", "user-1", "bot-slack", true,
-            JsonNode.Parse("{\"slack_dm_channel_id\":\"D-SLACK\"}")!.AsObject(), "created", "updated"));
+            JsonNode.Parse("{\"slack_dm_channel_id\":\"D-SLACK\",\"slack_owner_user_id\":\"U-SLACK\"}")!.AsObject(), "created", "updated"));
         attachments.Register(new GatewayChannelRegistration("telegram:user-1:default", "telegram", "user-1", "bot-telegram", true,
             JsonNode.Parse("{\"channel_device_id\":\"TG-USER\"}")!.AsObject(), "created", "updated"));
         var publisher = new ChannelOutboundMessagePublisher(outbox, attachments);
@@ -47,7 +47,7 @@ public sealed class AutopilotNotificationDispatcherTests
         var outbox = new CapturingChannelOutboxStore();
         var attachments = new FakeChannelAttachmentRegistry();
         attachments.Register(new GatewayChannelRegistration("slack:user-1:default", "slack", "user-1", "bot-slack", true,
-            JsonNode.Parse("{\"slack_dm_channel_id\":\"D-SLACK\"}")!.AsObject(), "created", "updated"));
+            JsonNode.Parse("{\"slack_dm_channel_id\":\"D-SLACK\",\"slack_owner_user_id\":\"U-SLACK\"}")!.AsObject(), "created", "updated"));
         attachments.Register(new GatewayChannelRegistration("telegram:user-1:default", "telegram", "user-1", "bot-telegram", true,
             JsonNode.Parse("{\"channel_device_id\":\"TG-USER\"}")!.AsObject(), "created", "updated"));
         var publisher = new ChannelOutboundMessagePublisher(outbox, attachments);
@@ -77,7 +77,7 @@ public sealed class AutopilotNotificationDispatcherTests
         var outbox = new CapturingChannelOutboxStore();
         var attachments = new FakeChannelAttachmentRegistry();
         attachments.Register(new GatewayChannelRegistration("slack:user-1:default", "slack", "user-1", "bot-slack", true,
-            JsonNode.Parse("{\"slack_dm_channel_id\":\"D-SLACK\"}")!.AsObject(), "created", "updated"));
+            JsonNode.Parse("{\"slack_dm_channel_id\":\"D-SLACK\",\"slack_owner_user_id\":\"U-SLACK\"}")!.AsObject(), "created", "updated"));
         attachments.Register(new GatewayChannelRegistration("telegram:user-1:default", "telegram", "user-1", "bot-telegram", true,
             JsonNode.Parse("{\"channel_device_id\":\"TG-USER\"}")!.AsObject(), "created", "updated"));
         var uploads = new RecordingAssetUploadService();
@@ -294,7 +294,8 @@ public sealed class AutopilotNotificationDispatcherTests
     {
         private readonly Dictionary<string, GatewayChannelRegistration> registrations = new(StringComparer.Ordinal);
 
-        public void Register(GatewayChannelRegistration registration) => registrations[registration.Id] = registration;
+        public void Register(GatewayChannelRegistration registration) => registrations[registration.Id] =
+            registration with { Route = ChannelHost.Hosting.ChannelAttachmentStore.BuildRoute(registration.ChannelType, registration.Settings) };
 
         public bool OwnBot { get; set; }
         public bool TargetUnavailable { get; set; }
@@ -352,8 +353,6 @@ public sealed class AutopilotNotificationDispatcherTests
             ActiveSelection = (targetType, targetId);
             return Task.CompletedTask;
         }
-        public Task<bool> BindExternalIdentityAsync(string attachmentId, string ownerUserId, string externalUserId, string conversationId, CancellationToken cancellationToken) => Task.FromResult(false);
-        public Task<string?> GetSlackPairingFailureReasonAsync(string ownerUserId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
         public ChannelHitlTetherMode GetChannelHitlTetherMode(string userId, string? sessionId) => ChannelHitlTetherMode.Hitl;
     }
 
@@ -368,6 +367,7 @@ public sealed class AutopilotNotificationDispatcherTests
             string attachmentId,
             string conversationId,
             string? conversationThreadId,
+            string? retryToken,
             CancellationToken cancellationToken)
         {
             _ = sessionId;

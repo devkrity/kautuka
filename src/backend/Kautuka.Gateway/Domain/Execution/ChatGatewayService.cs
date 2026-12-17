@@ -104,9 +104,12 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
             ? parsedUserId
             : null;
         string? source = body.TryGetProperty("source", out JsonElement sourceEl) && sourceEl.ValueKind == JsonValueKind.String ? sourceEl.GetString() : null;
-        bool allowMemoryWrites = string.Equals(source, "workflow_test", StringComparison.OrdinalIgnoreCase)
+        source = requestContext?.Channel?.ProviderKey ?? source;
+        string? originator = requestContext?.Channel?.Originator ?? source;
+        string? policySource = requestContext?.Channel is not null ? "channel" : source;
+        bool allowMemoryWrites = string.Equals(policySource, "workflow_test", StringComparison.OrdinalIgnoreCase)
             ? false
-            : !string.Equals(source, "workflow", StringComparison.OrdinalIgnoreCase)
+            : !string.Equals(policySource, "workflow", StringComparison.OrdinalIgnoreCase)
                 || ReadBooleanProperty(body, "memoryWrites")
                 || ReadBooleanProperty(body, "memory_writes");
         string? requestedRunId = GatewayJsonExtensions.GetStringProperty(body, "run_id", GatewayJsonExtensions.GetStringProperty(body, "runId", "")).Trim() is var parsedRunId
@@ -140,14 +143,14 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         }
 
         GatewaySession session = string.IsNullOrWhiteSpace(sessionId)
-            ? await sessionLifecycleService.CreateSessionAsync(targetType, targetId, userId ?? string.Empty, cancellationToken, source).ConfigureAwait(false)
-            : await sessionLifecycleService.EnsureSessionAsync(targetType, targetId, sessionId, userId ?? string.Empty, cancellationToken, source).ConfigureAwait(false);
+            ? await sessionLifecycleService.CreateSessionAsync(targetType, targetId, userId ?? string.Empty, cancellationToken, originator).ConfigureAwait(false)
+            : await sessionLifecycleService.EnsureSessionAsync(targetType, targetId, sessionId, userId ?? string.Empty, cancellationToken, originator).ConfigureAwait(false);
         string? note = ExplicitMemory.ReadCommand(message);
         string? choiceMessageId = requestedUserMessageId ?? (requestedRunId is null ? null : NaradEventBodies.BuildUserMessageId(requestedRunId, requestedRunId));
         if (allowMemoryWrites && targetType == "agent"
             && !string.IsNullOrWhiteSpace(userId) && session.OwnerUserId == userId
             && assetIds.Count == 0 && workspaceFilePaths.Count == 0
-            && (source?.ToUpperInvariant() is null or "CHAT" or "WEB" or "BROWSER" or "SLACK" or "TELEGRAM" or "CHANNEL" or "NARAD")
+            && ExecutionSource.AllowsExplicitMemory(source, requestContext?.Channel)
             && (note is not null || ReferencedMemory.HasChoice(session, message, choiceMessageId)))
         {
             var events = await SaveExplicitMemoryAsync(session, message, note, requestedRunId, requestedUserMessageId, source, cancellationToken).ConfigureAwait(false);
@@ -196,7 +199,7 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         using HelperRunScope helperRunLease = await HelperRunScope.AcquireAsync(cancellationToken).ConfigureAwait(false);
         helperRunLease.Enter();
         using IDisposable executionLease = await SessionExecutionGate.EnterAsync($"{targetId}:{session.Id}", cancellationToken).ConfigureAwait(false);
-        if (source?.Trim().ToUpperInvariant() is "TELEGRAM" or "SLACK" or "CHANNEL" or "NARAD" or "BROWSER"
+        if (ExecutionSource.RequiresBusySessionQueue(source, requestContext?.Channel)
             && state.AgentDefinitionStore.HasActiveRunForSession(state.AgentDefinitionStore.GetStorageLocatorKey(targetId), session.Id))
             throw new ChannelSessionBusyException();
         GatewayConversationAsset[] inputAssets = assetStore.GetAssetsByIds(session.Id, assetIds, userId)
@@ -217,7 +220,7 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
             automaticCompaction = await TryAutoCompactSessionAsync(session, targetType, targetId, userMessage, cancellationToken).ConfigureAwait(false);
             session = automaticCompaction?.Session ?? session;
             memoryFacts = await memoryAssembler.AssembleAsync(targetType, targetId, message, userId, session.Id,
-                privateReply: RetainedChatSearch.IsPrivateReply(source, stageTransitionId), cancellationToken: cancellationToken).ConfigureAwait(false);
+                privateReply: RetainedChatSearch.IsPrivateReply(policySource, stageTransitionId), cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
         ChatGatewayServiceLog.ExecutingStreamChat(logger, memoryFacts.Count, targetType, targetId);

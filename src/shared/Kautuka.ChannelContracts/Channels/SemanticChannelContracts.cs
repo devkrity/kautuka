@@ -130,7 +130,22 @@ public sealed record ChannelOutboundFileAction(
     string ContentType,
     long DeclaredSizeBytes,
     string? Caption,
-    string? SenderDisplayName);
+    string? SenderDisplayName,
+    string? ViewId = null,
+    string? SessionId = null,
+    string? AssetId = null)
+{
+    // Keep the immutable storage name for lease verification. Only strip the
+    // matching view revision suffix from the name presented to a recipient.
+    public string RecipientFileName()
+    {
+        if (ViewId is not { Length: 12 } || !ViewId.All(Uri.IsHexDigit)) return SafeFileName;
+        string stem = Path.GetFileNameWithoutExtension(SafeFileName);
+        if (!stem.EndsWith("-" + ViewId, StringComparison.Ordinal)) return SafeFileName;
+        string label = stem[..^(ViewId.Length + 1)];
+        return string.IsNullOrWhiteSpace(label) || label is "." or ".." ? SafeFileName : label + Path.GetExtension(SafeFileName);
+    }
+}
 
 public sealed record ChannelEphemeralMessageAction(
     string ConversationId,

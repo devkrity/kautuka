@@ -97,6 +97,7 @@ internal sealed partial class ChannelIngressService
 
     private sealed class QueuedChannelSink(ChannelIngressService ingress, ChannelMessageProcessingContext context) : ISessionTurnSink
     {
+        public AgentRequestContext RequestContext => new(Channel: new ChannelExecutionContext(context.Registration.ChannelType, context.Registration.Route.ProviderDisplayName));
         private readonly System.Text.StringBuilder response = new();
         public async ValueTask ObserveAsync(NaradPersistedEvent runtimeEvent, CancellationToken cancellationToken)
             => _ = await ingress.HandleChannelChatStreamEventAsync(context, runtimeEvent, response, context.ConversationMap.SessionId!, cancellationToken).ConfigureAwait(false);

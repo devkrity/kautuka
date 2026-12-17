@@ -119,11 +119,7 @@ internal sealed partial class ChannelIngressService
     }
 
     private static bool IsTargetPickerOwnerConversation(GatewayChannelRegistration registration, ChannelInboundEnvelope envelope)
-        => string.Equals(registration.ChannelType, "slack", StringComparison.OrdinalIgnoreCase)
-            ? string.Equals(envelope.ExternalUserId, registration.Settings.GetStringNodeValue("slack_owner_user_id"), StringComparison.Ordinal)
-                && string.Equals(envelope.ChatId, registration.Settings.GetStringNodeValue("slack_dm_channel_id"), StringComparison.Ordinal)
-            : string.Equals(registration.ChannelType, "telegram", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(envelope.ChatId, registration.Settings.GetStringNodeValue("channel_device_id"), StringComparison.Ordinal);
+        => ChannelOutboundDestinations.MatchesRecipient(registration, envelope.ChatId, envelope.ExternalUserId);
 
     private async Task PublishTargetPickerAsync(
         GatewayChannelRegistration registration,
@@ -135,14 +131,10 @@ internal sealed partial class ChannelIngressService
         string prompt = fromRetiredTopic
             ? "Choose the agent for your next prompt, then return to the main chat to send it."
             : "Who would you like to chat with? Your choice stays selected until you switch agents.";
-        GatewayChannelRegistration[] destinations =
-        [.. ChannelOutboundDestinations.Resolve(attachmentRegistry, registration, envelope.ChatId, envelope.MessageThreadId)
-            .Select(static destination => destination.Registration)];
-        foreach (GatewayChannelRegistration destination in destinations)
+        foreach (ChannelOutboundDestination address in ChannelOutboundDestinations.Resolve(
+            attachmentRegistry, registration, envelope.ChatId, envelope.MessageThreadId))
         {
-            ChannelOutboundDestination address = ChannelOutboundDestinations.Resolve(
-                attachmentRegistry, registration, envelope.ChatId, envelope.MessageThreadId)
-                .First(item => item.Registration.Id == destination.Id);
+            GatewayChannelRegistration destination = address.Registration;
             string? externalUserId = destination.Id == registration.Id
                 ? envelope.ExternalUserId
                 : ChannelOutboundDestinations.ResolveExternalUserId(destination, address.ConversationId);

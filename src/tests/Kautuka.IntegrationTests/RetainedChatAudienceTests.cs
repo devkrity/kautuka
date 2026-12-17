@@ -33,7 +33,10 @@ public sealed class RetainedChatAudienceTests
         string externalUser, string registrationOwner, bool expected)
     {
         var settings = new JsonObject { ["slack_dm_channel_id"] = paired, ["slack_owner_user_id"] = externalUser };
-        var registration = new GatewayChannelRegistration("reg", protocol, registrationOwner, "bot", true, settings, "", "");
+        var registration = new GatewayChannelRegistration("reg", protocol, registrationOwner, "bot", true, settings, "", "")
+        {
+            Route = ChannelHost.Hosting.ChannelAttachmentStore.BuildRoute(protocol, settings),
+        };
         Assert.Equal(expected, ChannelOutboundDestinations.IsOwnerOnlyMirror(registration, routed, "alice"));
     }
 

@@ -23,7 +23,7 @@ internal static class ChannelThreadRouting
 
     public static string? FindTargetTopic(GatewayChannelRegistration registration, string targetType, string targetId)
     {
-        if (registration.Settings["target_threads"] is not JsonObject threads) return null;
+        if (!registration.Route.SupportsThreads || registration.Settings["target_threads"] is not JsonObject threads) return null;
         foreach ((string key, JsonNode? value) in threads)
         {
             string[] parts = key.Split(':', 2);
@@ -54,9 +54,7 @@ internal static class ChannelThreadRouting
 
     public static string? OutboundTopic(GatewayChannelRegistration registration, string conversationId, string? threadId, string targetType, string targetId)
     {
-        // Telegram's private-chat UX no longer uses topics. Legacy topic mappings remain
-        // only for ChannelHost cleanup and must not scope messages or callback tokens.
-        if (string.Equals(registration.ChannelType, "telegram", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!registration.Route.SupportsThreads) return null;
         return ProviderTopic(conversationId, threadId) ?? FindTargetTopic(registration, targetType, targetId);
     }
 

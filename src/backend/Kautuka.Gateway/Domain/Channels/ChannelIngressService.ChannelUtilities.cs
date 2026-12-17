@@ -5,6 +5,9 @@ namespace Kautuka.Gateway.Domain.Channels;
 
 internal sealed partial class ChannelIngressService
 {
+    private static string ChannelOriginator(GatewayChannelRegistration registration)
+        => "channel:" + (string.IsNullOrWhiteSpace(registration.Route.ProviderDisplayName) ? "Channel" : registration.Route.ProviderDisplayName);
+
     private bool IsDuplicateInboundUpdate(string registrationId, string? updateId)
     {
         if (string.IsNullOrWhiteSpace(updateId))
@@ -88,7 +91,7 @@ internal sealed partial class ChannelIngressService
             return null;
         }
 
-        string title = StripGeneratedOriginPrefix(session.Title.Trim());
+        string title = StripGeneratedOriginPrefix(session.Title.Trim(), session.Originator);
         if (string.IsNullOrWhiteSpace(title)
             || string.Equals(title, "New Chat", StringComparison.OrdinalIgnoreCase)
             || string.Equals(title, $"{session.TargetType}:{session.TargetId}", StringComparison.OrdinalIgnoreCase))
@@ -99,7 +102,7 @@ internal sealed partial class ChannelIngressService
         return title;
     }
 
-    private static string StripGeneratedOriginPrefix(string title)
+    private static string StripGeneratedOriginPrefix(string title, string? originator)
     {
         if (title.Length == 0 || title[0] != '[')
         {
@@ -113,9 +116,11 @@ internal sealed partial class ChannelIngressService
         }
 
         string prefix = title[1..closingBracketIndex];
+        if (string.Equals(prefix, Kautuka.Gateway.Domain.Sessions.SessionTitleService.ResolvePrefix(originator, title), StringComparison.Ordinal))
+            return title[(closingBracketIndex + 2)..].TrimStart();
         return prefix switch
         {
-            "Chat" or "Autopilot" or "Telegram" or "Slack" or "Tool" => title[(closingBracketIndex + 2)..].TrimStart(),
+            "Chat" or "Autopilot" or "Channel" or "Tool" => title[(closingBracketIndex + 2)..].TrimStart(),
             _ => title,
         };
     }

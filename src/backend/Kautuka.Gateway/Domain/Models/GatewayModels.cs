@@ -16,7 +16,10 @@ internal sealed record GatewayChannelRegistration(
     bool IsActive,
     JsonObject Settings,
     string CreatedAt,
-    string UpdatedAt);
+    string UpdatedAt)
+{
+    public Kautuka.Protos.ChannelAttachmentRoute Route { get; init; } = new();
+}
 
 internal sealed record GatewayChannelIdentityLink(
     string Id,

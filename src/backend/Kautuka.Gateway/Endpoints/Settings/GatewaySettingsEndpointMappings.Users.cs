@@ -12,17 +12,25 @@ internal static partial class GatewaySettingsEndpointMappings
 {
     private static void MapUserSettingsEndpoints(WebApplication app)
     {
-        app.MapGet("/api/settings/channels/slack/create-app", (IGatewayAuthGuard auth, HttpContext context) =>
+        app.MapGet("/api/settings/channels/{providerKey}/create-app", async (string providerKey,
+            Infrastructure.Channels.IChannelHostGrpcService channelHost, IGatewayAuthGuard auth, HttpContext context, CancellationToken ct) =>
         {
             if (!auth.TryAuthorize(context, out GatewayUser? user) || user is null)
             {
                 return Results.Json(new GatewayErrorResponse("Not authenticated."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status401Unauthorized);
             }
 
-            return Results.Text(SlackSetupManifest.CreateAppUrl(user.DisplayName).AbsoluteUri, "text/plain");
+            var catalog = await channelHost.ListProvidersAsync(new()
+            {
+                Context = ChannelAttachmentRegistry.BuildContext(user.Id, "channels.read"),
+                SetupOwnerDisplayName = user.DisplayName ?? string.Empty,
+            }, ct).ConfigureAwait(false);
+            string? url = catalog.Providers.FirstOrDefault(p => p.ProviderKey.Equals(providerKey, StringComparison.OrdinalIgnoreCase))?.SetupUrl;
+            return string.IsNullOrEmpty(url) ? Results.NotFound() : Results.Text(url, "text/plain");
         });
 
-        app.MapPost("/api/settings/me/channels/slack/pairing", async (
+        app.MapPost("/api/settings/me/channels/{providerKey}/pairing", async (
+            string providerKey,
             IChannelAttachmentRegistry attachments,
             IGatewayAuthGuard auth,
             HttpContext context,
@@ -33,13 +41,14 @@ internal static partial class GatewaySettingsEndpointMappings
                 return Results.Json(new GatewayErrorResponse("Not authenticated."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status401Unauthorized);
             }
 
-            string? code = await attachments.StartSlackPairingAsync(user.Id, cancellationToken).ConfigureAwait(false);
-            return code is null
-                ? Results.Json(new GatewayErrorResponse("Connect Slack successfully before pairing your account."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status409Conflict)
-                : Results.Content($"{{\"code\":\"{code}\"}}", "application/json");
+            Kautuka.Protos.ManageAttachmentPairingResponse pairing = await attachments.ManageAttachmentPairingAsync(user.Id, providerKey, "start", cancellationToken).ConfigureAwait(false);
+            return !pairing.Accepted
+                ? Results.Json(new GatewayErrorResponse("Connect this channel successfully before pairing your account."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status409Conflict)
+                : Results.Json(new System.Text.Json.Nodes.JsonObject { ["code"] = pairing.Code }, KautukaJsonContext.Default.JsonObject);
         });
 
-        app.MapGet("/api/settings/me/channels/slack/pairing", async (
+        app.MapGet("/api/settings/me/channels/{providerKey}/pairing", async (
+            string providerKey,
             IChannelAttachmentRegistry attachments,
             IGatewayAuthGuard auth,
             HttpContext context,
@@ -50,15 +59,14 @@ internal static partial class GatewaySettingsEndpointMappings
                 return Results.Json(new GatewayErrorResponse("Not authenticated."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status401Unauthorized);
             }
 
-            bool paired = await attachments.IsSlackPairedAsync(user.Id, cancellationToken).ConfigureAwait(false);
-            string? reason = paired ? null : await attachments.GetSlackPairingFailureReasonAsync(user.Id, cancellationToken).ConfigureAwait(false);
-            GatewaySlackPairingStatusResponse response = new(paired, reason);
-            return Results.Json(response, KautukaJsonContext.Default.GatewaySlackPairingStatusResponse);
+            Kautuka.Protos.ManageAttachmentPairingResponse pairing = await attachments.ManageAttachmentPairingAsync(user.Id, providerKey, "status", cancellationToken).ConfigureAwait(false);
+            GatewayChannelPairingStatusResponse response = new(pairing.Paired, string.IsNullOrEmpty(pairing.FailureReason) ? null : pairing.FailureReason);
+            return Results.Json(response, KautukaJsonContext.Default.GatewayChannelPairingStatusResponse);
         });
 
-        app.MapPost("/api/settings/me/channels/slack/test-message", async (
+        app.MapPost("/api/settings/me/channels/{providerKey}/test-message", async (
+            string providerKey,
             IChannelAttachmentRegistry attachments,
-            IChannelOutboundMessagePublisher outboundPublisher,
             IGatewayAuthGuard auth,
             HttpContext context,
             CancellationToken cancellationToken) =>
@@ -68,20 +76,12 @@ internal static partial class GatewaySettingsEndpointMappings
                 return Results.Json(new GatewayErrorResponse("Not authenticated."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status401Unauthorized);
             }
 
-            await attachments.RefreshUserAsync(user.Id, cancellationToken).ConfigureAwait(false);
-            if (!attachments.TryResolveActiveRegistration(user.Id, out string? registrationId, out string? chatId)
-                || string.IsNullOrWhiteSpace(registrationId) || string.IsNullOrWhiteSpace(chatId)
-                || !attachments.TryGetRegistration(registrationId, out GatewayChannelRegistration? registration)
-                || registration is null
-                || !string.Equals(registration.ChannelType, "slack", StringComparison.OrdinalIgnoreCase)
-                || string.IsNullOrWhiteSpace(registration.Settings.GetStringNodeValue("slack_owner_user_id")))
+            Kautuka.Protos.ManageAttachmentPairingResponse pairing = await attachments.ManageAttachmentPairingAsync(user.Id, providerKey, "test", cancellationToken).ConfigureAwait(false);
+            if (!pairing.Accepted)
             {
-                return Results.Json(new GatewayErrorResponse("Link your Slack direct message before sending a test."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status409Conflict);
+                return Results.Json(new GatewayErrorResponse("The channel test could not be sent. Link your account and verify the connection before trying again."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status409Conflict);
             }
 
-            await outboundPublisher.PublishTextMessageAsync(
-                new ChannelOutboundTextMessage("slack", registrationId, chatId, null, "Kautuka is connected to Slack. Your setup is working."),
-                cancellationToken).ConfigureAwait(false);
             return Results.Content("{\"sent\":true}", "application/json");
         });
 
@@ -463,7 +463,7 @@ internal static partial class GatewaySettingsEndpointMappings
             }
             catch (DuplicateChannelBotTokenException)
             {
-                return DuplicateBotTokenResult(channelType);
+                return DuplicateBotTokenResult();
             }
             catch (ChannelSetupRejectedException exception)
             {
@@ -522,7 +522,7 @@ internal static partial class GatewaySettingsEndpointMappings
             }
             catch (DuplicateChannelBotTokenException)
             {
-                return DuplicateBotTokenResult(channelType);
+                return DuplicateBotTokenResult();
             }
             catch (ChannelSetupRejectedException exception)
             {
@@ -587,7 +587,7 @@ internal static partial class GatewaySettingsEndpointMappings
                 }
                 catch (DuplicateChannelBotTokenException)
                 {
-                    return DuplicateBotTokenResult(channelType);
+                    return DuplicateBotTokenResult();
                 }
                 if (update is null)
                 {
@@ -689,7 +689,7 @@ internal static partial class GatewaySettingsEndpointMappings
                 }
                 catch (DuplicateChannelBotTokenException)
                 {
-                    return DuplicateBotTokenResult(channelType);
+                    return DuplicateBotTokenResult();
                 }
                 if (update is null)
                 {
@@ -765,18 +765,11 @@ internal static partial class GatewaySettingsEndpointMappings
         });
     }
 
-    private static IResult DuplicateBotTokenResult(string channelType)
+    private static IResult DuplicateBotTokenResult()
         => Results.Json(
-            new GatewayErrorResponse($"That bot token is already used by another {ProviderDisplayName(channelType)} bot on this account."),
+            new GatewayErrorResponse("That bot token is already used by another channel bot on this account."),
             KautukaJsonContext.Default.GatewayErrorResponse,
             statusCode: StatusCodes.Status409Conflict);
-
-    private static string ProviderDisplayName(string providerKey) => providerKey.ToUpperInvariant() switch
-    {
-        "TELEGRAM" => "Telegram",
-        "SLACK" => "Slack",
-        _ => providerKey,
-    };
 
     private static bool HasDraftChannelSettings(JsonElement body)
     {

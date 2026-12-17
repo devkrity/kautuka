@@ -180,20 +180,46 @@ internal sealed partial class TelegramLongPollingWorker
     private async Task<OutboxExecutionResult> ExecuteSendFileAsync(PollingRegistration registration, string payloadJson, CancellationToken cancellationToken)
     {
         ChannelOutboundFileAction? payload = JsonSerializer.Deserialize(payloadJson, ChannelContractsJsonContext.Default.ChannelOutboundFileAction);
-        if (payload is null) return new OutboxExecutionResult(true, null, null);
-        using ChannelOutboundAssetLease? lease = outboundAssets.OpenAvailable(payload.UploadId, registration.RegistrationId, payload.ConversationId);
-        if (lease is null || lease.SizeBytes != payload.DeclaredSizeBytes || !string.Equals(lease.SafeFileName, payload.SafeFileName, StringComparison.Ordinal) || !string.Equals(lease.ContentType, payload.ContentType, StringComparison.OrdinalIgnoreCase)) return new OutboxExecutionResult(false, "outbound_asset_unavailable_or_mismatched", null);
+        if (payload is null) return new OutboxExecutionResult(false, "invalid_payload", null, PermanentFailure: true);
+        using ChannelOutboundAssetLease? lease = outboundAssets.OpenAvailable(payload.UploadId, registration.RegistrationId,
+            payload.ConversationId, payload.ConversationThreadId);
+        if (lease is null || lease.SizeBytes != payload.DeclaredSizeBytes
+            || !string.Equals(lease.SafeFileName, payload.SafeFileName, StringComparison.Ordinal)
+            || !string.Equals(lease.ContentType, payload.ContentType, StringComparison.OrdinalIgnoreCase))
+            return new OutboxExecutionResult(false, "outbound_asset_unavailable_or_mismatched", null, PermanentFailure: true);
+
         using MultipartFormDataContent multipart = new();
         using StringContent chatContent = new(payload.ConversationId);
         multipart.Add(chatContent, "chat_id");
+        using StringContent? thread = string.IsNullOrWhiteSpace(payload.ConversationThreadId) ? null : new StringContent(payload.ConversationThreadId);
+        if (thread is not null) multipart.Add(thread, "message_thread_id");
         using StringContent? captionContent = string.IsNullOrWhiteSpace(payload.Caption) ? null : new StringContent(payload.Caption);
         if (captionContent is not null) multipart.Add(captionContent, "caption");
-        using StreamContent file = new(lease.Content); file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(lease.ContentType);
-        multipart.Add(file, "document", lease.SafeFileName);
-        using HttpResponseMessage response = await httpClientFactory.CreateClient("telegram-api").PostAsync(new Uri($"https://api.telegram.org/bot{registration.BotToken}/sendDocument"), multipart, cancellationToken).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode) return new OutboxExecutionResult(false, $"http_{(int)response.StatusCode}", 30);
+        using StreamContent file = new(lease.Content);
+        file.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(lease.ContentType);
+        multipart.Add(file, "document", payload.RecipientFileName());
+        using HttpResponseMessage response = await httpClientFactory.CreateClient("telegram-api")
+            .PostAsync(new Uri($"https://api.telegram.org/bot{registration.BotToken}/sendDocument"), multipart, cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            bool retry = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests;
+            if (retry) outboundAssets.ReleaseForRetry(payload.UploadId);
+            return new OutboxExecutionResult(false, $"http_{(int)response.StatusCode}", null, PermanentFailure: !retry);
+        }
         using JsonDocument result = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), cancellationToken: cancellationToken).ConfigureAwait(false);
-        string messageId = result.RootElement.TryGetProperty("result", out JsonElement resultElement) && resultElement.TryGetProperty("message_id", out JsonElement id) ? id.ToString() : string.Empty;
+        if (result.RootElement.TryGetProperty("ok", out JsonElement ok) && ok.ValueKind == JsonValueKind.False)
+        {
+            bool retry = result.RootElement.TryGetProperty("error_code", out JsonElement error)
+                && error.ValueKind == JsonValueKind.Number && error.TryGetInt32(out int code) && code is 429 or >= 500;
+            if (retry) outboundAssets.ReleaseForRetry(payload.UploadId);
+            return new OutboxExecutionResult(false, "telegram_document_rejected", null, PermanentFailure: !retry);
+        }
+        if (ok.ValueKind != JsonValueKind.True || !result.RootElement.TryGetProperty("result", out JsonElement resultElement)
+            || !resultElement.TryGetProperty("message_id", out JsonElement id) || id.ValueKind != JsonValueKind.Number
+            || !id.TryGetInt64(out long messageNumber) || messageNumber <= 0)
+            return new OutboxExecutionResult(false, "telegram_document_unconfirmed", null, PermanentFailure: true);
+
+        string messageId = id.ToString();
         lease.Dispose();
         outboundAssets.MarkConsumed(payload.UploadId);
         return new OutboxExecutionResult(true, null, null, messageId);

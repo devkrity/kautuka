@@ -114,6 +114,16 @@ internal sealed class ChannelHostGrpcServiceClient : IChannelHostGrpcService
             cancellationToken).ConfigureAwait(false);
     }
 
+    public async ValueTask<ManageAttachmentPairingResponse> ManageAttachmentPairingAsync(ManageAttachmentPairingRequest request, CancellationToken cancellationToken = default)
+    {
+        request.IdempotencyKey = DefaultIdempotencyKey(request.IdempotencyKey, request.Context);
+        Sign(request, request.Context, "channels.write");
+        return await InvokeUnaryAsync(
+            "ManageAttachmentPairing",
+            ct => client.ManageAttachmentPairingAsync(request, headers: KautukaGrpcCorrelationMetadata.CreateClientHeaders(), cancellationToken: ct).ResponseAsync,
+            cancellationToken).ConfigureAwait(false);
+    }
+
     public async ValueTask<SyncOwnerTargetsResponse> SyncOwnerTargetsAsync(SyncOwnerTargetsRequest request, CancellationToken cancellationToken = default)
     {
         request.IdempotencyKey = DefaultIdempotencyKey(request.IdempotencyKey, request.Context);

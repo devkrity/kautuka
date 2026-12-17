@@ -10,6 +10,23 @@ internal sealed class TelegramProtocolService(SimulatorState state, SimulatorFau
         string method = request.Path.Value?.Split('/').LastOrDefault() ?? string.Empty;
         if (!consumedMethods.Contains(method)) return Results.NotFound(new { ok = false, error = "unmodelled_telegram_method" });
         IResult? fault = await faults.ApplyAsync("telegram/" + method, request.HttpContext.RequestAborted); if (fault is not null) return fault;
+        if (method == "sendDocument" && request.HasFormContentType)
+        {
+            IFormCollection form = await request.ReadFormAsync(request.HttpContext.RequestAborted);
+            if (form.Files.GetFile("document") is not { Length: > 0 } file || string.IsNullOrEmpty(form["chat_id"]))
+                return Results.BadRequest(new { ok = false, error = "invalid_document" });
+
+            long documentId = state.NextMessageId();
+            await using Stream stream = file.OpenReadStream();
+            byte[] hash = await System.Security.Cryptography.SHA256.HashDataAsync(stream, request.HttpContext.RequestAborted);
+            state.Write(s =>
+            {
+                s.Transcript.Add(new("outbound", "telegram", method, Convert.ToHexString(hash), checked((int)file.Length),
+                    TransportMessageId: documentId.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                return 0;
+            });
+            return Results.Json(new { ok = true, result = new { message_id = documentId } });
+        }
         JsonObject body = await SimulatorJson.ReadAsync(request);
         if (method == "getUpdates") return await GetUpdatesAsync(body, request.HttpContext.RequestAborted);
         if (method == "getMe") { state.Write(s => { s.Transcript.Add(SimulatorTranscript.FromJson("outbound", "telegram", method, body)); return 0; }); return Results.Json(new { ok = true, result = new { id = 1, is_bot = true, first_name = "Kautuka Simulator", username = "kautuka_simulator", has_topics_enabled = true } }); }

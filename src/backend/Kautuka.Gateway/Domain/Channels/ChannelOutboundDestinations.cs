@@ -18,17 +18,19 @@ internal static class ChannelOutboundDestinations
         List<(GatewayChannelRegistration Registration, string ChatId)> destinations = [];
         foreach (GatewayChannelRegistration linked in attachments.GetActiveChatRegistrations(userId))
         {
-            string? chatId = string.Equals(linked.ChannelType, "slack", StringComparison.OrdinalIgnoreCase)
-                ? linked.Settings.GetStringNodeValue("slack_dm_channel_id")
-                : linked.Settings.GetStringNodeValue("channel_device_id");
-            if (!string.IsNullOrWhiteSpace(chatId)) destinations.Add((linked, chatId));
+            string chatId = linked.Route.ConversationId;
+            if (linked.OwnerUserId == userId && CanRoute(linked)
+                && destinations.All(item => item.Registration.Id != linked.Id))
+                destinations.Add((linked, chatId));
         }
         if (!string.IsNullOrWhiteSpace(eventAgentId)
             && attachments.TryResolveAgentBot(userId, eventAgentId, out string? agentRegistrationId, out string? agentChatId)
             && !string.IsNullOrWhiteSpace(agentRegistrationId)
             && !string.IsNullOrWhiteSpace(agentChatId)
             && attachments.TryGetRegistration(agentRegistrationId, out GatewayChannelRegistration? agentRegistration)
-            && agentRegistration is { IsActive: true }
+            && agentRegistration is not null && CanRoute(agentRegistration)
+            && agentRegistration.OwnerUserId == userId
+            && agentRegistration.Route.ConversationId == agentChatId
             && destinations.All(item => item.Registration.Id != agentRegistration.Id))
         {
             destinations.RemoveAll(item => string.Equals(item.Registration.ChannelType, agentRegistration.ChannelType, StringComparison.OrdinalIgnoreCase));
@@ -37,17 +39,23 @@ internal static class ChannelOutboundDestinations
         return destinations;
     }
 
+    internal static bool CanRoute(GatewayChannelRegistration registration)
+        => registration.IsActive
+            && !string.IsNullOrWhiteSpace(registration.Route.ConversationId)
+            && (!registration.Route.PairedDirectMessage || !string.IsNullOrWhiteSpace(registration.Route.ExternalUserId));
+
     internal static bool IsOwnerOnlyMirror(GatewayChannelRegistration registration, string chatId, string owner)
-        // Slack pairing verifies an individual DM. A Telegram target is configurable and
-        // the session map can redirect it; neither proves that only this owner can read it.
-        => registration.OwnerUserId == owner && registration.ChannelType.Equals("slack", StringComparison.OrdinalIgnoreCase)
-            && chatId.StartsWith('D') && chatId == registration.Settings.GetStringNodeValue("slack_dm_channel_id")
-            && !string.IsNullOrWhiteSpace(registration.Settings.GetStringNodeValue("slack_owner_user_id"));
+        => registration.OwnerUserId == owner && registration.Route.PairedDirectMessage
+            && !string.IsNullOrWhiteSpace(registration.Route.ExternalUserId)
+            && !string.IsNullOrWhiteSpace(chatId) && chatId == registration.Route.ConversationId;
+
+    internal static bool MatchesRecipient(GatewayChannelRegistration registration, string chatId, string externalUserId)
+        => !string.IsNullOrWhiteSpace(chatId) && chatId == registration.Route.ConversationId
+            && (!registration.Route.PairedDirectMessage
+                || (!string.IsNullOrWhiteSpace(externalUserId) && externalUserId == registration.Route.ExternalUserId));
 
     public static string? ResolveExternalUserId(GatewayChannelRegistration registration, string conversationId)
-        => string.Equals(registration.ChannelType, "slack", StringComparison.OrdinalIgnoreCase)
-            ? registration.Settings.GetStringNodeValue("slack_owner_user_id")
-            : registration.Settings.GetStringNodeValue("channel_device_id") ?? conversationId;
+        => conversationId == registration.Route.ConversationId ? registration.Route.ExternalUserId : null;
 
     public static ChannelOutboundDestination[] Resolve(
         IChannelAttachmentRegistry attachments,
@@ -59,20 +67,13 @@ internal static class ChannelOutboundDestinations
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceConversationId);
 
-        List<ChannelOutboundDestination> destinations =
-        [new(source, sourceConversationId, sourceThreadId)];
-        bool sourceIsChat = ChannelAttachmentIds.IsChat(source.Id);
+        if (!source.IsActive || (source.Route.PairedDirectMessage && !IsOwnerOnlyMirror(source, sourceConversationId, source.OwnerUserId)))
+            return [];
 
-        foreach (GatewayChannelRegistration linked in attachments.GetActiveChatRegistrations(source.OwnerUserId))
+        List<ChannelOutboundDestination> destinations = [new(source, sourceConversationId, sourceThreadId)];
+        foreach ((GatewayChannelRegistration linked, string conversationId) in OwnerMirrors(attachments, source.OwnerUserId, null))
         {
-            if (string.Equals(linked.Id, source.Id, StringComparison.Ordinal)) continue;
-            if (!sourceIsChat && string.Equals(linked.ChannelType, source.ChannelType, StringComparison.OrdinalIgnoreCase)) continue;
-
-            string? conversationId = string.Equals(linked.ChannelType, "slack", StringComparison.OrdinalIgnoreCase)
-                ? linked.Settings.GetStringNodeValue("slack_dm_channel_id")
-                : linked.Settings.GetStringNodeValue("channel_device_id");
-            if (string.IsNullOrWhiteSpace(conversationId)) continue;
-
+            if (linked.Id == source.Id || string.Equals(linked.ChannelType, source.ChannelType, StringComparison.OrdinalIgnoreCase)) continue;
             destinations.Add(new(linked, conversationId, null));
         }
 

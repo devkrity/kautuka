@@ -26,7 +26,7 @@ internal sealed class SessionTitleService : ISessionTitleService
         string generatedTitle = normalized.Length <= maxTitleLength
             ? normalized
             : $"{normalized[..maxTitleLength]}...";
-        return FormatGeneratedTitle(generatedTitle, originator);
+        return FormatGeneratedTitle(generatedTitle, originator, currentTitle);
     }
 
     private static bool ShouldGenerateTitle(string currentTitle, string? originator, string targetType, string targetId)
@@ -36,7 +36,7 @@ internal sealed class SessionTitleService : ISessionTitleService
             return true;
         }
 
-        if (string.Equals(currentTitle, FormatGeneratedTitle(defaultTitle, originator), StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(currentTitle, FormatGeneratedTitle(defaultTitle, originator, currentTitle), StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
@@ -49,21 +49,36 @@ internal sealed class SessionTitleService : ISessionTitleService
         return string.Equals(currentTitle, $"{targetType}:{targetId}", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string FormatGeneratedTitle(string title, string? originator)
+    private static string FormatGeneratedTitle(string title, string? originator, string? currentTitle = null)
     {
-        string prefix = ResolvePrefix(originator);
+        string prefix = ResolvePrefix(originator, currentTitle);
         return string.IsNullOrEmpty(prefix) ? title : $"[{prefix}] {title}";
     }
 
-    private static string ResolvePrefix(string? originator)
-        => NormalizeOrigin(originator) switch
+    internal static string ResolvePrefix(string? originator, string? currentTitle = null)
+    {
+        if (originator?.StartsWith("channel:", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            string display = new(originator[8..].Where(static character => !char.IsControl(character) && character is not ('[' or ']')).Take(40).ToArray());
+            return string.IsNullOrWhiteSpace(display) ? "Channel" : display;
+        }
+        // Preserve historical generated display without a provider catalogue in Gateway.
+        // Matching is presentation only and never establishes channel authority.
+        int closingBracket = currentTitle?.IndexOf("] ", StringComparison.Ordinal) ?? -1;
+        if (currentTitle?.StartsWith('[') == true && closingBracket > 1)
+        {
+            string historical = currentTitle[1..closingBracket];
+            if (string.Equals(historical, originator?.Trim(), StringComparison.OrdinalIgnoreCase))
+                return historical;
+        }
+        return NormalizeOrigin(originator) switch
         {
             "AUTOPILOT" => "Autopilot",
-            "TELEGRAM" => "Telegram",
-            "SLACK" => "Slack",
+            "CHANNEL" => "Channel",
             "AGENT_TOOL" => "Tool",
             _ => "Chat",
         };
+    }
 
     private static string NormalizeOrigin(string? originator)
     {

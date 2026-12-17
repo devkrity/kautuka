@@ -9,6 +9,7 @@ namespace Kautuka.Gateway.Domain.Execution;
 
 internal interface ISessionTurnSink
 {
+    AgentRequestContext? RequestContext => null;
     ValueTask ObserveAsync(NaradPersistedEvent runtimeEvent, CancellationToken cancellationToken);
 }
 
@@ -57,7 +58,7 @@ internal sealed class SessionTurnExecution(
         request["run_id"] = turn.Id;
         request["early_lifecycle_published"] = false;
         await foreach (NaradPersistedEvent runtimeEvent in chat.StreamChatAsync(
-            JsonSerializer.SerializeToElement(request, KautukaJsonContext.Default.JsonObject), cancellationToken: cancellationToken).ConfigureAwait(false))
+            JsonSerializer.SerializeToElement(request, KautukaJsonContext.Default.JsonObject), sinks.Select(static sink => sink.RequestContext).FirstOrDefault(static context => context is not null), cancellationToken: cancellationToken).ConfigureAwait(false))
         {
             foreach (ISessionTurnSink sink in sinks) await sink.ObserveAsync(runtimeEvent, cancellationToken).ConfigureAwait(false);
             if (runtimeEvent.EventType == NaradEventTypes.RunPaused) break;

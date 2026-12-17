@@ -364,7 +364,7 @@ internal sealed partial class AgentChatService
                 try
                 {
                     initialization.Token.ThrowIfCancellationRequested();
-                    runtimeResult = await runtimeFactory.BuildAsync(agentId, sessionId, userId, stageTransitionId, memoryFacts, isContinuationResume, string.Equals(runTrigger, "workflow_test", StringComparison.Ordinal), continuationRequest?.SessionStateJson, continuationRequest?.EffectiveBehaviorJson, initialization.Token, executionSource: runTrigger, ownerQuestion: message).ConfigureAwait(false);
+                    runtimeResult = await runtimeFactory.BuildAsync(agentId, sessionId, userId, stageTransitionId, memoryFacts, isContinuationResume, string.Equals(runTrigger, "workflow_test", StringComparison.Ordinal), continuationRequest?.SessionStateJson, continuationRequest?.EffectiveBehaviorJson, initialization.Token, executionSource: requestContext?.Channel is not null ? "channel" : runTrigger, ownerQuestion: message).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested)
                 {

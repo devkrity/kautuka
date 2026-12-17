@@ -15,6 +15,7 @@ service ChannelHostService {
   rpc GetAttachment (GetAttachmentRequest) returns (GetAttachmentResponse);
   rpc GetAttachmentSchema (GetAttachmentSchemaRequest) returns (GetAttachmentSchemaResponse);
   rpc UpsertAttachment (UpsertAttachmentRequest) returns (UpsertAttachmentResponse);
+  rpc ManageAttachmentPairing (ManageAttachmentPairingRequest) returns (ManageAttachmentPairingResponse);
   rpc SyncOwnerTargets (SyncOwnerTargetsRequest) returns (SyncOwnerTargetsResponse);
   rpc ProvisionAttachment (ProvisionAttachmentRequest) returns (ProvisionAttachmentResponse);
   rpc DeactivateAttachment (DeactivateAttachmentRequest) returns (DeactivateAttachmentResponse);
@@ -80,6 +81,7 @@ message ChannelRegistrationOperationalHealth {
 
 message ListChannelProvidersRequest {
   ScopedRequestContext context = 1;
+  optional string setup_owner_display_name = 2;
 }
 
 message ListChannelProvidersResponse {
@@ -93,6 +95,8 @@ message ChannelProviderDefinition {
   string capability_version = 4;
   repeated AttachmentSchemaField fields = 5;
   ChannelProviderCapabilitiesDocument capabilities = 6;
+  bool supports_scoped_attachments = 7;
+  string setup_url = 8;
 }
 
 message ChannelProviderCapabilitiesDocument {
@@ -256,6 +260,18 @@ message GetAttachmentResponse {
   AttachmentSummary attachment = 1;
   repeated AttachmentSettingValue settings = 2;
   repeated AttachmentCredentialReference credential_references = 3;
+  ChannelAttachmentRoute route = 4;
+}
+
+// Resolved by ChannelHost. Configuration keys and provider address syntax stay
+// with the adapter. A paired direct message must never follow a stale session map.
+message ChannelAttachmentRoute {
+  string conversation_id = 1;
+  string external_user_id = 2;
+  bool paired_direct_message = 3;
+  bool supports_threads = 4;
+  string provider_display_name = 5;
+  string primary_credential_field = 6;
 }
 
 message AttachmentCredentialReference {
@@ -299,6 +315,8 @@ message AttachmentSchemaField {
   string validation_hint = 8;
   string group = 9;
   repeated string enum_values = 10;
+  bool conversation_address = 11;
+  bool primary_credential = 12;
 }
 
 message AttachmentSettingValue {
@@ -413,6 +431,15 @@ message SendOutboundMessageResponse {
   DeliveryStatus delivery_status = 2;
   string detail = 3;
   string transport_message_id = 4;
+  FileDeliveryFailure file_failure = 5;
+}
+
+// Only confirmed non-publication permits a repeat. Older adapters and uncertain
+// transport outcomes leave this unspecified and must not trigger a second send.
+enum FileDeliveryFailure {
+  FILE_DELIVERY_FAILURE_UNSPECIFIED = 0;
+  FILE_DELIVERY_FAILURE_NOT_SENT = 1;
+  FILE_DELIVERY_FAILURE_UNSUPPORTED = 2;
 }
 
 message ChannelHostEventMessage {
@@ -517,4 +544,18 @@ enum ChannelHostEventKind {
   CHANNEL_HOST_EVENT_KIND_ATTACHMENT_DEACTIVATED = 2;
   CHANNEL_HOST_EVENT_KIND_MESSAGE_DELIVERED = 3;
   CHANNEL_HOST_EVENT_KIND_MESSAGE_FAILED = 4;
+}
+
+// Provider-owned account pairing and connection checks. No provider secrets cross this boundary.
+message ManageAttachmentPairingRequest {
+  ScopedRequestContext context = 1;
+  string attachment_id = 2;
+  string action = 3;
+  string idempotency_key = 4;
+}
+message ManageAttachmentPairingResponse {
+  bool accepted = 1;
+  bool paired = 2;
+  string code = 3;
+  string failure_reason = 4;
 }

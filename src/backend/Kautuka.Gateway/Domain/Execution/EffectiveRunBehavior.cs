@@ -4,7 +4,8 @@ namespace Kautuka.Gateway.Domain.Execution;
 
 internal sealed record EffectiveSamplingPolicy(
     float Temperature,
-    float TopP);
+    float TopP,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DisableThinking = false);
 
 internal sealed record EffectivePersonaProfile(
     string Style,

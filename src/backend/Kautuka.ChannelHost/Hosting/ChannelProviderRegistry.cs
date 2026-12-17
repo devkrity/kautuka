@@ -32,7 +32,7 @@ internal sealed class ChannelProviderRegistry(IEnumerable<IChannelAdapter> adapt
             && TryGet(attachment.ProviderKey, out adapter);
     }
 
-    public ListChannelProvidersResponse BuildProviderCatalog()
+    public ListChannelProvidersResponse BuildProviderCatalog(string? setupOwnerDisplayName = null)
     {
         ListChannelProvidersResponse response = new();
         foreach (IChannelAdapter adapter in GetAll())
@@ -41,10 +41,13 @@ internal sealed class ChannelProviderRegistry(IEnumerable<IChannelAdapter> adapt
             {
                 ProviderKey = adapter.ProviderKey,
                 DisplayName = adapter.DisplayName,
+                SupportsScopedAttachments = adapter.SupportsScopedAttachments,
                 SchemaVersion = adapter.SchemaVersion,
                 CapabilityVersion = adapter.CapabilityVersion,
                 Capabilities = BuildCapabilitiesDocument(adapter.Capabilities),
             };
+            if (setupOwnerDisplayName is not null)
+                definition.SetupUrl = adapter.GetSetupUrl(setupOwnerDisplayName)?.AbsoluteUri ?? string.Empty;
             definition.Fields.AddRange(adapter.GetSchema());
             response.Providers.Add(definition);
         }

@@ -24,11 +24,17 @@ public sealed partial class NativeToolApprovalTests
     [InlineData("provider-timeout", "timed_out")]
     [InlineData("file-timeout", "timed_out")]
     [InlineData("file", null)]
+    [InlineData("file-view", null)]
     [InlineData("view", null)]
     [InlineData("text", null)]
     public async Task StreamRequiresAnAnswerOrDeliveredOutput(string scenario, string? failure)
     {
         using var workspace = new ObservationDirectory();
+        if (scenario == "file-view")
+        {
+            string directory = Directory.CreateDirectory(Path.Combine(workspace.Root, "view-files", "sample")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(directory, "report.txt"), "Report", TestContext.Current.CancellationToken);
+        }
         var client = new EmptyReplyClient(scenario);
         JsonNode toolResult = scenario switch
         {
@@ -36,6 +42,11 @@ public sealed partial class NativeToolApprovalTests
             {
                 ["artifacts"] = new JsonArray(new JsonObject { ["fileName"] = "report.txt", ["text"] = "Report" }),
             },
+            "file-view" => JsonNode.Parse("""
+                {"structured_content":{"view":{"viewId":"sample","blocks":[
+                {"type":"file","name":"report.txt","path":"view-files/sample/report.txt","assetId":"forged"}
+                ]}}}
+                """)!,
             "view" => JsonNode.Parse("""{"structured_content":{"view":{"blocks":[{"type":"text","text":"Report"}]}}}""")!,
             "empty-view" => JsonNode.Parse("""{"structured_content":{"view":{"blocks":[]}}}""")!,
             _ => new JsonObject { ["fileDelivered"] = true },
@@ -92,10 +103,16 @@ public sealed partial class NativeToolApprovalTests
             var replay = store.ListNaradSessionHistoryFull(store.GetStorageLocatorKey("helper"), session.Id);
             Assert.Contains(replay, item => item.EventType == NaradEventTypes.ViewOpened);
         }
-        if (scenario is "file" or "file-timeout")
+        if (scenario is "file" or "file-timeout" or "file-view")
         {
             var assets = fixture.Services.GetRequiredService<IConversationAssetStore>().ListSessionAssets(session.Id, owner);
             Assert.Equal("report.txt", Assert.Single(assets).FileName);
+            if (scenario == "file-view")
+            {
+                var opened = Assert.Single(events, item => item.EventType == NaradEventTypes.ViewOpened);
+                JsonElement block = NaradPersistedEventReader.ParseBody(opened).GetProperty("model").GetProperty("blocks")[0];
+                Assert.Equal(assets[0].Id, block.GetProperty("assetId").GetString());
+            }
         }
     }
 
@@ -117,7 +134,7 @@ public sealed partial class NativeToolApprovalTests
         {
             await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
-            if (++calls == 1 && scenario is "file" or "file-timeout" or "view" or "empty-view" or "tool")
+            if (++calls == 1 && scenario is "file" or "file-timeout" or "file-view" or "view" or "empty-view" or "tool")
                 yield return new ChatResponseUpdate { Contents = [new FunctionCallContent("call", "create_report", new Dictionary<string, object?>())] };
             else if (scenario is "provider-timeout" or "file-timeout")
                 throw new TaskCanceledException("HTTP deadline.", new TimeoutException());

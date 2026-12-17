@@ -21,6 +21,95 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class SlackSocketModeDispatchTests
 {
+    [Theory]
+    [InlineData(5, 1, null)]
+    [InlineData(1, 5, null)]
+    [InlineData(5, 1, "file_share")]
+    [InlineData(1, 5, "file_share")]
+    public async Task FileSharesRetainEveryDescriptorAndMessageBoundaryAfterRedelivery(int filesPerMessage, int messages, string? subtype)
+    {
+        using DispatchFixture fixture = new(paired: true);
+        for (int number = 0; number < filesPerMessage * messages; number++)
+            fixture.Http.Files.Add($"F{number}", Enumerable.Repeat((byte)number, 100 + number).ToArray());
+        for (int index = 0; index < messages; index++)
+        {
+            JsonObject payload = JsonSerializer.SerializeToNode(new
+            {
+                event_id = $"share-{index}",
+                @event = new
+                {
+                    type = "message",
+                    channel_type = "im",
+                    user = "U_OWNER",
+                    channel = "D_OWNER",
+                    text = index == 0 ? "" : "More files",
+                    thread_ts = messages == 1 ? "1234.000001" : null,
+                    files = Enumerable.Range(index * filesPerMessage, filesPerMessage)
+                        .Select(number => new { id = $"F{number}", name = $"report-{number}.pdf", mimetype = "application/pdf", size = 100 + number }),
+                },
+            })!.AsObject();
+            if (subtype is not null) payload["event"]!["subtype"] = subtype;
+            await fixture.SendAsync("events_api", payload.ToJsonString());
+            await fixture.SendAsync("events_api", payload.ToJsonString());
+        }
+
+        Assert.Equal(messages * 2, fixture.Socket.Messages.Count);
+        Assert.Equal(messages, fixture.IngressCount);
+        IReadOnlyList<ChannelInboundEventMessage> queued = await fixture.ReadReopenedIngressAsync(messages);
+        for (int index = 0; index < messages; index++)
+        {
+            ChannelInboundEventMessage message = queued[index];
+            Assert.Equal($"share-{index}", message.EventId);
+            Assert.Equal(messages == 1 ? "1234.000001" : "", message.ConversationThreadId);
+            Assert.Equal(index == 0 ? "" : "More files", message.Text);
+            Assert.Equal(filesPerMessage, message.InboundMedia.Count);
+            for (int offset = 0; offset < filesPerMessage; offset++)
+            {
+                int number = index * filesPerMessage + offset;
+                InboundMediaDescriptorMessage file = message.InboundMedia[offset];
+                Assert.Equal($"F{number}", file.MediaId);
+                Assert.Equal(file.MediaId, file.ProviderUniqueId);
+                Assert.Equal($"report-{number}.pdf", file.FileName);
+                Assert.Equal("application/pdf", file.ContentType);
+                Assert.Equal(100L + number, file.SizeBytes);
+                Assert.True(fixture.Ingress.ContainsAdmittedMedia(fixture.AttachmentId, message.EventId, file.MediaId));
+
+                var chunks = new List<ReadInboundMediaChunk>();
+                await foreach (ReadInboundMediaChunk chunk in fixture.Worker.ReadInboundMediaAsync(
+                    fixture.AttachmentId, new ReadInboundMediaRequest { MediaId = file.MediaId }, TestContext.Current.CancellationToken))
+                    chunks.Add(chunk);
+                Assert.Equal(file.FileName, chunks[0].FileName);
+                Assert.Equal(file.ContentType, chunks[0].ContentType);
+                Assert.True(chunks[^1].IsFinal);
+                Assert.Equal(fixture.Http.Files[file.MediaId], chunks.SelectMany(chunk => chunk.Content).ToArray());
+            }
+        }
+    }
+
+    [Fact]
+    public async Task FileShareCaptionCannotClaimUnpairedConnection()
+    {
+        using DispatchFixture fixture = new(paired: false);
+        string payload = JsonSerializer.Serialize(new
+        {
+            event_id = "share-code",
+            @event = new
+            {
+                type = "message",
+                subtype = "file_share",
+                channel_type = "im",
+                user = "U_OWNER",
+                channel = "D_OWNER",
+                text = fixture.PairingCode,
+                files = new[] { new { id = "F1" } },
+            },
+        });
+        await fixture.SendAsync("events_api", payload);
+        await fixture.SendAsync("events_api", """{"event_id":"after-file","event":{"type":"message","channel_type":"im","user":"U_OWNER","channel":"D_OWNER","text":"hello"}}""");
+        Assert.Equal(2, fixture.Socket.Messages.Count);
+        Assert.Equal(0, fixture.IngressCount);
+    }
+
     [Fact]
     public async Task SlackAcknowledgesDurableOwnerFailureAndRecoversTheNoticeAfterReopen()
     {
@@ -34,7 +123,7 @@ public sealed class SlackSocketModeDispatchTests
         await fixture.SendAsync("events_api", payload);
 
         IReadOnlyList<ChannelInboundEventMessage> queued = await fixture.ReadReopenedIngressAsync(2);
-        ChannelInboundEventMessage notice = Assert.Single(queued, evt => evt.EventType == ChannelInboundEventTypes.SlackIntakeFailed);
+        ChannelInboundEventMessage notice = Assert.Single(queued, evt => evt.EventType == ChannelInboundEventTypes.IntakeFailed);
         Assert.EndsWith("owner-message", notice.EventId, StringComparison.Ordinal);
         Assert.Equal("D_OWNER", notice.ConversationId);
         Assert.Empty(notice.Text);
@@ -86,13 +175,18 @@ public sealed class SlackSocketModeDispatchTests
     }
 
     [Fact]
-    public async Task UnpairedMessagesOnlyAdmitTrimmedSixDigitPairingCode()
+    public async Task PairingCodeIsConsumedByChannelHostAndOnlyLaterMessagesReachGateway()
     {
         using DispatchFixture fixture = new(paired: false);
         await fixture.SendAsync("events_api", """{"event_id":"hello","event":{"type":"message","channel_type":"im","user":"U_OWNER","channel":"D_OWNER","text":"hello"}}""");
         Assert.Equal(0, fixture.IngressCount);
 
-        await fixture.SendAsync("events_api", """{"event_id":"pair-code","event":{"type":"message","channel_type":"im","user":"U_OWNER","channel":"D_OWNER","text":" 123456 "}}""");
+        await fixture.SendAsync("events_api", """{"event_id":"pair-code","event":{"type":"message","channel_type":"im","user":"U_OWNER","channel":"D_OWNER","text":" CODE "}}""".Replace("CODE", fixture.PairingCode, StringComparison.Ordinal));
+        Assert.Equal(0, fixture.IngressCount);
+        await fixture.SendAsync("events_api", """{"event_id":"pair-code","event":{"type":"message","channel_type":"im","user":"U_OWNER","channel":"D_OWNER","text":" CODE "}}""".Replace("CODE", fixture.PairingCode, StringComparison.Ordinal));
+        Assert.Equal(0, fixture.IngressCount);
+        Assert.Contains(fixture.Http.Requests, request => request.Uri?.AbsolutePath == "/api/chat.postMessage");
+        await fixture.SendAsync("events_api", """{"event_id":"after-pairing","event":{"type":"message","channel_type":"im","user":"U_OWNER","channel":"D_OWNER","text":"hello"}}""");
         Assert.Equal(1, fixture.IngressCount);
     }
 
@@ -233,7 +327,7 @@ public sealed class SlackSocketModeDispatchTests
         Assert.Equal("env-1", fixture.Socket.Messages[^1].RootElement.GetProperty("envelope_id").GetString());
         Assert.Equal(302, fixture.IngressCount);
         IReadOnlyList<ChannelInboundEventMessage> queued = await fixture.ReadReopenedIngressAsync(302);
-        Assert.Equal(2, queued.Count(evt => evt.EventType == ChannelInboundEventTypes.SlackIntakeFailed));
+        Assert.Equal(2, queued.Count(evt => evt.EventType == ChannelInboundEventTypes.IntakeFailed));
     }
 
     [Fact]
@@ -379,6 +473,8 @@ public sealed class SlackSocketModeDispatchTests
             UpsertAttachmentRequest upsert = new() { AttachmentId = this.attachmentId, ProviderKey = "slack", ExpectedSchemaVersion = "slack/v1" };
             upsert.Settings.AddRange(ChannelAttachmentStore.ToSettingValues(settings));
             _ = attachments.UpsertAttachment(upsert);
+            if (paired) attachments.ApplySettingsPatch(this.attachmentId, settings);
+            else PairingCode = attachments.ManageSlackPairing(this.attachmentId, true).Code;
             ReplaceAppToken("xapp-test");
             Ingress = new ChannelIngressStore(database);
             Sequence = [];
@@ -395,6 +491,7 @@ public sealed class SlackSocketModeDispatchTests
                 webSocketChecker: webSocketChecker);
         }
 
+        public string PairingCode { get; } = string.Empty;
         public string AttachmentId => attachmentId;
         public void ReplaceAppToken(string token)
             => credentials.Replace(attachmentId, [new RuntimeCredentialValue { FieldKey = "bot_token", SecretValue = "xoxb-test" }, new RuntimeCredentialValue { FieldKey = "app_token", SecretValue = token }]);
@@ -532,6 +629,7 @@ public sealed class SlackSocketModeDispatchTests
     {
         private readonly List<string> sequence = sequence;
         public List<CapturedHttpRequest> Requests { get; } = [];
+        public Dictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
         public Queue<string> ConnectionOpenResponses { get; } = new();
         private int failFirstConnectionOpen;
         public bool FailFirstConnectionOpen { get => Volatile.Read(ref failFirstConnectionOpen) != 0; set => Volatile.Write(ref failFirstConnectionOpen, value ? 1 : 0); }
@@ -543,6 +641,15 @@ public sealed class SlackSocketModeDispatchTests
                 string bodyText = request.Content is null ? "{}" : await request.Content.ReadAsStringAsync(cancellationToken);
                 owner.Requests.Add(new CapturedHttpRequest(request.Method, request.RequestUri, JsonDocument.Parse(bodyText)));
                 owner.sequence.Add("http");
+                if (request.RequestUri?.AbsolutePath == "/api/files.info")
+                {
+                    string id = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query)["file"]!;
+                    Assert.Contains(id, owner.Files.Keys);
+                    string info = JsonSerializer.Serialize(new { ok = true, file = new { name = $"report-{id[1..]}.pdf", mimetype = "application/pdf", url_private_download = $"https://files.slack.com/{id}" } });
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(info, Encoding.UTF8, "application/json") };
+                }
+                if (request.RequestUri?.Host == "files.slack.com")
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(owner.Files[request.RequestUri.AbsolutePath[1..]]) };
                 if (request.RequestUri?.AbsolutePath == "/api/apps.connections.open" && owner.ConnectionOpenResponses.TryDequeue(out string? openResponse))
                     return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(openResponse, Encoding.UTF8, "application/json") };
                 if (request.RequestUri?.AbsolutePath == "/api/apps.connections.open"

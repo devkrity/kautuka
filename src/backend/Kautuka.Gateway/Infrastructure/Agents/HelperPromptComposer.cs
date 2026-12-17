@@ -67,7 +67,7 @@ internal static partial class HelperPromptComposer
         if (!string.IsNullOrWhiteSpace(notes)) parts.Add(notes);
         if (person is not null)
         {
-            bool automated = source.ToUpperInvariant() is not ("WEB" or "CHAT" or "BROWSER" or "SLACK" or "TELEGRAM" or "CHANNEL" or "NARAD");
+            bool automated = !ExecutionSource.IsDirectConversation(source);
             string language = RegionalSettings.Culture(time.Locale)?.EnglishName ?? "English (United States)";
             parts.Add(copy.Render(automated ? "automated_person" : "person", ("person_name", Clean(person.DisplayName ?? person.Username)),
                 ("person_role", person.Role == "admin" ? "an administrator" : "a member"),

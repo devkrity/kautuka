@@ -184,8 +184,14 @@ internal sealed partial class TelegramLongPollingWorker
         {
             return new SendOutboundMessageResponse { Accepted = false, DeliveryStatus = DeliveryStatus.Rejected, Detail = "invalid_payload" };
         }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && request.Content.ActionType == "send_file")
+        {
+            return new SendOutboundMessageResponse { Accepted = false, DeliveryStatus = DeliveryStatus.Rejected, Detail = "telegram_document_unconfirmed" };
+        }
         catch (HttpRequestException)
         {
+            if (request.Content.ActionType == "send_file")
+                return new SendOutboundMessageResponse { Accepted = false, DeliveryStatus = DeliveryStatus.Rejected, Detail = "telegram_document_unconfirmed" };
             return new SendOutboundMessageResponse { Accepted = false, DeliveryStatus = DeliveryStatus.RetryableFailure, Detail = "provider_unavailable" };
         }
 
@@ -199,6 +205,9 @@ internal sealed partial class TelegramLongPollingWorker
                 : result.Error?.StartsWith("unsupported_action:", StringComparison.Ordinal) == true ? DeliveryStatus.Rejected
                 : DeliveryStatus.RetryableFailure,
             Detail = result.Error ?? string.Empty,
+            FileFailure = request.Content.ActionType == "send_file" && result.Error is { } error
+                && (error == "telegram_document_rejected" || error.StartsWith("http_4", StringComparison.Ordinal))
+                ? FileDeliveryFailure.NotSent : FileDeliveryFailure.Unspecified,
             TransportMessageId = result.TransportMessageId ?? string.Empty,
         };
     }

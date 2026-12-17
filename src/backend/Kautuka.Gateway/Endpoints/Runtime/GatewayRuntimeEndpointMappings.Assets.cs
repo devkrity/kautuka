@@ -1,4 +1,5 @@
 using Kautuka.Gateway.Domain.Assets;
+using Kautuka.Gateway.Domain.Channels;
 using Kautuka.Gateway.Domain.Stores;
 
 namespace Kautuka.Gateway.Endpoints.Runtime;
@@ -7,6 +8,29 @@ internal static partial class GatewayRuntimeEndpointMappings
 {
     internal static void MapGatewayRuntimeAssetEndpoints(WebApplication app)
     {
+        app.MapPost("/api/sessions/{sessionId}/assets/{assetId}/deliveries/{registrationId}", async (
+            string sessionId, string assetId, string registrationId, HttpContext context,
+            IConversationAssetStore assets, IGatewaySessionStore sessions, IGatewayAuthGuard auth,
+            IChannelAttachmentRegistry registrations, IChannelOutboxStore outbox, GatewayState state,
+            IChannelOutboundAssetUploadService uploads, CancellationToken ct) =>
+        {
+            if (!auth.TryAuthorize(context, out GatewayUser? owner) || owner is null)
+                return Results.Unauthorized();
+            if (!sessions.TryGetSession(sessionId, out GatewaySession? session) || session?.OwnerUserId != owner.Id
+                || !assets.ListSessionAssets(sessionId, owner.Id, [assetId]).Any(file =>
+                    file.Id == assetId && file.Origin is "userUpload" or "agentOutput"))
+                return Results.NotFound();
+            GatewayChannelRegistration? registration = ChannelOutboundDestinations.OwnerMirrors(registrations, owner.Id,
+                session.TargetType == "agent" ? session.TargetId : null)
+                .Select(destination => destination.Registration).FirstOrDefault(candidate => candidate.Id == registrationId);
+            if (registration is null)
+                return Results.NotFound();
+            string conversationId = registration.Route.ConversationId;
+            bool queued = await ChannelFileDelivery.QueueAsync(outbox, state, assets, uploads, registration,
+                sessionId, assetId, conversationId, null, null, null, ct, ownerRequested: true).ConfigureAwait(false);
+            return queued ? Results.Accepted() : Results.Conflict();
+        });
+
         app.MapGet("/api/sessions/{sessionId}/assets", (
             string sessionId,
             HttpContext context,

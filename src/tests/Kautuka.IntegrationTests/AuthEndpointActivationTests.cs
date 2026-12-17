@@ -9,6 +9,7 @@ using System.Text.Json.Nodes;
 
 using Grpc.Core;
 
+using Kautuka.ChannelContracts.Channels;
 using Kautuka.Gateway.Domain.Auth;
 using Kautuka.Gateway.Domain.Stores;
 using Kautuka.Gateway.Infrastructure.Channels;
@@ -1121,13 +1122,14 @@ public sealed partial class AuthEndpointActivationTests
     private static IResult ThrowSecurityTestException() =>
         throw new InvalidOperationException("super-secret-path");
 
-    private sealed class FakeChannelHostGrpcService : IChannelHostGrpcService
+    internal sealed class FakeChannelHostGrpcService : IChannelHostGrpcService
     {
         private readonly Lock sync = new();
         private readonly Dictionary<string, GetAttachmentResponse> attachments = new(StringComparer.Ordinal);
         private readonly List<string> getAttachmentActors = [];
         private readonly List<string> runtimeCredentialAttachmentIds = [];
 
+        public ListChannelProvidersRequest? LastListProvidersRequest { get; private set; }
         public bool RequireExplicitRecoveryOnUpsert { get; set; }
         public string? RejectedSetupCode { get; set; }
         public string? RejectedSetupMessage { get; set; }
@@ -1201,6 +1203,7 @@ public sealed partial class AuthEndpointActivationTests
 
         public ValueTask<ListChannelProvidersResponse> ListProvidersAsync(ListChannelProvidersRequest request, CancellationToken cancellationToken = default)
         {
+            LastListProvidersRequest = request;
             ListChannelProvidersResponse response = new();
             response.Providers.AddRange(
             [
@@ -1221,6 +1224,9 @@ public sealed partial class AuthEndpointActivationTests
                     BuildField("hitl_tether_mode", "Channel sync mode", AttachmentSchemaFieldType.EnumSingle, enumValues: ["hitl", "mirror"]),
                 ]),
             ]);
+            if (request.HasSetupOwnerDisplayName)
+                response.Providers.Single(provider => provider.ProviderKey == "slack").SetupUrl =
+                    SlackSetupManifest.CreateAppUrl(request.SetupOwnerDisplayName).AbsoluteUri;
 
             return ValueTask.FromResult(response);
         }

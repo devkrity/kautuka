@@ -176,18 +176,22 @@ internal sealed class ChannelOutboundMessagePublisher(
         if (assetUploads is null) throw new InvalidOperationException("Channel outbound asset upload service is unavailable.");
         GatewayChannelRegistration source = RequireRegistration(message.RegistrationId);
         AgentRunHostCallTracer.AgentRunTraceContext? traceContext = AgentRunHostCallTracer.CaptureCurrentRunTraceContext();
-        foreach (ChannelOutboundDestination destination in ChannelOutboundDestinations.Resolve(
-            attachments, source, message.ConversationId, message.ConversationThreadId))
+        ChannelOutboundDestination[] destinations = ChannelOutboundDestinations.Resolve(
+            attachments, source, message.ConversationId, message.ConversationThreadId);
+        if (destinations.Length == 0 || source.OwnerUserId != message.OwnerUserId)
+            throw new InvalidOperationException("No authorized file destination is available.");
+        foreach (ChannelOutboundDestination destination in destinations)
         {
             UploadOutboundAssetResponse upload = await assetUploads.UploadAsync(message.SessionId, message.OwnerUserId,
                 message.AssetId, destination.Registration.Id, destination.ConversationId, destination.ConversationThreadId,
-                cancellationToken).ConfigureAwait(false);
+                null, cancellationToken).ConfigureAwait(false);
             if (!upload.Accepted || string.IsNullOrWhiteSpace(upload.UploadId))
                 throw new InvalidOperationException($"Channel outbound asset upload failed: {upload.Detail}");
             outboxStore.Enqueue(destination.Registration.ChannelType, destination.Registration.Id, "send_file",
                 JsonSerializer.Serialize(new ChannelOutboundFileAction(upload.UploadId, destination.ConversationId,
                     destination.ConversationThreadId, message.SafeFileName, message.ContentType, message.SizeBytes,
-                    message.Caption, message.SenderDisplayName), ChannelContractsJsonContext.Default.ChannelOutboundFileAction),
+                    message.Caption, message.SenderDisplayName, SessionId: message.SessionId, AssetId: message.AssetId),
+                    ChannelContractsJsonContext.Default.ChannelOutboundFileAction),
                 null, traceContext?.RunId, traceContext?.TraceParent, traceContext?.TraceState, message.OwnerUserId);
         }
     }

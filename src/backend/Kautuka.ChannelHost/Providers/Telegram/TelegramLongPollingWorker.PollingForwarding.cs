@@ -210,7 +210,13 @@ internal sealed partial class TelegramLongPollingWorker
         {
             // Write to the ingress channel; Gateway subscribes via StreamIngressAsync.
             resourceGovernor?.EnforceProviderIngress(ProviderKey, registration.RegistrationId);
-            _ = ingressStore.Enqueue(proto, Math.Max(cursorFloor, updateId + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), registration.CursorScope);
+            string? album = proto.InboundMedia.Count > 0
+                && updateElement.TryGetProperty("message", out var message)
+                && message.TryGetProperty("media_group_id", out var group)
+                && group.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? group.GetString() : null;
+            _ = ingressStore.Enqueue(proto, Math.Max(cursorFloor, updateId + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                registration.CursorScope, album);
 
             return new ForwardUpdateOutcome(updateId, ShouldAdvanceOffset: true, ShouldStopPolling: false, CursorPersisted: true);
         }

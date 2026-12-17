@@ -96,99 +96,24 @@ public sealed class ChannelAttachmentRegistryRefreshTests
         Assert.Contains("Reconnect", result.Detail, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task SlackPairingStatusReadsCachedAttachmentWithoutRefreshingChannelHost()
+    [Theory]
+    [InlineData("slack", "status")]
+    [InlineData("new-provider", "test")]
+    public async Task PairingOperationsUseChannelHostAuthorityWithoutReadingCachedSettings(string provider, string action)
     {
-        const string slackAttachmentId = "slack:user-1:default";
-        var channelHost = new StubChannelHost(BuildAttachment(
-            providerKey: "slack",
-            id: slackAttachmentId,
-            paired: true));
-        ChannelAttachmentRegistry registry = CreateRegistry(channelHost, SuccessfulCredentialResolver());
-        await registry.RefreshAttachmentAsync(slackAttachmentId, ownerUserId, TestContext.Current.CancellationToken);
-
-        bool firstStatus = await registry.IsSlackPairedAsync(ownerUserId, TestContext.Current.CancellationToken);
-        bool secondStatus = await registry.IsSlackPairedAsync(ownerUserId, TestContext.Current.CancellationToken);
-
-        Assert.True(firstStatus);
-        Assert.True(secondStatus);
-        Assert.Equal(1, channelHost.GetAttachmentCalls);
-    }
-
-    [Fact]
-    public async Task CompletingSlackPairingDoesNotReloadAttachmentBeforeSavingLink()
-    {
-        const string slackAttachmentId = "slack:user-1:default";
-        const string code = "612495";
-        var channelHost = new StubChannelHost(BuildAttachment(
-            providerKey: "slack",
-            id: slackAttachmentId,
-            pairingCode: code));
-        ChannelAttachmentRegistry registry = CreateRegistry(channelHost, SuccessfulCredentialResolver());
-        await registry.RefreshAttachmentAsync(slackAttachmentId, ownerUserId, TestContext.Current.CancellationToken);
-
-        bool completed = await registry.CompleteSlackPairingAsync(
-            slackAttachmentId,
-            ownerUserId,
-            "U123",
-            "D123",
-            code,
-            TestContext.Current.CancellationToken);
-
-        Assert.True(completed);
-        Assert.Equal(2, channelHost.GetAttachmentCalls);
-        Assert.True(await registry.IsSlackPairedAsync(ownerUserId, TestContext.Current.CancellationToken));
-    }
-
-    [Fact]
-    public async Task SlackPairingRejectsAnotherUserAfterSuccessfulPairingWithoutChangingOwner()
-    {
-        const string slackAttachmentId = "slack:user-1:default";
-        const string code = "612495";
-        var channelHost = new StubChannelHost(BuildAttachment(providerKey: "slack", id: slackAttachmentId, pairingCode: code));
-        ChannelAttachmentRegistry registry = CreateRegistry(channelHost, SuccessfulCredentialResolver());
-        await registry.RefreshAttachmentAsync(slackAttachmentId, ownerUserId, TestContext.Current.CancellationToken);
-
-        Assert.True(await registry.CompleteSlackPairingAsync(slackAttachmentId, ownerUserId, "U123", "D123", code, TestContext.Current.CancellationToken));
-        Assert.False(await registry.CompleteSlackPairingAsync(slackAttachmentId, ownerUserId, "U-ATTACKER", "D-ATTACKER", code, TestContext.Current.CancellationToken));
-        Assert.Contains(channelHost.Response.Settings, setting => setting.FieldKey == "slack_owner_user_id" && setting.StringValue == "U123");
-        Assert.DoesNotContain(channelHost.Response.Settings, setting => setting.FieldKey == "slack_pairing_failed_attempts");
-    }
-
-    [Fact]
-    public async Task SlackPairingIgnoresNonCodeTextWithoutCountingFailedAttempts()
-    {
-        const string slackAttachmentId = "slack:user-1:default";
-        var channelHost = new StubChannelHost(BuildAttachment(providerKey: "slack", id: slackAttachmentId, pairingCode: "612495"));
-        ChannelAttachmentRegistry registry = CreateRegistry(channelHost, SuccessfulCredentialResolver());
-        await registry.RefreshAttachmentAsync(slackAttachmentId, ownerUserId, TestContext.Current.CancellationToken);
-
-        Assert.False(await registry.CompleteSlackPairingAsync(slackAttachmentId, ownerUserId, "U123", "D123", "hello", TestContext.Current.CancellationToken));
-        Assert.False(await registry.CompleteSlackPairingAsync(slackAttachmentId, ownerUserId, "U123", "D123", "12345", TestContext.Current.CancellationToken));
-
-        Assert.Contains(channelHost.Response.Settings, setting => setting.FieldKey == "slack_pairing_failed_attempts" && setting.StringValue == "0");
-    }
-
-    [Fact]
-    public async Task SlackPairingInvalidatesCodeAfterFiveSixDigitFailures()
-    {
-        const string slackAttachmentId = "slack:user-1:default";
-        const string correctCode = "612495";
-        var channelHost = new StubChannelHost(BuildAttachment(providerKey: "slack", id: slackAttachmentId, pairingCode: correctCode));
-        ChannelAttachmentRegistry registry = CreateRegistry(channelHost, SuccessfulCredentialResolver());
-        await registry.RefreshAttachmentAsync(slackAttachmentId, ownerUserId, TestContext.Current.CancellationToken);
-
-        for (int i = 0; i < 5; i++)
+        var channelHost = new StubChannelHost(BuildAttachment())
         {
-            Assert.False(await registry.CompleteSlackPairingAsync(slackAttachmentId, ownerUserId, "U-ATTACKER", "D-ATTACKER", "000000",
-                TestContext.Current.CancellationToken));
-        }
-
-        Assert.False(await registry.CompleteSlackPairingAsync(slackAttachmentId, ownerUserId, "U-ATTACKER", "D-ATTACKER", correctCode,
-            TestContext.Current.CancellationToken));
-        Assert.DoesNotContain(channelHost.Response.Settings, setting => setting.FieldKey == "slack_pairing_code_hash");
-        Assert.Equal("Too many incorrect codes. Generate a new pairing code to try again.",
-            await registry.GetSlackPairingFailureReasonAsync(ownerUserId, TestContext.Current.CancellationToken));
+            PairingResponse = new ManageAttachmentPairingResponse { Accepted = true, Paired = true },
+        };
+        ChannelAttachmentRegistry registry = CreateRegistry(channelHost, SuccessfulCredentialResolver());
+        ManageAttachmentPairingResponse response = await registry.ManageAttachmentPairingAsync(ownerUserId, provider, action, TestContext.Current.CancellationToken);
+        Assert.True(response.Accepted);
+        Assert.True(response.Paired);
+        Assert.NotNull(channelHost.PairingRequest);
+        Assert.Equal(provider + ":" + ownerUserId + ":default", channelHost.PairingRequest.AttachmentId);
+        Assert.Equal(ownerUserId, channelHost.PairingRequest.Context.ActorUserId);
+        Assert.Equal(action, channelHost.PairingRequest.Action);
+        Assert.Equal(0, channelHost.GetAttachmentCalls);
     }
 
     [Fact]
@@ -307,6 +232,9 @@ public sealed class ChannelAttachmentRegistryRefreshTests
             });
         }
 
+        response.Route = Kautuka.ChannelHost.Hosting.ChannelAttachmentStore.BuildRoute(providerKey,
+            new System.Text.Json.Nodes.JsonObject(response.Settings.Select(setting =>
+                KeyValuePair.Create<string, System.Text.Json.Nodes.JsonNode?>(setting.FieldKey, setting.StringValue))));
         return response;
     }
 
@@ -327,6 +255,13 @@ public sealed class ChannelAttachmentRegistryRefreshTests
     private sealed class StubChannelHost(GetAttachmentResponse response) : IChannelHostGrpcService
     {
         public GetAttachmentResponse Response { get; set; } = response;
+        public ManageAttachmentPairingRequest? PairingRequest { get; private set; }
+        public ManageAttachmentPairingResponse PairingResponse { get; set; } = new();
+        public ValueTask<ManageAttachmentPairingResponse> ManageAttachmentPairingAsync(ManageAttachmentPairingRequest request, CancellationToken cancellationToken = default)
+        {
+            PairingRequest = request;
+            return ValueTask.FromResult(PairingResponse);
+        }
         public Exception? ReadFailure { get; set; }
         public ProvisionAttachmentResponse ProvisionResponse { get; set; } = new() { Status = ProvisioningStatus.Succeeded };
         public int GetAttachmentCalls { get; private set; }

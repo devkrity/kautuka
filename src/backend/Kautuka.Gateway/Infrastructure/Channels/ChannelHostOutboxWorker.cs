@@ -176,10 +176,23 @@ internal sealed partial class ChannelHostOutboxWorker(
                 }
 
                 DateTimeOffset now = DateTimeOffset.UtcNow;
-                bool permanentFailure = result.DeliveryStatus == DeliveryStatus.Rejected;
+                bool permanentFailure = result.DeliveryStatus == DeliveryStatus.Rejected
+                    || (entry.ActionType == "send_file" && !result.Accepted && result.FileFailure != FileDeliveryFailure.NotSent);
                 DateTimeOffset? retryAt = result.Accepted || permanentFailure
                     ? null
                     : now.AddSeconds(3);
+
+                if (!result.Accepted && entry.ActionType == "send_file" && (permanentFailure || entry.AttemptCount >= 9))
+                {
+                    ChannelOutboundFileAction? file = JsonSerializer.Deserialize(entry.PayloadJson,
+                        ChannelContractsJsonContext.Default.ChannelOutboundFileAction);
+                    if (result.FileFailure == FileDeliveryFailure.NotSent && file is not null
+                        && registration.OwnerUserId == ownerUserId && file.ConversationId == registration.Route.ConversationId)
+                        ChannelFileDelivery.OfferRetry(outbox, state, registration, file, $"file-failure-{entry.Id}");
+                    else
+                        ChannelFileDelivery.ReportFailure(outbox, registration, conversationId, conversationThreadId, $"file-failure-{entry.Id}",
+                            result.FileFailure == FileDeliveryFailure.Unsupported);
+                }
 
                 outbox.Acknowledge(entry.Id, workerId, entry.LeaseId ?? string.Empty, result.Accepted,
                     string.IsNullOrEmpty(result.Detail) ? null : result.Detail, now, retryAt,
@@ -195,6 +208,8 @@ internal sealed partial class ChannelHostOutboxWorker(
                 bool permanentAuthorizationFailure = ex.Status.StatusCode is StatusCode.PermissionDenied
                     or StatusCode.Unauthenticated
                     or StatusCode.FailedPrecondition;
+                if (!permanentAuthorizationFailure && !IsChannelRateLimit(ex) && entry.ActionType == "send_file" && entry.AttemptCount >= 9)
+                    ChannelFileDelivery.ReportFailure(outbox, registration, conversationId, conversationThreadId, $"file-failure-{entry.Id}");
                 outbox.Acknowledge(entry.Id, workerId, entry.LeaseId ?? string.Empty, false, ex.Message, DateTimeOffset.UtcNow,
                     permanentAuthorizationFailure ? null : DateTimeOffset.UtcNow.Add(RetryDelay(ex)),
                     maxAttempts: permanentAuthorizationFailure ? 1
@@ -271,17 +286,7 @@ internal sealed partial class ChannelHostOutboxWorker(
     }
 
     private static string ReadConfiguredConversationBinding(GatewayChannelRegistration? registration)
-    {
-        if (registration?.Settings.TryGetPropertyValue("channel_device_id", out System.Text.Json.Nodes.JsonNode? value) == true
-            && value is System.Text.Json.Nodes.JsonValue jsonValue
-            && jsonValue.TryGetValue(out string? conversationId)
-            && !string.IsNullOrWhiteSpace(conversationId))
-        {
-            return conversationId;
-        }
-
-        return string.Empty;
-    }
+        => registration?.Route.ConversationId ?? string.Empty;
 
     private void ApplyTransportMessageId(string registrationId, string? transportMessageId, string payloadJson)
     {

@@ -16,7 +16,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Kautuka.ChannelHost.Tests;
 
-public sealed class ChannelSemanticRenderingTests
+public sealed partial class ChannelSemanticRenderingTests
 {
     [Fact]
     public void NativeDetailsRenderCollapsedWithEscapedSessionAndPromptTextAndInlineControls()
@@ -433,6 +433,13 @@ public sealed class ChannelSemanticRenderingTests
         }
     }
 
+    private static void PairSlack(ChannelAttachmentStore attachments, string attachmentId)
+    {
+        attachments.MarkProvisioned(attachmentId, "provisioned", "test");
+        string code = attachments.ManageSlackPairing(attachmentId, true).Code;
+        Assert.True(attachments.CompleteSlackPairing(attachmentId, "owner-1", "U1", "D1", code, "event-1"));
+    }
+
     [Fact]
     public async Task SlackFileUploadDoesNotPostTheFileToALookalikeHost()
     {
@@ -453,10 +460,10 @@ public sealed class ChannelSemanticRenderingTests
                 Settings =
                 {
                     new AttachmentSettingValue { FieldKey = "owner_user_id", StringValue = "owner-1" },
-                    new AttachmentSettingValue { FieldKey = "slack_dm_channel_id", StringValue = "D1" },
                     new AttachmentSettingValue { FieldKey = "bot_user_id", StringValue = "U_BOT" },
                 },
             });
+            PairSlack(attachments, "slack-1");
             credentials.Replace("slack-1", [new RuntimeCredentialValue { FieldKey = "bot_token", SecretValue = "bot-token" }]);
             ChannelOutboundAssetStore outbound = new(database, configuration);
             byte[] bytes = "verified file"u8.ToArray();
@@ -511,7 +518,8 @@ public sealed class ChannelSemanticRenderingTests
             ChannelHostDatabase database = new(configuration); database.EnsureReady();
             ChannelRuntimeCredentialStore credentials = new();
             ChannelAttachmentStore attachments = new(database, credentials);
-            _ = attachments.UpsertAttachment(new UpsertAttachmentRequest { AttachmentId = "slack-1", ProviderKey = "slack", ExpectedSchemaVersion = "slack/v1", Settings = { new AttachmentSettingValue { FieldKey = "owner_user_id", StringValue = "owner-1" }, new AttachmentSettingValue { FieldKey = "display_name", StringValue = "Slack" }, new AttachmentSettingValue { FieldKey = "bot_user_id", StringValue = "B1" }, new AttachmentSettingValue { FieldKey = "slack_owner_user_id", StringValue = "U1" }, new AttachmentSettingValue { FieldKey = "slack_dm_channel_id", StringValue = "D1" } } });
+            _ = attachments.UpsertAttachment(new UpsertAttachmentRequest { AttachmentId = "slack-1", ProviderKey = "slack", ExpectedSchemaVersion = "slack/v1", Settings = { new AttachmentSettingValue { FieldKey = "owner_user_id", StringValue = "owner-1" }, new AttachmentSettingValue { FieldKey = "display_name", StringValue = "Slack" }, new AttachmentSettingValue { FieldKey = "bot_user_id", StringValue = "B1" } } });
+            PairSlack(attachments, "slack-1");
             credentials.Replace("slack-1", [new RuntimeCredentialValue { FieldKey = "bot_token", SecretValue = "bot-token" }]);
             using var handler = new CapturingSlackHandler();
             using var factory = new SingleClientFactory(handler);
@@ -558,7 +566,8 @@ public sealed class ChannelSemanticRenderingTests
             ChannelHostDatabase database = new(configuration); database.EnsureReady();
             ChannelRuntimeCredentialStore credentials = new();
             ChannelAttachmentStore attachments = new(database, credentials);
-            _ = attachments.UpsertAttachment(new UpsertAttachmentRequest { AttachmentId = "slack-noop", ProviderKey = "slack", ExpectedSchemaVersion = "slack/v1", Settings = { new AttachmentSettingValue { FieldKey = "owner_user_id", StringValue = "owner-1" }, new AttachmentSettingValue { FieldKey = "slack_dm_channel_id", StringValue = "D1" } } });
+            _ = attachments.UpsertAttachment(new UpsertAttachmentRequest { AttachmentId = "slack-noop", ProviderKey = "slack", ExpectedSchemaVersion = "slack/v1", Settings = { new AttachmentSettingValue { FieldKey = "owner_user_id", StringValue = "owner-1" } } });
+            PairSlack(attachments, "slack-noop");
             credentials.Replace("slack-noop", [new RuntimeCredentialValue { FieldKey = "bot_token", SecretValue = "bot-token" }]);
             using var handler = new CapturingSlackHandler(); using var factory = new SingleClientFactory(handler); using var ingress = new ChannelIngressStore(database);
             var logger = new WarningCaptureLogger();
@@ -594,7 +603,8 @@ public sealed class ChannelSemanticRenderingTests
             ChannelHostDatabase database = new(configuration); database.EnsureReady();
             ChannelRuntimeCredentialStore credentials = new();
             ChannelAttachmentStore attachments = new(database, credentials);
-            _ = attachments.UpsertAttachment(new UpsertAttachmentRequest { AttachmentId = "slack-1", ProviderKey = "slack", ExpectedSchemaVersion = "slack/v1", Settings = { new AttachmentSettingValue { FieldKey = "owner_user_id", StringValue = "owner-1" }, new AttachmentSettingValue { FieldKey = "display_name", StringValue = "Slack" }, new AttachmentSettingValue { FieldKey = "bot_user_id", StringValue = "B1" }, new AttachmentSettingValue { FieldKey = "slack_dm_channel_id", StringValue = "D1" } } });
+            _ = attachments.UpsertAttachment(new UpsertAttachmentRequest { AttachmentId = "slack-1", ProviderKey = "slack", ExpectedSchemaVersion = "slack/v1", Settings = { new AttachmentSettingValue { FieldKey = "owner_user_id", StringValue = "owner-1" }, new AttachmentSettingValue { FieldKey = "display_name", StringValue = "Slack" }, new AttachmentSettingValue { FieldKey = "bot_user_id", StringValue = "B1" } } });
+            PairSlack(attachments, "slack-1");
             credentials.Replace("slack-1", [new RuntimeCredentialValue { FieldKey = "bot_token", SecretValue = "bot-token" }]);
             using var handler = new CapturingSlackHandler(); using var factory = new SingleClientFactory(handler); using var ingress = new ChannelIngressStore(database);
             var worker = new SlackSocketModeWorker(attachments, credentials, ingress, new ChannelOutboundAssetStore(database, configuration), factory, NullLogger<SlackSocketModeWorker>.Instance);

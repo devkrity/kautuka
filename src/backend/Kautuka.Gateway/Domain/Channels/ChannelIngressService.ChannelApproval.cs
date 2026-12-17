@@ -299,14 +299,10 @@ internal sealed partial class ChannelIngressService
             JsonSerializer.SerializeToElement(approvalPayload, KautukaJsonContext.Default.JsonObject));
 
         List<ApprovalRoutingContext> destinations = [routingContext];
-        foreach (GatewayChannelRegistration linked in attachmentRegistry.GetActiveChatRegistrations(userId))
+        foreach ((GatewayChannelRegistration linked, string chatId) in ChannelOutboundDestinations.OwnerMirrors(attachmentRegistry, userId, null))
         {
             if (linked.Id == routingContext.Registration.Id
                 || string.Equals(linked.ChannelType, routingContext.Registration.ChannelType, StringComparison.OrdinalIgnoreCase)) continue;
-            string? chatId = linked.ChannelType.Equals("slack", StringComparison.OrdinalIgnoreCase)
-                ? linked.Settings.GetStringNodeValue("slack_dm_channel_id")
-                : linked.Settings.GetStringNodeValue("channel_device_id");
-            if (string.IsNullOrWhiteSpace(chatId)) continue;
             string linkedTargetType = routingContext.TargetType;
             string linkedTargetId = routingContext.TargetId;
             destinations.Add(new ApprovalRoutingContext(linked, chatId, linkedTargetType, linkedTargetId,
