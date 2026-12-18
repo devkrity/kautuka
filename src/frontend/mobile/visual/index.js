@@ -104,6 +104,18 @@ function fixture(page, settings) {
       destinations: i ? [] : ['Telegram · Direct message'],
     };
   });
+  let incoming = page === 'ask';
+  native.takeAsk = async () => {
+    if (!incoming) return null;
+    incoming = false;
+    return {
+      text: 'Can we move the delivery to Friday?',
+      pairing: 'visual',
+      agent: agents[0].id,
+      session: '0',
+    };
+  };
+  native.rememberAsk = noop;
   const running = page === 'running';
   if (running) sessions[0].activeRootRunId = 'run';
   const decisions = [

@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import { Disconnect, Preference, Review } from './Actions';
+import { AskPicker, type AskRequest } from './AskPicker';
 import type { Session } from './client';
 import { MoreGroup } from './MoreGroup';
 import { Privacy } from './Privacy';
@@ -46,20 +47,25 @@ export function Workspace(operations: Operations) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [reading, setReading] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [ask, setAsk] = useState<string>();
+  const [ask, setAsk] = useState<AskRequest>();
+  const [askAgent, setAskAgent] = useState('');
+  const pendingAsk = useRef<AskRequest | undefined>(undefined);
   const [focusChat, setFocusChat] = useState('');
   useEffect(() => {
     if (!online || !NativeModules.Kautuka?.takeAsk) return;
     let alive = true;
     const consume = async () => {
-      const text = await NativeModules.Kautuka.takeAsk().catch(() => null);
-      if (!alive || typeof text !== 'string') return;
+      const incoming = await NativeModules.Kautuka.takeAsk().catch(() => null);
+      if (!alive || typeof incoming?.text !== 'string') return;
       Keyboard.dismiss();
       setEditing('');
       setGroup('');
       setReading(false);
       setTab('Chats');
-      setAsk(text);
+      pendingAsk.current = incoming;
+      setAsk(incoming);
+      setAskAgent('');
+      setSearch('');
       setCreating(true);
     };
     const subscription = DeviceEventEmitter.addListener('KautukaAsk', consume);
@@ -70,7 +76,11 @@ export function Workspace(operations: Operations) {
     };
   }, [online]);
   useEffect(() => {
-    if (!creating) setAsk(undefined);
+    if (!creating) {
+      setAsk(undefined);
+      setAskAgent('');
+      pendingAsk.current = undefined;
+    }
   }, [creating]);
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState('');
@@ -122,7 +132,8 @@ export function Workspace(operations: Operations) {
         );
   const editor = settings.find((item) => item.agent?.id === editing && !!editing);
   const screen =
-    editing || (creating ? 'create' : tab === 'More' && group ? group : inside ? 'chats:' + agentId : tab);
+    editing ||
+    (creating ? 'create:' + askAgent : tab === 'More' && group ? group : inside ? 'chats:' + agentId : tab);
   const restore = useRef('');
   function editAgent(id: string) {
     Keyboard.dismiss();
@@ -167,6 +178,10 @@ export function Workspace(operations: Operations) {
         setEditing('');
         return true;
       }
+      if (creating && askAgent) {
+        setAskAgent('');
+        return true;
+      }
       if (reading || creating) {
         if (reading) leaveChat();
         setCreating(false);
@@ -192,7 +207,7 @@ export function Workspace(operations: Operations) {
       return false;
     });
     return () => listener.remove();
-  }, [reading, creating, tab, editing, group, search, inside, leaveChat, selectAgent]);
+  }, [reading, creating, askAgent, tab, editing, group, search, inside, leaveChat, selectAgent]);
 
   function open(item: Session) {
     run(async () => {
@@ -204,13 +219,34 @@ export function Workspace(operations: Operations) {
     });
   }
 
-  function create(targetId: string) {
+  function create(targetId: string, existing?: Session) {
     run(async () => {
-      await client.create(targetId);
-      const sessionId = client.getSnapshot().activeSessionId;
-      if (sessionId && ask !== undefined) {
+      if (existing) {
+        if (client.getSnapshot().activeSessionId !== existing.id) await client.open(existing);
+      } else await client.create(targetId);
+      if (pendingAsk.current !== ask) return;
+      const current = client.getSnapshot();
+      const sessionId = current.activeSessionId;
+      if (ask) {
+        if (
+          !sessionId ||
+          (existing && existing.id !== sessionId) ||
+          !current.sessions.some(
+            (item) =>
+              item.id === sessionId &&
+              item.agentId === targetId &&
+              item.status !== 'Unavailable' &&
+              item.resumable !== false,
+          )
+        )
+          throw new Error('Conversation unavailable');
         setFocusChat(sessionId);
-        if (ask) setDrafts((old) => ({ ...old, [sessionId]: ask }));
+        if (ask.text)
+          setDrafts((old) => ({
+            ...old,
+            [sessionId]: [old[sessionId], ask.text].filter(Boolean).join('\n\n'),
+          }));
+        NativeModules.Kautuka.rememberAsk(ask.pairing, targetId, sessionId);
       }
       setAgentId(targetId);
       setSearch('');
@@ -270,7 +306,9 @@ export function Workspace(operations: Operations) {
                   compact
                   label={
                     creating
-                      ? 'Cancel'
+                      ? askAgent
+                        ? 'Back to agents'
+                        : 'Cancel'
                       : !editor
                       ? 'Back to More'
                       : tab === 'Chats'
@@ -280,6 +318,10 @@ export function Workspace(operations: Operations) {
                   icon="back"
                   tone="secondary"
                   onPress={() => {
+                    if (creating && askAgent) {
+                      setAskAgent('');
+                      return;
+                    }
                     if (!editor && !creating) {
                       restore.current = 'More';
                       setGroup('');
@@ -418,24 +460,23 @@ export function Workspace(operations: Operations) {
                     ),
                   )}
               </View>
+            ) : creating && ask ? (
+              <AskPicker
+                key={askAgent}
+                request={ask}
+                agents={agents}
+                sessions={sessions}
+                drafts={drafts}
+                disabled={!online || busy}
+                selected={askAgent}
+                select={setAskAgent}
+                choose={create}
+              />
             ) : creating ? (
               <>
                 <Text accessibilityRole="header" style={s.hero}>
                   Choose an agent
                 </Text>
-                {ask !== undefined && (
-                  <View style={s.card}>
-                    {!!ask && (
-                      <Text style={s.body} numberOfLines={4}>
-                        {ask}
-                      </Text>
-                    )}
-                    <Text style={s.small}>
-                      {ask ? 'Review the draft before sending.' : 'Start a new chat.'} Check where replies go
-                      before sending.
-                    </Text>
-                  </View>
-                )}
                 <View>
                   {agents.map((agent) => (
                     <Row

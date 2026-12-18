@@ -73,6 +73,7 @@ beforeEach(async () => {
   NativeModules.Kautuka = {
     invitationReview: jest.fn().mockResolvedValue(null),
     dismissInvitation: jest.fn(),
+    rememberAsk: jest.fn(),
   };
   snapshot = {
     status: 'unpaired',
@@ -103,7 +104,9 @@ const set = (label: string, value: string) => act(() => field(label).onChangeTex
 const show = (patch: Partial<Snapshot>) => act(() => update(patch));
 
 it('keeps shared text local until the user chooses an agent and sends', async () => {
-  NativeModules.Kautuka.takeAsk = jest.fn().mockResolvedValueOnce('Review this draft');
+  NativeModules.Kautuka.takeAsk = jest
+    .fn()
+    .mockResolvedValueOnce({ text: 'Review this draft', pairing: 'phone' });
   jest.mocked(client.create).mockImplementationOnce(async () => update({ activeSessionId: session.id }));
   await act(async () =>
     update({ status: 'online', agents: [{ id: session.agentId, name: 'Planner' }], sessions: [session] }),
@@ -111,7 +114,53 @@ it('keeps shared text local until the user chooses an agent and sends', async ()
   expect(visibleText()).toContain('Ask Kautuka');
   expect(client.create).not.toHaveBeenCalled();
   await tap('Planner');
+  expect(client.create).not.toHaveBeenCalled();
+  await tap('New chat');
+  expect(NativeModules.Kautuka.rememberAsk).toHaveBeenCalledWith('phone', 'a', '1');
   expect(field('Message').value).toBe('Review this draft');
+  expect(client.send).not.toHaveBeenCalled();
+});
+
+it('offers the last Ask destination first, preserving an unsent draft and its active stream', async () => {
+  const phone = NativeModules.Kautuka;
+  phone.takeAsk = jest.fn().mockResolvedValueOnce(null);
+  await act(async () =>
+    update({ status: 'online', agents: [{ id: 'a', name: 'Planner' }], sessions: [session] }),
+  );
+  await tap('Open Trip');
+  set('Message', 'My notes');
+  phone.takeAsk.mockResolvedValueOnce({ pairing: 'phone', agent: 'a', session: '1', text: 'From Chrome' });
+  await act(async () => {
+    DeviceEventEmitter.emit('KautukaAsk', null);
+  });
+  expect(visibleText()).toContain('Last used');
+  expect(visibleText().indexOf('Planner · Trip')).toBeLessThan(visibleText().indexOf('Choose an agent'));
+  expect(phone.rememberAsk).not.toHaveBeenCalled();
+  await tap('Planner · Trip');
+  expect(field('Message').value).toBe('My notes\n\nFrom Chrome');
+  expect(client.open).toHaveBeenCalledTimes(1);
+  expect(client.create).not.toHaveBeenCalled();
+  expect(client.send).not.toHaveBeenCalled();
+});
+it('hides stale Ask choices and lets a user select another existing chat', async () => {
+  const phone = NativeModules.Kautuka;
+  phone.takeAsk = jest.fn().mockResolvedValueOnce({ pairing: 'phone', agent: 'a', session: 'old', text: '' });
+  await act(async () =>
+    update({
+      status: 'online',
+      agents: [{ id: 'a', name: 'Planner' }],
+      sessions: [session, { ...session, id: 'old', title: 'Archived', resumable: false }],
+    }),
+  );
+  expect(visibleText()).not.toContain('Last used');
+  await tap('Planner');
+  expect(visibleText()).not.toContain('Archived');
+  await tap('Back to agents');
+  await tap('Planner');
+  await tap('Open Trip');
+  expect(phone.rememberAsk).toHaveBeenCalledWith('phone', 'a', '1');
+  expect(client.open).toHaveBeenCalledWith(session);
+  expect(client.create).not.toHaveBeenCalled();
   expect(client.send).not.toHaveBeenCalled();
 });
 

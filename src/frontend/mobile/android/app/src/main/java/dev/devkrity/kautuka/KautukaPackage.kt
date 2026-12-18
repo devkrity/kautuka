@@ -222,7 +222,26 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
     }
 
     @ReactMethod fun takeAsk(promise: Promise) {
-        app.runOnUiQueueThread { promise.resolve((app.currentActivity as? MainActivity)?.takeAsk()) }
+        app.runOnUiQueueThread {
+            val text = (app.currentActivity as? MainActivity)?.takeAsk()
+            promise.resolve(text?.let {
+                Arguments.createMap().apply {
+                    putString("text", it)
+                    putString("pairing", state.getString("id", null))
+                    putString("agent", state.getString("askAgent", null))
+                    putString("session", state.getString("askSession", null))
+                }
+            })
+        }
+    }
+
+    // Stored with the pairing, so disconnect clears the preference as well.
+    @ReactMethod fun rememberAsk(pairing: String, agent: String, session: String) {
+        synchronized(state) {
+            if (state.getString("id", null) == pairing) {
+                state.edit().putString("askAgent", agent).putString("askSession", session).apply()
+            }
+        }
     }
 
     @ReactMethod fun invitationReview(promise: Promise) {

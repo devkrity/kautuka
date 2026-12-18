@@ -32,7 +32,9 @@ In **Skills**, tap an installed skill to review its permissions. Enable the agen
 
 Pair the phone first. Long-press the Kautuka launcher icon and choose **Ask Kautuka**. In apps that offer text selection or sharing, select some text and look for **Ask Kautuka** in the selection menu or the Android share sheet.
 
-Choose an agent to start a new chat. Shared text stays on the phone as a draft until you tap **Send**. Check the delivery destinations before sending. The usual account, phone lock and channel mirroring rules apply.
+Choose an agent, then select an existing conversation or **New chat**. After you open a destination through Ask Kautuka, the next invocation offers that agent and conversation together under **Last used**. Tap it to return directly. Browsing other conversations in **Chats** leaves this choice unchanged.
+
+The phone saves only the agent and conversation identifiers with the pairing. Unavailable conversations are hidden. Disconnecting the phone clears the preference. Shared text is appended to any unsent draft and stays on the phone until you tap **Send**. Check where replies go before sending. The usual account, phone lock and channel mirroring rules apply.
 
 On phones that offer Kautuka under **Settings → Apps → Default apps → Digital assistant app**, you can choose it to open the same agent picker with the phone's assistant gesture. The gesture and available choices depend on the device. Kautuka does not read the screen or listen for a wake word.
 

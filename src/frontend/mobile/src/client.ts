@@ -17,6 +17,7 @@ export type Session = {
   status?: string;
   updatedAt?: string;
   destinations?: string[];
+  resumable?: boolean;
   activeRootRunId?: string;
 };
 

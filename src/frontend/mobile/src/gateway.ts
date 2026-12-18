@@ -111,6 +111,7 @@ export function sessionFrom(record: DirectoryEntry, agents: Pick<Agent, 'id' | '
     agentId: record.agentId,
     agentName: agents.find((a) => a.id === record.agentId)?.name ?? record.agentId,
     updatedAt: record.updatedAt,
+    resumable: record.resumable && !record.archived,
     activeRootRunId: record.activeRootRunId ?? undefined,
     status:
       record.availability !== 'available'
