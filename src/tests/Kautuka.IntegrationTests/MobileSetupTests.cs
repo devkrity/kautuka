@@ -68,6 +68,16 @@ public sealed class MobileSetupTests
     }
 
     [Fact]
+    public async Task RevocationAcceptsNonJsonSuccessAndRejectsDeniedRequests()
+    {
+        using var handler = new ControlPlane("plain");
+        using var client = new HttpClient(handler);
+        Assert.True(await MobileSetup.RevokeAsync(client, Token, "mobile"));
+        Assert.False(await MobileSetup.RevokeAsync(client, Token, "denied"));
+        Assert.False(await MobileSetup.RevokeAsync(client, Token, "../unsafe"));
+    }
+
+    [Fact]
     public async Task ExcessAuthorityIsRevoked()
     {
         using var handler = new ControlPlane("broad");
@@ -139,10 +149,12 @@ public sealed class MobileSetupTests
                         """{"devices":[]}""");
                 case "/api/v2/device/server/attributes":
                     return Reply(new JsonObject { ["attributes"] = new JsonObject { ["custom:kautuka-server"] = new string('c', 64) } }.ToJsonString());
+                case "/api/v2/tailnet/-/keys/denied":
+                    return new HttpResponseMessage(HttpStatusCode.Forbidden);
                 case "/api/v2/tailnet/-/keys/mobile":
                     Assert.Equal(HttpMethod.Delete, request.Method);
                     Revoked = true;
-                    return Reply("{}");
+                    return Reply(scenario == "plain" ? "OK" : "{}");
                 case "/api/v2/tailnet/-/keys":
                     Writes++;
                     var data = JsonNode.Parse(body)!.AsObject();

@@ -108,8 +108,12 @@ internal sealed partial class MobileSetup(MobileEnrollmentVault vault, GatewayOu
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            await SendAsync(client, HttpMethod.Delete, "tailnet/-/keys/" + id, token, null, timeout.Token).ConfigureAwait(false);
-            return true;
+            // DELETE has no JSON response contract. A successful non-object
+            // response must not turn a completed revocation into a failure.
+            using var request = new HttpRequestMessage(HttpMethod.Delete, Api + "tailnet/-/keys/" + id);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            return response.IsSuccessStatusCode;
         }
         catch (Exception error) when (error is not OutOfMemoryException) { return false; }
     }
