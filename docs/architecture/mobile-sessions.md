@@ -27,3 +27,18 @@ When Manager starts, it drains any relay left running by a previous Manager befo
 Gateway checks the account and issuer when a phone claims an invitation. Removing the issuing phone also cancels its outstanding invitations. Pairing the same certificate again does not restore those invitations. When approval comes from a phone, Gateway rechecks that phone's authority at the time it saves the approval.
 
 See [Android remote access](../operations/android-remote-access.md). The Gateway socket for the relay accepts TLS 1.3 client proofs and a narrow set of application routes. Approved phones are scoped to the recipient account. The authenticated recipient confirms a claimed device. Removing the device or invalidating the account generation prevents reuse. Browser login, internal management, rollout and arbitrary local connector launch are outside the phone route set. Files and administrative operations continue to use Gateway REST.
+
+## Android readiness goal
+
+Keep the Android preview usable against the local installation as changes land. Preserve existing accounts, pending work and paired devices. Keep approvals and configuration under Gateway authority. Maintain a local-only default, no new public listeners and no hosted Kautuka intermediary.
+
+| Area | Evidence in the preview | Remaining acceptance work |
+| --- | --- | --- |
+| Network and lifecycle | A physical phone reached a native Gateway through the restricted relay and Envoy. The relay reopened its listener using persisted identity. | Exercise cold boot, loss of connectivity, policy disablement, upgrade and rollback on an installed appliance. Check the Windows development bridge after a full restart. |
+| Installer | Signed role checks and mixed five and six image retention fixtures pass. | Exercise the actual signed image with rootless Podman, SELinux and an existing five-image installation. Verify licensing and image inventory before distribution. |
+| Pairing | Owner browser sign-in, remote invitation and separate confirmation exercised. Android emulator checks cover review, dismissal, replacement attempts and malformed links. | Exercise automatic single-use member enrolment on a customer-controlled network. Confirm member permissions, lost phone recovery and revocation during a live run. |
+| Sessions | Browser and Android use the shared Narad directory SDK through the pinned package patch. | Test physical handoff during a streamed answer, lost responses and retry across process death. Verify exact source threads and owner DM delivery with live provider accounts. Replace the patch when the SDK is published. |
+| Administration | Android uses Gateway REST for the allowed operations. | Validate provider, model, agent, network, connector, approval and file workflows with disposable credentials. Complete connector OAuth handoff and measure bounded file transfer on a low-memory phone. |
+| Android distribution | Locally signed preview and separate emulator fixture. | Test upgrades on physical hardware. Choose notification behaviour after measuring battery and delay. Incorporate consolidated user feedback before redesign. Release signing and publication are separate actions. |
+
+For local updates, build the candidate beside the running preview. Run the integration suites, check active sessions and retain a rollback build. After startup check WebHost, private socket admission, relay health and existing device registrations. Report server checks and physical phone observations separately.
