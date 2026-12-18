@@ -49,11 +49,12 @@ func TestDERPClientUsesAdapterEvenWithMapIP(t *testing.T) {
 	target.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS13}
 	target.StartTLS()
 	defer target.Close()
+	destination := throughEnvoy(t, target.Listener.Addr())
 	adapter := httptest.NewServer(egressAdapter(func(ctx context.Context, network, address string) (net.Conn, error) {
 		if network != "tcp4" || address != envoyTLS {
 			return nil, errors.New("unexpected target")
 		}
-		return (&net.Dialer{}).DialContext(ctx, "tcp4", target.Listener.Addr().String())
+		return (&net.Dialer{}).DialContext(ctx, "tcp4", destination)
 	}))
 	defer adapter.Close()
 	endpoint, err := url.Parse(adapter.URL)

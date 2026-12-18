@@ -1,0 +1,180 @@
+// Package mobiletransport implements the private Android application transport.
+// It never opens a listener or exposes a general dial API to the UI.
+package mobiletransport
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"tailscale.com/feature/buildfeatures"
+	"tailscale.com/tsnet"
+	"time"
+)
+
+// Signer bridges a non-exportable Android Keystore P-256 key. The input
+// is the TLS transcript digest, not a message to hash a second time.
+type Signer interface {
+	SignDigest(digest []byte) ([]byte, error)
+}
+type deviceKey struct {
+	public *ecdsa.PublicKey
+	key    Signer
+}
+
+func (d deviceKey) Public() crypto.PublicKey { return d.public }
+func (d deviceKey) Sign(_ io.Reader, hash []byte, opts crypto.SignerOpts) ([]byte, error) {
+	if opts.HashFunc() != crypto.SHA256 || len(hash) != 32 {
+		return nil, errors.New("unexpected device signature algorithm")
+	}
+	return d.key.SignDigest(hash)
+}
+
+// Transport connects only to the installation named in a confirmed invitation.
+type Transport struct {
+	node *tsnet.Server
+	http *http.Client
+	stop context.CancelFunc
+	ctx  context.Context
+}
+
+func NewTransport(directory, peer, oneTimeKey string, gatewayDER, deviceDER []byte, signer Signer) (*Transport, error) {
+	if buildfeatures.HasUDPTransport || buildfeatures.HasNATTraversal || buildfeatures.HasPortMapper ||
+		buildfeatures.HasLogTail || buildfeatures.HasNetLog || buildfeatures.HasOAuthKey ||
+		buildfeatures.HasServe || buildfeatures.HasWebClient || buildfeatures.HasPeerAPIServer {
+		return nil, errors.New("restricted tsnet build required")
+	}
+	if !filepath.IsAbs(directory) || len(deviceDER) == 0 {
+		return nil, errors.New("missing protected identity")
+	}
+	if oneTimeKey != "" && (!strings.HasPrefix(oneTimeKey, "tskey-auth-") || strings.ContainsAny(oneTimeKey, " \n\r\t")) {
+		return nil, errors.New("invalid enrolment key")
+	}
+	if _, e := os.Stat(filepath.Join(directory, "tailscaled.state")); (oneTimeKey == "" && e != nil) || (oneTimeKey != "" && !os.IsNotExist(e)) {
+		return nil, errors.New("unexpected device state")
+	}
+	ip, err := netip.ParseAddr(peer)
+	if err != nil || !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) {
+		return nil, errors.New("invalid private endpoint")
+	}
+	cfg, err := installationTLS(gatewayDER, deviceDER, signer)
+	if err != nil {
+		return nil, err
+	}
+	node := &tsnet.Server{Dir: directory, Hostname: "kautuka-mobile", AuthKey: oneTimeKey, AdvertiseTags: []string{"tag:kautuka-mobile"}, UserLogf: func(string, ...any) {}}
+	up, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	status, err := node.Up(up)
+	cancel()
+	if err != nil || status.Self == nil || status.Self.Tags == nil || status.Self.Tags.Len() != 1 || status.Self.Tags.At(0) != "tag:kautuka-mobile" {
+		node.Close()
+		return nil, errors.New("restricted mobile network unavailable")
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	tr := &http.Transport{TLSClientConfig: cfg, TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 45 * time.Second, IdleConnTimeout: 60 * time.Second,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			c, cancel := context.WithTimeout(ctx, 45*time.Second)
+			defer cancel()
+			return node.Dial(c, "tcp", net.JoinHostPort(ip.String(), "443"))
+		}}
+	return &Transport{node: node, ctx: ctx, stop: stop, http: &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+}
+func (t *Transport) Close() error { t.stop(); t.http.CloseIdleConnections(); return t.node.Close() }
+
+func installationTLS(gatewayDER, deviceDER []byte, signer Signer) (*tls.Config, error) {
+	cert, err := x509.ParseCertificate(gatewayDER)
+	if err != nil || cert.IsCA || cert.VerifyHostname("kautuka.internal") != nil {
+		return nil, errors.New("invalid installation certificate")
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(cert)
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: "kautuka.internal"}
+	if len(deviceDER) > 0 {
+		device, e := x509.ParseCertificate(deviceDER)
+		if e != nil || signer == nil {
+			return nil, errors.New("invalid device identity")
+		}
+		key, ok := device.PublicKey.(*ecdsa.PublicKey)
+		if !ok || key.Curve.Params().Name != "P-256" {
+			return nil, errors.New("invalid device key")
+		}
+		cfg.Certificates = []tls.Certificate{{Certificate: [][]byte{device.Raw}, PrivateKey: deviceKey{key, signer}}}
+	}
+	return cfg, nil
+}
+func validPath(raw string) bool {
+	u, e := url.ParseRequestURI(raw)
+	return e == nil && !u.IsAbs() && u.Host == "" && strings.HasPrefix(u.Path, "/api/") &&
+		!strings.HasPrefix(strings.ToLower(u.Path), "/api/internal") && !strings.ContainsAny(u.Path, "\\%") && path.Clean(u.Path) == u.Path
+}
+
+type Request struct {
+	req    *http.Request
+	client *http.Client
+	cancel context.CancelFunc
+}
+
+func (t *Transport) Request(method, route, contentType string, body []byte) (*Request, error) {
+	if !validPath(route) {
+		return nil, errors.New("invalid application path")
+	}
+	switch method {
+	case "GET", "POST", "DELETE", "PATCH", "PUT":
+	default:
+		return nil, errors.New("unsupported method")
+	}
+	ctx, cancel := context.WithCancel(t.ctx)
+	req, err := http.NewRequestWithContext(ctx, method, "https://kautuka.internal"+route, bytes.NewReader(body))
+	if err != nil {
+		cancel()
+		return nil, errors.New("invalid request")
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	return &Request{req: req, client: t.http, cancel: cancel}, nil
+}
+func (r *Request) Cancel() { r.cancel() }
+
+type Sink interface {
+	Headers(status int, contentType string)
+	Chunk(data []byte) error
+}
+
+// Run blocks the caller's worker until EOF or cancellation. Each callback
+// completes before the next read, including during replay.
+func (r *Request) Run(s Sink) error {
+	defer r.Cancel()
+	response, err := r.client.Do(r.req)
+	if err != nil {
+		return errors.New("private connection failed")
+	}
+	defer response.Body.Close()
+	s.Headers(response.StatusCode, response.Header.Get("Content-Type"))
+	buf := make([]byte, 32*1024)
+	for {
+		n, e := response.Body.Read(buf)
+		if n > 0 {
+			if err := s.Chunk(buf[:n]); err != nil {
+				return err
+			}
+		}
+		if e == io.EOF {
+			return nil
+		}
+		if e != nil {
+			return errors.New("interrupted response")
+		}
+	}
+}

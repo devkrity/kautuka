@@ -1,0 +1,275 @@
+package dev.devkrity.kautuka
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import com.facebook.react.ReactPackage
+import com.facebook.react.bridge.*
+import com.facebook.react.uimanager.ViewManager
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import mobiletransport.*
+import org.json.JSONObject
+
+class KautukaPackage : ReactPackage {
+    override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> = listOf(KautukaModule(context))
+    override fun createViewManagers(context: ReactApplicationContext): List<ViewManager<*, *>> = emptyList()
+}
+
+private const val alias = "kautuka-phone-v1"
+private const val maxBody = 32 * 1024 * 1024
+private const val picker = 4128
+private data class FileRequest(val promise: Promise, val path: String, val upload: Boolean)
+
+private class KautukaModule(private val app: ReactApplicationContext) : ReactContextBaseJavaModule(app) {
+    override fun getName() = "Kautuka"
+    private val executor = Executors.newFixedThreadPool(8)
+    private val state = app.getSharedPreferences("installation", 0)
+    private val vault get() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    private val watches = ConcurrentHashMap<String, Request>()
+    @Volatile private var client: Transport? = null
+    private var pending: FileRequest? = null
+
+    private fun async(promise: Promise, operation: () -> Any?) {
+        executor.execute {
+            try { promise.resolve(operation()) }
+            catch (_: Exception) { promise.reject("KAUTUKA", "Unable to complete this operation.") }
+        }
+    }
+
+    @ReactMethod fun requestId(promise: Promise) = promise.resolve(UUID.randomUUID().toString())
+
+    @ReactMethod fun scanInvitation(promise: Promise) {
+        val activity = app.currentActivity ?: return promise.reject("NO_ACTIVITY", "Open the app to scan.")
+        activity.runOnUiThread {
+            GmsBarcodeScanning.getClient(activity).startScan()
+                .addOnSuccessListener { promise.resolve(it.rawValue) }
+                .addOnCanceledListener { promise.resolve("") }
+                .addOnFailureListener { promise.reject("SCAN", "Scanner unavailable. Paste an invitation instead.") }
+        }
+    }
+
+    private fun connect(id: String, peer: String, key: String, certificate: String): Transport {
+        require(id.matches(Regex("[a-f0-9]{32}")))
+        val folder = File(app.noBackupFilesDir, "network-$id")
+        val store = vault
+        val priv = store.getKey(alias, null) as PrivateKey
+        val signer = Signer { digest ->
+            Signature.getInstance("NONEwithECDSA").run {
+                initSign(priv)
+                update(digest)
+                sign()
+            }
+        }
+        return Mobiletransport.newTransport(folder.absolutePath, peer, key, Base64.decode(certificate, Base64.DEFAULT),
+            store.getCertificate(alias).encoded, signer)
+    }
+
+    @ReactMethod fun pair(link: String, promise: Promise) = async(promise) {
+        synchronized(state) {
+            require(client == null && !state.contains("id"))
+            val uri = Uri.parse(link)
+            require(link.length < 12000 && uri.scheme == "kautuka" && uri.host == "pair")
+            val invitation = JSONObject(String(Base64.decode(requireNotNull(uri.fragment), Base64.URL_SAFE), Charsets.UTF_8))
+            val id = invitation.getString("id")
+            val peer = invitation.getString("peer")
+            val cert = invitation.getString("certificate")
+            val key = invitation.getString("key")
+            require(key.startsWith("tskey-auth-") && id.matches(Regex("[a-f0-9]{32}")))
+            val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256).build()
+            KeyPairGenerator.getInstance("EC", "AndroidKeyStore").apply { initialize(spec) }.generateKeyPair()
+            var node: Transport? = null
+            try {
+                node = connect(id, peer, key, cert)
+                val body = JSONObject().put("id", id).put("secret", invitation.getString("secret"))
+                    .put("label", android.os.Build.MODEL.take(64)).toString()
+                val (status, data) = perform(node, "POST", "/api/remote/claim", body.toByteArray())
+                require(status == 200)
+                val code = JSONObject(String(data, Charsets.UTF_8)).getString("code")
+                check(state.edit().putString("id", id).putString("peer", peer).putString("certificate", cert)
+                    .putString("pendingCode", code).putLong("claimExpires", System.currentTimeMillis() + 300000L).commit())
+                client = node
+                code
+            } catch (error: Exception) {
+                runCatching { node?.close() }
+                state.edit().clear().commit()
+                vault.deleteEntry(alias)
+                File(app.noBackupFilesDir, "network-$id").deleteRecursively()
+                throw error
+            }
+        }
+    }
+
+    @ReactMethod fun restore(promise: Promise) = async(promise) {
+        synchronized(state) {
+            val id = state.getString("id", null) ?: return@synchronized false
+            if (client == null) client = connect(id, state.getString("peer", "")!!, "", state.getString("certificate", "")!!)
+            true
+        }
+    }
+
+    @ReactMethod fun pendingCode(promise: Promise) {
+        val code = if (state.getLong("claimExpires", 0L) > System.currentTimeMillis())
+            state.getString("pendingCode", null) else null
+        promise.resolve(code)
+    }
+
+    @ReactMethod fun disconnect(promise: Promise) = async(promise) {
+        synchronized(state) {
+            val id = state.getString("id", null)
+            watches.values.forEach { it.cancel() }
+            client?.close()
+            client = null
+            vault.deleteEntry(alias)
+            check(state.edit().clear().commit())
+            if (id != null && id.matches(Regex("[a-f0-9]{32}"))) {
+                File(app.noBackupFilesDir, "network-$id").deleteRecursively()
+            }
+            null
+        }
+    }
+
+    private fun perform(node: Transport, method: String, path: String, body: ByteArray,
+                        type: String = "application/json"): Pair<Int, ByteArray> {
+        var status = 0
+        val output = ByteArrayOutputStream()
+        val req = node.request(method, path, type, body)
+        req.run(object : Sink {
+            override fun headers(code: Long, contentType: String) { status = code.toInt() }
+            override fun chunk(data: ByteArray) {
+                check(output.size() + data.size <= maxBody)
+                output.write(data)
+            }
+        })
+        return status to output.toByteArray()
+    }
+
+    @ReactMethod fun request(method: String, path: String, body: String, promise: Promise) = async(promise) {
+        val (status, response) = perform(checkNotNull(client), method, path, body.toByteArray())
+        if (path == "/api/auth/me" && status == 200 && state.contains("pendingCode")) {
+            state.edit().remove("pendingCode").remove("claimExpires").apply()
+        }
+        Arguments.createMap().apply {
+            putInt("status", status)
+            putString("body", String(response, Charsets.UTF_8))
+        }
+    }
+
+    @ReactMethod fun stop(streamId: String) { watches.remove(streamId)?.cancel() }
+
+    @ReactMethod fun watch(path: String, streamId: String, promise: Promise) = async(promise) {
+        require(path.startsWith("/api/narad/v1/") && watches.size < 4)
+        val req = checkNotNull(client).request("GET", path, "", ByteArray(0))
+        val line = ByteArrayOutputStream()
+        val event = StringBuilder()
+        watches.put(streamId, req)?.cancel()
+        try {
+            req.run(object : Sink {
+                override fun headers(status: Long, contentType: String) {
+                    check(status == 200L && contentType.startsWith("text/event-stream"))
+                }
+                override fun chunk(bytes: ByteArray) {
+                    for (b in bytes) {
+                        check(line.size() + event.length < 4 * 1024 * 1024)
+                        if (b.toInt() != 10) { line.write(b.toInt()); continue }
+                        val text = line.toString("UTF-8").trimEnd('\r')
+                        line.reset()
+                        if (text.startsWith("data:")) event.append(text.substring(5).removePrefix(" ")).append('\n')
+                        if (text.isEmpty() && event.isNotEmpty()) {
+                            val payload = Arguments.createMap()
+                            payload.putString("streamId", streamId)
+                            payload.putString("data", event.toString().trimEnd('\n'))
+                            app.emitDeviceEvent("KautukaEvent", payload)
+                            event.clear()
+                        }
+                    }
+                }
+            })
+        } finally { watches.remove(streamId, req) }
+        null
+    }
+
+    private fun pick(request: FileRequest, name: String?) {
+        val activity = app.currentActivity ?: return request.promise.reject("FILE", "Open the app to choose a file.")
+        activity.runOnUiThread {
+            if (pending != null) { request.promise.reject("BUSY", "Finish selecting the previous file."); return@runOnUiThread }
+            pending = request
+            val intent = Intent(if (request.upload) Intent.ACTION_OPEN_DOCUMENT else Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType(if (request.upload) "*/*" else "application/octet-stream")
+            if (name != null) intent.putExtra(Intent.EXTRA_TITLE, name.substringAfterLast('/'))
+            try { activity.startActivityForResult(intent, picker) }
+            catch (_: Exception) { pending = null; request.promise.reject("FILE", "File picker unavailable.") }
+        }
+    }
+
+    @ReactMethod fun upload(path: String, promise: Promise) = pick(FileRequest(promise, path, true), null)
+    @ReactMethod fun download(path: String, name: String, promise: Promise) = pick(FileRequest(promise, path, false), name)
+
+    private val listener = object : BaseActivityEventListener() {
+        override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+            if (requestCode != picker) return
+            val item = pending ?: return
+            pending = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) { item.promise.resolve(null); return }
+            async(item.promise) {
+                require(uri.scheme == "content")
+                val resolver = app.contentResolver
+                if (item.upload) {
+                    val filename = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                        if (it.moveToFirst()) it.getString(0) else null
+                    }?.replace(Regex("[^a-zA-Z0-9._ -]"), "_") ?: "attachment"
+                    val boundary = UUID.randomUUID().toString()
+                    val output = ByteArrayOutputStream()
+                    fun write(text: String) = output.write(text.toByteArray())
+                    write("--$boundary\r\nContent-Disposition: form-data; name=\"origin\"\r\n\r\nuserUpload\r\n")
+                    write("--$boundary\r\nContent-Disposition: form-data; name=\"disposition\"\r\n\r\ndownload\r\n")
+                    write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$filename\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+                    checkNotNull(resolver.openInputStream(uri)).use { input ->
+                        val buffer = ByteArray(32768)
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            check(output.size() + n <= maxBody)
+                            output.write(buffer, 0, n)
+                        }
+                    }
+                    write("\r\n--$boundary--\r\n")
+                    val (status, response) = perform(checkNotNull(client), "POST", item.path, output.toByteArray(), "multipart/form-data; boundary=$boundary")
+                    check(status in 200..299)
+                    String(response, Charsets.UTF_8)
+                } else {
+                    val (status, response) = perform(checkNotNull(client), "GET", item.path, ByteArray(0))
+                    check(status == 200)
+                    checkNotNull(resolver.openOutputStream(uri)).use { it.write(response) }
+                    null
+                }
+            }
+        }
+    }
+
+    init { app.addActivityEventListener(listener) }
+
+    override fun invalidate() {
+        app.removeActivityEventListener(listener)
+        watches.values.forEach { it.cancel() }
+        executor.shutdownNow()
+        client?.close()
+        super.invalidate()
+    }
+}
