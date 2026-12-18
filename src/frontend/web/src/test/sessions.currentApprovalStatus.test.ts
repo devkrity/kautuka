@@ -20,7 +20,12 @@ describe('session API current approval statuses', () => {
     getMock.mockResolvedValue({
       data: {
         id: 'session-1',
-        targetType: 'agent',
+        agentId: 'agent-1',
+        name: 'Session',
+        archived: false,
+        availability: 'available',
+        resumable: true,
+        activeRootRunId: null,
         targetId: 'agent-1',
         title: 'Session',
         createdAt: '2026-05-16T00:00:00Z',
@@ -48,7 +53,7 @@ describe('session API current approval statuses', () => {
 
     const session = await fetchSession('session-1');
 
-    expect(session.messages).toHaveLength(1);
-    expect(Object.prototype.hasOwnProperty.call(session.messages[0] ?? {}, 'pendingApproval')).toBe(false);
+    expect(getMock).toHaveBeenCalledWith('/narad/v1/sessions/session-1');
+    expect(session.messages).toEqual([]);
   });
 });

@@ -1,3 +1,4 @@
+import { naradSession } from '@/lib/naradSessions';
 /**
  * Approvals feature API operations
  */
@@ -149,7 +150,7 @@ export async function fetchHitlDeniedCalls(query: HitlStatsQuery): Promise<Appro
 /** Existence probe only — keep approvals chunk free of the chat feature graph. */
 export async function probeSessionExists(sessionId: string): Promise<boolean> {
   try {
-    await apiClient.get(`/sessions/${encodeURIComponent(sessionId)}`);
+    await naradSession(sessionId);
     return true;
   } catch {
     return false;

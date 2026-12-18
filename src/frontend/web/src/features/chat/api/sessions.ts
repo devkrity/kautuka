@@ -2,7 +2,7 @@
  * Chat feature API operations
  */
 import { apiClient } from '@/lib/apiClient';
-import { readApiArray } from '@/lib/apiResponse';
+import { naradSession, naradSessions, newNaradSession, type SessionRecord } from '@/lib/naradSessions';
 import axios from 'axios';
 import { z } from 'zod';
 import {
@@ -70,18 +70,22 @@ const normalizeAssetApiPath = (downloadUrl: string): string => {
   return downloadUrl;
 };
 
-export async function createSession(
-  targetType: string,
-  targetId: string,
-  source = 'chat'
-): Promise<Session> {
-  const response = await apiClient.post('/sessions', { targetType, targetId, source });
-  return sessionSchema.parse(response.data);
+function toSession(item: SessionRecord): Session {
+  return sessionSchema.parse({
+    ...item,
+    targetType: 'agent',
+    targetId: item.agentId,
+    title: item.name ?? '',
+  });
+}
+
+export async function createSession(targetType: string, targetId: string): Promise<Session> {
+  if (targetType !== 'agent') throw new Error('A helper is required to start a conversation.');
+  return toSession(await newNaradSession(targetId));
 }
 
 export async function fetchSession(sessionId: string): Promise<Session> {
-  const response = await apiClient.get(`/sessions/${sessionId}`);
-  return sessionSchema.parse(response.data);
+  return toSession(await naradSession(sessionId));
 }
 
 const sessionContextUsageSchema = z.object({
@@ -103,15 +107,11 @@ export async function deleteSession(sessionId: string): Promise<void> {
 }
 
 export async function listRecentSessions(limit = 20): Promise<Session[]> {
-  const response = await apiClient.get('/sessions/recent', { params: { limit } });
-  const sessions = readApiArray(response.data, 'sessions');
-  return sessions.map((s: unknown) => sessionSchema.parse(s));
+  return (await naradSessions(undefined, limit)).map(toSession);
 }
 
 export async function listSessionsForAgent(agentId: string): Promise<Session[]> {
-  const response = await apiClient.get(`/sessions/agents/${agentId}`);
-  const sessions = readApiArray(response.data, 'sessions');
-  return sessions.map((s: unknown) => sessionSchema.parse(s));
+  return (await naradSessions(agentId)).map(toSession);
 }
 
 export async function uploadConversationAsset(

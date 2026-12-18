@@ -7,6 +7,7 @@ import {
   Boxes,
   Building2,
   ShieldCheck,
+  Smartphone,
   SlidersHorizontal,
   Sparkles,
   Waypoints,
@@ -18,6 +19,7 @@ import {
   ModelsTab,
   AgentsTab,
   UsersTab,
+  RemoteAccess,
   AdvancedTab,
   OrganizationTab,
   type Tab,
@@ -83,6 +85,14 @@ export const SettingsPage: React.FC = () => {
       impact:
         'These settings control who gets access, what they can change, and which agents they can run.',
       icon: ShieldCheck,
+    },
+    {
+      id: 'remote',
+      label: 'Remote access',
+      description: 'Android phones and invitations',
+      summary: 'Connect an Android phone or manage access for people in your Kautuka installation.',
+      impact: 'A paired phone can use the account you select.',
+      icon: Smartphone,
     },
     {
       id: 'organization',
@@ -189,6 +199,9 @@ export const SettingsPage: React.FC = () => {
             </TabsContent>
             <TabsContent value="organization" className="mt-0">
               <OrganizationTab />
+            </TabsContent>
+            <TabsContent value="remote" className="mt-0">
+              <RemoteAccess admin />
             </TabsContent>
             <TabsContent value="advanced" className="mt-0">
               <AdvancedTab initialSection={searchParams.get('section') === 'network-access' ? 'network-access' : 'workspace'} />

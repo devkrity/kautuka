@@ -22,6 +22,7 @@ export { ProvidersTab } from './components/ProvidersTab';
 export { ModelsTab } from './components/ModelsTab';
 export { AgentsTab } from './components/AgentsTab';
 export { UsersTab } from './components/UsersTab';
+export { RemoteAccess } from './components/RemoteAccessPanel';
 export { AdvancedTab } from './components/AdvancedTab';
 export { OrganizationTab } from './components/OrganizationTab';
 

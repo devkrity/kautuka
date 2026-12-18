@@ -1,3 +1,4 @@
+import { watchNaradDirectory } from '@/lib/watchNaradDirectory';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { PageState } from '@/components/layout/PageState';
 import { WorkspaceSidebar } from '@/components/layout/WorkspaceSidebar';
@@ -1022,24 +1023,28 @@ export const AgentPageV2: React.FC = () => {
     loadedAgentIdRef.current = agentId;
 
     let cancelled = false;
-    const generation = ++sessionRequestGenerationRef.current;
-    void listSessionsForAgent(agentId).then((nextSessions) => {
-      if (cancelled || generation !== sessionRequestGenerationRef.current) return;
-      setSessions(nextSessions);
-      setSessionId((current) => {
-        if (newSessionDraftRef.current) return null;
-        if (requestedSessionId && nextSessions.some((session) => session.id === requestedSessionId)) {
-          return requestedSessionId;
+    const refresh = () => {
+      const generation = ++sessionRequestGenerationRef.current;
+      void listSessionsForAgent(agentId).then((nextSessions) => {
+        if (cancelled || generation !== sessionRequestGenerationRef.current) return;
+        setSessions(nextSessions);
+        setSessionId((current) => {
+          if (newSessionDraftRef.current) return null;
+          if (requestedSessionId && nextSessions.some((session) => session.id === requestedSessionId)) {
+            return requestedSessionId;
+          }
+          if (current && nextSessions.some((session) => session.id === current)) return current;
+          return nextSessions[0]?.id ?? null;
+        });
+      }).catch((err: unknown) => {
+        if (!cancelled && generation === sessionRequestGenerationRef.current) {
+          setError(err instanceof Error ? err.message : 'Failed to load sessions');
         }
-        if (current && nextSessions.some((session) => session.id === current)) return current;
-        return nextSessions[0]?.id ?? null;
       });
-    }).catch((err: unknown) => {
-      if (!cancelled && generation === sessionRequestGenerationRef.current) {
-        setError(err instanceof Error ? err.message : 'Failed to load sessions');
-      }
-    });
-    return () => { cancelled = true; };
+    };
+    refresh();
+    const stop = watchNaradDirectory(refresh);
+    return () => { cancelled = true; stop(); };
   }, [requestedSessionId, selectedAgent?.id]);
 
   const handleSelectAgent = (agentId: string) => {

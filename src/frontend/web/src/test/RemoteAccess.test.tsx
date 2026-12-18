@@ -1,0 +1,102 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { RemoteAccess } from '@/features/settings/components/RemoteAccess';
+
+const api = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  put: vi.fn(),
+  delete: vi.fn(),
+  listUsers: vi.fn(),
+}));
+vi.mock('@/lib/apiClient', () => ({ apiClient: api }));
+vi.mock('@/features/settings/api/settingsAdmin', () => ({ settingsAdmin: api }));
+
+const expiresAt = new Date(Date.now() + 180000).toISOString();
+const device = { id: 'phone', label: 'My Android', status: 'invited', userId: 'u2', expiresAt };
+const pending = { ...device, status: 'pending', code: '021663' };
+const key = 'tskey-auth-not-a-real-key';
+const peer = '100.71.42.3';
+const data = { enabled: true, paused: false, devices: [device] };
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  api.get.mockResolvedValue({ data });
+  api.listUsers.mockResolvedValue({
+    data: { users: [{ id: 'u2', username: 'Taylor', role: 'user', isActive: true }] },
+  });
+  api.post.mockResolvedValue({ data: { id: device.id, secret: 'once', certificate: 'stub', expiresAt } });
+});
+
+describe('Remote access', () => {
+  it('keeps invitations unavailable when the service is off', async () => {
+    api.get.mockResolvedValue({ data: { ...data, enabled: false } });
+    render(<RemoteAccess admin />);
+    expect(await screen.findByText(/Remote access is off/)).toBeInTheDocument();
+    expect(api.listUsers).not.toHaveBeenCalled();
+    expect(screen.queryByText('Connect a phone')).not.toBeInTheDocument();
+  });
+
+  it('keeps the network key out of API calls and limits members to self pairing', async () => {
+    const user = userEvent.setup();
+    render(<RemoteAccess />);
+    const show = await screen.findByRole('button', { name: 'Show QR code for 5 minutes' });
+    expect(api.listUsers).not.toHaveBeenCalled();
+    expect(screen.queryByText('Pause for everyone')).not.toBeInTheDocument();
+    const address = screen.getByLabelText(/RemoteHost Tailscale/);
+    await user.type(address, '192.168.1.5');
+    await user.type(screen.getByLabelText(/Single-use Tailscale key/), key);
+    expect(show).toBeDisabled();
+    await user.clear(address);
+    await user.type(address, peer);
+    await user.click(show);
+    expect(api.post).toHaveBeenCalledWith('/remote/invitations', { remote: false });
+    expect(await screen.findByTitle('Private phone invitation')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(key);
+    api.get.mockResolvedValue({ data: { ...data, devices: [pending] } });
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findByText(pending.code)).toBeInTheDocument();
+    expect(screen.queryByTitle('Private phone invitation')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Codes match, approve phone' }));
+    expect(api.post).toHaveBeenCalledWith('/remote/devices/phone/approve', { code: pending.code });
+  });
+
+  it('issues remote invitations only to the selected account and copies the native URI after explicit action', async () => {
+    const user = userEvent.setup();
+    render(<RemoteAccess admin />);
+    await screen.findByText('Taylor');
+    await user.selectOptions(screen.getByRole('combobox'), 'u2');
+    await user.click(screen.getByRole('checkbox'));
+    await user.type(screen.getByLabelText(/RemoteHost Tailscale/), peer);
+    await user.type(screen.getByLabelText(/Single-use Tailscale key/), key);
+    await user.click(screen.getByRole('button', { name: 'Create invitation' }));
+    expect(api.post).toHaveBeenCalledWith('/remote/invitations', { remote: true, userId: 'u2' });
+    expect(await navigator.clipboard.readText()).toBe('');
+    await user.click(await screen.findByRole('button', { name: 'Copy invitation' }));
+    const uri = await navigator.clipboard.readText();
+    expect(uri).toMatch(/^kautuka:\/\/pair#[A-Za-z0-9_-]+$/);
+    const payload = uri.split('#')[1]!.replace(/-/g, '+').replace(/_/g, '/');
+    expect(JSON.parse(atob(payload))).toEqual({
+      id: device.id,
+      secret: 'once',
+      certificate: 'stub',
+      peer,
+      key,
+    });
+  });
+
+  it('requires a second action for removal and offers no approval without a recipient code', async () => {
+    const user = userEvent.setup();
+    api.get.mockResolvedValue({ data: { ...data, devices: [{ ...pending, code: null }] } });
+    render(<RemoteAccess admin />);
+    await user.click(await screen.findByRole('button', { name: 'Cancel invitation' }));
+    expect(screen.queryByText(/approve phone/)).not.toBeInTheDocument();
+    expect(api.delete).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Confirm removal' }));
+    expect(api.delete).toHaveBeenCalledWith('/remote/devices/phone');
+    await waitFor(() => expect(screen.getByText('Pause for everyone')).toBeEnabled());
+    await user.click(screen.getByText('Pause for everyone'));
+    expect(api.put).toHaveBeenCalledWith('/remote/pause', { paused: true });
+  });
+});

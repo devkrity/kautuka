@@ -1,3 +1,4 @@
+import { naradSessions } from '@/lib/naradSessions';
 /**
  * Dashboard feature API operations
  */
@@ -50,9 +51,8 @@ export interface ExecutionReadinessSummary {
 }
 
 export async function fetchRecentSessions(limit = 20): Promise<RecentSession[]> {
-  const response = await apiClient.get('/sessions/recent', { params: { limit } });
-  const data = readApiArray(response.data, 'sessions');
-  return data.map((s: unknown) => recentSessionSchema.parse(s));
+  const sessions = await naradSessions(undefined, limit);
+  return sessions.map((item) => recentSessionSchema.parse({ ...item, lastMessageAt: item.updatedAt }));
 }
 
 function readServiceHealth(source: unknown, key: string): ServiceHealthSummary {

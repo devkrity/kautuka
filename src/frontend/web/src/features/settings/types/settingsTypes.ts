@@ -6,6 +6,7 @@ export type Tab =
   | 'models'
   | 'agents'
   | 'users'
+  | 'remote'
   | 'advanced'
   | 'organization';
 

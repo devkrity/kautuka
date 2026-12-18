@@ -1,3 +1,4 @@
+import { createClientUuid } from '@/lib/utils';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { naradCommandClient } from '@/lib/naradCommandClient';
 
@@ -71,6 +72,7 @@ export async function sendNaradUserMessage(
   sessionId: string,
   input: Readonly<{
     message: string;
+    requestId?: string;
     expectedRevision?: number | null;
     assetIds?: readonly string[];
   }>,
@@ -85,6 +87,7 @@ export async function sendNaradUserMessage(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         message: input.message,
+        requestId: input.requestId ?? createClientUuid(),
         expectedRevision: readExpectedRevision(input.expectedRevision),
         assetIds: input.assetIds ?? [],
       }),
