@@ -25,6 +25,9 @@ for version in "$previous" "$current" "$staged" "$obsolete"; do
         printf 'fixture\n' > "$versions/$version/service-images/$role.tar"
     done
 done
+for version in "$obsolete" "$current" "$staged"; do
+    printf 'fixture\n' > "$versions/$version/service-images/remotehost.tar"
+done
 ln -s "$versions/$current" "$work/manager/current"
 
 allow_retirement=false
@@ -38,12 +41,15 @@ if retire_superseded_appliance_images "$previous" "$current"; then
     exit 1
 fi
 test -f "$versions/$obsolete/service-images/gateway.tar"
+test -f "$versions/$obsolete/service-images/remotehost.tar"
 
 allow_retirement=true
 retire_superseded_appliance_images "$previous" "$current"
 retire_superseded_appliance_images "$previous" "$current"
 test -z "$(find "$versions/$obsolete/service-images" -type f -print -quit)"
-for version in "$previous" "$current" "$staged"; do
-    test "$(find "$versions/$version/service-images" -type f | wc -l)" -eq 5
+test "$(find "$versions/$previous/service-images" -type f | wc -l)" -eq 5
+for version in "$current" "$staged"; do
+    test "$(find "$versions/$version/service-images" -type f | wc -l)" -eq 6
+    test -s "$versions/$version/service-images/remotehost.tar"
 done
 echo 'Only superseded offline archives were removed. Repeating retirement preserved the current, previous, and staged releases.'

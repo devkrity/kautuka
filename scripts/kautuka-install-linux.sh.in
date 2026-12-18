@@ -227,12 +227,17 @@ install_verified_release_metadata() {
 }
 
 validate_appliance_image_payload() {
-    local source="$1"
+    local source="$1" manifest="$2" remote
     [[ -d "$source" && ! -L "$source" ]] || fail 'signed appliance release is missing its service image directory'
+    remote="$(python3 -c 'import json, sys; print("yes" if "remotehost" in json.load(sys.stdin)["applianceDeployment"]["services"] else "no")' < "$manifest")" \
+        || fail 'invalid signed appliance service inventory'
     local role archive
     for role in credentialshost channelhost gateway webhost updateservice remotehost; do
         archive="$source/$role.tar"
-        if [[ "$role" == remotehost && ! -e "$archive" && ! -L "$archive" ]]; then continue; fi
+        if [[ "$role" == remotehost && "$remote" == no ]]; then
+            [[ ! -e "$archive" && ! -L "$archive" ]] || fail 'unexpected remotehost archive outside signed service inventory'
+            continue
+        fi
         [[ -f "$archive" && ! -L "$archive" && -s "$archive" ]] \
             || fail "signed appliance release is missing a regular service image archive for $role"
     done
@@ -3579,7 +3584,7 @@ PY
 
     extract_release "$artifact" "$tmp_root/extracted"
     if [[ "$appliance_image_payload" == 'true' ]]; then
-        validate_appliance_image_payload "$tmp_root/extracted/service-images"
+        validate_appliance_image_payload "$tmp_root/extracted/service-images" "$manifest_path"
         local directory selected
         for directory in /opt /opt/kautuka "$install_root" "$versions_root"; do
             [[ -d "$directory" && ! -L "${directory%/}" &&
