@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import type { MobileClient, Snapshot } from './client';
-import { Brand, Button, c, Icon, s } from './design';
+import { Brand, Button, Icon, useDesign, themed } from './design';
 import { Disconnect } from './Actions';
 
 export type Operations = {
@@ -22,6 +22,7 @@ export type Operations = {
 };
 
 function PairIllustration() {
+  const { c } = useDesign();
   return (
     <Svg viewBox="0 0 300 136" width="100%" height={136}>
       <Circle cx={150} cy={68} r={64} fill={c.pale} />
@@ -31,7 +32,7 @@ function PairIllustration() {
         strokeWidth={3}
         strokeLinecap="round"
       />
-      <Rect x={53} y={32} width={122} height={82} rx={8} fill={c.white} stroke={c.ink} strokeWidth={3} />
+      <Rect x={53} y={32} width={122} height={82} rx={8} fill={c.surface} stroke={c.ink} strokeWidth={3} />
       <Path d="M43 109h142q0 9-11 9H54q-11 0-11-9" fill={c.ink} />
       <Rect x={63} y={42} width={102} height={57} rx={4} fill={c.wash} />
       <Path
@@ -40,7 +41,7 @@ function PairIllustration() {
         strokeWidth={4}
         fill="none"
       />
-      <Rect x={196} y={18} width={53} height={99} rx={12} stroke={c.ink} strokeWidth={3} fill={c.white} />
+      <Rect x={196} y={18} width={53} height={99} rx={12} stroke={c.ink} strokeWidth={3} fill={c.surface} />
       <Path d="M216 25h13m-12 84h11" stroke={c.ink} strokeWidth={3} strokeLinecap="round" />
       <Circle cx={222} cy={66} r={17} fill={c.blue} />
       <Path
@@ -59,6 +60,8 @@ function PairIllustration() {
 type Review = { handle: string; peer: string; ownerSignIn: boolean; remainingMs: number };
 
 export function Pairing({ client, snapshot, busy, run }: Operations) {
+  const { c, s } = useDesign();
+  const styles = useStyles();
   const [manual, setManual] = useState(false);
   const [invitation, setInvitation] = useState('');
   const [review, setReview] = useState<Review | null>(null);
@@ -268,17 +271,19 @@ export function Pairing({ client, snapshot, busy, run }: Operations) {
   );
 }
 
-const styles = StyleSheet.create({
-  pair: { paddingHorizontal: 26, paddingTop: 28, gap: 26 },
-  code: {
-    fontSize: 32,
-    fontWeight: '700',
-    color: c.ink,
-    textAlign: 'center',
-    letterSpacing: 4,
-    fontVariant: ['tabular-nums'],
-    padding: 20,
-    backgroundColor: c.pale,
-    borderRadius: 18,
-  },
-});
+const useStyles = themed((c) =>
+  StyleSheet.create({
+    pair: { paddingHorizontal: 26, paddingTop: 28, gap: 26 },
+    code: {
+      fontSize: 32,
+      fontWeight: '700',
+      color: c.ink,
+      textAlign: 'center',
+      letterSpacing: 4,
+      fontVariant: ['tabular-nums'],
+      padding: 20,
+      backgroundColor: c.pale,
+      borderRadius: 18,
+    },
+  }),
+);

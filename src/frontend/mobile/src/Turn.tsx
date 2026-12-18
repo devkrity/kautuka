@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { Message } from './client';
-import { Icon, c, s } from './design';
+import { Icon, useDesign, themed } from './design';
 import { Copy, RichText } from './RichText';
 
 function stamp(time?: string) {
@@ -16,6 +16,8 @@ function stamp(time?: string) {
 }
 
 function Activity({ item }: { item: Message }) {
+  const { c, s } = useDesign();
+  const ui = useStyles();
   const [expanded, setExpanded] = useState<boolean>();
   const actions = item.actions ?? [];
   const live = item.stage === 'Working…' || item.stage === 'Waiting for input' || item.pending;
@@ -63,6 +65,7 @@ function Activity({ item }: { item: Message }) {
 }
 
 function Usage({ usage }: { usage: NonNullable<Message['usage']> }) {
+  const ui = useStyles();
   const { promptTokens: input, completionTokens: output, totalTokens, elapsedMs } = usage;
   const total = totalTokens ?? (input != null && output != null ? input + output : undefined);
   const parts = [
@@ -75,6 +78,8 @@ function Usage({ usage }: { usage: NonNullable<Message['usage']> }) {
 }
 
 export function Turn({ item, name }: { item: Message; name: string }) {
+  const { s } = useDesign();
+  const ui = useStyles();
   const mine = item.role === 'user';
   const message = (
     <View style={[ui.bubble, mine && ui.mine]}>
@@ -106,23 +111,25 @@ export function Turn({ item, name }: { item: Message; name: string }) {
   );
 }
 
-const ui = StyleSheet.create({
-  turn: { gap: 4 },
-  line: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 26 },
-  bubble: { gap: 4 },
-  mine: {
-    maxWidth: '94%',
-    alignSelf: 'flex-end',
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    backgroundColor: c.pale,
-    borderRadius: 17,
-    borderBottomRightRadius: 4,
-  },
-  activity: { borderLeftWidth: 2, borderColor: c.border, paddingLeft: 10, gap: 3, marginVertical: 4 },
-  caption: { fontSize: 13, fontWeight: '600', color: c.muted, flexShrink: 1 },
-  meta: { fontSize: 12, color: c.muted },
-  grow: { flexShrink: 1 },
-  mark: { width: 16, textAlign: 'center', color: c.green },
-  failed: { color: c.red },
-});
+const useStyles = themed((c) =>
+  StyleSheet.create({
+    turn: { gap: 4 },
+    line: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 26 },
+    bubble: { gap: 4 },
+    mine: {
+      maxWidth: '94%',
+      alignSelf: 'flex-end',
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      backgroundColor: c.pale,
+      borderRadius: 17,
+      borderBottomRightRadius: 4,
+    },
+    activity: { borderLeftWidth: 2, borderColor: c.border, paddingLeft: 10, gap: 3, marginVertical: 4 },
+    caption: { fontSize: 13, fontWeight: '600', color: c.muted, flexShrink: 1 },
+    meta: { fontSize: 12, color: c.muted },
+    grow: { flexShrink: 1 },
+    mark: { width: 16, textAlign: 'center', color: c.green },
+    failed: { color: c.red },
+  }),
+);

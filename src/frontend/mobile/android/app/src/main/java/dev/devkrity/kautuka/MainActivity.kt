@@ -71,7 +71,7 @@ class MainActivity : ReactActivity() {
 
   private fun cover() {
     if (shield != null || isFinishing || isDestroyed) return
-    shield = Dialog(this, android.R.style.Theme_Material_Light_NoActionBar_Fullscreen).apply {
+    shield = Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen).apply {
       window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
       setCancelable(false)
       setContentView(Button(this@MainActivity).apply {

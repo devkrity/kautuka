@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import type { Decision, Setting } from './client';
 import type { Operations } from './Pairing';
-import { Button, Icon, c, s } from './design';
+import { Button, Icon, useDesign, themed } from './design';
 
 function confirm(label: string, detail: string | undefined, apply: () => void) {
   if (!detail) return apply();
@@ -30,6 +30,7 @@ const titles = {
 };
 
 export function Review({ item, client, snapshot, busy, run }: Operations & { item: Decision }) {
+  const { c, s } = useDesign();
   const [reason, setReason] = useState('');
   const [now, setNow] = useState(Date.now);
   const expires = item.expiresAt ? Date.parse(item.expiresAt) : undefined;
@@ -102,6 +103,8 @@ export function Review({ item, client, snapshot, busy, run }: Operations & { ite
 }
 
 export function Preference({ item, client, snapshot, busy, run }: Operations & { item: Setting }) {
+  const { c, s } = useDesign();
+  const ui = useStyles();
   const [expanded, setExpanded] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const [section, setSection] = useState('Main');
@@ -325,26 +328,28 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
   );
 }
 
-const ui = StyleSheet.create({
-  choice: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 48,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
-  },
-  sections: { gap: 12 },
-  section: {
-    paddingHorizontal: 4,
-    minHeight: 48,
-    justifyContent: 'center',
-    borderBottomWidth: 3,
-    borderColor: 'transparent',
-  },
-  selected: { borderColor: c.blue },
-  selectedText: { color: c.blue },
-  instructions: { minHeight: 128, textAlignVertical: 'top' },
-});
+const useStyles = themed((c) =>
+  StyleSheet.create({
+    choice: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: 48,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    sections: { gap: 12 },
+    section: {
+      paddingHorizontal: 4,
+      minHeight: 48,
+      justifyContent: 'center',
+      borderBottomWidth: 3,
+      borderColor: 'transparent',
+    },
+    selected: { borderColor: c.blue },
+    selectedText: { color: c.blue },
+    instructions: { minHeight: 128, textAlignVertical: 'top' },
+  }),
+);
 
 export function Disconnect({ client, busy, run }: Operations) {
   return (

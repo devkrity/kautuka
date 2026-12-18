@@ -1,6 +1,7 @@
 import React from 'react';
-import { Alert, DeviceEventEmitter, NativeModules } from 'react-native';
+import { Alert, useColorScheme, DeviceEventEmitter, NativeModules, StyleSheet } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import type { MobileClient, Snapshot } from './client';
 import { MobileApp } from './MobileApp';
 
@@ -86,6 +87,7 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => tree.unmount());
   jest.restoreAllMocks();
+  jest.mocked(useColorScheme).mockReturnValue('light');
 });
 
 const visibleText = () =>
@@ -97,6 +99,28 @@ const field = (label: string) => tree.root.findAllByProps({ accessibilityLabel: 
 const tap = (label: string) => act(async () => field(label).onPress());
 const set = (label: string, value: string) => act(() => field(label).onChangeText(value));
 const show = (patch: Partial<Snapshot>) => act(() => update(patch));
+
+it('follows appearance changes and stores the chosen phone theme', async () => {
+  const appearance = jest.mocked(useColorScheme).mockReturnValue('light');
+  const phone = NativeModules.Kautuka;
+  let theme = 'System';
+  phone.privacySettings = jest.fn(async () => ({ theme, lock: false, alerts: false }));
+  phone.choose = jest.fn(async () => 2);
+  phone.setTheme = jest.fn(async (value: string) => {
+    theme = value;
+    appearance.mockReturnValue('dark');
+  });
+  show({ status: 'online', user: 'Owner' });
+  await tap('More');
+  const paper = () => StyleSheet.flatten(tree.root.findByType(SafeAreaView).props.style).backgroundColor;
+  expect(paper()).toBe('#FBFBFA');
+  await tap('Theme');
+  expect(phone.choose).toHaveBeenCalledWith('Theme', ['System', 'Light', 'Dark'], 0);
+  expect(phone.setTheme).toHaveBeenCalledWith('Dark');
+  show({ agents: [] });
+  expect(paper()).toBe('#10141C');
+  expect(visibleText()).toContain('Dark');
+});
 
 const review = {
   handle: 'review:private',

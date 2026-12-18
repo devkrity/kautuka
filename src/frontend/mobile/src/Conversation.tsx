@@ -3,11 +3,13 @@ import { Alert, FlatList, ScrollView, StyleSheet, Text, TextInput, View } from '
 import { Turn } from './Turn';
 import type { Message, Session } from './client';
 import type { Operations } from './Pairing';
-import { Button, c, s } from './design';
+import { Button, useDesign, themed } from './design';
 
 type Props = Operations & { session: Session; draft: string; setDraft(value: string): void; back(): void };
 
 export function Conversation({ client, session, snapshot, run, busy, back, draft, setDraft }: Props) {
+  const { c, s } = useDesign();
+  const chat = useStyles();
   const list = useRef<FlatList<Message>>(null);
 
   const [sending, setSending] = useState(false);
@@ -235,19 +237,21 @@ export function Conversation({ client, session, snapshot, run, busy, back, draft
   );
 }
 
-const chat = StyleSheet.create({
-  jump: { position: 'absolute', bottom: 8, alignSelf: 'center' },
-  queue: { backgroundColor: c.wash, paddingHorizontal: 10, paddingVertical: 4 },
-  waiting: { maxHeight: 108 },
-  sending: { color: c.blue, paddingHorizontal: 16 },
-  files: { gap: 8, padding: 10 },
-  header: { marginHorizontal: 16, paddingVertical: 12 },
-  composer: {
-    borderTopColor: c.border,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    padding: 14,
-    alignItems: 'flex-end',
-  },
-  draft: { maxHeight: 150 },
-  destinations: { paddingVertical: 8, paddingHorizontal: 20, backgroundColor: c.wash },
-});
+const useStyles = themed((c) =>
+  StyleSheet.create({
+    jump: { position: 'absolute', bottom: 8, alignSelf: 'center' },
+    queue: { backgroundColor: c.wash, paddingHorizontal: 10, paddingVertical: 4 },
+    waiting: { maxHeight: 108 },
+    sending: { color: c.blue, paddingHorizontal: 16 },
+    files: { gap: 8, padding: 10 },
+    header: { marginHorizontal: 16, paddingVertical: 12 },
+    composer: {
+      borderTopColor: c.border,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      padding: 14,
+      alignItems: 'flex-end',
+    },
+    draft: { maxHeight: 150 },
+    destinations: { paddingVertical: 8, paddingHorizontal: 20, backgroundColor: c.wash },
+  }),
+);

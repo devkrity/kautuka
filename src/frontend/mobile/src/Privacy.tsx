@@ -1,8 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, NativeModules, PermissionsAndroid, Platform, Switch, Text, View } from 'react-native';
-import { c, s } from './design';
+import {
+  Alert,
+  Pressable,
+  NativeModules,
+  PermissionsAndroid,
+  Platform,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
+import { Icon, useDesign } from './design';
 
 export function Privacy() {
+  const { c, s } = useDesign();
   const phone = NativeModules.Kautuka;
   const [busy, working] = useState(false);
   async function apply(change: () => Promise<void>) {
@@ -15,7 +25,7 @@ export function Privacy() {
       working(false);
     }
   }
-  const [prefs, set] = useState<{ lock: boolean; alerts: boolean }>();
+  const [prefs, set] = useState<{ lock: boolean; alerts: boolean; theme?: string }>();
   async function refresh() {
     set(await phone.privacySettings());
   }
@@ -23,6 +33,14 @@ export function Privacy() {
     if (phone?.privacySettings) void phone.privacySettings().then(set);
   }, [phone]);
   if (!prefs) return null;
+  const modes = ['System', 'Light', 'Dark'];
+  const mode = Math.max(0, modes.indexOf(prefs.theme ?? 'System'));
+  async function chooseTheme() {
+    const index = await phone.choose('Theme', modes, mode);
+    if (typeof index !== 'number' || !modes[index]) return;
+    await phone.setTheme(modes[index]);
+    await refresh();
+  }
   async function changeLock() {
     if (!(await phone.changeLock()))
       Alert.alert(
@@ -47,6 +65,18 @@ export function Privacy() {
   return (
     <View style={s.card}>
       <Text style={s.heading}>This phone</Text>
+      <Pressable
+        style={[s.row, s.item]}
+        accessibilityRole="button"
+        accessibilityLabel="Theme"
+        accessibilityValue={{ text: modes[mode] }}
+        disabled={busy}
+        onPress={() => apply(chooseTheme)}
+      >
+        <Text style={[s.strong, s.fill]}>Theme</Text>
+        <Text style={s.body}>{modes[mode]}</Text>
+        <Icon name="down" size={18} color={c.muted} />
+      </Pressable>
       <View style={s.row}>
         <View style={s.fill}>
           <Text style={s.strong}>App lock</Text>

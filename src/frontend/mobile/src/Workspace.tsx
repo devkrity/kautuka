@@ -14,13 +14,15 @@ import { Disconnect, Preference, Review } from './Actions';
 import type { Session } from './client';
 import { Privacy } from './Privacy';
 import { Conversation } from './Conversation';
-import { Brand, Button, c, Icon, Row, s } from './design';
+import { Brand, Button, Icon, Row, useDesign, themed } from './design';
 import type { Operations } from './Pairing';
 
 const tabs = ['Home', 'Chats', 'Inbox', 'More'] as const;
 type Tab = (typeof tabs)[number];
 
 export function Workspace(operations: Operations) {
+  const { c, s } = useDesign();
+  const ui = useStyles();
   const { client, snapshot, busy, run } = operations;
   const { agents, sessions, decisions, settings, user, installation, activeSessionId, status } = snapshot;
   const online = status === 'online';
@@ -432,52 +434,54 @@ export function Workspace(operations: Operations) {
   );
 }
 
-const ui = StyleSheet.create({
-  agent: {
-    paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
-  },
-  agentHeader: { minHeight: 48 },
-  children: {
-    marginLeft: 9,
-    paddingLeft: 16,
-    borderLeftWidth: 2,
-    borderColor: c.border,
-    paddingVertical: 4,
-  },
-  toolbar: { paddingHorizontal: 18, paddingTop: 12 },
-  online: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.green },
-  banner: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    backgroundColor: '#FFF1D9',
-  },
-  attention: {
-    backgroundColor: c.ink,
-    borderColor: c.ink,
-    gap: 16,
-    padding: 20,
-  },
-  bright: { color: c.white },
-  empty: { paddingVertical: 12 },
-  nav: {
-    flexDirection: 'row',
-    borderTopColor: c.border,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingVertical: 8,
-  },
-  tab: { flex: 1, alignItems: 'center', gap: 3, minHeight: 52 },
-  pill: { paddingVertical: 5, paddingHorizontal: 16, borderRadius: 20 },
-  highlight: { backgroundColor: c.pale },
-  label: { fontSize: 13, fontWeight: '600' },
-  badge: {
-    backgroundColor: '#E34234',
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    position: 'absolute',
-    top: 0,
-    right: 12,
-  },
-});
+const useStyles = themed((c) =>
+  StyleSheet.create({
+    agent: {
+      paddingVertical: 8,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    agentHeader: { minHeight: 48 },
+    children: {
+      marginLeft: 9,
+      paddingLeft: 16,
+      borderLeftWidth: 2,
+      borderColor: c.border,
+      paddingVertical: 4,
+    },
+    toolbar: { paddingHorizontal: 18, paddingTop: 12 },
+    online: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.green },
+    banner: {
+      paddingHorizontal: 16,
+      paddingVertical: 8,
+      backgroundColor: c.notice,
+    },
+    attention: {
+      backgroundColor: c.ink,
+      borderColor: c.ink,
+      gap: 16,
+      padding: 20,
+    },
+    bright: { color: c.white },
+    empty: { paddingVertical: 12 },
+    nav: {
+      flexDirection: 'row',
+      borderTopColor: c.border,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingVertical: 8,
+    },
+    tab: { flex: 1, alignItems: 'center', gap: 3, minHeight: 52 },
+    pill: { paddingVertical: 5, paddingHorizontal: 16, borderRadius: 20 },
+    highlight: { backgroundColor: c.pale },
+    label: { fontSize: 13, fontWeight: '600' },
+    badge: {
+      backgroundColor: '#E34234',
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      position: 'absolute',
+      top: 0,
+      right: 12,
+    },
+  }),
+);

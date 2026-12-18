@@ -61,13 +61,17 @@ The custom scheme `kautuka://pair#…` has [no verified app association](https:/
 
 The Android receiver checks the route, payload format, network address and certificate before presenting a review. The app keeps the direct invitation in process memory and passes an opaque reference to the review screen. The certificate in an invitation is supplied by its sender. These checks cannot verify who sent it.
 
+## Appearance
+
+Open **More → This phone → Theme**. Choose **System** to follow Android, or **Light** or **Dark** to override it on this phone. The choice is stored locally and restored when the app opens. It does not change the browser or other devices.
+
 ## Lock this phone
 
-Under **More → This phone**, turn on app lock and verify with Android. Returning to the app requires [biometrics or the device screen lock](https://developer.android.com/identity/sign-in/biometric-auth). Anyone who knows that screen lock can unlock Kautuka. This protects the screen. It does not disconnect the private network or pause notifications.
+Under **More → This phone**, enable **App lock** and verify with Android. Returning to the app requires [biometrics or the device screen lock](https://developer.android.com/identity/sign-in/biometric-auth). Anyone who knows that screen lock can unlock Kautuka. This protects the screen. It does not disconnect the private network or pause notifications.
 
 ## Background notifications
 
-Enable **More → This phone → Turn on notifications** to receive generic alerts for the currently followed chat finishing, failing or stopping, new Inbox requests and loss of contact with Gateway. Android can delay or stop the background process. Kautuka uses the existing Narad stream and periodically checks for changes while the process is running. It cannot deliver events over a lost connection. Reopen the app to catch up. Existing channel notifications can help for conversations already shared with those channels. Do not rely on a phone alert for time-sensitive approval requests.
+Enable **More → This phone → Notifications** to receive generic alerts for the currently followed chat finishing, failing or stopping, new Inbox requests and loss of contact with Gateway. Android can delay or stop the background process. Kautuka uses the existing Narad stream and periodically checks for changes while the process is running. It cannot deliver events over a lost connection. Reopen the app to catch up. Existing channel notifications can help for conversations already shared with those channels. Do not rely on a phone alert for time-sensitive approval requests.
 
 | Option | Delivery and operational cost |
 | --- | --- |

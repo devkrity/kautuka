@@ -64,9 +64,22 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
 
     @ReactMethod fun privacySettings(promise: Promise) {
         promise.resolve(Arguments.createMap().apply {
+            putString("theme", privacy.getString("theme", "System"))
             putBoolean("lock", privacy.getBoolean("lock", false))
             putBoolean("alerts", privacy.getBoolean("alerts", false) && notifications.areNotificationsEnabled())
         })
+    }
+
+    @ReactMethod fun setTheme(mode: String, promise: Promise) {
+        if (mode !in setOf("System", "Light", "Dark")) {
+            promise.reject("theme", "Invalid theme")
+            return
+        }
+        privacy.edit().putString("theme", mode).apply()
+        app.runOnUiQueueThread {
+            applyTheme(mode)
+            promise.resolve(null)
+        }
     }
 
     @ReactMethod fun choose(title: String, labels: ReadableArray, current: Int, promise: Promise) {

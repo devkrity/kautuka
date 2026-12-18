@@ -7,6 +7,14 @@ import com.facebook.react.ReactHost
 import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 
+internal fun applyTheme(mode: String?) {
+  androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(when (mode) {
+    "Dark" -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
+    "Light" -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
+    else -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+  })
+}
+
 class MainApplication : Application(), ReactApplication {
 
   override val reactHost: ReactHost by lazy {
@@ -23,6 +31,7 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    applyTheme(getSharedPreferences("privacy", MODE_PRIVATE).getString("theme", "System"))
     loadReactNative(this)
   }
 }

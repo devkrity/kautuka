@@ -1,10 +1,14 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useColorScheme, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
-export const c = {
+const light = {
   paper: '#FBFBFA',
   white: '#FFFFFF',
+  surface: '#FFFFFF',
+  onPrimary: '#FFFFFF',
+  danger: '#FFEBE8',
+  notice: '#FFF1D9',
   ink: '#102448',
   muted: '#52617A',
   blue: '#1858E8',
@@ -14,6 +18,33 @@ export const c = {
   green: '#247B61',
   red: '#BA1A1A',
 };
+
+const dark: typeof light = {
+  paper: '#10141C',
+  surface: '#1A202B',
+  white: '#FFFFFF',
+  ink: '#E6EBF7',
+  muted: '#ADBBD3',
+  blue: '#ABC6FF',
+  onPrimary: '#072C67',
+  wash: '#242D3C',
+  pale: '#203960',
+  border: '#3E4B60',
+  green: '#80D8B0',
+  red: '#FFB4AD',
+  danger: '#522622',
+  notice: '#46371F',
+};
+
+// Build each immutable stylesheet once per palette. Subscribing at the component
+// keeps memoized Markdown and virtualized rows current without remounting a chat.
+export function themed<T>(factory: (palette: typeof light) => T) {
+  const day = factory(light);
+  const night = factory(dark);
+  return function useThemed() {
+    return useColorScheme() === 'dark' ? night : day;
+  };
+}
 
 const paths = {
   Home: 'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
@@ -34,12 +65,13 @@ const paths = {
 };
 
 type IconName = keyof typeof paths;
-export function Icon({ name, color = c.blue, size = 22 }: { name: IconName; color?: string; size?: number }) {
+export function Icon({ name, color, size = 22 }: { name: IconName; color?: string; size?: number }) {
+  const { c } = useDesign();
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24">
       <Path
         d={paths[name]}
-        stroke={color}
+        stroke={color ?? c.blue}
         strokeWidth={1.8}
         strokeLinejoin="round"
         strokeLinecap="round"
@@ -50,6 +82,7 @@ export function Icon({ name, color = c.blue, size = 22 }: { name: IconName; colo
 }
 
 export function Brand() {
+  const { s } = useDesign();
   return (
     <View style={s.row}>
       <Svg width={36} height={36} viewBox="0 0 40 40">
@@ -78,7 +111,8 @@ type ButtonProps = {
 };
 
 export function Button({ label, onPress, icon, disabled, compact, tone = 'primary' }: ButtonProps) {
-  const color = tone === 'danger' ? c.red : tone === 'secondary' ? c.blue : c.white;
+  const { c, s } = useDesign();
+  const color = tone === 'danger' ? c.red : tone === 'secondary' ? c.blue : c.onPrimary;
   return (
     <Pressable
       accessibilityRole="button"
@@ -112,6 +146,7 @@ export function Row({
   onPress(): void;
   disabled?: boolean;
 }) {
+  const { c, s } = useDesign();
   return (
     <Pressable
       accessibilityRole="button"
@@ -128,76 +163,79 @@ export function Row({
   );
 }
 
-export const s = StyleSheet.create({
-  fill: { flex: 1 },
-  root: { flex: 1, backgroundColor: c.paper },
-  canvas: { flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center' },
-  body: { color: c.ink, fontSize: 16, lineHeight: 24 },
-  strong: { color: c.ink, fontSize: 17, fontWeight: '600', lineHeight: 24 },
-  small: { color: c.muted, fontSize: 14, lineHeight: 21 },
-  hero: {
-    color: c.ink,
-    fontSize: 32,
-    fontWeight: '700',
-    letterSpacing: -0.9,
-    lineHeight: 40,
-  },
-  heading: {
-    color: c.ink,
-    fontSize: 21,
-    fontWeight: '700',
-    letterSpacing: -0.3,
-    lineHeight: 28,
-  },
-  brand: { fontSize: 22, letterSpacing: -0.6, fontWeight: '700', color: c.ink },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  gap: { gap: 12 },
-  section: { gap: 20, padding: 20 },
-  item: {
-    minHeight: 56,
-    paddingVertical: 13,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
-  },
-  card: {
-    padding: 18,
-    gap: 12,
-    backgroundColor: c.white,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: c.border,
-  },
-  button: {
-    minHeight: 50,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    backgroundColor: c.blue,
-    borderRadius: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 9,
-  },
-  buttonLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-    flexShrink: 1,
-    textAlign: 'center',
-  },
-  compact: { width: 48, minHeight: 48, paddingHorizontal: 0 },
-  secondary: { backgroundColor: c.pale },
-  danger: { backgroundColor: '#FFEBE8' },
-  disabled: { opacity: 0.48 },
-  pressed: { opacity: 0.68 },
-  input: {
-    backgroundColor: c.white,
-    borderWidth: 1,
-    borderColor: c.border,
-    borderRadius: 14,
-    paddingHorizontal: 15,
-    paddingVertical: 12,
-    fontSize: 16,
-    minHeight: 50,
-    color: c.ink,
-  },
-});
+export const useDesign = themed((c) => ({
+  c,
+  s: StyleSheet.create({
+    fill: { flex: 1 },
+    root: { flex: 1, backgroundColor: c.paper },
+    canvas: { flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center' },
+    body: { color: c.ink, fontSize: 16, lineHeight: 24 },
+    strong: { color: c.ink, fontSize: 17, fontWeight: '600', lineHeight: 24 },
+    small: { color: c.muted, fontSize: 14, lineHeight: 21 },
+    hero: {
+      color: c.ink,
+      fontSize: 32,
+      fontWeight: '700',
+      letterSpacing: -0.9,
+      lineHeight: 40,
+    },
+    heading: {
+      color: c.ink,
+      fontSize: 21,
+      fontWeight: '700',
+      letterSpacing: -0.3,
+      lineHeight: 28,
+    },
+    brand: { fontSize: 22, letterSpacing: -0.6, fontWeight: '700', color: c.ink },
+    row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    gap: { gap: 12 },
+    section: { gap: 20, padding: 20 },
+    item: {
+      minHeight: 56,
+      paddingVertical: 13,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    card: {
+      padding: 18,
+      gap: 12,
+      backgroundColor: c.surface,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    button: {
+      minHeight: 50,
+      paddingHorizontal: 18,
+      paddingVertical: 12,
+      backgroundColor: c.blue,
+      borderRadius: 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 9,
+    },
+    buttonLabel: {
+      fontSize: 16,
+      fontWeight: '600',
+      flexShrink: 1,
+      textAlign: 'center',
+    },
+    compact: { width: 48, minHeight: 48, paddingHorizontal: 0 },
+    secondary: { backgroundColor: c.pale },
+    danger: { backgroundColor: c.danger },
+    disabled: { opacity: 0.48 },
+    pressed: { opacity: 0.68 },
+    input: {
+      backgroundColor: c.surface,
+      borderWidth: 1,
+      borderColor: c.border,
+      borderRadius: 14,
+      paddingHorizontal: 15,
+      paddingVertical: 12,
+      fontSize: 16,
+      minHeight: 50,
+      color: c.ink,
+    },
+  }),
+}));
