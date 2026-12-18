@@ -50,7 +50,52 @@ type Transport struct {
 	ctx  context.Context
 }
 
-func NewTransport(directory, peer, oneTimeKey string, gatewayDER, deviceDER []byte, signer Signer) (*Transport, error) {
+// Browser is supplied only for an explicit owner sign-in invitation.
+type Browser interface {
+	OpenLogin(address string) bool
+}
+
+func validLogin(raw string) bool {
+	const prefix = "https://login.tailscale.com/a/"
+	token, ok := strings.CutPrefix(raw, prefix)
+	if !ok || len(token) == 0 || len(token) > 256 {
+		return false
+	}
+	for _, c := range token {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func openOwnerLogin(ctx context.Context, node *tsnet.Server, browser Browser) error {
+	lc, err := node.LocalClient()
+	if err != nil {
+		return err
+	}
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		status, err := lc.StatusWithoutPeers(ctx)
+		if err != nil {
+			return err
+		}
+		if status.AuthURL != "" {
+			if !validLogin(status.AuthURL) || !browser.OpenLogin(status.AuthURL) {
+				return errors.New("cannot open owner sign-in")
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
+}
+
+func NewTransport(directory, peer, oneTimeKey string, gatewayDER, deviceDER []byte, signer Signer, browser Browser) (*Transport, error) {
 	if buildfeatures.HasUDPTransport || buildfeatures.HasNATTraversal || buildfeatures.HasPortMapper ||
 		buildfeatures.HasLogTail || buildfeatures.HasNetLog || buildfeatures.HasOAuthKey ||
 		buildfeatures.HasServe || buildfeatures.HasWebClient || buildfeatures.HasPeerAPIServer {
@@ -62,7 +107,11 @@ func NewTransport(directory, peer, oneTimeKey string, gatewayDER, deviceDER []by
 	if oneTimeKey != "" && (!strings.HasPrefix(oneTimeKey, "tskey-auth-") || strings.ContainsAny(oneTimeKey, " \n\r\t")) {
 		return nil, errors.New("invalid enrolment key")
 	}
-	if _, e := os.Stat(filepath.Join(directory, "tailscaled.state")); (oneTimeKey == "" && e != nil) || (oneTimeKey != "" && !os.IsNotExist(e)) {
+	if browser != nil && oneTimeKey != "" {
+		return nil, errors.New("ambiguous enrolment")
+	}
+	fresh := browser != nil || oneTimeKey != ""
+	if _, e := os.Stat(filepath.Join(directory, "tailscaled.state")); (!fresh && e != nil) || (fresh && !os.IsNotExist(e)) {
 		return nil, errors.New("unexpected device state")
 	}
 	ip, err := netip.ParseAddr(peer)
@@ -74,7 +123,18 @@ func NewTransport(directory, peer, oneTimeKey string, gatewayDER, deviceDER []by
 		return nil, err
 	}
 	node := &tsnet.Server{Dir: directory, Hostname: "kautuka-mobile", AuthKey: oneTimeKey, AdvertiseTags: []string{"tag:kautuka-mobile"}, UserLogf: func(string, ...any) {}}
-	up, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	timeout := 90 * time.Second
+	if browser != nil {
+		timeout = 5 * time.Minute
+	}
+	up, cancel := context.WithTimeout(context.Background(), timeout)
+	if browser != nil {
+		if err := openOwnerLogin(up, node, browser); err != nil {
+			cancel()
+			node.Close()
+			return nil, errors.New("owner sign-in unavailable")
+		}
+	}
 	status, err := node.Up(up)
 	cancel()
 	if err != nil || status.Self == nil || status.Self.Tags == nil || status.Self.Tags.Len() != 1 || status.Self.Tags.At(0) != "tag:kautuka-mobile" {

@@ -62,7 +62,7 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
         }
     }
 
-    private fun connect(id: String, peer: String, key: String, certificate: String): Transport {
+    private fun connect(id: String, peer: String, key: String, certificate: String, ownerSignIn: Boolean = false): Transport {
         require(id.matches(Regex("[a-f0-9]{32}")))
         val folder = File(app.noBackupFilesDir, "network-$id")
         val store = vault
@@ -92,8 +92,16 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
             }
             rows.toString()
         }
+        val browser = if (ownerSignIn) Browser { address ->
+            val activity = app.currentActivity ?: return@Browser false
+            runCatching {
+                val uri = Uri.parse(address)
+                require(uri.scheme == "https" && uri.authority == "login.tailscale.com")
+                activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+            }.isSuccess
+        } else null
         return Mobiletransport.newTransport(folder.absolutePath, peer, key, Base64.decode(certificate, Base64.DEFAULT),
-            store.getCertificate(alias).encoded, signer)
+            store.getCertificate(alias).encoded, signer, browser)
     }
 
     @ReactMethod fun pair(link: String, promise: Promise) = async(promise) {
@@ -105,15 +113,19 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
             val id = invitation.getString("id")
             val peer = invitation.getString("peer")
             val cert = invitation.getString("certificate")
-            val key = invitation.getString("key")
-            require(key.startsWith("tskey-auth-") && id.matches(Regex("[a-f0-9]{32}")))
+            val ownerSignIn = invitation.optString("enrollment") == "owner-browser"
+            val key = if (ownerSignIn) {
+                require(!invitation.has("key"))
+                ""
+            } else invitation.getString("key").also { require(it.startsWith("tskey-auth-")) }
+            require(id.matches(Regex("[a-f0-9]{32}")))
             val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
                 .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
                 .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256).build()
             KeyPairGenerator.getInstance("EC", "AndroidKeyStore").apply { initialize(spec) }.generateKeyPair()
             var node: Transport? = null
             try {
-                node = connect(id, peer, key, cert)
+                node = connect(id, peer, key, cert, ownerSignIn)
                 val body = JSONObject().put("id", id).put("secret", invitation.getString("secret"))
                     .put("label", android.os.Build.MODEL.take(64)).toString()
                 val (status, data) = perform(node, "POST", "/api/remote/claim", body.toByteArray())

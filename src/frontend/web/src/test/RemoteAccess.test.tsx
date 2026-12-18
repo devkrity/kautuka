@@ -32,6 +32,36 @@ beforeEach(() => {
 });
 
 describe('Remote access', () => {
+  it('offers browser enrolment only for an administrator pairing their own phone without a key', async () => {
+    const user = userEvent.setup();
+    render(<RemoteAccess admin />);
+    await screen.findByText('Taylor');
+    const login = 'Sign in to Tailscale on my phone';
+    await user.type(screen.getByLabelText(/Single-use Tailscale key/), key);
+    await user.click(screen.getByRole('button', { name: login }));
+    expect(screen.queryByLabelText(/Single-use Tailscale key/)).toBeNull();
+    await user.selectOptions(screen.getByRole('combobox'), 'u2');
+    expect(screen.queryByRole('button', { name: login })).toBeNull();
+    expect(screen.getByLabelText(/Single-use Tailscale key/)).toHaveValue('');
+    await user.selectOptions(screen.getByRole('combobox'), '');
+    await user.click(screen.getByRole('button', { name: login }));
+    await user.type(screen.getByLabelText(/RemoteHost Tailscale/), peer);
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: 'Create invitation' }));
+    await user.click(await screen.findByRole('button', { name: 'Copy invitation' }));
+    const payload = (await navigator.clipboard.readText())
+      .split('#')[1]!
+      .replace(/-/g, '+')
+      .replace(/_/g, '/');
+    expect(JSON.parse(atob(payload))).toEqual({
+      id: device.id,
+      secret: 'once',
+      certificate: 'stub',
+      peer,
+      enrollment: 'owner-browser',
+    });
+  });
+
   it('keeps invitations unavailable when the service is off', async () => {
     api.get.mockResolvedValue({ data: { ...data, enabled: false } });
     render(<RemoteAccess admin />);

@@ -113,6 +113,11 @@ export function Pairing({ client, snapshot, busy, run }: Operations) {
           <Text accessibilityLiveRegion="polite" style={s.heading}>
             {status === 'pairing' ? 'Checking invitation…' : 'Connecting to Kautuka…'}
           </Text>
+          {status === 'pairing' && (
+            <Text style={s.body}>
+              If Tailscale opens, approve only kautuka-mobile in your own network. Return here after signing in.
+            </Text>
+          )}
           {!busy && <Button label="Cancel" tone="secondary" onPress={() => run(() => client.disconnect())} />}
         </>
       ) : (

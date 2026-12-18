@@ -14,8 +14,8 @@ namespace Kautuka.IntegrationTests;
 
 public sealed partial class RemoteAdmissionTests
 {
-    // A disposable user and registry on a private UDS. Only run alongside the
-    // opt-in loopback control and DERP fixture, never against an installation.
+    // A disposable user and registry on a private UDS. Never point this test at
+    // an installation. A physical phone needs its own isolated relay and tailnet.
     [Fact(Explicit = true)]
     public async Task AndroidClaimsConfirmsReadsAndRevokes()
     {
@@ -23,9 +23,10 @@ public sealed partial class RemoteAdmissionTests
         if (!OperatingSystem.IsLinux() || !Path.IsPathFullyQualified(root) ||
             File.GetUnixFileMode(root) != (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute))
             throw new InvalidOperationException("A private Linux test directory is required.");
+        bool physical = Environment.GetEnvironmentVariable("KAUTUKA_TEST_OWNER_BROWSER") == "1";
         using var fixture = new Fixture();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        timeout.CancelAfter(TimeSpan.FromMinutes(8));
+        timeout.CancelAfter(TimeSpan.FromMinutes(physical ? 60 : 8));
         var ct = timeout.Token;
         async Task<string> ReadAsync(string file)
         {
@@ -47,7 +48,7 @@ public sealed partial class RemoteAdmissionTests
             builder.Services.AddAuthentication(GatewayBearerAuthenticationHandler.AuthenticationSchemeName)
                 .AddScheme<AuthenticationSchemeOptions, GatewayBearerAuthenticationHandler>(GatewayBearerAuthenticationHandler.AuthenticationSchemeName, _ => { });
             builder.Services.AddAuthorizationBuilder().SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
-            RemoteAccess.Configure(builder, Path.Combine(root, "g.sock"));
+            RemoteAccess.Configure(builder, Path.Combine(root, physical ? "gateway/gateway-remote.sock" : "g.sock"));
         }, configureRoutes: web =>
         {
             RemoteAccess.Map(web);
@@ -67,13 +68,24 @@ public sealed partial class RemoteAdmissionTests
             web.MapGet("/api/settings/provider-types", () => Results.Ok(new { providerTypes = Array.Empty<string>() }));
         });
         var store = app.Services.GetRequiredService<RemoteDeviceStore>();
-        var invitation = store.Invite("user-1", "user-1", false)!;
+        var invitation = store.Invite("user-1", "user-1", physical)!;
         string id = invitation["id"]!.GetValue<string>();
         invitation["peer"] = peer;
-        invitation["key"] = "tskey-auth-fixture";
+        if (physical) invitation["enrollment"] = "owner-browser";
+        else invitation["key"] = "tskey-auth-fixture";
         string link = "kautuka://pair#" + Convert.ToBase64String(Encoding.UTF8.GetBytes(invitation.ToJsonString()))
             .TrimEnd('=').Replace('+', '-').Replace('/', '_');
         await File.WriteAllTextAsync(Path.Combine(root, "invitation"), link, ct);
+        if (physical)
+        {
+            // The operator compares the demo registry with the phone before
+            // writing confirm. A successful claim never approves itself.
+            while (store.List("user-1", false)["devices"]?[0]?["code"] is null)
+                await Task.Delay(1000, ct);
+            File.Delete(Path.Combine(root, "invitation"));
+            var pending = store.List("user-1", false)["devices"]![0]!;
+            await File.WriteAllTextAsync(Path.Combine(root, "compare"), pending["code"]!.GetValue<string>(), ct);
+        }
         string code = await ReadAsync("confirm");
         Assert.True(store.Approve(id, "user-1", code));
         await File.WriteAllTextAsync(Path.Combine(root, "approved"), "ok", ct);

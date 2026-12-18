@@ -49,8 +49,11 @@ function isTailnetAddress(address: string) {
 }
 
 // Only the local browser and the phone receive the Tailscale credential.
-function pairingLink({ id, secret, certificate }: Invitation, peer: string, key: string) {
-  const bytes = new TextEncoder().encode(JSON.stringify({ id, secret, certificate, peer, key }));
+function pairingLink({ id, secret, certificate }: Invitation, peer: string, key: string | null) {
+  const network = key === null ? { enrollment: 'owner-browser' } : { key };
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({ id, secret, certificate, peer, ...network })
+  );
   const payload = btoa(String.fromCharCode(...bytes))
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
@@ -117,6 +120,7 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
   const [remote, setRemote] = useState(false);
   const [peer, setPeer] = useState('');
   const [key, setKey] = useState('');
+  const [browserLogin, setBrowserLogin] = useState(false);
   const [pairing, setPairing] = useState<Pairing>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -219,10 +223,11 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
   }
 
   const managed = admin && state?.managedEnrollment;
+  const ownerLogin = !managed && admin && !userId && browserLogin;
   const validPeer = isTailnetAddress(peer.trim());
   const validKey = /^tskey-auth-\S+$/.test(key.trim());
   function invite() {
-    if (!managed && (!validPeer || !validKey)) return;
+    if (!managed && (!validPeer || (!ownerLogin && !validKey))) return;
     void change(
       async () => {
         setKey('');
@@ -239,7 +244,7 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
           link: pairingLink(
             data,
             managed ? data.peer! : peer.trim(),
-            managed ? data.key! : key.trim()
+            managed ? data.key! : ownerLogin ? null : key.trim()
           ),
         });
       },
@@ -400,6 +405,11 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
           <h3 className="font-semibold">Connect a phone</h3>
           {managed ? (
             <p>Choose who will use this phone. Kautuka will create a single-use connection key.</p>
+          ) : ownerLogin ? (
+            <p>
+              Sign in to Tailscale on your own phone and approve the kautuka-mobile tag. Requires
+              Android preview 0.0.2 or later.
+            </p>
           ) : (
             <p className="text-muted-foreground">
               {admin
@@ -416,7 +426,11 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
                 className="input block w-full"
                 disabled={busy}
                 value={userId}
-                onChange={(e) => setUserId(e.target.value)}
+                onChange={(e) => {
+                  setUserId(e.target.value);
+                  setBrowserLogin(false);
+                  setKey('');
+                }}
               >
                 <option value="">My account</option>
                 {users.map((person) => (
@@ -426,6 +440,19 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
                 ))}
               </select>
             </label>
+          )}
+          {!managed && admin && !userId && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setKey('');
+                setBrowserLogin(!browserLogin);
+              }}
+            >
+              {ownerLogin ? 'Use a single-use key' : 'Sign in to Tailscale on my phone'}
+            </Button>
           )}
           {!managed && (
             <div className="grid gap-3 sm:grid-cols-2">
@@ -442,19 +469,21 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
                   <span className="text-destructive">Enter the 100.x address from Tailscale.</span>
                 )}
               </label>
-              <label className="space-y-1">
-                Single-use Tailscale key
-                <Input
-                  type="password"
-                  disabled={busy}
-                  autoComplete="new-password"
-                  value={key}
-                  onChange={(e) => setKey(e.target.value)}
-                />
-                {!!key && !validKey && (
-                  <span className="text-destructive">Enter a Tailscale auth key.</span>
-                )}
-              </label>
+              {!ownerLogin && (
+                <label className="space-y-1">
+                  Single-use Tailscale key
+                  <Input
+                    type="password"
+                    disabled={busy}
+                    autoComplete="new-password"
+                    value={key}
+                    onChange={(e) => setKey(e.target.value)}
+                  />
+                  {!!key && !validKey && (
+                    <span className="text-destructive">Enter a Tailscale auth key.</span>
+                  )}
+                </label>
+              )}
             </div>
           )}
           {admin && (
@@ -468,7 +497,7 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
               Send a private invitation instead of scanning here (24 hours)
             </label>
           )}
-          {!managed && (
+          {!managed && !ownerLogin && (
             <p className="text-muted-foreground">
               The key stays in this browser until you share the invitation. The Tailscale key has
               its own expiry.
@@ -476,7 +505,7 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
           )}
           <Button
             type="button"
-            disabled={busy || (!managed && (!validKey || !validPeer))}
+            disabled={busy || (!managed && ((!ownerLogin && !validKey) || !validPeer))}
             onClick={invite}
           >
             {remote ? 'Create invitation' : 'Show QR code for 5 minutes'}

@@ -21,3 +21,11 @@ Use the [Android build and verification guide](../../src/frontend/mobile/README.
 ## Verification before use
 
 The [private emulator exercise](../../src/frontend/mobile/README.md#private-emulator-exercise) checks Android pairing, a cold restart, Narad history and revocation with disposable test data. It cannot verify your tailnet permissions, appliance network policies, camera or cellular connectivity. Complete those checks separately before relying on remote access.
+
+## Pair an owner's own phone through the browser
+
+Android preview 0.0.2 adds an option for an administrator who also owns the Tailscale network. In the manual setup flow, choose **My account**, then **Sign in to Tailscale on my phone**. Enter the RemoteHost private IPv4 address and create the QR code or away invitation. This invitation contains the installation certificate, address and a single-use pairing secret. Keep it private.
+
+On your phone, scan or paste the invitation. Approve the device named **kautuka-mobile** with only **tag:kautuka-mobile** on the intended network at login.tailscale.com. Return to Kautuka within five minutes. Confirm matching numbers from an existing signed-in Kautuka session as usual. Browser sign-in establishes network membership only. It cannot approve the phone in Gateway.
+
+For a member's phone, use a managed or manually generated single-use key. Members should never sign in as the network owner. If a sign-in succeeds but pairing fails, remove the unused device in Tailscale before repeating setup.

@@ -111,6 +111,18 @@ func TestRequestOwnsBodyAfterBindingReturns(t *testing.T) {
 	}
 }
 
+func TestOwnerLoginDestination(t *testing.T) {
+	const base = "https://login.tailscale.com/a/"
+	if !validLogin(base + "example_123-4") {
+		t.Fatal("valid sign-in rejected")
+	}
+	for _, bad := range []string{base, base + "../admin", base + "abc?redirect=other", base + "abc#x", base + "a%2fb", "http://login.tailscale.com/a/x", "https://login.tailscale.com@other.test/a/x"} {
+		if validLogin(bad) {
+			t.Fatal("accepted unsafe sign-in")
+		}
+	}
+}
+
 func TestRestrictedRoutes(t *testing.T) {
 	for _, route := range []string{"http://example.com/api/x", "//host/api/x", "/api/../private", "/api/%2E%2e/private", "/api/%252e%252e/x", "/api/internal/x", "/api/INTERNAL", "/api/abc%5Cdef", "/metrics"} {
 		if validPath(route) {
