@@ -86,10 +86,12 @@ internal static class NaradTestSupport
         IThreadCommandService? threadCommandService = null,
         INaradIntentRequestHandler? intentHandler = null,
         IRuntimeEventPublisher? runtimeEventPublisher = null,
-        INaradIntentExecutionQueue? intentQueue = null)
+        INaradIntentExecutionQueue? intentQueue = null,
+        Action<WebApplicationBuilder>? configureHost = null,
+        Action<WebApplication>? configureRoutes = null)
     {
         var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseTestServer();
+        if (configureHost is null) builder.WebHost.UseTestServer();
         builder.Services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.TypeInfoResolver = new DefaultJsonTypeInfoResolver());
 
@@ -148,7 +150,9 @@ internal static class NaradTestSupport
             builder.Services.AddSingleton<IThreadCommandService, ThreadCommandTestSupport.RecordingThreadCommandService>();
         }
 
+        configureHost?.Invoke(builder);
         WebApplication app = builder.Build();
+        configureRoutes?.Invoke(app);
         if (seedEvents is { Count: > 0 })
         {
             NaradTestAgentStore store = app.Services.GetRequiredService<NaradTestAgentStore>();

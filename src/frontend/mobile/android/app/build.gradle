@@ -90,6 +90,15 @@ android {
         debug {
             signingConfig signingConfigs.debug
         }
+        if (project.hasProperty("kautukaEmulatorTest")) {
+            emulatorTest {
+                initWith release
+                matchingFallbacks = ["release"]
+                applicationIdSuffix ".fixture"
+                signingConfig signingConfigs.debug
+                versionNameSuffix "-test-only"
+            }
+        }
         preview {
             initWith release
             matchingFallbacks = ["release"]
@@ -108,7 +117,12 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
-    implementation(files("libs/transport.aar"))
+    debugImplementation(files("libs/transport.aar"))
+    previewImplementation(files("libs/transport.aar"))
+    releaseImplementation(files("libs/transport.aar"))
+    if (project.hasProperty("kautukaEmulatorTest")) {
+        emulatorTestImplementation(files("libs/emulator.aar"))
+    }
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

@@ -19,7 +19,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Kautuka.IntegrationTests;
 
-public sealed class RemoteAdmissionTests
+public sealed partial class RemoteAdmissionTests
 {
     [Theory]
     [InlineData("GET", "/api/connectors", true)]

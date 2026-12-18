@@ -93,7 +93,8 @@ func NewTransport(directory, peer, oneTimeKey string, gatewayDER, deviceDER []by
 func (t *Transport) Close() error { t.stop(); t.http.CloseIdleConnections(); return t.node.Close() }
 
 func installationTLS(gatewayDER, deviceDER []byte, signer Signer) (*tls.Config, error) {
-	cert, err := x509.ParseCertificate(gatewayDER)
+	// gomobile lends byte slices only for the duration of the call.
+	cert, err := x509.ParseCertificate(bytes.Clone(gatewayDER))
 	if err != nil || cert.IsCA || cert.VerifyHostname("kautuka.internal") != nil {
 		return nil, errors.New("invalid installation certificate")
 	}
@@ -101,7 +102,7 @@ func installationTLS(gatewayDER, deviceDER []byte, signer Signer) (*tls.Config, 
 	roots.AddCert(cert)
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: "kautuka.internal"}
 	if len(deviceDER) > 0 {
-		device, e := x509.ParseCertificate(deviceDER)
+		device, e := x509.ParseCertificate(bytes.Clone(deviceDER))
 		if e != nil || signer == nil {
 			return nil, errors.New("invalid device identity")
 		}
@@ -135,7 +136,7 @@ func (t *Transport) Request(method, route, contentType string, body []byte) (*Re
 		return nil, errors.New("unsupported method")
 	}
 	ctx, cancel := context.WithCancel(t.ctx)
-	req, err := http.NewRequestWithContext(ctx, method, "https://kautuka.internal"+route, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, "https://kautuka.internal"+route, bytes.NewReader(bytes.Clone(body)))
 	if err != nil {
 		cancel()
 		return nil, errors.New("invalid request")

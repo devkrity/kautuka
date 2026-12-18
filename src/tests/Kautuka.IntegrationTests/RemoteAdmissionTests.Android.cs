@@ -1,0 +1,86 @@
+using System.Text;
+using System.Text.Json.Nodes;
+
+using Kautuka.Gateway.Domain.Auth;
+using Kautuka.Gateway.Domain.Stores;
+
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Kautuka.IntegrationTests;
+
+public sealed partial class RemoteAdmissionTests
+{
+    // A disposable user and registry on a private UDS. Only run alongside the
+    // opt-in loopback control and DERP fixture, never against an installation.
+    [Fact(Explicit = true)]
+    public async Task AndroidClaimsConfirmsReadsAndRevokes()
+    {
+        string root = Environment.GetEnvironmentVariable("KAUTUKA_EMULATOR_FIXTURE") ?? throw new InvalidOperationException();
+        if (!OperatingSystem.IsLinux() || !Path.IsPathFullyQualified(root) ||
+            File.GetUnixFileMode(root) != (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute))
+            throw new InvalidOperationException("A private Linux test directory is required.");
+        using var fixture = new Fixture();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMinutes(8));
+        var ct = timeout.Token;
+        async Task<string> ReadAsync(string file)
+        {
+            string path = Path.Combine(root, file);
+            while (!File.Exists(path)) await Task.Delay(200, ct);
+            return (await File.ReadAllTextAsync(path, ct)).Trim();
+        }
+        string peer = await ReadAsync("peer");
+        var message = NaradTestSupport.AuthorityEvent("event-1", NaradEventTypes.MessageUserRecorded, "session-1", 1,
+            body: new JsonObject { ["messageId"] = "msg-1", ["messageScope"] = "run", ["content"] = "Hello from Gateway" });
+        await using WebApplication app = await NaradTestSupport.BuildAppAsync([message], configureHost: builder =>
+        {
+            builder.Configuration["Kautuka:RemoteAccess:Enabled"] = "true";
+            builder.Services.AddSingleton(fixture.Database);
+            builder.Services.AddSingleton(TimeProvider.System);
+            builder.Services.AddSingleton<IGatewayUserStore, ThreadCommandTestSupport.ThreadCommandUserStore>();
+            builder.Services.AddSingleton<IGatewayTokenStore, GatewayTokenStore>();
+            builder.Services.AddSingleton<IGatewayAuthGuard, GatewayAuthGuard>();
+            builder.Services.AddAuthentication(GatewayBearerAuthenticationHandler.AuthenticationSchemeName)
+                .AddScheme<AuthenticationSchemeOptions, GatewayBearerAuthenticationHandler>(GatewayBearerAuthenticationHandler.AuthenticationSchemeName, _ => { });
+            builder.Services.AddAuthorizationBuilder().SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+            RemoteAccess.Configure(builder, Path.Combine(root, "g.sock"));
+        }, configureRoutes: web =>
+        {
+            RemoteAccess.Map(web);
+            web.UseRateLimiter();
+            web.UseAuthentication();
+            web.UseAuthorization();
+            web.MapGet("/api/auth/me", (HttpContext ctx, IGatewayAuthGuard guard) =>
+                guard.TryAuthorize(ctx, out var user) && user?.Id == "user-1"
+                    ? Results.Ok(new { id = user.Id, username = user.Username, role = user.Role }) : Results.Unauthorized());
+            web.MapGet("/api/settings/agents", () => Results.Ok(new { agents = new[] { new { id = "agent-1", name = "Fixture helper", enabled = true } } }));
+            web.MapGet("/api/approvals/pending", () => Results.Ok(Array.Empty<string>()));
+            web.MapGet("/api/network-access/requests", () => Results.Ok(new { requests = Array.Empty<string>(), revision = 1 }));
+            web.MapGet("/api/sessions/{sessionId}/assets", () => Results.Ok(new { assets = Array.Empty<string>() }));
+            web.MapGet("/api/connectors", () => Results.Ok(new { connectors = Array.Empty<string>() }));
+            web.MapGet("/api/settings/models", () => Results.Ok(new { models = Array.Empty<string>() }));
+            web.MapGet("/api/settings/providers", () => Results.Ok(new { providers = Array.Empty<string>() }));
+            web.MapGet("/api/settings/provider-types", () => Results.Ok(new { providerTypes = Array.Empty<string>() }));
+        });
+        var store = app.Services.GetRequiredService<RemoteDeviceStore>();
+        var invitation = store.Invite("user-1", "user-1", false)!;
+        string id = invitation["id"]!.GetValue<string>();
+        invitation["peer"] = peer;
+        invitation["key"] = "tskey-auth-fixture";
+        string link = "kautuka://pair#" + Convert.ToBase64String(Encoding.UTF8.GetBytes(invitation.ToJsonString()))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        await File.WriteAllTextAsync(Path.Combine(root, "invitation"), link, ct);
+        string code = await ReadAsync("confirm");
+        Assert.True(store.Approve(id, "user-1", code));
+        await File.WriteAllTextAsync(Path.Combine(root, "approved"), "ok", ct);
+        await ReadAsync("revoke");
+        Assert.True(store.Remove(id, "user-1", false));
+        await File.WriteAllTextAsync(Path.Combine(root, "revoked"), "ok", ct);
+        await ReadAsync("finish");
+        await app.StopAsync(ct);
+    }
+}

@@ -1,12 +1,14 @@
 package mobiletransport
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -62,7 +64,10 @@ func TestMutualTLSAndCancellation(t *testing.T) {
 		if !correct {
 			pin, _ = identity(t)
 		}
-		cfg, err := installationTLS(pin, device, testSigner{mobile})
+		pinInput, deviceInput := bytes.Clone(pin), bytes.Clone(device)
+		cfg, err := installationTLS(pinInput, deviceInput, testSigner{mobile})
+		clear(pinInput)
+		clear(deviceInput)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,6 +93,21 @@ func TestMutualTLSAndCancellation(t *testing.T) {
 		if request.Run(&result) == nil {
 			t.Fatal("cancellation ignored")
 		}
+	}
+}
+
+func TestRequestOwnsBodyAfterBindingReturns(t *testing.T) {
+	client := Transport{ctx: t.Context()}
+	input := []byte("payload")
+	request, err := client.Request("POST", "/api/remote/claim", "application/json", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer request.Cancel()
+	clear(input)
+	got, err := io.ReadAll(request.req.Body)
+	if err != nil || string(got) != "payload" {
+		t.Fatal("request retained borrowed bytes")
 	}
 }
 

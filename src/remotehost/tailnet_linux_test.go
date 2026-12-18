@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -33,22 +34,41 @@ func TestEmbeddedTailnet(t *testing.T) {
 	if buildfeatures.HasUDPTransport || buildfeatures.HasNATTraversal || !buildfeatures.HasUseProxy {
 		t.Fatal("use the RemoteHost build tags")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	fixture := os.Getenv("KAUTUKA_EMULATOR_FIXTURE")
+	duration := 30 * time.Second
+	if fixture != "" {
+		st, err := os.Lstat(fixture)
+		if err != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !filepath.IsAbs(fixture) {
+			t.Fatal("private fixture directory required")
+		}
+		duration = 9 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), duration)
 	defer cancel()
 	region := derpserver.New(key.NewNode(), logger.Discard)
 	t.Cleanup(func() { region.Close() })
 	relay := httptest.NewUnstartedServer(derpserver.Handler(region))
 	relay.TLS = &tls.Config{Certificates: []tls.Certificate{relayCertificate(t, "derp1f.tailscale.com")}, MinVersion: tls.VersionTLS13}
+	if fixture != "" {
+		bindLoopback(t, relay, "127.0.0.1:24562")
+	}
 	relay.StartTLS()
 	t.Cleanup(relay.Close)
 	destination := throughEnvoy(t, relay.Listener.Addr())
 	var hops atomic.Int64
-	proxy := httptest.NewServer(egressAdapter(func(c context.Context, network, address string) (net.Conn, error) {
+	adapter := egressAdapter(func(c context.Context, network, address string) (net.Conn, error) {
 		if address != envoyTLS {
 			return nil, fmt.Errorf("unexpected target %s", address)
 		}
 		hops.Add(1)
 		return (&net.Dialer{}).DialContext(c, network, destination)
+	})
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The Android test DERP endpoint uses an unprivileged loopback port.
+		if fixture != "" && r.RequestURI == "derp1f.tailscale.com:24562" {
+			r.RequestURI = "derp1f.tailscale.com:443"
+		}
+		adapter.ServeHTTP(w, r)
 	}))
 	t.Cleanup(proxy.Close)
 	endpoint, err := url.Parse(proxy.URL)
@@ -68,7 +88,12 @@ func TestEmbeddedTailnet(t *testing.T) {
 			1: {RegionID: 1, RegionCode: "test", Nodes: []*tailcfg.DERPNode{node}},
 		}},
 	}
-	control.HTTPTestServer = httptest.NewServer(control)
+	control.HTTPTestServer = httptest.NewUnstartedServer(control)
+	if fixture != "" {
+		node.DERPPort = 24562
+		bindLoopback(t, control.HTTPTestServer, "127.0.0.1:24561")
+	}
+	control.HTTPTestServer.Start()
 	t.Cleanup(control.HTTPTestServer.Close)
 	start := func(host, tag string) (*tsnet.Server, string) {
 		s := &tsnet.Server{Dir: t.TempDir(), ControlURL: control.HTTPTestServer.URL, Hostname: host, AdvertiseTags: []string{tag}, UserLogf: logger.Discard, Logf: logger.Discard}
@@ -83,6 +108,36 @@ func TestEmbeddedTailnet(t *testing.T) {
 		return s, st.TailscaleIPs[0].String()
 	}
 	host, ip := start("kautuka", serverTag)
+	if fixture != "" {
+		allow, err := mobileAdmission(host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listener, err := host.Listen("tcp", ":443")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		if err = os.WriteFile(filepath.Join(fixture, "peer"), []byte(ip), 0600); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			for ctx.Err() == nil {
+				if _, err := os.Stat(filepath.Join(fixture, "finish")); err == nil {
+					cancel()
+					return
+				}
+				time.Sleep(250 * time.Millisecond)
+			}
+		}()
+		if err := serve(ctx, listener, filepath.Join(fixture, "g.sock"), allow); err != nil {
+			t.Fatal(err)
+		}
+		if ctx.Err() != context.Canceled || hops.Load() == 0 {
+			t.Fatal("no completed emulator run")
+		}
+		return
+	}
 	phone, _ := start("kautuka-mobile", mobileTag)
 	gateway := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/narad/v1/sessions" {
@@ -138,4 +193,14 @@ func TestEmbeddedTailnet(t *testing.T) {
 		t.Fatalf("unexpected response through %d connections: %v", hops.Load(), err)
 	}
 	t.Logf("private TLS response via %d proxied connections", hops.Load())
+}
+
+func bindLoopback(t *testing.T, s *httptest.Server, addr string) {
+	t.Helper()
+	s.Listener.Close()
+	ln, err := net.Listen("tcp4", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Listener = ln
 }

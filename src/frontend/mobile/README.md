@@ -26,3 +26,32 @@ The mobile npm project applies the same journal replay patch as the browser. Bot
 - Start a conversation in the browser. Continue on a phone, disconnect during an answer, and resume. Check canonical order, cancellation, retry after a lost response, files and pending decisions. Verify owner DM mirroring and source-thread routing in each connected channel.
 - Test changing a helper, network access, a provider, a model and a connector. Confirm member limits and rejected writes on the server. Use disposable credentials. The native bridge buffers files in memory and enforces a 32 MiB limit including multipart overhead.
 - Test on home Wi-Fi and cellular with all inbound router ports closed. Collect service health, Gateway audit evidence and Envoy decisions without recording keys or invitation payloads. Restore local-only operation after testing.
+
+## Private emulator exercise
+
+Use a disposable x86_64 Android emulator. This build has package suffix `.fixture` and a loopback-only control URL. Never install it as a preview. The preview, debug and release variants use the normal transport. The test uses real Android Keystore, tsnet, Envoy, RemoteHost, Gateway admission, Kestrel and Narad with a temporary registry, synthetic account and seeded event. Settings replies and the Tailscale control service are fixtures.
+
+1. After the normal build, run `../../mobiletransport/build-emulator-fixture.ps1` from this directory. In android run `./gradlew.bat :app:assembleEmulatorTest -PkautukaEmulatorTest=true -PreactNativeArchitectures=x86_64`. Install app/build/outputs/apk/emulatorTest/app-emulatorTest.apk on the emulator.
+2. On Linux build the integration project in Debug and prepare the [tagged RemoteHost test](../../remotehost/README.md#embedded-tailnet-integration-test). In both Linux shells export the same fresh directory in KAUTUKA_EMULATOR_FIXTURE created with `mktemp -d /tmp/kautuka-emulator.XXXXXXXX`. The directory must be private and the path short enough for a Unix socket.
+3. With Envoy in PATH start the following from src/remotehost. The fixture binds only loopback for control and DERP. Gateway listens on the private socket.
+
+```sh
+tags=$(cat build-tags.txt)
+KAUTUKA_TEST_ENVOY=1 CGO_ENABLED=0 go test -mod=readonly -tags "$tags,kautuka_tailnet_test" -run '^TestEmbeddedTailnet$' -count=1 -timeout=600s .
+```
+
+4. On the ADB host that can reach these loopback listeners, run the following for the selected emulator. These are temporary links to test network infrastructure only.
+
+```sh
+adb reverse tcp:24561 tcp:24561
+adb reverse tcp:24562 tcp:24562
+```
+
+5. From the repository root in the other Linux shell run the explicit test.
+
+```sh
+dotnet src/tests/Kautuka.IntegrationTests/bin/Debug/net10.0/Kautuka.IntegrationTests.dll -explicit on -method Kautuka.IntegrationTests.RemoteAdmissionTests.AndroidClaimsConfirmsReadsAndRevokes
+```
+
+6. Paste the temporary directory's invitation file contents into the fixture app within five minutes. Write the six digits displayed on the emulator to the confirm file in the same directory. After approved appears tap **I approved this phone**. Open **Thread** and verify **Hello from Gateway**. Force-stop the fixture, reopen it and check the same conversation. Create the empty file revoke while the conversation is open. Check that revoked appears, Gateway denies subsequent reads and the app replaces the conversation with **Access unavailable**. Only then create finish and verify both processes pass. These UI observations are manual checks. The harness times out after eight minutes.
+7. Remove both ADB reverse rules with `adb reverse --remove tcp:24561` and `adb reverse --remove tcp:24562`. Uninstall dev.devkrity.kautuka.fixture and discard the temporary fixture directory. Keep invitations out of test reports.

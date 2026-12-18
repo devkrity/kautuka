@@ -74,6 +74,24 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
                 sign()
             }
         }
+        Mobiletransport.registerInterfaces {
+            val rows = org.json.JSONArray()
+            runCatching {
+                java.net.NetworkInterface.getNetworkInterfaces()?.asSequence()?.forEach { nic ->
+                    runCatching {
+                        if (nic.isUp) {
+                            val addresses = nic.interfaceAddresses.mapNotNull { address ->
+                                address.address.hostAddress?.substringBefore('%')?.let { "$it/${address.networkPrefixLength}" }
+                            }
+                            rows.put(JSONObject().put("name", nic.name).put("index", nic.index)
+                                .put("mtu", nic.mtu).put("loopback", nic.isLoopback)
+                                .put("addresses", org.json.JSONArray(addresses)))
+                        }
+                    }
+                }
+            }
+            rows.toString()
+        }
         return Mobiletransport.newTransport(folder.absolutePath, peer, key, Base64.decode(certificate, Base64.DEFAULT),
             store.getCertificate(alias).encoded, signer)
     }

@@ -17,3 +17,7 @@ Follow the [RemoteHost provisioning instructions](../../src/remotehost/README.md
 RemoteHost accepts only mobile-tagged peers on its private tsnet listener. It relays TLS bytes to a dedicated Unix socket. Gateway verifies the device certificate against its registry, rechecks user and session generation, applies a route allowlist and invokes ordinary authorization. Browser tokens, cookies and forwarded identity headers do not grant phone access. The device key stays in Android Keystore. The application stores the installation pin and network state in private application storage. Do not copy these between phones.
 
 Use the [Android build and verification guide](../../src/frontend/mobile/README.md) for preview builds. The browser and Android use Narad for session selection and creation, agent messages, replay, live updates and run commands. Settings, device management, files and network policy use Gateway HTTP endpoints. Channel delivery keeps the existing owner-DM and exact source-thread behavior. Review connected channels before sending sensitive information.
+
+## Verification before use
+
+The [private emulator exercise](../../src/frontend/mobile/README.md#private-emulator-exercise) checks Android pairing, a cold restart, Narad history and revocation with disposable test data. It cannot verify your tailnet permissions, appliance network policies, camera or cellular connectivity. Complete those checks separately before relying on remote access.
