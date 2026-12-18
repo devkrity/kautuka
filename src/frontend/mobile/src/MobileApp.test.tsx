@@ -416,3 +416,45 @@ it('opens only the selected editable agent and retains changes across sections',
   await tap('Back to chats');
   expect(visibleText()).toContain('Trip');
 });
+
+it('shows Roller under Agent Tools and confirms a change from Ask first to Trusted', async () => {
+  const item = {
+    id: 'agent-a',
+    title: 'My Assistant',
+    detail: 'Model',
+    group: 'Agents',
+    agent: { id: 'a', revision: 1, skills: [], connectors: [], persona: true },
+    fields: [
+      {
+        id: 'agentTool:roller',
+        section: 'Connectors' as const,
+        label: 'Roller',
+        agentTool: { id: 'roller', revision: 1, unavailable: false },
+        value: 'ask',
+        choices: [
+          { id: 'ask', label: 'Ask first' },
+          { id: 'on', label: 'Trusted' },
+        ],
+      },
+    ],
+    options: [{ id: 'save', label: 'Save changes', confirm: 'Update My Assistant?' }],
+  };
+  show({
+    status: 'online',
+    agents: [{ id: 'a', name: 'My Assistant' }],
+    sessions: [session],
+    settings: [item],
+  });
+  await tap('Chats');
+  await tap('Settings for My Assistant');
+  await tap('Connectors');
+  expect(visibleText()).toContain('Agent Tools');
+  expect(field('Roller · Ask first').accessibilityState.checked).toBe(true);
+  await tap('Roller · Trusted');
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  await tap('Save changes');
+  expect(alert.mock.calls[0]![1]).toContain('Roller · Trusted');
+  expect(client.configure).not.toHaveBeenCalled();
+  await act(async () => alert.mock.calls[0]![2]![1]!.onPress!());
+  expect(client.configure).toHaveBeenCalledWith(item, 'save', { 'agentTool:roller': 'on' });
+});

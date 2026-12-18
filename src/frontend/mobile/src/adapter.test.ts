@@ -479,3 +479,96 @@ it('validates runtime limits and preserves unrelated persona and runtime options
     approvalConfig: agent.approvalConfig,
   });
 });
+
+const roller = {
+  ...agent,
+  id: 'roller',
+  name: 'Roller',
+  toolExposure: { exposedAsTool: true, description: 'Dice', invocationTimeoutSeconds: 90 },
+};
+const assistant = {
+  ...agent,
+  name: 'My Assistant',
+  approvalConfig: {
+    ...agent.approvalConfig,
+    agentToolIds: ['roller', 'other'],
+    approvalRequiredAgentToolIds: ['roller', 'other'],
+  },
+  mcpBindings: [{ connectorId: 'docs', context: 'OwnContext' }],
+};
+async function agentEditor(caller = assistant) {
+  overrides['/api/settings/agents'] = response({ agents: [caller, roller, { ...agent, id: 'hidden' }] });
+  overrides['/api/connectors'] = response({
+    connectors: [{ id: 'docs', name: 'Documents', scope: 'system', enabled: true, toolNames: ['read'] }],
+  });
+  await client.refresh();
+  return client.getSnapshot().settings.find((entry) => entry.agent?.id === caller.id)!;
+}
+it.each(['off', 'on', 'ask'])('round trips Roller mode %s alongside connector settings', async (mode) => {
+  const item = await agentEditor();
+  expect(item.fields?.filter((f) => f.agentTool).map((f) => [f.label, f.value])).toEqual([
+    ['Roller', 'ask'],
+    ['other', 'ask'],
+  ]);
+  await client.configure(item, 'save', { 'agentTool:roller': mode, '["docs","read"]': 'ask' });
+  const put = wire.request.mock.calls.find(([method]) => method === 'PUT')!;
+  expect(JSON.parse(put[2]).approvalConfig).toMatchObject({
+    timeoutSeconds: 100,
+    agentToolIds: mode === 'off' ? ['other'] : ['roller', 'other'],
+    approvalRequiredAgentToolIds: mode === 'ask' ? ['roller', 'other'] : ['other'],
+    requireMcpFunctionFilters: { docs: ['read'] },
+  });
+});
+it('requires a new decision if the target changed or disappeared', async () => {
+  const item = await agentEditor();
+  for (const targets of [
+    [],
+    [{ ...roller, revision: 4 }],
+    [{ ...roller, enabled: false }],
+    [{ ...roller, toolExposure: { exposedAsTool: false } }],
+  ]) {
+    overrides['/api/settings/agents'] = response({ agents: [assistant, ...targets] });
+    await expect(client.configure(item, 'save', { 'agentTool:roller': 'on' })).rejects.toThrow();
+  }
+  expect(wire.request.mock.calls.some(([method]) => method === 'PUT')).toBe(false);
+});
+it('blocks nested delegation and preserves tool metadata when changing exposure', async () => {
+  const item = await agentEditor();
+  await expect(client.configure(item, 'save', { exposure: 'yes' })).rejects.toThrow();
+  const target = client.getSnapshot().settings.find((entry) => entry.agent?.id === 'roller')!;
+  expect(target.fields?.some((f) => f.agentTool)).toBe(false);
+  await client.configure(target, 'save', { exposure: 'no' });
+  expect(JSON.parse(wire.request.mock.calls.find(([method]) => method === 'PUT')![2]).toolExposure).toEqual({
+    ...roller.toolExposure,
+    exposedAsTool: false,
+  });
+});
+it('adds approval when enabling an agent with Ask first', async () => {
+  const item = await agentEditor({
+    ...assistant,
+    approvalConfig: { ...assistant.approvalConfig, agentToolIds: [], approvalRequiredAgentToolIds: [] },
+  });
+  await client.configure(item, 'save', { 'agentTool:roller': 'ask' });
+  expect(
+    JSON.parse(wire.request.mock.calls.find(([method]) => method === 'PUT')![2]).approvalConfig,
+  ).toMatchObject({ agentToolIds: ['roller'], approvalRequiredAgentToolIds: ['roller'] });
+});
+
+it('preserves the live Ask first layout on a connector-only update', async () => {
+  const item = await agentEditor();
+  await client.configure(item, 'save', { '["docs","read"]': 'off' });
+  const put = wire.request.mock.calls.find(([method]) => method === 'PUT')!;
+  expect(JSON.parse(put[2]).approvalConfig).toMatchObject({
+    ...assistant.approvalConfig,
+    disabledMcpFunctions: { docs: ['read'] },
+  });
+});
+it('allows explicit removal of a missing target without touching Roller', async () => {
+  const item = await agentEditor();
+  await client.configure(item, 'save', { 'agentTool:other': 'off' });
+  const put = wire.request.mock.calls.find(([method]) => method === 'PUT')!;
+  expect(JSON.parse(put[2]).approvalConfig).toMatchObject({
+    agentToolIds: ['roller'],
+    approvalRequiredAgentToolIds: ['roller'],
+  });
+});

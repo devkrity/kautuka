@@ -85,8 +85,8 @@ android {
         applicationId "dev.devkrity.kautuka"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 10
-        versionName "0.0.10"
+        versionCode 11
+        versionName "0.0.11"
     }
     buildTypes {
         if (visualOnly) {

@@ -228,6 +228,89 @@ function agentChanges(agent: Agent, fields: Record<string, string>): Partial<Age
   return changes;
 }
 
+function agentTools(caller: Agent, agents: Agent[]): SettingField[] {
+  const allowed = caller.approvalConfig?.agentToolIds ?? [];
+  const ask = caller.approvalConfig?.approvalRequiredAgentToolIds ?? [];
+  const targets = new Map(
+    agents.filter((a) => a.id !== caller.id && a.toolExposure?.exposedAsTool).map((a) => [a.id, a]),
+  );
+  // Retain obsolete grants so the user can explicitly revoke them.
+  return Array.from(new Set([...allowed, ...targets.keys()]), (id) => {
+    const target = targets.get(id);
+    return {
+      id: 'agentTool:' + id,
+      section: 'Connectors',
+      label: target?.name || id,
+      agentTool: {
+        id,
+        revision: target?.revision ?? -1,
+        description: target?.toolExposure?.description,
+        unavailable: !target || target.enabled === false,
+        ...agentIdentity(target?.persona),
+      },
+      value: !allowed.includes(id) ? 'off' : ask.includes(id) ? 'ask' : 'on',
+      choices: [
+        { id: 'off', label: 'Disabled' },
+        { id: 'ask', label: 'Ask first' },
+        { id: 'on', label: 'Trusted' },
+      ],
+    };
+  });
+}
+
+function applyAgentTools(
+  current: Agent,
+  latest: Agent[],
+  tools: SettingField[],
+  fields: Record<string, string>,
+  changes: Partial<Agent>,
+) {
+  const exposure = fields.exposure;
+  if (exposure !== undefined || fields.toolDescription !== undefined) {
+    if (exposure !== undefined && !['yes', 'no'].includes(exposure))
+      throw new InputError('Invalid tool exposure.');
+    const description = fields.toolDescription ?? current.toolExposure?.description ?? '';
+    if (description.length > 200) throw new InputError('Keep the tool description within 200 characters.');
+    changes.toolExposure = {
+      ...current.toolExposure,
+      description,
+      exposedAsTool: exposure === undefined ? !!current.toolExposure?.exposedAsTool : exposure === 'yes',
+    };
+  }
+  const exposed = (changes.toolExposure ?? current.toolExposure)?.exposedAsTool;
+  const config = { ...current.approvalConfig };
+  const allowed = new Set(config.agentToolIds);
+  const ask = new Set(config.approvalRequiredAgentToolIds);
+  for (const field of tools) {
+    const mode = fields[field.id];
+    if (mode === undefined || mode === field.value) continue;
+    const target = field.agentTool!;
+    const fresh = latest.find((a) => a.id === target.id);
+    if (!field.choices?.some((c) => c.id === mode)) throw new InputError('Invalid agent tool mode.');
+    if (
+      mode !== 'off' &&
+      (exposed ||
+        target.unavailable ||
+        !fresh?.toolExposure?.exposedAsTool ||
+        fresh.enabled === false ||
+        fresh.id === current.id ||
+        fresh.revision !== target.revision)
+    )
+      throw new InputError('Agent tool unavailable or changed. Refresh before granting access.');
+    if (mode === 'off') allowed.delete(target.id);
+    else allowed.add(target.id);
+    if (mode === 'ask') ask.add(target.id);
+    else ask.delete(target.id);
+    changes.approvalConfig = {
+      ...config,
+      agentToolIds: [...allowed],
+      approvalRequiredAgentToolIds: [...ask],
+    };
+  }
+  if (exposed && allowed.size)
+    throw new InputError('Disable all agent tools in Connectors before exposing this agent.');
+}
+
 export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
   const admin = me.role.toLowerCase() === 'admin';
   const [{ models }, { connectors }, { devices }] = await Promise.all([
@@ -239,6 +322,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
   const visible = connectors.filter((entry) => !entry.isInternalSystemConnector);
   for (const agent of agents) {
     if (!(agent.scope === 'system' ? admin : agent.ownerUserId === me.id)) continue;
+    const tools = agentTools(agent, agents);
     const bindings = agent.mcpBindings ?? [];
     const permissions: SettingField[] = [];
     const policy = agent.approvalConfig;
@@ -337,6 +421,17 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
             label: 'Instructions',
             value: agent.systemPrompt ?? '',
           },
+          {
+            id: 'exposure',
+            label: 'Expose as tool',
+            value: agent.toolExposure?.exposedAsTool ? 'yes' : 'no',
+            choices: [
+              { id: 'no', label: 'Off' },
+              { id: 'yes', label: 'On' },
+            ],
+          },
+          { id: 'toolDescription', label: 'Tool description', value: agent.toolExposure?.description ?? '' },
+          ...tools,
           ...agentFields(agent),
           ...permissions,
         ],
@@ -357,6 +452,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         let changes: Partial<Agent>;
         if (option === 'save') {
           changes = agentChanges(current, fields);
+          applyAgentTools(current, latest, tools, fields, changes);
           for (const field of permissions) {
             const value = fields[field.id];
             if (value === undefined || value === field.value) continue;

@@ -54,6 +54,7 @@ export type Decision = {
 };
 
 export type SettingField = {
+  agentTool?: AgentIdentity & { id: string; revision: number; description?: string; unavailable: boolean };
   section?: 'Connectors' | 'Main' | 'Persona' | 'Runtime';
   id: string;
   label: string;

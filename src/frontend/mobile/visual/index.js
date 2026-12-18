@@ -6,11 +6,13 @@ import { MobileApp } from '../src/MobileApp';
 import { agentIdentity } from '../src/client';
 import { editors } from '../src/editors';
 
-const agents = ['Aria', 'Scout', 'Atlas', 'Pip'].map((name, i) => ({
+const agents = ['My Assistant', 'Roller', 'Atlas', 'Pip'].map((name, i) => ({
   name,
   id: String(i),
   ownerUserId: 'maya',
   scope: 'user',
+  toolExposure: { exposedAsTool: i === 1, description: i === 1 ? 'Roll dice for a game.' : '' },
+  approvalConfig: i === 0 ? { agentToolIds: ['1'], approvalRequiredAgentToolIds: ['1'] } : {},
   modelId: 'everyday',
   revision: 1,
   systemPrompt: 'Help organise my week. Ask before sending email or moving meetings.',

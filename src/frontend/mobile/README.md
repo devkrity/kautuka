@@ -39,6 +39,12 @@ Run `./gradlew.bat :app:assemblePreview :app:assembleRelease :app:lintRelease` i
 
 The check verifies signatures, signer continuity, increasing version code, package identity, manifest flags, bundled JS, both transport ABIs and APK alignment. For an independently signed production upgrade supply `-Variant release` and a trusted prior production APK. Never use a preview signer as the production baseline.
 
+## Agents as tools on Android
+
+In More → Agents, open the agent that will do the work. Under Main, turn on Expose as tool and describe what it does. Save the change. In the calling agent’s Connectors section, Agent Tools lists exposed agents separately from ordinary connectors. Disabled prevents calls, Ask first requires approval, and Trusted allows a call without a separate delegation prompt. Other tool and network policies still apply. An exposed agent cannot delegate to another agent.
+
+The Android settings editor uses the existing Gateway settings API. It reads both agentToolIds and approvalRequiredAgentToolIds, rechecks the caller and target before a grant, and preserves unrelated permissions. In the offline fixture check My Assistant → Connectors → Roller in both themes, inspect the confirmation when changing Ask first to Trusted, and check the delegation restriction in Roller’s own settings.
+
 ## Offline visual review
 
 Use a disposable x86_64 Android emulator and the dependencies above. This package has a separate app ID, synthetic accounts and an in-memory client. Its manifest removes internet access and the pairing handler. Only its own activity and choice dialog allow screenshots. Never enter private data or distribute this APK.

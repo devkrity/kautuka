@@ -73,7 +73,10 @@ export type Agent = {
     maxParallelTools?: number | null;
   };
   sandbox?: { enabled: boolean };
+  toolExposure?: { exposedAsTool: boolean; description?: string; invocationTimeoutSeconds?: number };
   approvalConfig?: {
+    agentToolIds?: string[];
+    approvalRequiredAgentToolIds?: string[];
     requireMcpIds?: string[];
     requireMcpFunctionFilters?: Record<string, string[]>;
     disabledMcpFunctions?: Record<string, string[]>;

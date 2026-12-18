@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, NativeModules, Switch, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AgentAvatar } from './ChatRow';
 import type { Decision, Setting } from './client';
 import type { Operations } from './Pairing';
 import { Button, Icon, useDesign, themed } from './design';
@@ -181,7 +182,57 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
       );
   const read = (field: (typeof fields)[number]) =>
     values[field.id] ?? (field.type === 'secret' ? '' : field.value ?? '');
-  const invalid = fields.some((field) => field.required && !read(field).trim());
+  const tools = fields.filter((field) => field.agentTool);
+  const exposed = (values.exposure ?? fields.find((field) => field.id === 'exposure')?.value) === 'yes';
+  const conflict = exposed && tools.some((field) => read(field) !== 'off');
+  const summary = tools
+    .filter((field) => read(field) !== field.value)
+    .map((field) => field.label + ' · ' + field.choices?.find((choice) => choice.id === read(field))?.label);
+  if (values.exposure && values.exposure !== fields.find((f) => f.id === 'exposure')?.value)
+    summary.push(exposed ? 'Expose as tool' : 'Stop exposing as tool');
+  const invalid = conflict || fields.some((field) => field.required && !read(field).trim());
+  const toolSave =
+    section === 'Connectors' && tools.some((field) => read(field) !== field.value)
+      ? options.find((option) => option.id === 'save')
+      : undefined;
+  function actionButton(option: Setting['options'][number]) {
+    return (
+      <Button
+        key={option.id}
+        disabled={
+          invalid ||
+          busy ||
+          snapshot.status !== 'online' ||
+          (!!agent && (option.id === 'save' ? !dirty : dirty))
+        }
+        tone={option.id === 'remove' ? 'danger' : 'primary'}
+        label={option.label}
+        onPress={() =>
+          confirm(
+            option.label,
+            [option.confirm ?? item.title, ...(option.id === 'save' ? summary : [])].join('\n'),
+            () =>
+              run(async () => {
+                const current = client.getSnapshot();
+                if (current.status !== 'online' || !current.settings.includes(item)) {
+                  await client.refresh();
+                  return;
+                }
+                const input = fields.length
+                  ? Object.fromEntries(
+                      fields
+                        .filter((field) => !agent || values[field.id] !== undefined)
+                        .map((field) => [field.id, read(field)]),
+                    )
+                  : undefined;
+                await client.configure(item, option.id, input);
+                close();
+              }),
+          )
+        }
+      />
+    );
+  }
   function close() {
     setExpanded(false);
     setValues({});
@@ -256,6 +307,61 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
           )}
           {section === 'Connectors' && (
             <>
+              <Text style={s.heading}>Agent Tools</Text>
+              <Text style={s.small}>
+                {exposed
+                  ? 'This agent is exposed as a tool. Turn off “Expose as tool” in Main before allowing it to call other agents.'
+                  : tools.length
+                  ? 'Choose when ' + item.title + ' can call another agent.'
+                  : 'No other agents are exposed as tools. Open another agent’s Main settings to expose it.'}
+              </Text>
+              {tools.map((field) => {
+                const target = field.agentTool!;
+                const mode = read(field);
+                return (
+                  <View key={field.id} style={ui.agentTool}>
+                    <View style={s.row}>
+                      <AgentAvatar agent={target} size={32} />
+                      <View style={s.fill}>
+                        <Text style={s.strong}>{field.label}</Text>
+                        {!!target.description && <Text style={s.small}>{target.description}</Text>}
+                      </View>
+                    </View>
+                    <View accessibilityRole="radiogroup" accessibilityLabel={field.label} style={ui.sections}>
+                      {field.choices?.map((choice) => {
+                        const selected = choice.id === mode;
+                        const disabled =
+                          busy ||
+                          snapshot.status !== 'online' ||
+                          (choice.id !== 'off' && (exposed || target.unavailable));
+                        return (
+                          <Pressable
+                            key={choice.id}
+                            disabled={disabled}
+                            accessibilityRole="radio"
+                            accessibilityLabel={field.label + ' · ' + choice.label}
+                            accessibilityState={{ checked: selected, disabled }}
+                            style={[ui.section, selected && ui.selected, disabled && !selected && s.disabled]}
+                            onPress={() => setValues((previous) => ({ ...previous, [field.id]: choice.id }))}
+                          >
+                            <Text style={[ui.sectionText, selected && ui.selectedText]}>{choice.label}</Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    <Text style={s.small}>
+                      {target.unavailable
+                        ? 'Unavailable. You can remove existing access.'
+                        : mode === 'ask'
+                        ? 'Requires your approval before each call.'
+                        : mode === 'on'
+                        ? item.title + ' can call ' + field.label + ' without asking you first.'
+                        : 'Cannot be called by ' + item.title + '.'}
+                    </Text>
+                  </View>
+                );
+              })}
+              {toolSave && actionButton(toolSave)}
               <Text style={s.strong}>Allowed connectors</Text>
               <Text style={s.small}>
                 “Can edit” also allows deleting working files. Chat attachments are always read-only.
@@ -266,6 +372,11 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
           )}
         </>
       )}
+      {conflict && (
+        <Text accessibilityRole="alert" style={s.strong}>
+          Disable all agent tools in Connectors or turn off “Expose as tool” in Main before saving.
+        </Text>
+      )}
       {editing && !!item.connectorInfo && (
         <Text selectable style={s.body}>
           {item.connectorInfo}
@@ -273,9 +384,20 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
       )}
       {editing &&
         fields
-          .filter((field) => !agent || (field.section ?? 'Main') === section)
+          .filter(
+            (field) =>
+              !agent ||
+              (!field.agentTool &&
+                (field.id !== 'toolDescription' || exposed) &&
+                (field.section ?? 'Main') === section),
+          )
           .map((field) => (
             <View key={field.id}>
+              {field.id === 'exposure' && (
+                <Text style={s.small}>
+                  Other agents need permission to call this agent. An exposed agent cannot call other agents.
+                </Text>
+              )}
               {field.id === 'maxRunDurationSeconds' && <Text style={ui.subheading}>Time limits</Text>}
               {field.id === 'maxParallelTools' && (
                 <>
@@ -319,7 +441,8 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
               ) : (
                 <TextInput
                   accessibilityLabel={field.label}
-                  multiline={field.id === 'prompt'}
+                  maxLength={field.id === 'toolDescription' ? 200 : undefined}
+                  multiline={field.id === 'prompt' || field.id === 'toolDescription'}
                   editable={!busy}
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -364,38 +487,8 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
                 }
               />
             </View>
-          ) : (
-            <Button
-              key={option.id}
-              disabled={
-                invalid ||
-                busy ||
-                snapshot.status !== 'online' ||
-                (!!agent && (option.id === 'save' ? !dirty : dirty))
-              }
-              tone={option.id === 'remove' ? 'danger' : 'primary'}
-              label={option.label}
-              onPress={() =>
-                confirm(option.label, option.confirm ?? item.title, () =>
-                  run(async () => {
-                    const current = client.getSnapshot();
-                    if (current.status !== 'online' || !current.settings.includes(item)) {
-                      await client.refresh();
-                      return;
-                    }
-                    const input = fields.length
-                      ? Object.fromEntries(
-                          fields
-                            .filter((field) => !agent || values[field.id] !== undefined)
-                            .map((field) => [field.id, read(field)]),
-                        )
-                      : undefined;
-                    await client.configure(item, option.id, input);
-                    close();
-                  }),
-                )
-              }
-            />
+          ) : option === toolSave ? null : (
+            actionButton(option)
           ),
         )}
     </View>
@@ -417,6 +510,12 @@ const useStyles = themed((c) =>
       padding: 12,
       backgroundColor: c.wash,
       borderRadius: 12,
+    },
+    agentTool: {
+      gap: 8,
+      paddingVertical: 10,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
     },
     choice: {
       flexDirection: 'row',
