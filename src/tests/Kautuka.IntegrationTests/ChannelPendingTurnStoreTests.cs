@@ -134,6 +134,22 @@ public sealed class SessionTurnQueueStoreTests
     }
 
     [Fact]
+    public void NaradReceiptSurvivesCompletedPayloadClearingAndRestart()
+    {
+        using var fixture = new Fixture();
+        SessionTurnQueueStore store = fixture.Open();
+        static System.Text.Json.JsonElement Request(string message) => System.Text.Json.JsonSerializer.SerializeToElement(
+            new { session_id = "session", target_id = "agent", user_id = "owner", narad_request_id = "phone-1", message });
+        Assert.True(store.Admit("turn", Request("first")));
+        QueuedSessionTurn job = Assert.Single(store.ListHeads());
+        store.Complete(store.TryLease(job)!);
+        SessionTurnQueueStore restarted = fixture.Open();
+        Assert.False(restarted.Admit("turn", Request("first")));
+        Assert.Throws<SessionTurnConflictException>(() => restarted.Admit("turn", Request("changed")));
+        Assert.Empty(restarted.ListHeads());
+    }
+
+    [Fact]
     public void QueueSurvivesRestartKeepsSessionOrderAndDoesNotRepeatAdmission()
     {
         using var fixture = new Fixture();

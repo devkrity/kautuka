@@ -422,6 +422,38 @@ internal sealed partial class SqliteAgentDefinitionStore
         return rootRunIds;
     }
 
+    public IReadOnlyDictionary<string, string> ListActiveNaradRoots(string storageLocatorKey, string[] sessionIds)
+    {
+        var active = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (sessionIds.Length == 0 || !File.Exists(GetDatabasePath(storageLocatorKey))) return active;
+        using var connection = OpenConnection(storageLocatorKey);
+        using var command = connection.CreateCommand();
+        // Mirror the single-session admission rule. A late child event must never
+        // reactivate a closed root, and a paused root remains eligible.
+        command.CommandText = """
+            WITH roots AS (
+                SELECT session_id, root_run_id, MIN(session_sequence) AS started
+                FROM narad_runtime_journal
+                WHERE session_id IN (SELECT value FROM json_each($ids))
+                  AND run_id = root_run_id
+                GROUP BY session_id, root_run_id
+            )
+            SELECT session_id, root_run_id,
+                (SELECT event_type FROM narad_runtime_journal j
+                 WHERE j.root_run_id = roots.root_run_id AND j.run_id = roots.root_run_id
+                 ORDER BY j.sequence DESC, j.event_id DESC LIMIT 1)
+            FROM roots ORDER BY session_id, started DESC;
+            """;
+        command.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(sessionIds, KautukaJsonContext.Default.StringArray));
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            if (!NaradEventTypes.IsRootRunTerminalEventType(reader.GetString(2)))
+                active.TryAdd(reader.GetString(0), reader.GetString(1));
+        }
+        return active;
+    }
+
     public string? FindNaradRootStorageLocatorKey(string rootRunId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootRunId);

@@ -1228,7 +1228,7 @@ public sealed class AgentToolInvocationOrchestratorTests
     {
         public string? LastCreateOriginator { get; private set; }
 
-        public ValueTask<GatewaySession> CreateSessionAsync(string targetType, string targetId, string ownerUserId, CancellationToken cancellationToken, string? originator = null)
+        public ValueTask<GatewaySession> CreateSessionAsync(string targetType, string targetId, string ownerUserId, CancellationToken cancellationToken, string? originator = null, string? requestId = null)
         {
             LastCreateOriginator = originator;
             return ValueTask.FromResult(new GatewaySession(

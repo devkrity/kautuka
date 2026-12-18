@@ -351,6 +351,7 @@ namespace Kautuka.Gateway.Serialization;
 [JsonSerializable(typeof(GatewayParsedAssetStatusResponse))]
 [JsonSerializable(typeof(GatewayParsedAssetStatusesResponse))]
 [JsonSerializable(typeof(GatewayParsedAssetStatusResponse[]))]
+[JsonSerializable(typeof(NaradSessionListResponse))]
 [JsonSerializable(typeof(NaradIntentResponse))]
 [JsonSerializable(typeof(GatewayThreadCommandResponse))]
 [JsonSerializable(typeof(ConnectorOAuthBeginRequest))]

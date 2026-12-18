@@ -5,8 +5,17 @@ namespace Kautuka.Gateway.Domain.Stores;
 internal interface IGatewaySessionStore
 {
     GatewaySession CreateSession(string targetType, string targetId, string ownerUserId, string? originator = null);
+    GatewaySession CreateSessionOnce(string targetType, string targetId, string ownerUserId, string? originator, string requestId, out bool created)
+        => throw new NotSupportedException();
     GatewaySession EnsureSession(string targetType, string targetId, string sessionId, string ownerUserId, string? originator = null);
     IReadOnlyList<GatewaySession> ListSessions(string targetType, string targetId, string ownerUserId, bool includeArchived = false);
+    IReadOnlyList<SessionDirectoryEntry> ListSessionDirectory(string agentId, string ownerUserId, bool includeArchived,
+        string? beforeUpdatedAt, string? beforeId, int limit)
+        => [.. ListSessions("agent", agentId, ownerUserId, includeArchived)
+            .Where(s => beforeUpdatedAt is null || string.CompareOrdinal(s.UpdatedAt, beforeUpdatedAt) < 0
+                || (s.UpdatedAt == beforeUpdatedAt && string.CompareOrdinal(s.Id, beforeId) < 0))
+            .OrderByDescending(s => s.UpdatedAt, StringComparer.Ordinal).ThenByDescending(s => s.Id, StringComparer.Ordinal)
+            .Take(limit).Select(SessionDirectoryEntry.FromSession)];
     GatewaySession? UpdateSessionTitle(string sessionId, string title);
     GatewaySession? ArchiveSession(string sessionId);
     IReadOnlyList<GatewaySession> ListRecentSessions(string ownerUserId, int limit);

@@ -1662,6 +1662,13 @@ public sealed partial class ChannelRuntimeEventProjectorTests
     {
         public List<ChannelOutboxEntry> Entries { get; } = [];
 
+        public void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId, string? runId = null)
+        {
+            if (Entries.Any(entry => entry.Id == actionId)) return;
+            ChannelOutboxEntry entry = Enqueue(channelType, registrationId, actionType, payloadJson, ownerUserId: ownerUserId, runId: runId);
+            Entries[^1] = entry with { Id = actionId };
+        }
+
         public ChannelOutboxEntry Enqueue(string channelType, string registrationId, string actionType, string payloadJson, DateTimeOffset? availableAtUtc = null, string? runId = null, string? traceParent = null, string? traceState = null, string? ownerUserId = null)
         {
             ChannelOutboxEntry entry = new(

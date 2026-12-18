@@ -917,6 +917,28 @@ public sealed class NaradJournalPersistenceTests
     }
 
     [Fact]
+    public void DirectoryBatchesOnlyRequestedSessionsAndIgnoresClosedRootsAndNestedActivity()
+    {
+        using NaradJournalTestDatabase temp = NaradJournalTestDatabase.Create();
+        temp.EnsureReady();
+        temp.InsertAgent("agent-1", "agent-1");
+        var store = CreateStore(temp);
+        void Append(string id, string session, string root, string run, string type)
+            => store.AppendNaradAuthorityEvent("agent-1", "agent-1", Draft(id, session, rootRunId: root, runId: run, eventType: type));
+        Append("e1", "first", "r1", "r1", NaradEventTypes.RunStarted);
+        Append("e2", "first", "r1", "r1", NaradEventTypes.RunPaused);
+        Append("e3", "first", "r2", "r2", NaradEventTypes.RunStarted);
+        Append("e4", "first", "r2", "r2", NaradEventTypes.RunFinished);
+        Append("e5", "first", "r2", "child", NaradEventTypes.RunStarted);
+        Append("e6", "second", "r3", "r3", NaradEventTypes.RunStarted);
+        Append("e7", "other", "r4", "r4", NaradEventTypes.RunStarted);
+        IReadOnlyDictionary<string, string> active = store.ListActiveNaradRoots("agent-1", ["first", "second", "absent"]);
+        Assert.Equal(2, active.Count);
+        Assert.Equal("r1", active["first"]);
+        Assert.Equal("r3", active["second"]);
+    }
+
+    [Fact]
     public void NaradSemanticQueriesExposeRevisionAdmissionAndRootListing()
     {
         using NaradJournalTestDatabase temp = NaradJournalTestDatabase.Create();

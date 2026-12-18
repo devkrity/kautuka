@@ -34,7 +34,29 @@ public sealed class NaradEndpointTests
         Assert.False(body.GetProperty("features").GetProperty("workflow").GetBoolean());
         string?[] profiles = [.. body.GetProperty("activeProfiles").EnumerateArray().Select(static item => item.GetString())];
         Assert.Contains("narad.ui/v1", profiles);
+        Assert.Contains("narad.sessions/v1", profiles);
         Assert.DoesNotContain("narad.workflow/v1", profiles);
+    }
+
+    [Fact]
+    public async Task SessionDirectoryUsesCanonicalRootAndRejectsInvalidFilters()
+    {
+        await using WebApplication app = await BuildAppAsync(
+            [AuthorityEvent("evt-1", NaradEventTypes.RunStarted, "session-1", 1, "run-1", "run-1", 1)]);
+        using HttpClient client = app.GetTestClient();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        const string path = "/api/narad/v1/sessions";
+        JsonElement page = await client.GetFromJsonAsync<JsonElement>(path + "?agentId=agent-1", ct);
+        JsonElement session = Assert.Single(page.GetProperty("sessions").EnumerateArray());
+        Assert.Equal("session-1", session.GetProperty("id").GetString());
+        Assert.Equal("run-1", session.GetProperty("activeRootRunId").GetString());
+        Assert.True(session.GetProperty("resumable").GetBoolean());
+        Assert.False(session.TryGetProperty("messages", out _));
+        JsonElement metadata = await client.GetFromJsonAsync<JsonElement>(path + "/session-1", ct);
+        Assert.True(JsonElement.DeepEquals(session, metadata));
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(new Uri(path + "?cursor=oops", UriKind.Relative), ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(new Uri(path + "?agentId=other", UriKind.Relative), ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(new Uri(path + "/absent", UriKind.Relative), ct)).StatusCode);
     }
 
     [Fact]

@@ -67,6 +67,15 @@ internal sealed record GatewayChannelInteractionOption(
     string Value,
     string Style = "default");
 
+internal sealed record SessionDirectoryEntry(
+    string Id, string TargetId, string OwnerUserId, string Title, string CreatedAt, string UpdatedAt,
+    string? ArchivedAt, int MessageCount, string? LastRunAt)
+{
+    public static SessionDirectoryEntry FromSession(GatewaySession session)
+        => new(session.Id, session.TargetId, session.OwnerUserId, session.Title, session.CreatedAt, session.UpdatedAt,
+            session.ArchivedAt, session.Messages.Count, session.Messages.Count == 0 ? null : session.Messages[^1].Timestamp);
+}
+
 internal sealed record GatewaySession(
     string Id,
     string TargetType,

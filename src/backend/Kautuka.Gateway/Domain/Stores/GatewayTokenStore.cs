@@ -20,8 +20,11 @@ internal sealed class GatewayTokenStore : IGatewayTokenStore
     private readonly TimeProvider timeProvider;
     private readonly byte[] signingKey;
 
-    public GatewayTokenStore(KautukaDatabase database, TimeProvider timeProvider)
+    private readonly RemoteDeviceStore? remoteDevices;
+
+    public GatewayTokenStore(KautukaDatabase database, TimeProvider timeProvider, RemoteDeviceStore? remoteDevices = null)
     {
+        this.remoteDevices = remoteDevices;
         this.database = database;
         this.timeProvider = timeProvider;
         signingKey = LoadOrCreateSigningKey(database.DataDirectory);
@@ -160,6 +163,7 @@ internal sealed class GatewayTokenStore : IGatewayTokenStore
             "INSERT INTO auth_user_session_generations (user_id,generation) VALUES (@userId,1) ON CONFLICT(user_id) DO UPDATE SET generation=generation+1",
             new { userId }, transaction);
         transaction.Commit();
+        remoteDevices?.RevokeUser(userId);
     }
 
     private void CleanupExpiredSessions()

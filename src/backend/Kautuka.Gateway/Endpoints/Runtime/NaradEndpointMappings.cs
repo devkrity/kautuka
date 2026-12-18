@@ -15,6 +15,7 @@ internal static class NaradEndpointMappings
 {
     public static WebApplication MapNaradEndpoints(this WebApplication app)
     {
+        NaradSessionMappings.MapDirectory(app);
         app.MapGet("/api/narad/v1/capabilities", (
             string? sessionId,
             string? agentId,

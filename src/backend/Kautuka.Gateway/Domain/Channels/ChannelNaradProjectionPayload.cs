@@ -28,7 +28,13 @@ internal static class ChannelNaradProjectionPayload
         public const string ToolApprovalResolved = "tool.approval.resolved";
     }
 
-    private static readonly ConcurrentDictionary<string, StringBuilder> textByMessage = new(StringComparer.Ordinal);
+    private sealed class MessageBuffer
+    {
+        public StringBuilder Text { get; } = new();
+        public HashSet<string> EventIds { get; } = new(StringComparer.Ordinal);
+    }
+
+    private static readonly ConcurrentDictionary<string, MessageBuffer> textByMessage = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, string> lastTextByRun = new(StringComparer.Ordinal);
 
     private static readonly HashSet<string> operatorOnlyEventTypes = new(StringComparer.Ordinal)
@@ -95,7 +101,7 @@ internal static class ChannelNaradProjectionPayload
         return true;
     }
 
-    public static void AccumulateTextDelta(string registrationId, string rootRunId, string payloadJson)
+    public static void AccumulateTextDelta(string registrationId, string rootRunId, string eventId, string payloadJson)
     {
         if (!TryReadObject(payloadJson, out JsonObject payload))
         {
@@ -110,11 +116,12 @@ internal static class ChannelNaradProjectionPayload
         }
 
         string key = MessageKey(registrationId, rootRunId, messageId);
-        StringBuilder builder = textByMessage.GetOrAdd(key, static _ => new StringBuilder());
-        lock (builder)
+        MessageBuffer buffer = textByMessage.GetOrAdd(key, static _ => new MessageBuffer());
+        lock (buffer)
         {
-            builder.Append(delta);
-            lastTextByRun[RunKey(registrationId, rootRunId)] = builder.ToString();
+            if (!buffer.EventIds.Add(eventId)) return;
+            buffer.Text.Append(delta);
+            lastTextByRun[RunKey(registrationId, rootRunId)] = buffer.Text.ToString();
         }
     }
 
@@ -133,11 +140,11 @@ internal static class ChannelNaradProjectionPayload
 
         string key = MessageKey(registrationId, rootRunId, messageId);
         string? content = null;
-        if (textByMessage.TryRemove(key, out StringBuilder? builder))
+        if (textByMessage.TryRemove(key, out MessageBuffer? buffer))
         {
-            lock (builder)
+            lock (buffer)
             {
-                content = builder.ToString();
+                content = buffer.Text.ToString();
             }
         }
 

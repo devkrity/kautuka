@@ -69,6 +69,7 @@ internal static partial class GatewayAppBootstrap
         if (!networkListenerRequested && network.Gateway.IsUnixSocket)
         {
             builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(network.Gateway, _ => { }));
+            RemoteAccess.Configure(builder);
             return;
         }
 
@@ -445,6 +446,7 @@ internal static partial class GatewayAppBootstrap
         // public WebHost admission remains fenced.
         app.UseAdmissionFence(static path => path.Equals("/api/runtime/system-health", StringComparison.OrdinalIgnoreCase));
 
+        RemoteAccess.Map(app);
         app.UseKautukaRequestCorrelation();
         app.UseRateLimiter();
         app.UseAuthentication();

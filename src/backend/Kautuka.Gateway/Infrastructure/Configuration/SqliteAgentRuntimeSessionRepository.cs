@@ -18,6 +18,48 @@ internal sealed class SqliteAgentRuntimeSessionRepository(SqliteAgentStoreDataba
         return LoadRuntimeSessions(connection);
     }
 
+    public IReadOnlyList<SessionDirectoryEntry> ListSessionDirectory(string storageLocatorKey, string agentId, string ownerUserId,
+        bool includeArchived, string? beforeUpdatedAt, string? beforeId, int limit)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        if (!database.Exists(storageLocatorKey)) return [];
+        using var connection = database.OpenCurrentConnection(storageLocatorKey);
+        using var command = connection.CreateCommand();
+        // Apply the cursor and the page bound before inspecting any messages. Only
+        // the last timestamp and a count cross the database boundary.
+        command.CommandText = """
+            WITH page AS MATERIALIZED (
+                SELECT id, title, created_at, updated_at, archived_at
+                FROM runtime_sessions
+                WHERE target_type='agent' AND target_id=$agent AND owner_user_id=$owner
+                    AND COALESCE(originator,'') <> 'workflow_test' COLLATE NOCASE
+                    AND ($archived OR TRIM(COALESCE(archived_at,''))='')
+                    AND ($before IS NULL OR (updated_at,id) < ($before,$id))
+                ORDER BY updated_at DESC, id DESC LIMIT $limit
+            )
+            SELECT id, title, created_at, updated_at, archived_at,
+                (SELECT COUNT(*) FROM runtime_session_messages WHERE session_id=page.id),
+                (SELECT json_extract(message_json, '$.timestamp') FROM runtime_session_messages
+                    WHERE session_id=page.id ORDER BY sequence DESC LIMIT 1)
+            FROM page ORDER BY updated_at DESC, id DESC;
+            """;
+        command.Parameters.AddWithValue("$agent", agentId);
+        command.Parameters.AddWithValue("$owner", ownerUserId);
+        command.Parameters.AddWithValue("$archived", includeArchived);
+        command.Parameters.AddWithValue("$before", (object?)beforeUpdatedAt ?? DBNull.Value);
+        command.Parameters.AddWithValue("$id", (object?)beforeId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$limit", limit);
+        using var reader = command.ExecuteReader();
+        List<SessionDirectoryEntry> page = [];
+        while (reader.Read())
+        {
+            page.Add(new(reader.GetString(0), agentId, ownerUserId, reader.IsDBNull(1) ? "New session" : reader.GetString(1),
+                reader.GetString(2), reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.GetInt32(5),
+                reader.IsDBNull(6) ? null : reader.GetString(6)));
+        }
+        return page;
+    }
+
     private static List<GatewaySession> LoadRuntimeSessions(SqliteConnection connection)
     {
         List<GatewaySession> sessions = [];

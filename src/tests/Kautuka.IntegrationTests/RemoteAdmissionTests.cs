@@ -1,0 +1,223 @@
+using System.Net;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json.Nodes;
+
+using Kautuka.Gateway.Domain.Auth;
+using Kautuka.Gateway.Domain.Stores;
+using Kautuka.Hosting.Hosting;
+
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Kautuka.IntegrationTests;
+
+public sealed class RemoteAdmissionTests
+{
+    [Theory]
+    [InlineData("GET", "/api/connectors", true)]
+    [InlineData("GET", "/api/settings/provider-types", true)]
+    [InlineData("POST", "/api/credentials/connector-drafts", true)]
+    [InlineData("POST", "/api/connectors/drafts/{draftId}/test", true)]
+    [InlineData("POST", "/api/connectors/drafts/{draftId}/save", true)]
+    [InlineData("DELETE", "/api/credentials/connector-drafts/{draftId}", true)]
+    [InlineData("POST", "/api/connectors/test", false)]
+    [InlineData("POST", "/api/connectors/{serverId}", false)]
+    [InlineData("POST", "/api/connectors/import/mcpb", false)]
+    [InlineData("PUT", "/api/remote/pause", false)]
+    [InlineData("GET", "/api/credentials/connector-drafts", false)]
+    public void RemoteRoutesUseExplicitMethodAndTemplate(string method, string route, bool allowed)
+        => Assert.Equal(allowed, RemoteAccess.Allowed(method, route));
+
+    [Fact]
+    public void RestartPreservesServerPinAndDeviceWithoutChangingGatewayRegistrySchema()
+    {
+        using var fixture = new Fixture();
+        string pin;
+        using (var first = new RemoteDeviceStore(fixture.Database, TimeProvider.System))
+        {
+            var (id, code) = Claim(first, "user-1", "member", "phone");
+            Assert.True(first.Approve(id, "member", code));
+            pin = first.ServerCertificate.GetCertHashString(HashAlgorithmName.SHA256);
+        }
+        fixture.Database.EnsureReady();
+        using var restarted = new RemoteDeviceStore(fixture.Database, TimeProvider.System);
+        Assert.Equal(pin, restarted.ServerCertificate.GetCertHashString(HashAlgorithmName.SHA256));
+        Assert.Equal("member", restarted.Authorize("phone", out _));
+    }
+
+    [Fact]
+    public void OnlyCurrentOwnerOrAdministratorCanPairAndPauseRevokesOpenAccess()
+    {
+        using var fixture = new Fixture();
+        using var devices = new RemoteDeviceStore(fixture.Database, TimeProvider.System);
+        Assert.Null(devices.Invite("member", "user-1", false));
+        Assert.Null(devices.Invite("member", "member", true));
+        Assert.Null(devices.Invite("user-1", "other-admin", true));
+        Assert.Null(devices.Invite("user-1", "member", true, "unknown"));
+        var (id, code) = Claim(devices, "user-1", "member", "key");
+        Assert.Null(devices.Authorize("key", out _));
+        Assert.False(devices.Approve(id, "other-admin", code));
+        Assert.False(devices.Approve(id, "user-1", code));
+        Assert.Null(devices.List("user-1", true)["devices"]![0]!["code"]);
+        Assert.Equal(code, devices.List("member", false)["devices"]![0]!["code"]!.GetValue<string>());
+        Assert.True(devices.Approve(id, "member", code));
+        Assert.False(devices.Approve(id, "member", code));
+        Assert.Equal("member", devices.Authorize("key", out var active));
+        Assert.False(devices.Remove(id, "other-admin", false));
+        devices.Pause(true);
+        Assert.True(active.IsCancellationRequested);
+        Assert.Null(devices.Invite("user-1", "member", true));
+        Assert.Null(devices.Authorize("key", out _));
+        devices.Pause(false);
+        Assert.Equal("member", devices.Authorize("key", out var resumed));
+        Assert.False(resumed.IsCancellationRequested);
+        Assert.True(devices.Remove(id, "member", false));
+        Assert.True(resumed.IsCancellationRequested);
+        Assert.Null(devices.Authorize("key", out _));
+    }
+
+    [Fact]
+    public void GenerationChangesInvalidateEnrolmentsAndDisconnectSessions()
+    {
+        using var fixture = new Fixture();
+        using var devices = new RemoteDeviceStore(fixture.Database, TimeProvider.System);
+        var tokens = new GatewayTokenStore(fixture.Database, TimeProvider.System, devices);
+        var pending = Claim(devices, "user-1", "member", "pending");
+        tokens.RevokeUserSessions("user-1");
+        Assert.False(devices.Approve(pending.Id, "member", pending.Code));
+        var paired = Claim(devices, "user-1", "member", "paired");
+        Assert.True(devices.Approve(paired.Id, "member", paired.Code));
+        Assert.Equal("member", devices.Authorize("paired", out var revoked));
+        tokens.RevokeUserSessions("member");
+        Assert.True(revoked.IsCancellationRequested);
+        Assert.Null(devices.Authorize("paired", out _));
+        Assert.All(devices.List("member", false)["devices"]!.AsArray(), row =>
+            Assert.Equal("revoked", row!["status"]!.GetValue<string>()));
+    }
+
+    private static (string Id, string Code) Claim(RemoteDeviceStore devices, string issuer, string user, string fingerprint)
+    {
+        JsonObject invitation = devices.Invite(issuer, user, true)!;
+        string id = invitation["id"]!.GetValue<string>();
+        string secret = invitation["secret"]!.GetValue<string>();
+        string code = Assert.IsType<string>(devices.Claim(id, secret, fingerprint, "phone"));
+        Assert.Null(devices.Claim(id, secret, "other-key", "another phone"));
+        return (id, code);
+    }
+
+    [Fact]
+    public async Task KestrelUnixSocketRequiresPairedCertificateAndRejectsSpoofedBrowserIdentity()
+    {
+        using var fixture = new Fixture();
+        var socket = new KautukaEndpoint
+        {
+            Name = "test",
+            Port = 443,
+            Transport = KautukaTransport.UnixSocket,
+            SocketPath = Path.Combine(fixture.Root, "r.sock"),
+            BaseUri = new Uri("https://kautuka.internal"),
+        };
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration["Kautuka:RemoteAccess:Enabled"] = "true";
+        builder.Services.AddSingleton(fixture.Database);
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<IGatewayUserStore, ThreadCommandTestSupport.ThreadCommandUserStore>();
+        builder.Services.AddSingleton<IGatewayTokenStore, GatewayTokenStore>();
+        builder.Services.AddSingleton<IGatewayAuthGuard, GatewayAuthGuard>();
+        builder.Services.AddAuthentication(GatewayBearerAuthenticationHandler.AuthenticationSchemeName)
+            .AddScheme<AuthenticationSchemeOptions, GatewayBearerAuthenticationHandler>(GatewayBearerAuthenticationHandler.AuthenticationSchemeName, _ => { });
+        builder.Services.AddAuthorizationBuilder().SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+        RemoteAccess.Configure(builder, socket.SocketPath);
+        await using var app = builder.Build();
+        RemoteAccess.Map(app);
+        app.UseRateLimiter();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapGet("/api/internal/example", () => "internal").AllowAnonymous();
+        app.MapGet("/api/auth/me", (HttpContext ctx, IGatewayAuthGuard guard) =>
+            guard.TryAuthorize(ctx, out var user) && user is not null && ctx.User.Identity?.Name == user.Username
+            && !ctx.Request.Headers.ContainsKey("Authorization") && !ctx.Request.Headers.ContainsKey("Cookie")
+            && !ctx.Request.Headers.ContainsKey("X-Forwarded-For") ? Results.Text(user.Id) : Results.Unauthorized());
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await app.StartAsync(ct);
+        var devices = app.Services.GetRequiredService<RemoteDeviceStore>();
+        using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=phone", key, HashAlgorithmName.SHA256);
+        using var generated = csr.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        byte[] pfx = generated.Export(X509ContentType.Pfx);
+        using var phone = X509CertificateLoader.LoadPkcs12(pfx, null, X509KeyStorageFlags.DefaultKeySet);
+        CryptographicOperations.ZeroMemory(pfx);
+        using var client = new HttpClient(new SocketsHttpHandler
+        {
+            ConnectCallback = KautukaHostNetworkPolicy.CreateConnectCallback(socket),
+            UseProxy = false,
+            SslOptions = new SslClientAuthenticationOptions
+            {
+                ClientCertificates = new X509CertificateCollection { phone },
+                RemoteCertificateValidationCallback = (_, cert, _, _) => devices.ServerCertificate.Equals(cert),
+            },
+        })
+        { BaseAddress = socket.BaseUri };
+        client.DefaultRequestHeaders.Add("Authorization", "Bearer " + app.Services.GetRequiredService<IGatewayTokenStore>().IssueAccessToken("user-1"));
+        client.DefaultRequestHeaders.Add("Cookie", "session=ignored");
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", "127.0.0.1");
+        var who = new Uri(socket.BaseUri, "/api/auth/me");
+        var pairing = new Uri(socket.BaseUri, "/api/remote/claim");
+        using var rejected = await client.GetAsync(who, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+        var invitation = devices.Invite("user-1", "user-1", false)!;
+        string payload = invitation.ToJsonString();
+        using var claim = await client.PostAsync(pairing, new StringContent(payload, Encoding.UTF8, "application/json"), ct);
+        Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
+        string code = JsonNode.Parse(await claim.Content.ReadAsStringAsync(ct))!["code"]!.GetValue<string>();
+        string id = invitation["id"]!.GetValue<string>();
+        Assert.True(devices.Approve(id, "user-1", code));
+        Assert.Equal("user-1", await client.GetStringAsync(who, ct));
+        using var denied = await client.GetAsync(new Uri(socket.BaseUri, "/api/internal/example"), ct);
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        for (int attempt = 2; attempt <= 11; attempt++)
+        {
+            using var replay = await client.PostAsync(pairing, new StringContent(payload, Encoding.UTF8, "application/json"), ct);
+            Assert.Equal(attempt == 11 ? HttpStatusCode.TooManyRequests : HttpStatusCode.Conflict, replay.StatusCode);
+        }
+        Assert.True(devices.Remove(id, "user-1", false));
+        using var revoked = await client.GetAsync(who, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+        await app.StopAsync(ct);
+    }
+
+    private sealed class Fixture : IDisposable
+    {
+        internal string Root { get; } = Directory.CreateTempSubdirectory("ra").FullName;
+        internal KautukaDatabase Database { get; }
+
+        internal Fixture()
+        {
+            Database = new KautukaDatabase(new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["Kautuka:ContainerStateRoot"] = Root }).Build());
+            Database.EnsureReady();
+            using var db = new SqliteConnection(Database.ConnectionString);
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO runtime_users(username,user_id,role,created_at,updated_at)
+                VALUES ('user-1','user-1','admin','',''),('member','member','user','',''),('other-admin','other-admin','admin','','');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        public void Dispose()
+        {
+            SqliteTestPoolCleanup.ClearPoolsUnderDirectory(Root);
+            Directory.Delete(Root, recursive: true);
+        }
+    }
+}

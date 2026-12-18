@@ -11,6 +11,7 @@ internal interface INaradWorkspaceWatchHub
     void NotifySessionCreated(GatewaySession session);
     void NotifySessionUpdated(GatewaySession session);
     void NotifySessionArchived(GatewaySession session);
+    void Invalidate(string userId);
     NaradWorkspaceWatchSubscription Subscribe(string userId, long afterRevision = 0);
 }
 
@@ -23,7 +24,6 @@ internal sealed class NaradWorkspaceWatchHub : INaradWorkspaceWatchHub
     internal const int DefaultSubscriberCapacity = 64;
 
     private readonly ConcurrentDictionary<string, WorkspaceState> workspaces = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, Channel<JsonObject>>> subscribers = new(StringComparer.Ordinal);
     private readonly int subscriberCapacity;
 
     public NaradWorkspaceWatchHub()
@@ -37,117 +37,107 @@ internal sealed class NaradWorkspaceWatchHub : INaradWorkspaceWatchHub
         this.subscriberCapacity = subscriberCapacity;
     }
 
-    public void NotifySessionCreated(GatewaySession session) => Publish(session, "session.created");
+    public void NotifySessionCreated(GatewaySession session) => Get(session.OwnerUserId).Publish("session.created", session);
 
-    public void NotifySessionUpdated(GatewaySession session) => Publish(session, "session.updated");
+    public void NotifySessionUpdated(GatewaySession session) => Get(session.OwnerUserId).Publish("session.updated", session);
 
-    public void NotifySessionArchived(GatewaySession session) => Publish(session, "session.archived");
+    public void NotifySessionArchived(GatewaySession session) => Get(session.OwnerUserId).Publish("session.archived", session);
+
+    public void Invalidate(string userId) => Get(userId).Publish("workspace.revision", null);
 
     public NaradWorkspaceWatchSubscription Subscribe(string userId, long afterRevision = 0)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
-        var channel = Channel.CreateBounded<JsonObject>(new BoundedChannelOptions(subscriberCapacity)
-        {
-            SingleReader = true,
-            SingleWriter = false,
-            FullMode = BoundedChannelFullMode.Wait,
-        });
-        Guid subscriptionId = Guid.NewGuid();
-        ConcurrentDictionary<Guid, Channel<JsonObject>> userSubscribers = subscribers.GetOrAdd(
-            userId,
-            static _ => new ConcurrentDictionary<Guid, Channel<JsonObject>>());
-        userSubscribers.TryAdd(subscriptionId, channel);
-
-        WorkspaceState workspace = workspaces.GetOrAdd(userId, static key => new WorkspaceState(key));
-        foreach (JsonObject catchUpEvent in workspace.ListEventsAfter(afterRevision))
-        {
-            channel.Writer.TryWrite(catchUpEvent);
-        }
-
-        return new NaradWorkspaceWatchSubscription(
-            channel.Reader.ReadAllAsync(),
-            () =>
-            {
-                if (userSubscribers.TryRemove(subscriptionId, out Channel<JsonObject>? removed))
-                {
-                    removed.Writer.TryComplete();
-                }
-
-                if (userSubscribers.IsEmpty)
-                {
-                    subscribers.TryRemove(new KeyValuePair<string, ConcurrentDictionary<Guid, Channel<JsonObject>>>(userId, userSubscribers));
-                }
-            });
+        return Get(userId).Subscribe(afterRevision);
     }
 
-    private void Publish(GatewaySession session, string eventType)
-    {
-        WorkspaceState workspace = workspaces.GetOrAdd(session.OwnerUserId, static key => new WorkspaceState(key));
-        JsonObject payload = workspace.CreateEvent(eventType, session);
-        if (!subscribers.TryGetValue(session.OwnerUserId, out ConcurrentDictionary<Guid, Channel<JsonObject>>? userSubscribers))
-        {
-            return;
-        }
+    private WorkspaceState Get(string userId)
+        => workspaces.GetOrAdd(userId, static (id, capacity) => new WorkspaceState(id, capacity), subscriberCapacity);
 
-        foreach (KeyValuePair<Guid, Channel<JsonObject>> subscriber in userSubscribers.ToArray())
-        {
-            if (subscriber.Value.Writer.TryWrite(payload))
-            {
-                continue;
-            }
-
-            if (userSubscribers.TryRemove(subscriber.Key, out Channel<JsonObject>? removed))
-            {
-                removed.Writer.TryComplete(new InvalidOperationException(
-                    "Workspace watch buffer overflow; reconnect with afterRevision cursor."));
-            }
-        }
-
-        if (userSubscribers.IsEmpty)
-        {
-            subscribers.TryRemove(new KeyValuePair<string, ConcurrentDictionary<Guid, Channel<JsonObject>>>(session.OwnerUserId, userSubscribers));
-        }
-    }
-
-    private sealed class WorkspaceState(string workspaceId)
+    // Registration, catch-up and fan-out share a per-owner lock. A revision only asks the
+    // client to reread the directory. Session authority always comes from the journal.
+    private sealed class WorkspaceState(string workspaceId, int capacity)
     {
         private readonly object gate = new();
-        private readonly List<JsonObject> history = [];
-        private long revision;
+        private readonly Queue<JsonObject> history = new();
+        private readonly HashSet<Channel<JsonObject>> subscribers = [];
+        // Start a new watch window on restart without recycling small revision numbers.
+        private long revision = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000;
+        private string timestamp = DateTimeOffset.UtcNow.ToString("O");
 
-        public JsonObject CreateEvent(string eventType, GatewaySession session)
+        public NaradWorkspaceWatchSubscription Subscribe(long afterRevision)
+        {
+            var channel = Channel.CreateBounded<JsonObject>(capacity);
+            lock (gate)
+            {
+                if (afterRevision > revision || (afterRevision > 0 && afterRevision < revision - history.Count)
+                    || (afterRevision == 0 && history.Count == capacity))
+                {
+                    channel.Writer.TryWrite(Revision("workspace.revision"));
+                }
+                else
+                {
+                    foreach (JsonObject item in history)
+                    {
+                        if (item["revision"]!.GetValue<long>() > afterRevision) channel.Writer.TryWrite(item);
+                    }
+                }
+
+                subscribers.Add(channel);
+            }
+
+            return new NaradWorkspaceWatchSubscription(channel.Reader.ReadAllAsync(), () =>
+            {
+                lock (gate)
+                {
+                    subscribers.Remove(channel);
+                    channel.Writer.TryComplete();
+                }
+            });
+        }
+
+        public void Publish(string type, GatewaySession? session)
         {
             lock (gate)
             {
                 revision++;
-                var payload = new JsonObject
+                // Event identity includes the revision. Its payload must remain identical
+                // when a later subscriber is given the same coalesced invalidation.
+                timestamp = DateTimeOffset.UtcNow.ToString("O");
+                JsonObject payload = Revision(type);
+                if (session is not null)
                 {
-                    ["type"] = eventType,
-                    ["protocolVersion"] = NaradProtocolVersions.V1,
-                    ["eventId"] = $"workspace-revision:{workspaceId}:{revision}",
-                    ["workspaceId"] = workspaceId,
-                    ["revision"] = revision,
-                    ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
-                    ["sessionId"] = session.Id,
-                    ["session"] = NaradSessionMappings.ToSessionRecord(session),
-                };
-                history.Add(payload);
-                return payload;
-            }
-        }
+                    payload["sessionId"] = session.Id;
+                    payload["session"] = NaradSessionMappings.ToSessionRecord(session);
+                }
+                else
+                {
+                    // A deleted session must not be returned to a reconnecting client.
+                    history.Clear();
+                }
 
-        public IEnumerable<JsonObject> ListEventsAfter(long afterRevision)
-        {
-            lock (gate)
-            {
-                foreach (JsonObject payload in history)
+                if (history.Count == capacity) history.Dequeue();
+                history.Enqueue(payload);
+                foreach (Channel<JsonObject> channel in subscribers)
                 {
-                    if (payload["revision"]?.GetValue<long>() > afterRevision)
-                    {
-                        yield return payload;
-                    }
+                    if (session is not null && channel.Writer.TryWrite(payload)) continue;
+
+                    // The writer is serialized and the consumer can only free capacity.
+                    // Replace the entire backlog with one invalidation at the newest revision.
+                    while (channel.Reader.TryRead(out _)) { }
+                    channel.Writer.TryWrite(Revision("workspace.revision"));
                 }
             }
         }
+
+        private JsonObject Revision(string type) => new()
+        {
+            ["type"] = type,
+            ["protocolVersion"] = NaradProtocolVersions.V1,
+            ["eventId"] = $"workspace-revision:{workspaceId}:{revision}:{type}",
+            ["workspaceId"] = workspaceId,
+            ["revision"] = revision,
+            ["timestamp"] = timestamp,
+        };
     }
 }

@@ -85,6 +85,18 @@ internal interface IAgentDefinitionStore
 
     IReadOnlyList<string> ListNaradRootRunIdsForSession(string storageLocatorKey, string sessionId);
 
+    IReadOnlyDictionary<string, string> ListActiveNaradRoots(string storageLocatorKey, string[] sessionIds)
+    {
+        var active = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string sessionId in sessionIds)
+        {
+            string? root = ListNaradRootRunIdsForSession(storageLocatorKey, sessionId)
+                .LastOrDefault(id => !IsNaradRootRunAdmissionClosed(storageLocatorKey, id));
+            if (root is not null) active[sessionId] = root;
+        }
+        return active;
+    }
+
     IReadOnlyList<string> ListInterruptedNaradRootRuns(string startedBefore);
 
     string? FindNaradRootStorageLocatorKey(string rootRunId);

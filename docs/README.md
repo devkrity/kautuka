@@ -4,6 +4,8 @@ This directory explains the system that the current code implements. Code, schem
 
 ## Start here
 
+- [Mobile sessions](architecture/mobile-sessions.md) — the Narad session directory, replay and channel delivery.
+
 - [Android remote access preview](operations/android-remote-access.md) — private networking, pairing and recovery.
 
 - [User getting started guide](getting-started.md) — installation, first run, and troubleshooting.

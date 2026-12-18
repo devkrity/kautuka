@@ -44,8 +44,8 @@ internal sealed partial class SqliteChannelOutboxStore : IChannelOutboxStore
         return command.ExecuteScalar() is not null;
     }
 
-    public void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId)
-        => EnqueueCore(channelType, registrationId, actionType, payloadJson, null, null, null, null, ownerUserId, actionId);
+    public void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId, string? runId = null)
+        => EnqueueCore(channelType, registrationId, actionType, payloadJson, null, runId, null, null, ownerUserId, actionId);
 
     private ChannelOutboxEntry EnqueueCore(
         string channelType, string registrationId, string actionType, string payloadJson, DateTimeOffset? availableAtUtc,

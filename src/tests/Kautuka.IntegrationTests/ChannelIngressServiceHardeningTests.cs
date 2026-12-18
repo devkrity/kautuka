@@ -5222,7 +5222,7 @@ public sealed partial class ChannelIngressServiceHardeningTests
         public TaskCompletionSource<OutboxAcknowledgement> Acknowledged { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<(string Action, string Payload)> Notifications { get; } = [];
 
-        public void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId)
+        public void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId, string? runId = null)
             => Notifications.Add((actionType, payloadJson));
 
         public ChannelOutboxEntry Enqueue(string channelType, string registrationId, string actionType, string payloadJson,
@@ -5244,6 +5244,13 @@ public sealed partial class ChannelIngressServiceHardeningTests
     private sealed class CapturingChannelOutboxStore : IChannelOutboxStore
     {
         public List<ChannelOutboxEntry> Entries { get; } = [];
+
+        public void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId, string? runId = null)
+        {
+            if (Entries.Any(entry => entry.Id == actionId)) return;
+            ChannelOutboxEntry entry = Enqueue(channelType, registrationId, actionType, payloadJson, ownerUserId: ownerUserId, runId: runId);
+            Entries[^1] = entry with { Id = actionId };
+        }
 
         public ChannelOutboxEntry Enqueue(
             string channelType,

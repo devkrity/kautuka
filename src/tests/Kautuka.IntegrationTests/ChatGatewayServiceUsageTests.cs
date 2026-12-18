@@ -1456,7 +1456,7 @@ public sealed class ChatGatewayServiceUsageTests
 
     private sealed class FixedSessionLifecycleService(GatewaySession session) : ISessionLifecycleService
     {
-        public ValueTask<GatewaySession> CreateSessionAsync(string targetType, string targetId, string ownerUserId, CancellationToken cancellationToken, string? originator = null)
+        public ValueTask<GatewaySession> CreateSessionAsync(string targetType, string targetId, string ownerUserId, CancellationToken cancellationToken, string? originator = null, string? requestId = null)
             => ValueTask.FromResult(session);
 
         public ValueTask<GatewaySession> EnsureSessionAsync(string targetType, string targetId, string sessionId, string ownerUserId, CancellationToken cancellationToken, string? originator = null)
@@ -1708,7 +1708,7 @@ public sealed class ChatGatewayServiceUsageTests
         public string? LastCreateOriginator { get; private set; }
         public string? LastEnsureOriginator { get; private set; }
 
-        public ValueTask<GatewaySession> CreateSessionAsync(string targetType, string targetId, string ownerUserId, CancellationToken cancellationToken, string? originator = null)
+        public ValueTask<GatewaySession> CreateSessionAsync(string targetType, string targetId, string ownerUserId, CancellationToken cancellationToken, string? originator = null, string? requestId = null)
         {
             LastCreateOriginator = originator;
             return ValueTask.FromResult(new GatewaySession(
