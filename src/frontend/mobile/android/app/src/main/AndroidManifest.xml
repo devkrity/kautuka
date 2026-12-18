@@ -39,9 +39,11 @@
         </intent-filter>
         <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
       </activity>
-      <activity-alias
+      <activity
         android:name=".AskKautuka"
-        android:targetActivity=".MainActivity"
+        android:theme="@android:style/Theme.NoDisplay"
+        android:taskAffinity=""
+        android:excludeFromRecents="true"
         android:label="@string/ask_kautuka"
         android:exported="true">
         <intent-filter>
@@ -50,6 +52,6 @@
             <category android:name="android.intent.category.DEFAULT" />
             <data android:mimeType="text/plain" />
         </intent-filter>
-      </activity-alias>
+      </activity>
     </application>
 </manifest>

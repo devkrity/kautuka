@@ -176,10 +176,8 @@ open class MainActivity : ReactActivity() {
         return
       }
       val text = if (incoming.action == Intent.ACTION_ASSIST) "" else {
-        if (incoming.type != "text/plain") return
-        val key = if (incoming.action == Intent.ACTION_PROCESS_TEXT) Intent.EXTRA_PROCESS_TEXT else Intent.EXTRA_TEXT
-        val shared = runCatching { incoming.getCharSequenceExtra(key)?.toString() }.getOrNull()
-        if (shared.isNullOrBlank() || shared.length > 16000) {
+        val shared = sharedText(incoming)
+        if (shared == null) {
           Toast.makeText(this, "Select between 1 and 16,000 characters.", Toast.LENGTH_SHORT).show()
           return
         }

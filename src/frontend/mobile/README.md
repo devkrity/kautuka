@@ -74,6 +74,8 @@ adb -e shell am start -n $component --es page running
 
 The visual Gradle property disables all other variants. Omit it to build the protected preview. Inspect the merged permissions with Android's aapt and confirm the visual package has no INTERNET permission.
 
+For **Ask Kautuka**, put the visual app in the background. In Android Settings search, type `simple`, select that word and choose **Ask Test** from the Android selection toolbar. Verify the agent picker opens with `simple`. Pick an existing conversation and check that the text appears in the composer without sending. Repeat from a cold start and check **Last used**. Use the system toolbar for this check because targeting the launcher activity directly skips the caller's request for a result. The visual build substitutes a sample sentence for all inputs except the test words `simple` and `Sample`.
+
 Use `adb -e shell cmd uimode night yes` and `no` on the emulator. Restore the previous setting afterwards. With PowerShell 7.4 or later use `adb -e exec-out screencap -p > screen.png` while the synthetic activity is visible. Inspect actual pixels in each theme, including the following states.
 
 * Use `home` for recent chats, grouped sessions, search, new chat, inbox, More, each settings group and all six agent sections. Compare agent identities across surfaces. Expand tool inputs and check the original before confirming.

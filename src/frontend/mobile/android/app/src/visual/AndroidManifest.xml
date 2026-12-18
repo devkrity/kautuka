@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
   <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
   <application android:label="Kautuka Visual" tools:replace="android:label">
-    <activity-alias android:name=".AskKautuka" tools:node="remove" />
+    <activity android:name=".AskKautuka" tools:node="remove" />
     <activity android:name=".MainActivity" tools:node="remove" />
     <activity android:name=".VisualActivity" android:launchMode="singleTask"
       android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
@@ -9,6 +9,13 @@
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+    <activity android:name=".VisualAsk" android:theme="@android:style/Theme.NoDisplay" android:taskAffinity="" android:excludeFromRecents="true" android:label="Ask Test" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.PROCESS_TEXT"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="text/plain"/>
       </intent-filter>
     </activity>
   </application>
