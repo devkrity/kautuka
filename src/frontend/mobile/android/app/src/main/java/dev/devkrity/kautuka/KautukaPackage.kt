@@ -221,6 +221,10 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
             store.getCertificate(alias).encoded, signer, browser)
     }
 
+    @ReactMethod fun takeAsk(promise: Promise) {
+        app.runOnUiQueueThread { promise.resolve((app.currentActivity as? MainActivity)?.takeAsk()) }
+    }
+
     @ReactMethod fun invitationReview(promise: Promise) {
         promise.resolve(if (state.contains("id")) null else InvitationReview.summary())
     }

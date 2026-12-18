@@ -26,6 +26,18 @@ In **Skills**, tap an installed skill to review its permissions. Enable the agen
 
 **Channels** shows account configuration. A configured bot may still need network access. After pairing Telegram, you can set a separate bot for one agent or switch back to the account bot. Leaving this section clears an unsaved token. A separate bot uses the paired account address.
 
+## Ask Kautuka
+
+Pair the phone first. Long-press the Kautuka launcher icon and choose **Ask Kautuka**. In apps that offer text selection or sharing, select some text and look for **Ask Kautuka** in the selection menu or the Android share sheet.
+
+Choose an agent to start a new chat. Shared text stays on the phone as a draft until you tap **Send**. Check the delivery destinations before sending. The usual account, phone lock and channel mirroring rules apply.
+
+On phones that offer Kautuka under **Settings → Apps → Default apps → Digital assistant app**, you can choose it to open the same agent picker with the phone's assistant gesture. The gesture and available choices depend on the device. Kautuka does not read the screen or listen for a wake word.
+
+## How chat stays current
+
+The phone replays the selected chat once and follows its live Narad stream. A dropped stream resumes after the last accepted event. Changes in the workspace trigger updates to the chat list and the open queue. The phone also checks Inbox decisions every 30 seconds while idle in the foreground. These include device and network approvals outside the chat stream. Pull down to refresh settings after editing them elsewhere.
+
 ## Everyday settings on Android
 
 Open **More** to choose a task. Pull down to refresh a list. Saving a change requires an online connection. When a save cannot be confirmed, refresh before repeating it. In particular, check recent workflow runs and schedules before trying a second time.

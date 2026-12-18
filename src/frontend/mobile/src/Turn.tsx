@@ -78,45 +78,58 @@ function Usage({ usage }: { usage: NonNullable<Message['usage']> }) {
   return parts.length ? <Text style={[ui.meta, ui.grow]}>{parts.join(' · ')}</Text> : null;
 }
 
-export function Turn({ item, name, agent }: { item: Message; name: string; agent?: AgentIdentity }) {
-  const { s } = useDesign();
-  const ui = useStyles();
-  const mine = item.role === 'user';
-  const message = (
-    <View style={[ui.bubble, mine && ui.mine]}>
-      {!mine && (
-        <View style={ui.line}>
-          {item.role === 'assistant' && <AgentAvatar agent={agent} size={24} />}
-          <Text style={ui.caption}>{item.role === 'system' ? 'Kautuka' : name}</Text>
-          <Text style={ui.meta}>{stamp(item.time)}</Text>
-        </View>
-      )}
-      {mine ? (
-        <>
-          <Text selectable style={s.body}>
-            {item.text}
-          </Text>
-          {!!item.time && <Text style={[ui.meta, ui.trailing]}>{stamp(item.time)}</Text>}
-        </>
-      ) : (
-        <RichText text={item.text} />
-      )}
-    </View>
-  );
-  return (
-    <View style={ui.turn}>
-      {mine && message}
-      <Activity item={item} />
-      {!mine && !!item.text && message}
-      {((!mine && !!item.text) || item.usage) && (
-        <View style={ui.line}>
-          {!mine && !!item.text && <Copy text={item.text} label="Copy response" />}
-          {item.usage && <Usage usage={item.usage} />}
-        </View>
-      )}
-    </View>
-  );
-}
+export const Turn = React.memo(
+  function TurnContent({ item, name, agent }: { item: Message; name: string; agent?: AgentIdentity }) {
+    const { s } = useDesign();
+    const ui = useStyles();
+    const mine = item.role === 'user';
+    const message = (
+      <View style={[ui.bubble, mine && ui.mine]}>
+        {!mine && (
+          <View style={ui.line}>
+            {item.role === 'assistant' && <AgentAvatar agent={agent} size={24} />}
+            <Text style={ui.caption}>{item.role === 'system' ? 'Kautuka' : name}</Text>
+            <Text style={ui.meta}>{stamp(item.time)}</Text>
+          </View>
+        )}
+        {mine ? (
+          <>
+            <Text selectable style={s.body}>
+              {item.text}
+            </Text>
+            {!!item.time && <Text style={[ui.meta, ui.trailing]}>{stamp(item.time)}</Text>}
+          </>
+        ) : (
+          <RichText text={item.text} />
+        )}
+      </View>
+    );
+    return (
+      <View style={ui.turn}>
+        {mine && message}
+        <Activity item={item} />
+        {!mine && !!item.text && message}
+        {((!mine && !!item.text) || item.usage) && (
+          <View style={ui.line}>
+            {!mine && !!item.text && <Copy text={item.text} label="Copy response" />}
+            {item.usage && <Usage usage={item.usage} />}
+          </View>
+        )}
+      </View>
+    );
+  },
+  (a, b) =>
+    a.name === b.name &&
+    a.agent === b.agent &&
+    a.item.id === b.item.id &&
+    a.item.text === b.item.text &&
+    a.item.pending === b.item.pending &&
+    a.item.time === b.item.time &&
+    a.item.role === b.item.role &&
+    a.item.stage === b.item.stage &&
+    a.item.usage === b.item.usage &&
+    JSON.stringify(a.item.actions) === JSON.stringify(b.item.actions),
+);
 
 const useStyles = themed((c) =>
   StyleSheet.create({

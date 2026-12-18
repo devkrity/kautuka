@@ -116,3 +116,25 @@ internal sealed class WorkspaceNotifyingGatewaySessionStore(
     public GatewayRun? UpdateInteractionRun(string interactionId, string status, Dictionary<string, object?> output, string? error = null)
         => inner.UpdateInteractionRun(interactionId, status, output, error);
 }
+
+// Queue edits can come from another phone, the browser or a channel while the
+// root is unchanged. Wake only the owning workspace and keep prompts off the watch.
+internal sealed class WorkspaceQueueProjection(
+    IGatewaySessionStore sessions,
+    INaradWorkspaceWatchHub workspace) : ISessionTurnProjection
+{
+    public ValueTask<ISessionTurnSink?> PrepareAsync(QueuedSessionTurn turn, CancellationToken cancellationToken)
+        => ValueTask.FromResult<ISessionTurnSink?>(null);
+
+    public ValueTask QueueChangedAsync(QueuedSessionTurn turn, CancellationToken cancellationToken)
+    {
+        if (sessions.TryGetSession(turn.SessionId, out var session) && session is not null
+            && session.TargetType == "agent" && session.TargetId == turn.TargetId && session.ArchivedAt is null)
+            workspace.NotifySessionUpdated(session);
+
+        return ValueTask.CompletedTask;
+    }
+
+    public ValueTask FailedAsync(QueuedSessionTurn turn, CancellationToken cancellationToken)
+        => QueueChangedAsync(turn, cancellationToken);
+}

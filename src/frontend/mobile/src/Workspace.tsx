@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BackHandler,
+  DeviceEventEmitter,
+  NativeModules,
   Keyboard,
   Pressable,
   RefreshControl,
@@ -43,6 +45,32 @@ export function Workspace(operations: Operations) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [reading, setReading] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [ask, setAsk] = useState<string>();
+  const [focusChat, setFocusChat] = useState('');
+  useEffect(() => {
+    if (!online || !NativeModules.Kautuka?.takeAsk) return;
+    let alive = true;
+    const consume = async () => {
+      const text = await NativeModules.Kautuka.takeAsk().catch(() => null);
+      if (!alive || typeof text !== 'string') return;
+      Keyboard.dismiss();
+      setEditing('');
+      setGroup('');
+      setReading(false);
+      setTab('Chats');
+      setAsk(text);
+      setCreating(true);
+    };
+    const subscription = DeviceEventEmitter.addListener('KautukaAsk', consume);
+    void consume();
+    return () => {
+      alive = false;
+      subscription.remove();
+    };
+  }, [online]);
+  useEffect(() => {
+    if (!creating) setAsk(undefined);
+  }, [creating]);
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState('');
   const [folded, setFolded] = useState<Record<string, boolean>>({});
@@ -140,6 +168,11 @@ export function Workspace(operations: Operations) {
   function create(agentId: string) {
     run(async () => {
       await client.create(agentId);
+      const sessionId = client.getSnapshot().activeSessionId;
+      if (sessionId && ask !== undefined) {
+        setFocusChat(sessionId);
+        if (ask) setDrafts((old) => ({ ...old, [sessionId]: ask }));
+      }
       setFolded((old) => ({ ...old, [agentId]: false }));
       restore.current = tab;
       setCreating(false);
@@ -181,6 +214,7 @@ export function Workspace(operations: Operations) {
           key={active.id}
           {...operations}
           session={active}
+          focusPrompt={focusChat === active.id}
           draft={drafts[active.id] ?? ''}
           setDraft={(text) => setDrafts((old) => ({ ...old, [active.id]: text }))}
           back={() => {
@@ -217,7 +251,7 @@ export function Workspace(operations: Operations) {
                 />
                 {editor?.agent && <AgentAvatar agent={editor.agent} size={32} />}
                 <Text style={[s.heading, s.fill]} numberOfLines={1} accessibilityRole="header">
-                  {editor?.title ?? (group || 'New chat')}
+                  {editor?.title ?? (group || (ask !== undefined ? 'Ask Kautuka' : 'New chat'))}
                 </Text>
               </>
             ) : (
@@ -327,6 +361,19 @@ export function Workspace(operations: Operations) {
                 <Text accessibilityRole="header" style={s.hero}>
                   Choose an agent
                 </Text>
+                {ask !== undefined && (
+                  <View style={s.card}>
+                    {!!ask && (
+                      <Text style={s.body} numberOfLines={4}>
+                        {ask}
+                      </Text>
+                    )}
+                    <Text style={s.small}>
+                      {ask ? 'Review the draft before sending.' : 'Start a new chat.'} Check where replies go
+                      before sending.
+                    </Text>
+                  </View>
+                )}
                 <View>
                   {agents.map((agent) => (
                     <Row

@@ -203,6 +203,7 @@ internal static class GatewayExecutionModule
         builder.Services.AddSingleton<IAgentFileExchangeService, AgentFileExchangeService>();
         builder.Services.AddSingleton<IGatewayContinuationStore, GatewayContinuationStore>();
         builder.Services.AddSingleton<NaradWorkspaceWatchHub>();
+        builder.Services.AddSingleton<ISessionTurnProjection, WorkspaceQueueProjection>();
         builder.Services.AddSingleton<INaradWorkspaceWatchHub>(static services => services.GetRequiredService<NaradWorkspaceWatchHub>());
         builder.Services.AddSingleton<GatewaySessionStore>();
         builder.Services.AddSingleton<IGatewaySessionStore>(static services => new WorkspaceNotifyingGatewaySessionStore(

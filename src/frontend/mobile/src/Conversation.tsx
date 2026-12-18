@@ -6,9 +6,25 @@ import type { Message, Session } from './client';
 import type { Operations } from './Pairing';
 import { Button, Icon, useDesign, themed } from './design';
 
-type Props = Operations & { session: Session; draft: string; setDraft(value: string): void; back(): void };
+type Props = Operations & {
+  focusPrompt?: boolean;
+  session: Session;
+  draft: string;
+  setDraft(value: string): void;
+  back(): void;
+};
 
-export function Conversation({ client, session, snapshot, run, busy, back, draft, setDraft }: Props) {
+export function Conversation({
+  focusPrompt,
+  client,
+  session,
+  snapshot,
+  run,
+  busy,
+  back,
+  draft,
+  setDraft,
+}: Props) {
   const { c, s } = useDesign();
   const chat = useStyles();
   const agent = snapshot.agents.find((a) => a.id === session.agentId);
@@ -227,6 +243,7 @@ export function Conversation({ client, session, snapshot, run, busy, back, draft
           />
         )}
         <TextInput
+          autoFocus={focusPrompt}
           accessibilityLabel="Message"
           placeholder={session.activeRootRunId ? 'Queue a follow-up' : 'Message ' + session.agentName}
           placeholderTextColor={c.muted}

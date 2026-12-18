@@ -114,6 +114,7 @@ open class MainActivity : ReactActivity() {
         if (visible) {
           shield?.dismiss()
           shield = null
+          signalAsk()
         }
       }
     }
@@ -129,7 +130,7 @@ open class MainActivity : ReactActivity() {
     setIntent(cleanIntent())
     super.onCreate(savedInstanceState)
     window.decorView.filterTouchesWhenObscured = true
-    review(incoming)
+    if (savedInstanceState == null || incoming.action == Intent.ACTION_VIEW) review(incoming)
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -142,9 +143,53 @@ open class MainActivity : ReactActivity() {
   // Keep untrusted extras and the raw URI out of React Native Linking and task re-entry.
   private fun cleanIntent() = Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
 
+  // A shortcut never reads the foreground screen. Only explicit plain-text
+  // sharing can populate a draft. Keep this transient and behind the lock.
+  private var pendingAsk: Pair<String, String>? = null
+
+  fun takeAsk(): String? {
+    if (!visible || shield != null) return null
+    val request = pendingAsk ?: return null
+    pendingAsk = null
+    return request.second.takeIf {
+      getSharedPreferences("installation", MODE_PRIVATE).getString("id", null) == request.first
+    }
+  }
+
+  private fun signalAsk() {
+    if (pendingAsk != null && visible && shield == null)
+      (application as MainApplication).reactHost.currentReactContext?.emitDeviceEvent("KautukaAsk", null)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    signalAsk()
+  }
+
   private fun review(incoming: Intent) {
-    if (incoming.action != Intent.ACTION_VIEW ||
-        incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+    if (incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+    if (incoming.action in listOf(Intent.ACTION_ASSIST, Intent.ACTION_PROCESS_TEXT, Intent.ACTION_SEND)) {
+      val state = getSharedPreferences("installation", MODE_PRIVATE)
+      val id = state.getString("id", null)
+      if (id == null || state.contains("pendingCode")) {
+        Toast.makeText(this, "Pair this phone before using Ask Kautuka.", Toast.LENGTH_SHORT).show()
+        return
+      }
+      val text = if (incoming.action == Intent.ACTION_ASSIST) "" else {
+        if (incoming.type != "text/plain") return
+        val key = if (incoming.action == Intent.ACTION_PROCESS_TEXT) Intent.EXTRA_PROCESS_TEXT else Intent.EXTRA_TEXT
+        val shared = runCatching { incoming.getCharSequenceExtra(key)?.toString() }.getOrNull()
+        if (shared.isNullOrBlank() || shared.length > 16000) {
+          Toast.makeText(this, "Select between 1 and 16,000 characters.", Toast.LENGTH_SHORT).show()
+          return
+        }
+        shared
+      }
+      pendingAsk = id to text
+      signalAsk()
+      return
+    }
+    if (incoming.action != Intent.ACTION_VIEW) return
     val message = when {
       getSharedPreferences("installation", MODE_PRIVATE).contains("id") ->
         "This phone is already connected or waiting for approval."

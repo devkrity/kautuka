@@ -57,8 +57,12 @@ export class Journal {
   private readonly base: string;
   private readonly agent: string;
   private stopStream?: () => void;
+  private reconnect?: ReturnType<typeof setTimeout>;
+  private retries = 0;
+  private paint?: number;
+  private cursor = 0;
   get streaming() {
-    return !!this.stopStream;
+    return !!this.stopStream || this.reconnect !== undefined;
   }
   constructor(readonly session: Session, private readonly terminal?: (kind: string) => void) {
     const { conversation, graph, progress, ui } = NARAD_PROFILE_IDS;
@@ -71,7 +75,7 @@ export class Journal {
   }
 
   private apply(event: unknown) {
-    const before = this.reducer.getSnapshot().lastSessionSequence;
+    const before = this.cursor;
     const result = this.reducer.apply(event);
     if (result.gap || result.resyncRequired || result.error) throw new Error('Session requires recovery');
     const frame = event as {
@@ -82,6 +86,7 @@ export class Journal {
       messageId?: string;
     };
     if (!(frame.sessionSequence > before)) return;
+    this.cursor = frame.sessionSequence;
     const { type, runId, rootRunId, messageId } = frame;
     if (messageId && (rootRunId || runId)) this.owners.set(messageId, rootRunId || runId!);
     if (messageId && type === 'message.text.completed') this.completed.add(messageId);
@@ -160,7 +165,7 @@ export class Journal {
   }
 
   async catchUp() {
-    let cursor = this.reducer.getSnapshot().lastSessionSequence;
+    let cursor = this.cursor;
     while (true) {
       const page: { events: unknown[]; nextSessionSequence: number | null } = await request(
         this.base + '/events?' + this.agent + '&limit=100&afterSessionSequence=' + cursor,
@@ -173,12 +178,18 @@ export class Journal {
   }
 
   follow(publish: () => void, recover: () => void) {
+    if (this.streaming) return;
+    const paintNow = () => {
+      if (this.paint !== undefined) cancelAnimationFrame(this.paint);
+      this.paint = undefined;
+      publish();
+    };
     const path =
       this.base +
       '/stream?' +
       this.agent +
       '&hydrate=false&includeWatch=true&afterSessionSequence=' +
-      this.reducer.getSnapshot().lastSessionSequence;
+      this.cursor;
     this.stopStream = watch(
       path,
       (event) => {
@@ -188,18 +199,40 @@ export class Journal {
           return;
         }
         if (kind === 'authority' || kind === 'hydrate') {
+          const before = this.cursor;
           this.apply(event);
-          publish();
+          if (before === this.cursor) return;
+          this.retries = 0;
+          // Reduce every delta in order, but project at most once per screen frame.
+          // Lifecycle and redaction records must take effect immediately.
+          if ((event as { type: string }).type === 'message.text.delta') {
+            if (this.paint === undefined)
+              this.paint = requestAnimationFrame(() => {
+                this.paint = undefined;
+                publish();
+              });
+          } else paintNow();
         }
       },
       () => {
         this.stopStream = undefined;
-        recover();
+        if (this.paint !== undefined) paintNow();
+        // The stream endpoint backfills after the last applied sequence. No
+        // dependency on a successful directory, file or settings request.
+        this.reconnect = setTimeout(() => {
+          this.reconnect = undefined;
+          this.follow(publish, recover);
+        }, Math.min(8000, 150 * 2 ** Math.min(this.retries++, 6)));
+        if (this.retries > 2) recover();
       },
     );
   }
 
   stop() {
+    clearTimeout(this.reconnect);
+    this.reconnect = undefined;
+    if (this.paint !== undefined) cancelAnimationFrame(this.paint);
+    this.paint = undefined;
     this.stopStream?.();
     this.stopStream = undefined;
   }

@@ -156,7 +156,7 @@ it('leaves losses silent by default and still reports revoked access', async () 
   await tick(0, 45, 90);
   expect(wire.notifyEvent).not.toHaveBeenCalled();
   wire.request.mockImplementation(normal);
-  overrides['/api/settings/agents'] = response({}, 401);
+  overrides['/api/approvals/pending'] = response({}, 401);
   await tick(135);
   expect(wire.notifyEvent).toHaveBeenCalledWith('revoked');
   expect(client.getSnapshot().status).toBe('revoked');
@@ -165,7 +165,7 @@ it('leaves losses silent by default and still reports revoked access', async () 
 it('confirms sustained loss, ignores section failures and cancels one alert on recovery', async () => {
   const tick = await backgroundChecks(true);
   const normal = wire.request.getMockImplementation()!;
-  const path = '/api/settings/agents';
+  const path = '/api/approvals/pending';
   const valid = overrides[path]!;
   overrides[path] = response({}, 503);
   await tick(0, 45, 90);
@@ -222,6 +222,80 @@ it('preserves a session creation intent across failed acknowledgements and keeps
   expect(client.getSnapshot().sessions.map((item) => item.destinations)).toEqual([['Slack']]);
 });
 
+it('keeps a healthy live chat idle and resumes a dropped stream from its last applied frame', async () => {
+  jest.useFakeTimers();
+  try {
+    await client.refresh();
+    let end!: () => void;
+    wire.watch.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          end = resolve;
+        }),
+    );
+    await client.open(client.getSnapshot().sessions[0]!);
+    const streams = () => wire.watch.mock.calls.filter(([path]) => path.includes('/stream?'));
+    wire.request.mockClear();
+    await jest.advanceTimersByTimeAsync(20000);
+    expect(wire.request).not.toHaveBeenCalled();
+    DeviceEventEmitter.emit('KautukaEvent', {
+      streamId: streams()[0]![1],
+      data: JSON.stringify(authority(2)),
+    });
+    end();
+    await jest.advanceTimersByTimeAsync(220);
+    expect(streams()[1]![0]).toContain('afterSessionSequence=2');
+    expect(wire.request).not.toHaveBeenCalled();
+    await client.refresh();
+    expect(streams()).toHaveLength(2);
+  } finally {
+    unsubscribe();
+    jest.useRealTimers();
+  }
+});
+
+it('paints ordered partial Narad text before the response finishes', async () => {
+  jest.useFakeTimers();
+  try {
+    await client.refresh();
+    await client.open({
+      ...client.getSnapshot().sessions[0]!,
+      activeRootRunId: 'root',
+      status: 'In progress',
+    });
+    const stream = wire.watch.mock.calls.find(([path]) => path.includes('/stream?'))!;
+    const frame = (seq: number, type: string, body: object) =>
+      DeviceEventEmitter.emit('KautukaEvent', {
+        streamId: stream[1],
+        data: JSON.stringify({
+          type,
+          protocolVersion: 'narad/v1',
+          sessionId: record.id,
+          eventId: 'event-' + seq,
+          sessionSequence: seq,
+          timestamp: '2026-08-05T00:00:00Z',
+          runId: 'root',
+          rootRunId: 'root',
+          sequence: seq - 1,
+          ...body,
+        }),
+      });
+    frame(2, 'run.started', { trigger: 'user' });
+    frame(3, 'message.text.started', { messageId: 'reply', role: 'assistant', messageScope: 'run' });
+
+    frame(4, 'message.text.delta', { messageId: 'reply', delta: 'Hel' });
+    frame(5, 'message.text.delta', { messageId: 'reply', delta: 'lo' });
+    await jest.advanceTimersByTimeAsync(20);
+    expect(client.getSnapshot().messages.at(-1)).toMatchObject({ text: 'Hello', pending: true });
+    frame(6, 'message.text.delta', { messageId: 'reply', delta: '!' });
+    frame(7, 'message.text.completed', { messageId: 'reply', text: 'Hello!' });
+    expect(client.getSnapshot().messages.at(-1)?.text).toBe('Hello!');
+  } finally {
+    unsubscribe();
+    jest.useRealTimers();
+  }
+});
+
 it('clears stale directory and unfinished bubble state for the completed root only', async () => {
   await client.refresh();
   await client.open({ ...client.getSnapshot().sessions[0]!, activeRootRunId: 'root', status: 'In progress' });
@@ -266,6 +340,13 @@ it('clears stale directory and unfinished bubble state for the completed root on
   expect(client.getSnapshot().messages.at(-1)?.time).toBe('2026-08-05T00:00:00Z');
   expect(client.getSnapshot().messages.at(-1)?.pending).toBe(false);
   expect(client.getSnapshot().sessions[0]?.activeRootRunId).toBeUndefined();
+  const directory = '/api/narad/v1/sessions?limit=200';
+  overrides[directory] = response({ sessions: [{ ...record, activeRootRunId: 'root' }], nextCursor: null });
+  await client.refresh();
+  expect(client.getSnapshot().sessions[0]?.activeRootRunId).toBeUndefined();
+  overrides[directory] = response({ sessions: [{ ...record, activeRootRunId: 'next' }], nextCursor: null });
+  await client.refresh();
+  expect(client.getSnapshot().sessions[0]?.activeRootRunId).toBe('next');
 });
 
 it('keeps a sent prompt until the matching journal echo even with repeated text', async () => {

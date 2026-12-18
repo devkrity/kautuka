@@ -46,6 +46,9 @@ export function mobileClient(): MobileClient {
     })).filter((item) => item.session === session);
   }
   let settings: Editor[] = [];
+  let knownAgents: Agent[] = [];
+  let workspaceCursor = 0;
+  let workspaceId = '';
   let extra: Editor[] = [];
   let selection = 0;
   let stopWorkspace: (() => void) | undefined;
@@ -103,6 +106,7 @@ export function mobileClient(): MobileClient {
   };
   function pause() {
     clearTimeout(poll);
+    clearTimeout(queueTimer);
     pollVersion++;
     clearTimeout(scheduled);
     stopWorkspace?.();
@@ -121,6 +125,9 @@ export function mobileClient(): MobileClient {
     sent.clear();
     account = undefined;
     settings = [];
+    knownAgents = [];
+    workspaceCursor = 0;
+    workspaceId = '';
     extra = [];
     selection++;
     state = empty(status);
@@ -152,8 +159,8 @@ export function mobileClient(): MobileClient {
   }
   let poll: ReturnType<typeof setTimeout> | undefined;
   let pollVersion = 0;
+  let queueTimer: ReturnType<typeof setTimeout> | undefined;
   async function queue(stream: Journal) {
-    clearTimeout(poll);
     const version = ++pollVersion;
     if (!foreground || stream !== journal || !account) return;
     try {
@@ -165,19 +172,52 @@ export function mobileClient(): MobileClient {
       if (error instanceof ApiError && error.status === 401) return unavailable(error);
       emit({ queueError: true });
     }
-    if (stream === journal && version === pollVersion && foreground && listeners.size)
-      poll = setTimeout(
-        () => {
-          void queue(stream);
-        },
-        state.queue?.messages.length ||
-          state.sessions.find((x) => x.id === stream.session.id)?.activeRootRunId
-          ? 1500
-          : 5000,
-      );
   }
-  function publish(stream: Journal) {
-    const sessions = state.sessions.map((item) =>
+  // Device and network decisions are outside Narad. Check only the inbox
+  // while idle. Chat, directory and queue updates arrive on their watches.
+  let checking = false;
+  async function checkInbox() {
+    if (!account || checking || syncing) return;
+    const owner = account,
+      generation = epoch,
+      period = backgroundEpoch;
+    checking = true;
+    try {
+      const decisions = await inbox(owner);
+      if (generation !== epoch || owner !== account || period !== backgroundEpoch || syncing) return;
+      recovered();
+      if (
+        state.inboxAvailable &&
+        decisions.some((item) => !state.decisions.some((old) => old.id === item.id && old.kind === item.kind))
+      )
+        alertEvent('review');
+      if (!state.inboxAvailable || JSON.stringify(state.decisions) !== JSON.stringify(decisions))
+        emit({ decisions, inboxAvailable: true });
+    } catch (error) {
+      if (generation !== epoch || period !== backgroundEpoch) return;
+      if (!foreground) await checkBackgroundFailure(error, generation, period);
+      else if (error instanceof ApiError && error.status === 401) unavailable(error);
+      else emit({ inboxAvailable: false });
+    } finally {
+      checking = false;
+    }
+  }
+  function idleChecks() {
+    if (!foreground || !listeners.size || !account) return;
+    clearTimeout(poll);
+    poll = setTimeout(() => {
+      void checkInbox().finally(idleChecks);
+    }, 30000);
+  }
+  function queueChanged(stream: Journal) {
+    clearTimeout(queueTimer);
+    queueTimer = setTimeout(() => {
+      if (stream === journal) void queue(stream);
+    }, 120);
+  }
+  function reconcileRuns(records: Session[], stream?: Journal) {
+    if (!stream || !stream.ended.size) return records;
+    return records.map((item) =>
       item.id === stream.session.id && item.activeRootRunId && stream.ended.has(item.activeRootRunId)
         ? {
             ...item,
@@ -186,6 +226,9 @@ export function mobileClient(): MobileClient {
           }
         : item,
     );
+  }
+  function publish(stream: Journal) {
+    const sessions = reconcileRuns(state.sessions, stream);
     const messages = stream.messages();
     emit({ sessions, messages, outgoing: outgoing(stream.session.id, messages) });
   }
@@ -196,7 +239,11 @@ export function mobileClient(): MobileClient {
       () => {
         if (stream === journal) publish(stream);
       },
-      () => schedule(1000),
+      () => {
+        if (stream !== journal) return;
+        queueChanged(stream);
+        schedule(250);
+      },
     );
   }
   async function sync(full: boolean) {
@@ -221,7 +268,9 @@ export function mobileClient(): MobileClient {
         };
       }
       const [{ agents }, decisions] = await Promise.all([
-        request<{ agents: Agent[] }>('/api/settings/agents'),
+        full || !knownAgents.length
+          ? request<{ agents: Agent[] }>('/api/settings/agents')
+          : Promise.resolve({ agents: knownAgents }),
         inbox(me).catch(missing('Inbox', [])),
       ]);
       const [sessions, options] = await Promise.all([
@@ -231,6 +280,7 @@ export function mobileClient(): MobileClient {
           : Promise.resolve(settings),
       ]);
       if (generation !== epoch) return;
+      knownAgents = agents;
       settings = options;
       // Retain identity for unchanged approvals, so a response to an old revision cannot win.
       const stable = decisions.map(
@@ -250,7 +300,7 @@ export function mobileClient(): MobileClient {
         agents: agents
           .filter((a) => a.enabled !== false)
           .map(({ id, name, persona }) => ({ id, name, ...agentIdentity(persona) })),
-        sessions,
+        sessions: reconcileRuns(sessions, journal),
         decisions: stable,
         inboxAvailable: !sections.includes('Inbox'),
         settings: options.map((entry) => entry.item),
@@ -263,21 +313,13 @@ export function mobileClient(): MobileClient {
         journal = undefined;
         emit({ messages: [], activeSessionId: undefined, attachments: [], queuedFiles: [] });
       } else if (active) {
-        const root = sessions.find((item) => item.id === active.session.id)?.activeRootRunId;
-        const awaitingEcho = state.outgoing?.some(
-          (item) => !state.queue?.messages.some((q) => q.id === item.root),
-        );
-        if (full || awaitingEcho || (!root && state.messages.some((message) => message.pending)))
-          active.stop();
-        const [, attachments] = await Promise.all([
-          active.streaming ? Promise.resolve() : active.catchUp(),
-          loadFiles(active.session.id).catch(missing('files', [])),
-        ]);
-        if (generation !== epoch) return;
-        if (active === journal) {
-          emit({ attachments });
+        if (!active.streaming) {
+          follow(active);
           publish(active);
-          if (!active.streaming) follow(active);
+        } else if (full) queueChanged(active);
+        if (full) {
+          const attachments = await loadFiles(active.session.id).catch(missing('files', []));
+          if (generation === epoch && active === journal) emit({ attachments });
         }
       }
       if (generation !== epoch) return;
@@ -292,9 +334,28 @@ export function mobileClient(): MobileClient {
       });
       if (foreground && !stopWorkspace) {
         stopWorkspace = watch(
-          narad + '/workspace/watch',
+          narad + '/workspace/watch' + (workspaceCursor ? '?afterRevision=' + workspaceCursor : ''),
           (event) => {
-            if (classifyChange(event)) schedule();
+            if (!classifyChange(event)) return;
+            const update = event as {
+              type?: string;
+              sessionId?: string;
+              revision?: number;
+              workspaceId?: string;
+            };
+            if (update.workspaceId && typeof update.revision === 'number') {
+              if (
+                update.workspaceId === workspaceId &&
+                update.revision <= workspaceCursor &&
+                update.type !== 'workspace.revision'
+              )
+                return;
+              workspaceId = update.workspaceId;
+              workspaceCursor = update.revision;
+            }
+            if (journal && (!update.sessionId || update.sessionId === journal.session.id))
+              queueChanged(journal);
+            schedule(300);
           },
           () => {
             stopWorkspace = undefined;
@@ -302,7 +363,8 @@ export function mobileClient(): MobileClient {
           },
         );
       }
-      schedule(refreshPending ? 500 : 15000);
+      if (refreshPending) schedule();
+      idleChecks();
     } catch (error) {
       if (generation === epoch && period === backgroundEpoch) {
         if (foreground) unavailable(error);
@@ -348,27 +410,39 @@ export function mobileClient(): MobileClient {
     const generation = ++epoch;
     journal?.stop();
     const next = new Journal(session, (kind) => {
-      if (journal === next) alertEvent(kind);
+      if (journal !== next) return;
+      alertEvent(kind);
+      void loadFiles(session.id)
+        .then((attachments) => {
+          if (next === journal) emit({ attachments });
+        })
+        .catch(() => {});
     });
     try {
-      const [, attachments] = await Promise.all([next.catchUp(), loadFiles(session.id)]);
+      await next.catchUp();
       if (generation !== epoch) return;
       journal = next;
       const messages = next.messages();
       const sessions = [session, ...state.sessions.filter((item) => item.id !== session.id)];
       emit({
-        sessions,
+        sessions: reconcileRuns(sessions, next),
         activeSessionId: session.id,
         messages,
         outgoing: outgoing(session.id, messages),
         queue: undefined,
         queueError: false,
-        attachments,
+        attachments: [],
         queuedFiles: [],
         notice: undefined,
       });
       follow(next);
-      schedule();
+      void loadFiles(session.id)
+        .then((attachments) => {
+          if (next === journal) emit({ attachments });
+        })
+        .catch(() => {
+          if (next === journal) emit({ notice: 'Refresh to reload files.' });
+        });
     } catch {
       if (generation === epoch) {
         emit({ notice: 'Could not load this chat. Refresh to check whether it is available.' });
@@ -440,7 +514,7 @@ export function mobileClient(): MobileClient {
         }
       });
       const background = DeviceEventEmitter.addListener('KautukaBackground', () => {
-        if (!foreground && monitoring && account && !syncing) void sync(false);
+        if (!foreground && monitoring && account && !syncing) void checkInbox();
       });
       return () => {
         background.remove();
@@ -526,7 +600,6 @@ export function mobileClient(): MobileClient {
       retry = undefined;
       emit({ queuedFiles: [], notice: undefined, outgoing: outgoing(session.id, state.messages) });
       if (journal) void queue(journal);
-      schedule();
     },
     async removeQueued(target) {
       const session = current();

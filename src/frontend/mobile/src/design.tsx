@@ -168,6 +168,7 @@ export function Row({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={title}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [s.row, s.item, pressed && s.pressed, disabled && s.disabled]}

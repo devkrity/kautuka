@@ -102,6 +102,19 @@ const tap = (label: string) => act(async () => field(label).onPress());
 const set = (label: string, value: string) => act(() => field(label).onChangeText(value));
 const show = (patch: Partial<Snapshot>) => act(() => update(patch));
 
+it('keeps shared text local until the user chooses an agent and sends', async () => {
+  NativeModules.Kautuka.takeAsk = jest.fn().mockResolvedValueOnce('Review this draft');
+  jest.mocked(client.create).mockImplementationOnce(async () => update({ activeSessionId: session.id }));
+  await act(async () =>
+    update({ status: 'online', agents: [{ id: session.agentId, name: 'Planner' }], sessions: [session] }),
+  );
+  expect(visibleText()).toContain('Ask Kautuka');
+  expect(client.create).not.toHaveBeenCalled();
+  await tap('Planner');
+  expect(field('Message').value).toBe('Review this draft');
+  expect(client.send).not.toHaveBeenCalled();
+});
+
 it('follows appearance changes and stores the chosen phone theme', async () => {
   const appearance = jest.mocked(useColorScheme).mockReturnValue('light');
   const phone = NativeModules.Kautuka;
