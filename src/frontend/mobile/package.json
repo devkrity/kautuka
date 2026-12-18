@@ -1,12 +1,13 @@
 {
   "name": "kautuka-mobile",
-  "version": "0.0.2",
+  "version": "0.0.5",
   "private": true,
   "scripts": {
     "android": "react-native run-android",
     "start": "react-native start",
     "type-check": "tsc --noEmit",
     "test": "jest",
+    "lint": "eslint --ext .ts --ext .tsx src",
     "postinstall": "node patch-narad.mjs"
   },
   "dependencies": {

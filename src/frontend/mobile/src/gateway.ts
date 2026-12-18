@@ -52,6 +52,20 @@ export type Agent = {
   scope: string;
   revision: number;
   systemPrompt?: string;
+  persona?: {
+    style: string;
+    tone: string;
+    verbosity: string;
+    temperature: number;
+  };
+  skillAttachments?: { skillId: string; mode: string }[];
+  runtime?: {
+    maxRunDurationSeconds?: number | null;
+    hitlExpirySeconds?: number | null;
+    allowMultipleToolCalls?: boolean | null;
+    allowConcurrentInvocation?: boolean | null;
+    maxParallelTools?: number | null;
+  };
   mcpBindings?: { connectorId: string; context: string }[];
 };
 export type Device = {
@@ -119,7 +133,11 @@ type Access = {
   ownerCanApproveOwn?: boolean;
   waitingForAdmin?: boolean;
 };
-type AccessResponse = { requests: Access[]; revision: number; privileges?: { canApproveOwn: boolean } };
+type AccessResponse = {
+  requests: Access[];
+  revision: number;
+  privileges?: { canApproveOwn: boolean };
+};
 
 export async function inbox(me: Account): Promise<Decision[]> {
   const admin = me.role.toLowerCase() === 'admin';
@@ -180,8 +198,16 @@ export async function inbox(me: Account): Promise<Decision[]> {
       network: { scope, revision: network.revision },
       actions: canDecide
         ? [
-            { id: 'allow', label: 'Allow access', confirm: title + '\n' + detail },
-            { id: 'deny', label: 'Block access', confirm: title + '\n' + detail },
+            {
+              id: 'allow',
+              label: 'Allow access',
+              confirm: title + '\n' + detail,
+            },
+            {
+              id: 'deny',
+              label: 'Block access',
+              confirm: title + '\n' + detail,
+            },
           ]
         : [],
     });

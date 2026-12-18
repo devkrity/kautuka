@@ -22,13 +22,22 @@ export type Decision = {
   detail: string;
   kind: 'approval' | 'network' | 'workflow' | 'device';
   code?: string;
-  network?: { scope: 'agent' | 'connector' | 'system' | 'user'; revision: number };
+  network?: {
+    scope: 'agent' | 'connector' | 'system' | 'user';
+    revision: number;
+  };
   agentName?: string;
   expiresAt?: string;
-  actions: { id: string; label: string; confirm?: string; reasonRequired?: boolean }[];
+  actions: {
+    id: string;
+    label: string;
+    confirm?: string;
+    reasonRequired?: boolean;
+  }[];
 };
 
 export type SettingField = {
+  section?: 'Main' | 'Persona' | 'Runtime';
   id: string;
   label: string;
   type?: 'text' | 'secret' | 'number' | 'url';
@@ -40,6 +49,13 @@ export type SettingField = {
 
 export type Setting = {
   group?: string;
+  agent?: {
+    id: string;
+    revision: number;
+    skills: string[];
+    connectors: string[];
+    persona: boolean;
+  };
   fields?: SettingField[];
   id: string;
   title: string;

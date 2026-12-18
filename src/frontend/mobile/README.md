@@ -9,6 +9,7 @@ Use Node 22.11 or newer, Git, Go 1.27.5, Android Studio's JDK, Android SDK 37, B
 ```powershell
 npm ci
 npm run type-check
+npm run lint
 npm test -- --runInBand
 ../../mobiletransport/build-android.ps1
 Set-Location android
@@ -27,6 +28,16 @@ The mobile npm project applies the same journal replay patch as the browser. Bot
 - Test changing a helper, network access, a provider, a model and a connector. Confirm member limits and rejected writes on the server. Use disposable credentials.
 - Transfer a document from a local provider and one with unknown length. Compare downloaded bytes, cancel mid-transfer, try an oversized document and disconnect while the system picker is open. The phone caps transfers at 32 MiB including multipart overhead and Gateway can impose a smaller limit. Uploads use 32 KiB reads and cannot be automatically replayed. Downloads use an unlinked private temporary file until the full response arrives. Allow enough free storage for that file and the destination. The document picker can leave an empty file after a failed transfer.
 - Test on home Wi-Fi and cellular with all inbound router ports closed. Collect service health, Gateway audit evidence and Envoy decisions without recording keys or invitation payloads. Restore local-only operation after testing.
+
+## Upgrade checks
+
+Run `./gradlew.bat :app:assemblePreview :app:assembleRelease :app:lintRelease` in android. The release output is unsigned and must stay out of the preview folder. Keep the production signing key outside this repository. After signing, verify the intended signer independently before distribution. For an in-place upgrade from a previously trusted build, run the following from this directory.
+
+```powershell
+./verify-apk.ps1 -Apk ./android/app/build/outputs/apk/preview/app-preview.apk -PreviousApk $previousPreview
+```
+
+The check verifies signatures, signer continuity, increasing version code, package identity, manifest flags, bundled JS, both transport ABIs and APK alignment. For an independently signed production upgrade supply `-Variant release` and a trusted prior production APK. Never use a preview signer as the production baseline.
 
 ## Private emulator exercise
 

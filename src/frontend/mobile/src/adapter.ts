@@ -84,11 +84,11 @@ export function mobileClient(): MobileClient {
     const result = await request<{ assets: FileRecord[] }>(filePath(id));
     return result.assets.map(file);
   }
-  function follow(current: Journal) {
-    if (!foreground || current !== journal) return;
-    current.follow(
+  function follow(stream: Journal) {
+    if (!foreground || stream !== journal) return;
+    stream.follow(
       () => {
-        if (current === journal) emit({ messages: current.messages() });
+        if (stream === journal) emit({ messages: stream.messages() });
       },
       () => schedule(1000),
     );

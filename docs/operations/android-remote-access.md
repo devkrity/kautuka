@@ -2,6 +2,14 @@
 
 The feature is opt-in. Keep the local browser available during setup and recovery. Use a test installation and a dedicated tailnet until live relay and device checks have passed.
 
+## Chats and agent settings
+
+**Home** shows the latest four conversations. **Chats** groups conversations under each agent. Tap an agent name to collapse or expand the group, or tap the plus button beside an agent to start a chat with that agent. Search opens matching groups temporarily. Clearing the search restores your previous choices in the current app session.
+
+Open the settings button beside an editable agent or go to **More → Agents**. **Main** contains the name, model and instructions. **Persona** controls style, tone, verbosity and response variety. **Runtime** includes time limits and tool concurrency. Changes stay in the form while you switch sections. Save before leaving the editor or changing connector access. Each connector change requires separate confirmation.
+
+**Skills** lists attachments. Use the browser to change them or configure **Channels**. Remote access still follows the account's existing permissions.
+
 ## Owner setup
 
 ### Guided setup for an unused Tailscale network

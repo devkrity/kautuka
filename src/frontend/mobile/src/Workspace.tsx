@@ -26,6 +26,9 @@ export function Workspace(operations: Operations) {
   const [reading, setReading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [search, setSearch] = useState('');
+  const [editing, setEditing] = useState('');
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
+  const [searchFolded, setSearchFolded] = useState<Record<string, boolean>>({});
   const [group, setGroup] = useState('');
   const groups = [
     ...new Set(settings.map((entry) => entry.group).filter((value): value is string => !!value)),
@@ -37,7 +40,21 @@ export function Workspace(operations: Operations) {
       ? sessions.slice(0, 4)
       : sessions.filter((item) => (item.title + ' ' + item.agentName).toLowerCase().includes(query));
 
+  const buckets = new Map<string, { name: string; chats: Session[] }>();
+  if (tab === 'Chats') {
+    for (const agent of agents) buckets.set(agent.id, { name: agent.name, chats: [] });
+    for (const chat of visible) {
+      if (!buckets.has(chat.agentId)) buckets.set(chat.agentId, { name: chat.agentName, chats: [] });
+      buckets.get(chat.agentId)!.chats.push(chat);
+    }
+  }
+  const editor = settings.find((item) => item.agent?.id === editing && !!editing);
+  function editAgent(id: string) {
+    setEditing(id);
+    setGroup('Agents');
+  }
   function go(next: Tab) {
+    setEditing('');
     setGroup('');
     setTab(next);
     setCreating(false);
@@ -47,6 +64,10 @@ export function Workspace(operations: Operations) {
 
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (editing) {
+        setEditing('');
+        return true;
+      }
       if (reading || creating) {
         go('Chats');
         return true;
@@ -58,11 +79,12 @@ export function Workspace(operations: Operations) {
       return false;
     });
     return () => listener.remove();
-  }, [reading, creating, tab]);
+  }, [reading, creating, tab, editing]);
 
   function open(item: Session) {
     run(async () => {
       await client.open(item);
+      setFolded((old) => ({ ...old, [item.agentId]: false }));
       go('Chats');
       setReading(true);
     });
@@ -71,6 +93,7 @@ export function Workspace(operations: Operations) {
   function create(agentId: string) {
     run(async () => {
       await client.create(agentId);
+      setFolded((old) => ({ ...old, [agentId]: false }));
       go('Chats');
       setReading(true);
     });
@@ -122,13 +145,26 @@ export function Workspace(operations: Operations) {
           <ScrollView
             style={s.fill}
             keyboardShouldPersistTaps="handled"
-            key={creating ? 'create' : tab}
+            key={editing || (creating ? 'create' : tab)}
             contentContainerStyle={s.section}
             refreshControl={
               <RefreshControl refreshing={false} onRefresh={() => run(() => client.refresh())} />
             }
           >
-            {creating ? (
+            {editor ? (
+              <>
+                <Button
+                  label={tab === 'Chats' ? 'Back to chats' : 'Back to agents'}
+                  icon="back"
+                  tone="secondary"
+                  onPress={() => setEditing('')}
+                />
+                <Text style={s.hero} accessibilityRole="header">
+                  {editor.title}
+                </Text>
+                <Preference key={editor.id + '-' + editor.agent!.revision} item={editor} {...operations} />
+              </>
+            ) : creating ? (
               <>
                 <Text accessibilityRole="header" style={s.hero}>
                   Choose a helper
@@ -187,7 +223,10 @@ export function Workspace(operations: Operations) {
                     {sessions.length > 0 && (
                       <TextInput
                         value={search}
-                        onChangeText={setSearch}
+                        onChangeText={(value) => {
+                          setSearch(value);
+                          setSearchFolded({});
+                        }}
                         placeholder="Search chats or helpers"
                         accessibilityLabel="Search chats or helpers"
                         placeholderTextColor={c.muted}
@@ -199,7 +238,7 @@ export function Workspace(operations: Operations) {
                 {(tab === 'Home' || tab === 'Chats') && (
                   <View>
                     {tab === 'Home' && <Text style={s.heading}>Recent chats</Text>}
-                    {visible.length === 0 && (
+                    {visible.length === 0 && (tab === 'Home' || !!query || !agents.length) && (
                       <Text style={[s.small, ui.empty]}>
                         {query
                           ? 'No matching chats.'
@@ -210,15 +249,72 @@ export function Workspace(operations: Operations) {
                           : 'Your conversations will appear here.'}
                       </Text>
                     )}
-                    {visible.map((item) => (
-                      <Row
-                        key={item.id}
-                        title={item.title || 'Untitled chat'}
-                        detail={[item.agentName, item.status].filter(Boolean).join(' · ')}
-                        disabled={busy || !online}
-                        onPress={() => open(item)}
-                      />
-                    ))}
+                    {tab === 'Chats' &&
+                      Array.from(buckets, ([id, { name, chats }]) => {
+                        if (query && !chats.length) return null;
+                        const expanded = !(query ? searchFolded : folded)[id];
+                        const toggle = query ? setSearchFolded : setFolded;
+                        return (
+                          <View key={id} style={ui.agent}>
+                            <View style={s.row}>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={name + ' chats'}
+                                accessibilityState={{ expanded }}
+                                onPress={() => toggle((old) => ({ ...old, [id]: expanded }))}
+                                style={[s.row, s.fill, ui.agentHeader]}
+                              >
+                                <Icon name={expanded ? 'down' : 'next'} size={18} />
+                                <Text style={[s.strong, s.fill]}>{name}</Text>
+                                <Text style={s.small}>{chats.length}</Text>
+                              </Pressable>
+                              {settings.some((item) => item.agent?.id === id) && (
+                                <Button
+                                  compact
+                                  icon="settings"
+                                  tone="secondary"
+                                  label={'Settings for ' + name}
+                                  onPress={() => editAgent(id)}
+                                />
+                              )}
+                              {agents.some((agent) => agent.id === id) && (
+                                <Button
+                                  compact
+                                  icon="add"
+                                  tone="secondary"
+                                  label={'New chat with ' + name}
+                                  disabled={busy || !online}
+                                  onPress={() => create(id)}
+                                />
+                              )}
+                            </View>
+                            {expanded && (
+                              <View style={ui.children}>
+                                {!chats.length && <Text style={s.small}>No chats yet</Text>}
+                                {chats.map((item) => (
+                                  <Row
+                                    key={item.id}
+                                    title={item.title || 'Untitled chat'}
+                                    detail={item.status}
+                                    disabled={busy || !online}
+                                    onPress={() => open(item)}
+                                  />
+                                ))}
+                              </View>
+                            )}
+                          </View>
+                        );
+                      })}
+                    {tab === 'Home' &&
+                      visible.map((item) => (
+                        <Row
+                          key={item.id}
+                          title={item.title || 'Untitled chat'}
+                          detail={[item.agentName, item.status].filter(Boolean).join(' · ')}
+                          disabled={busy || !online}
+                          onPress={() => open(item)}
+                        />
+                      ))}
                     {tab === 'Home' && sessions.length > visible.length && (
                       <Button tone="secondary" label="All chats" onPress={() => go('Chats')} />
                     )}
@@ -258,7 +354,18 @@ export function Workspace(operations: Operations) {
                         {group === name &&
                           settings
                             .filter((item) => item.group === name)
-                            .map((item) => <Preference key={item.id} item={item} {...operations} />)}
+                            .map((item) =>
+                              item.agent ? (
+                                <Row
+                                  key={item.id}
+                                  title={item.title}
+                                  detail={item.detail}
+                                  onPress={() => editAgent(item.agent!.id)}
+                                />
+                              ) : (
+                                <Preference key={item.id} item={item} {...operations} />
+                              ),
+                            )}
                       </View>
                     ))}
                     {settings
@@ -301,10 +408,32 @@ export function Workspace(operations: Operations) {
 }
 
 const ui = StyleSheet.create({
+  agent: {
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+  },
+  agentHeader: { minHeight: 48 },
+  children: {
+    marginLeft: 9,
+    paddingLeft: 16,
+    borderLeftWidth: 2,
+    borderColor: c.border,
+    paddingVertical: 4,
+  },
   toolbar: { paddingHorizontal: 18, paddingTop: 12 },
   online: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.green },
-  banner: { paddingHorizontal: 16, paddingVertical: 8, backgroundColor: '#FFF1D9' },
-  attention: { backgroundColor: c.ink, borderColor: c.ink, gap: 16, padding: 20 },
+  banner: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    backgroundColor: '#FFF1D9',
+  },
+  attention: {
+    backgroundColor: c.ink,
+    borderColor: c.ink,
+    gap: 16,
+    padding: 20,
+  },
   bright: { color: c.white },
   empty: { paddingVertical: 12 },
   nav: {

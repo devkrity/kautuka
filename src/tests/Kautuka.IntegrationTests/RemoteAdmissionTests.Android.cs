@@ -58,12 +58,26 @@ public sealed partial class RemoteAdmissionTests
             web.MapGet("/api/auth/me", (HttpContext ctx, IGatewayAuthGuard guard) =>
                 guard.TryAuthorize(ctx, out var user) && user?.Id == "user-1"
                     ? Results.Ok(new { id = user.Id, username = user.Username, role = user.Role }) : Results.Unauthorized());
-            web.MapGet("/api/settings/agents", () => Results.Ok(new { agents = new[] { new { id = "agent-1", name = "Fixture helper", enabled = true } } }));
+            web.MapGet("/api/settings/agents", () => Results.Ok(new
+            {
+                agents = new[] { ("agent-1", "Planner"), ("agent-2", "Research") }.Select(pair => new
+                {
+                    id = pair.Item1,
+                    name = pair.Item2,
+                    enabled = true,
+                    scope = "user",
+                    ownerUserId = "user-1",
+                    revision = 1,
+                    modelId = "demo",
+                    systemPrompt = "Help me organize the week.",
+                    persona = new { style = "professional", tone = "friendly", verbosity = "normal", temperature = 0.5 },
+                }),
+            }));
             web.MapGet("/api/approvals/pending", () => Results.Ok(Array.Empty<string>()));
             web.MapGet("/api/network-access/requests", () => Results.Ok(new { requests = Array.Empty<string>(), revision = 1 }));
             web.MapGet("/api/sessions/{sessionId}/assets", () => Results.Ok(new { assets = Array.Empty<string>() }));
             web.MapGet("/api/connectors", () => Results.Ok(new { connectors = Array.Empty<string>() }));
-            web.MapGet("/api/settings/models", () => Results.Ok(new { models = Array.Empty<string>() }));
+            web.MapGet("/api/settings/models", () => Results.Ok(new { models = new[] { new { id = "demo", modelName = "Local model", providerId = "fixture" } } }));
             web.MapGet("/api/settings/providers", () => Results.Ok(new { providers = Array.Empty<string>() }));
             web.MapGet("/api/settings/provider-types", () => Results.Ok(new { providerTypes = Array.Empty<string>() }));
         });

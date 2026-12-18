@@ -4,12 +4,20 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { MobileClient, Snapshot } from './client';
 import { MobileApp } from './MobileApp';
 
-jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
+jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: 'SafeAreaView',
+}));
 
 let tree: ReactTestRenderer;
 let snapshot: Snapshot;
 let notify: () => void;
-const session = { id: '1', title: 'Trip', agentId: 'a', agentName: 'Planner', destinations: ['My Slack DM'] };
+const session = {
+  id: '1',
+  title: 'Trip',
+  agentId: 'a',
+  agentName: 'Planner',
+  destinations: ['My Slack DM'],
+};
 const decision = {
   id: 'd',
   kind: 'network' as const,
@@ -23,7 +31,14 @@ const settings = [
     title: 'Model',
     detail: 'Select a model',
     options: [{ id: 'save', label: 'Save' }],
-    fields: [{ id: 'secret', type: 'secret' as const, label: 'API key', required: true }],
+    fields: [
+      {
+        id: 'secret',
+        type: 'secret' as const,
+        label: 'API key',
+        required: true,
+      },
+    ],
   },
 ];
 const client: MobileClient = {
@@ -56,7 +71,14 @@ beforeEach(async () => {
     invitationReview: jest.fn().mockResolvedValue(null),
     dismissInvitation: jest.fn(),
   };
-  snapshot = { status: 'unpaired', agents: [], decisions: [], messages: [], sessions: [], settings: [] };
+  snapshot = {
+    status: 'unpaired',
+    agents: [],
+    decisions: [],
+    messages: [],
+    sessions: [],
+    settings: [],
+  };
   await act(async () => {
     tree = create(<MobileApp client={client} />);
   });
@@ -76,7 +98,12 @@ const tap = (label: string) => act(async () => field(label).onPress());
 const set = (label: string, value: string) => act(() => field(label).onChangeText(value));
 const show = (patch: Partial<Snapshot>) => act(() => update(patch));
 
-const review = { handle: 'review:private', peer: '100.71.42.3', ownerSignIn: true, remainingMs: 300000 };
+const review = {
+  handle: 'review:private',
+  peer: '100.71.42.3',
+  ownerSignIn: true,
+  remainingMs: 300000,
+};
 it('shows a cold-start invitation without connecting until the recipient confirms', async () => {
   // Native retains this reference through initial restore until dismissed or consumed.
   NativeModules.Kautuka.invitationReview.mockResolvedValue(review);
@@ -97,7 +124,10 @@ it('shows a cold-start invitation without connecting until the recipient confirm
 it('ignores replacement events and preserves typed input when a warm invitation is dismissed', async () => {
   await tap('Paste invitation');
   set('Invitation', 'private text');
-  NativeModules.Kautuka.invitationReview.mockResolvedValueOnce({ ...review, ownerSignIn: false });
+  NativeModules.Kautuka.invitationReview.mockResolvedValueOnce({
+    ...review,
+    ownerSignIn: false,
+  });
   await act(async () => {
     DeviceEventEmitter.emit('KautukaInvitation');
   });
@@ -170,11 +200,15 @@ it('accepts a scan and never logs a scanner exception in the screen', async () =
 });
 
 it('opens the selected conversation, discloses mirroring, sends and disables stale writes', async () => {
-  show({ status: 'online', sessions: [session], attachments: [{ id: 'x', name: 'receipt.pdf' }] });
+  show({
+    status: 'online',
+    sessions: [session],
+    attachments: [{ id: 'x', name: 'receipt.pdf' }],
+  });
   await tap('Chats');
   const row = tree.root.findAll(
     (node) =>
-      node.props.accessibilityRole === 'button' && !!node.props.onPress && !node.props.accessibilityLabel
+      node.props.accessibilityRole === 'button' && !!node.props.onPress && !node.props.accessibilityLabel,
   )[0]!;
   await act(async () => row.props.onPress());
   expect(client.open).toHaveBeenCalledWith(session);
@@ -216,7 +250,67 @@ it('masks credentials, requires confirmation and forgets the value after a succe
   await tap('Save');
   expect(client.configure).not.toHaveBeenCalled();
   await act(async () => alert.mock.calls[0]![2]![1]!.onPress!());
-  expect(client.configure).toHaveBeenCalledWith(settings[0], 'save', { secret: 'private-value' });
+  expect(client.configure).toHaveBeenCalledWith(settings[0], 'save', {
+    secret: 'private-value',
+  });
   await tap('Show options');
   expect(field('API key').value).toBe('');
+});
+
+it('keeps groups independent and restores them after search, refresh and navigation', async () => {
+  const agents = [
+    { id: 'a', name: 'Planner' },
+    { id: 'b', name: 'Research' },
+  ];
+  const sessions = [session, { ...session, id: '2', title: 'Notes', agentId: 'b', agentName: 'Research' }];
+  show({ status: 'online', agents, sessions });
+  await tap('Chats');
+  await tap('Planner chats');
+  expect(visibleText()).not.toContain('Trip');
+  expect(visibleText()).toContain('Notes');
+  set('Search chats or helpers', 'trip');
+  expect(visibleText()).toContain('Trip');
+  expect(visibleText()).not.toContain('Notes');
+  set('Search chats or helpers', '');
+  show({ sessions: [...sessions].reverse() });
+  await tap('Home');
+  await tap('Chats');
+  expect(field('Planner chats').accessibilityState.expanded).toBe(false);
+  await tap('New chat with Research');
+  expect(client.create).toHaveBeenCalledWith('b');
+});
+it('opens only the selected editable agent and retains changes across sections', async () => {
+  const agents = [
+    { id: 'a', name: 'Planner' },
+    { id: 'b', name: 'Other' },
+  ];
+  const item = {
+    id: 'agent-a',
+    title: 'Planner',
+    detail: 'Model',
+    group: 'Agents',
+    agent: { id: 'a', revision: 1, skills: ['Calendar'], connectors: [], persona: true },
+    fields: [
+      { id: 'name', label: 'Name', value: 'Planner' },
+      { id: 'tone', label: 'Tone', section: 'Persona' as const, value: 'Friendly' },
+    ],
+    options: [{ id: 'save', label: 'Save changes' }],
+  };
+  show({ status: 'online', agents, sessions: [session], settings: [item] });
+  await tap('Chats');
+  expect(tree.root.findAllByProps({ accessibilityLabel: 'Settings for Other' })).toHaveLength(0);
+  await tap('Settings for Planner');
+  set('Name', 'Planner 2');
+  await tap('Persona');
+  expect(field('Tone').value).toBe('Friendly');
+  await tap('Skills');
+  expect(visibleText()).toContain('Calendar');
+  await tap('Main');
+  expect(field('Name').value).toBe('Planner 2');
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  await tap('Save changes');
+  await act(async () => alert.mock.calls[0]![2]![1]!.onPress!());
+  expect(client.configure).toHaveBeenCalledWith(item, 'save', { name: 'Planner 2' });
+  await tap('Back to chats');
+  expect(visibleText()).toContain('Trip');
 });

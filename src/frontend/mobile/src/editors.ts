@@ -1,5 +1,5 @@
 import { Alert } from 'react-native';
-import type { Setting } from './client';
+import type { Setting, SettingField } from './client';
 import { ApiError, enc, native, request, type Account, type Agent, type Device } from './gateway';
 
 type Provider = { id: string; type: string; settings: Record<string, unknown> };
@@ -10,7 +10,12 @@ type ProviderType = {
   requiresBaseUrl: boolean;
   defaultBaseUrl?: string;
 };
-type Model = { id: string; modelName: string; providerId: string; settings: Record<string, unknown> };
+type Model = {
+  id: string;
+  modelName: string;
+  providerId: string;
+  settings: Record<string, unknown>;
+};
 type Connector = {
   id: string;
   name: string;
@@ -54,7 +59,10 @@ async function providerSave(body: Provider) {
     ),
   );
   if (!consent) throw new InputError('Provider settings were not saved.');
-  await request(route, { ...body, networkPermission: { destination, port, allowLan, revision } });
+  await request(route, {
+    ...body,
+    networkPermission: { destination, port, allowLan, revision },
+  });
 }
 
 async function addConnector(_: string, fields: Record<string, string>) {
@@ -95,6 +103,123 @@ async function addConnector(_: string, fields: Record<string, string>) {
   }
 }
 
+function agentFields(agent: Agent): SettingField[] {
+  const fields: SettingField[] = [];
+  const choices = (items: string[]) =>
+    items.map((id) => ({
+      id,
+      label: id.charAt(0).toUpperCase() + id.slice(1),
+    }));
+  const persona = agent.persona;
+  if (persona) {
+    for (const [id, label, options] of [
+      ['style', 'Style', ['professional', 'helper', 'analytical']],
+      ['tone', 'Tone', ['neutral', 'friendly', 'formal', 'assertive', 'empathetic']],
+      ['verbosity', 'Verbosity', ['concise', 'normal', 'detailed']],
+    ] as const) {
+      const value = persona[id];
+      fields.push({
+        id,
+        label,
+        value,
+        section: 'Persona',
+        choices: choices([...new Set([...options, ...(value ? [value] : [])])]),
+      });
+    }
+    fields.push({
+      id: 'temperature',
+      label: 'Response variety (0–1)',
+      section: 'Persona',
+      type: 'number',
+      value: String(persona.temperature),
+      required: true,
+    });
+  }
+  for (const [id, label] of [
+    ['maxRunDurationSeconds', 'Max run duration (seconds)'],
+    ['hitlExpirySeconds', 'HITL expiry (seconds)'],
+    ['maxParallelTools', 'Max parallel tools (1–64)'],
+  ] as const)
+    fields.push({
+      id,
+      label,
+      section: 'Runtime',
+      type: 'number',
+      value: String(agent.runtime?.[id] ?? ''),
+      placeholder: 'Inherit',
+    });
+  for (const [id, label] of [
+    ['allowMultipleToolCalls', 'Allow multiple tool calls'],
+    ['allowConcurrentInvocation', 'Allow concurrent invocation'],
+  ] as const)
+    fields.push({
+      id,
+      label,
+      section: 'Runtime',
+      choices: choices(['inherit', 'enabled', 'disabled']),
+      value: agent.runtime?.[id] == null ? 'inherit' : agent.runtime[id] ? 'enabled' : 'disabled',
+    });
+  return fields;
+}
+
+function agentChanges(agent: Agent, fields: Record<string, string>): Partial<Agent> {
+  const changes: Partial<Agent> = {};
+  if (fields.name !== undefined) {
+    if (!fields.name.trim()) throw new InputError('Enter an agent name.');
+    changes.name = fields.name.trim();
+  }
+  if (fields.model !== undefined) changes.modelId = fields.model;
+  if (fields.prompt !== undefined) changes.systemPrompt = fields.prompt;
+  if (
+    agent.persona &&
+    ['style', 'tone', 'verbosity', 'temperature'].some((key) => fields[key] !== undefined)
+  ) {
+    const temperature = Number(fields.temperature ?? agent.persona.temperature);
+    if (
+      fields.temperature?.trim() === '' ||
+      !Number.isFinite(temperature) ||
+      temperature < 0 ||
+      temperature > 1
+    )
+      throw new InputError('Response variety must be between 0 and 1.');
+    changes.persona = {
+      ...agent.persona,
+      temperature,
+      style: fields.style ?? agent.persona.style,
+      tone: fields.tone ?? agent.persona.tone,
+      verbosity: fields.verbosity ?? agent.persona.verbosity,
+    };
+  }
+  const runtime = { ...agent.runtime };
+  for (const key of ['maxRunDurationSeconds', 'hitlExpirySeconds', 'maxParallelTools'] as const) {
+    const raw = fields[key]?.trim();
+    if (raw === undefined || raw === String(runtime[key] ?? '')) continue;
+    if (
+      raw &&
+      (!/^\d+$/.test(raw) ||
+        Number(raw) > 2147483647 ||
+        (key === 'maxParallelTools' && (Number(raw) < 1 || Number(raw) > 64)))
+    )
+      throw new InputError(
+        key === 'maxParallelTools'
+          ? 'Enter 1 to 64 parallel tools, or leave blank to inherit.'
+          : 'Enter whole seconds, or leave blank to inherit.',
+      );
+    runtime[key] = raw ? Number(raw) : null;
+    changes.runtime = runtime;
+  }
+  for (const key of ['allowMultipleToolCalls', 'allowConcurrentInvocation'] as const) {
+    const value = fields[key];
+    if (value === undefined) continue;
+    const next = value === 'inherit' ? null : value === 'enabled';
+    if (next !== (runtime[key] ?? null)) {
+      runtime[key] = next;
+      changes.runtime = runtime;
+    }
+  }
+  return changes;
+}
+
 export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
   const admin = me.role.toLowerCase() === 'admin';
   const [{ models }, { connectors }, { devices }] = await Promise.all([
@@ -124,11 +249,21 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
       });
     result.push({
       item: {
-        group: 'Helpers',
+        group: 'Agents',
+        agent: {
+          id: agent.id,
+          revision: agent.revision,
+          persona: !!agent.persona,
+          connectors: bindings.map((b) => visible.find((v) => v.id === b.connectorId)?.name ?? b.connectorId),
+          skills: (agent.skillAttachments ?? []).map((skill) => skill.skillId + ' · ' + skill.mode),
+        },
         id: 'agent-' + agent.id,
         title: agent.name,
-        detail: agent.modelId + (agent.scope === 'system' ? ' · Shared helper' : ''),
+        detail:
+          (models.find((model) => model.id === agent.modelId)?.modelName ?? agent.modelId) +
+          (agent.scope === 'system' ? ' · Shared agent' : ''),
         fields: [
+          { id: 'name', label: 'Name', value: agent.name, required: true },
           {
             id: 'model',
             label: 'Model',
@@ -139,10 +274,19 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
               label: model.modelName + ' · ' + model.providerId,
             })),
           },
-          { id: 'prompt', label: 'Instructions', value: agent.systemPrompt ?? '' },
+          {
+            id: 'prompt',
+            label: 'Instructions',
+            value: agent.systemPrompt ?? '',
+          },
+          ...agentFields(agent),
         ],
         options: [
-          { id: 'save', label: 'Save model and instructions', confirm: 'Update ' + agent.name + '?' },
+          {
+            id: 'save',
+            label: 'Save changes',
+            confirm: 'Update ' + agent.name + '?',
+          },
           ...options,
         ],
       },
@@ -150,9 +294,9 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         const { agents: latest } = await request<{ agents: Agent[] }>('/api/settings/agents');
         const current = latest.find((a) => a.id === agent.id);
         if (!current || current.revision !== agent.revision)
-          throw new InputError('The helper changed. Refresh and check its settings again.');
+          throw new InputError('The agent changed. Refresh and check its settings again.');
         let changes: Partial<Agent>;
-        if (option === 'save') changes = { modelId: fields.model, systemPrompt: fields.prompt };
+        if (option === 'save') changes = agentChanges(current, fields);
         else {
           const connectorId = option.slice('connector:'.length);
           const bound = bindings.some((b) => b.connectorId === connectorId);
@@ -162,8 +306,9 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
               : [...bindings, { connectorId, context: 'OwnContext' }],
           };
         }
-        const { id, scope, enabled, ownerUserId, revision, ...configuration } = current;
-        await request('/api/settings/agents/' + enc(id), { ...configuration, ...changes }, 'PUT');
+        const configuration: Record<string, unknown> = { ...current, ...changes };
+        for (const key of ['id', 'scope', 'enabled', 'ownerUserId', 'revision']) delete configuration[key];
+        await request('/api/settings/agents/' + enc(current.id), configuration, 'PUT');
       },
     });
   }
@@ -200,7 +345,11 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         title: connector.name,
         detail: connector.enabled ? 'On for your account' : 'Off for your account',
         options: [
-          { id: 'toggle', label: action, confirm: action + ' ' + connector.name + ' for your account?' },
+          {
+            id: 'toggle',
+            label: action,
+            confirm: action + ' ' + connector.name + ' for your account?',
+          },
         ],
       },
       save: async () => {
@@ -249,12 +398,21 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
           id: 'type',
           label: 'Provider type',
           required: true,
-          choices: providerTypes.map((p) => ({ id: p.type, label: p.friendlyName })),
+          choices: providerTypes.map((p) => ({
+            id: p.type,
+            label: p.friendlyName,
+          })),
         },
         { id: 'address', label: 'Base address (if required)', type: 'url' },
         { id: 'key', label: 'API key (if required)', type: 'secret' },
       ],
-      options: [{ id: 'add', label: 'Save provider', confirm: 'Add this provider for everyone?' }],
+      options: [
+        {
+          id: 'add',
+          label: 'Save provider',
+          confirm: 'Add this provider for everyone?',
+        },
+      ],
     },
     save: async (_, fields) => {
       const type = providerTypes.find((p) => p.type === fields.type);
@@ -284,7 +442,14 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         id: 'provider-' + id,
         title: id,
         detail: [type, settings.base_url].filter(Boolean).join(' · '),
-        fields: [{ id: 'api_key', label: 'New API key', type: 'secret', required: true }],
+        fields: [
+          {
+            id: 'api_key',
+            label: 'New API key',
+            type: 'secret',
+            required: true,
+          },
+        ],
         options: [
           {
             id: 'replace',
@@ -295,7 +460,11 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
       },
       save: async (_, fields) => {
         if (!fields.api_key?.trim()) throw new Error('Missing credential');
-        await providerSave({ id, type, settings: { ...settings, api_key: fields.api_key.trim() } });
+        await providerSave({
+          id,
+          type,
+          settings: { ...settings, api_key: fields.api_key.trim() },
+        });
       },
     });
   }
@@ -333,7 +502,14 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         id: 'model-' + model.id,
         title: model.id,
         detail: model.providerId + ' · ' + model.modelName,
-        fields: [{ id: 'modelName', label: 'Model name', value: model.modelName, required: true }],
+        fields: [
+          {
+            id: 'modelName',
+            label: 'Model name',
+            value: model.modelName,
+            required: true,
+          },
+        ],
         options: [
           {
             id: 'save',

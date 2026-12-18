@@ -30,7 +30,12 @@ const record = {
   availability: 'available',
   updatedAt: '2026-08-05T00:00:00Z',
 };
-const me = { id: 'owner', username: 'Sam', role: 'user', canImportConnectors: true };
+const me = {
+  id: 'owner',
+  username: 'Sam',
+  role: 'user',
+  canImportConnectors: true,
+};
 const agent = {
   id: 'helper',
   name: 'Assistant',
@@ -43,7 +48,13 @@ const agent = {
   mcpBindings: [],
   approvalConfig: { timeoutSeconds: 100 },
 };
-const invited = { id: 'phone', label: 'Android', code: '432876', userId: 'owner', status: 'pending' };
+const invited = {
+  id: 'phone',
+  label: 'Android',
+  code: '432876',
+  userId: 'owner',
+  status: 'pending',
+};
 const pending = {
   id: 'example',
   userId: me.id,
@@ -64,7 +75,10 @@ const authority = (seq: number) => ({
   messageScope: 'run',
   content: 'Message ' + seq,
 });
-const response = (data: unknown, status = 200) => ({ status, body: JSON.stringify(data) });
+const response = (data: unknown, status = 200) => ({
+  status,
+  body: JSON.stringify(data),
+});
 let client: ReturnType<typeof mobileClient>;
 let unsubscribe: () => void;
 let overrides: Record<string, ReturnType<typeof response>>;
@@ -77,9 +91,15 @@ beforeEach(() => {
   overrides = {
     '/api/auth/me': response(me),
     '/api/settings/agents': response({ agents: [agent] }),
-    '/api/narad/v1/sessions?limit=200': response({ sessions: [record], nextCursor: null }),
+    '/api/narad/v1/sessions?limit=200': response({
+      sessions: [record],
+      nextCursor: null,
+    }),
     '/api/approvals/pending': response([]),
-    '/api/network-access/requests': response({ revision: 17, requests: [pending] }),
+    '/api/network-access/requests': response({
+      revision: 17,
+      requests: [pending],
+    }),
     '/api/remote/devices': response({
       devices: [invited, { ...invited, userId: 'other', id: 'other-phone' }],
     }),
@@ -110,7 +130,10 @@ it('resumes an authenticated device, replays Narad and applies live frames once'
   const stream = wire.watch.mock.calls.find(([path]) => path.includes('/stream?'))!;
   expect(stream[0]).toContain('afterSessionSequence=1');
   for (const seq of [2, 2])
-    DeviceEventEmitter.emit('KautukaEvent', { streamId: stream[1], data: JSON.stringify(authority(seq)) });
+    DeviceEventEmitter.emit('KautukaEvent', {
+      streamId: stream[1],
+      data: JSON.stringify(authority(seq)),
+    });
   expect(client.getSnapshot().messages.map((m) => m.text)).toEqual(['Message 1', 'Message 2']);
   overrides['/api/auth/me'] = response({}, 401);
   await client.refresh();
@@ -129,7 +152,10 @@ it('preserves a session creation intent across failed acknowledgements and keeps
   const attempts = wire.request.mock.calls.filter(([, route]) => route === path);
   expect(attempts).toHaveLength(2);
   expect(attempts[0]).toEqual(attempts[1]);
-  expect(JSON.parse(attempts[0]![2])).toEqual({ agentId: 'helper', requestId: expect.any(String) });
+  expect(JSON.parse(attempts[0]![2])).toEqual({
+    agentId: 'helper',
+    requestId: expect.any(String),
+  });
   expect(client.getSnapshot().sessions.map((item) => item.destinations)).toEqual([['Slack']]);
 });
 
@@ -164,7 +190,10 @@ it('requires manual disconnect before replacing a paused or revoked identity', a
   wire.restore.mockResolvedValue(false);
   wire.pair.mockResolvedValue('021455');
   await client.pair('new');
-  expect(client.getSnapshot()).toMatchObject({ status: 'confirm', pairingCode: '021455' });
+  expect(client.getSnapshot()).toMatchObject({
+    status: 'confirm',
+    pairingCode: '021455',
+  });
   await client.confirm();
   expect(client.getSnapshot().status).toBe('confirm');
   overrides['/api/auth/me'] = response(me);
@@ -193,23 +222,34 @@ it('allows a member to check their own phone and preserves network decision revi
 
 it('checks agent revision before saving and preserves other settings', async () => {
   await client.refresh();
-  const item = client.getSnapshot().settings.find((entry) => entry.group === 'Helpers')!;
-  overrides['/api/settings/agents'] = response({ agents: [{ ...agent, revision: 4 }] });
+  const item = client.getSnapshot().settings.find((entry) => entry.group === 'Agents')!;
+  overrides['/api/settings/agents'] = response({
+    agents: [{ ...agent, revision: 4 }],
+  });
   await expect(client.configure(item, 'save', { model: 'model', prompt: 'Changed' })).rejects.toThrow();
   expect(wire.request.mock.calls.some(([method]) => method === 'PUT')).toBe(false);
   overrides['/api/settings/agents'] = response({ agents: [agent] });
   await client.configure(item, 'save', { model: 'model', prompt: 'Changed' });
   const put = wire.request.mock.calls.find(([method]) => method === 'PUT')!;
-  expect(JSON.parse(put[2])).toMatchObject({ systemPrompt: 'Changed', approvalConfig: agent.approvalConfig });
+  expect(JSON.parse(put[2])).toMatchObject({
+    systemPrompt: 'Changed',
+    approvalConfig: agent.approvalConfig,
+  });
 });
 
 it('limits secret transfer to the draft and drops failed connector drafts', async () => {
   await client.refresh();
   const item = client.getSnapshot().settings.find((entry) => entry.id === 'new-connector')!;
-  overrides['/api/credentials/connector-drafts'] = response({ draftId: 'draft' });
+  overrides['/api/credentials/connector-drafts'] = response({
+    draftId: 'draft',
+  });
   overrides['/api/connectors/drafts/draft/test'] = response({ success: false });
   await expect(
-    client.configure(item, 'save', { name: 'Search', url: 'https://example.org/mcp', token: 'secret-value' }),
+    client.configure(item, 'save', {
+      name: 'Search',
+      url: 'https://example.org/mcp',
+      token: 'secret-value',
+    }),
   ).rejects.toThrow();
   expect(
     wire.request.mock.calls.filter(([, , body]) => body.includes('secret-value')).map(([, path]) => path),
@@ -222,6 +262,32 @@ it('restores the pending confirmation number without claiming a second time', as
   wire.pendingCode.mockResolvedValueOnce('023450');
   const app = mobileClient();
   await app.refresh();
-  expect(app.getSnapshot()).toMatchObject({ status: 'confirm', pairingCode: '023450' });
+  expect(app.getSnapshot()).toMatchObject({
+    status: 'confirm',
+    pairingCode: '023450',
+  });
   expect(wire.pair).not.toHaveBeenCalled();
+});
+
+it('validates runtime limits and preserves unrelated persona and runtime options', async () => {
+  const persona = { tone: 'neutral', style: 'helper', temperature: 0.4, verbosity: 'normal', icon: 'star' };
+  overrides['/api/settings/agents'] = response({
+    agents: [{ ...agent, persona, runtime: { hitlExpiryAction: 'abort', maxParallelTools: 3 } }],
+  });
+  await client.refresh();
+  const item = client.getSnapshot().settings.find((entry) => entry.group === 'Agents')!;
+  await expect(client.configure(item, 'save', { maxParallelTools: '65' })).rejects.toThrow();
+  await expect(client.configure(item, 'save', { temperature: '2' })).rejects.toThrow();
+  expect(wire.request.mock.calls.some(([method]) => method === 'PUT')).toBe(false);
+  await client.configure(item, 'save', {
+    tone: 'formal',
+    maxParallelTools: '',
+    allowMultipleToolCalls: 'disabled',
+  });
+  const put = wire.request.mock.calls.find(([method]) => method === 'PUT')!;
+  expect(JSON.parse(put[2])).toMatchObject({
+    persona: { ...persona, tone: 'formal' },
+    runtime: { hitlExpiryAction: 'abort', maxParallelTools: null, allowMultipleToolCalls: false },
+    approvalConfig: agent.approvalConfig,
+  });
 });

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { Decision, Setting } from './client';
 import type { Operations } from './Pairing';
 import { Button, c, s } from './design';
@@ -94,7 +94,20 @@ export function Review({ item, client, snapshot, busy, run }: Operations & { ite
 export function Preference({ item, client, snapshot, busy, run }: Operations & { item: Setting }) {
   const [expanded, setExpanded] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
+  const [section, setSection] = useState('Main');
+  const agent = item.agent;
+  const editing = !!agent || expanded;
   const fields = item.fields ?? [];
+  const options = !agent
+    ? item.options
+    : item.options.filter((option) =>
+        section === 'Connectors'
+          ? option.id.startsWith('connector:')
+          : option.id === 'save' && ['Main', 'Persona', 'Runtime'].includes(section),
+      );
+  const dirty = fields.some(
+    (field) => values[field.id] !== undefined && values[field.id] !== (field.value ?? ''),
+  );
   const read = (field: (typeof fields)[number]) =>
     values[field.id] ?? (field.type === 'secret' ? '' : field.value ?? '');
   const invalid = fields.some((field) => field.required && !read(field).trim());
@@ -104,59 +117,134 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
   }
   return (
     <View style={s.card}>
-      <Text style={s.strong}>{item.title}</Text>
+      {!agent && <Text style={s.strong}>{item.title}</Text>}
       {!!item.detail && <Text style={s.small}>{item.detail}</Text>}
-      {item.options.length > 0 && (
+      {agent && (
+        <>
+          <View style={ui.sections} accessibilityRole="tablist">
+            {['Main', 'Persona', 'Connectors', 'Skills', 'Runtime', 'Channels'].map((name) => (
+              <Pressable
+                key={name}
+                accessibilityLabel={name}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: section === name }}
+                onPress={() => setSection(name)}
+                style={[ui.section, section === name && ui.selected]}
+              >
+                <Text style={[s.strong, section === name && ui.selectedText]}>{name}</Text>
+              </Pressable>
+            ))}
+          </View>
+          {section === 'Persona' && !agent.persona && (
+            <Text style={s.body}>Open Persona on your computer to set up a profile.</Text>
+          )}
+          {section === 'Runtime' && (
+            <Text style={s.small}>
+              Leave numbers blank to inherit defaults. A zero duration means no time limit. HITL expiry
+              controls how long a request waits for human review.
+            </Text>
+          )}
+          {section === 'Skills' && (
+            <>
+              <Text style={s.strong}>Attached skills</Text>
+              {agent.skills.length ? (
+                agent.skills.map((name, i) => (
+                  <Text style={s.body} key={i}>
+                    {name}
+                  </Text>
+                ))
+              ) : (
+                <Text style={s.body}>No skills attached.</Text>
+              )}
+              <Text style={s.small}>Manage skill attachments in the browser.</Text>
+            </>
+          )}
+          {section === 'Channels' && (
+            <Text style={s.body}>
+              Open this agent in the browser and choose Channels to manage Telegram and Slack connections.
+            </Text>
+          )}
+          {section === 'Connectors' && (
+            <>
+              <Text style={s.strong}>Allowed connectors</Text>
+              <Text style={s.body}>{agent.connectors.join(', ') || 'No connectors allowed.'}</Text>
+              {dirty && (
+                <Text style={s.small}>Save your changes on Main before changing connector access.</Text>
+              )}
+            </>
+          )}
+        </>
+      )}
+      {!agent && item.options.length > 0 && (
         <Button
           tone="secondary"
           label={expanded ? 'Close options' : 'Show options'}
           onPress={() => (expanded ? close() : setExpanded(true))}
         />
       )}
-      {expanded &&
-        fields.map((field) => (
-          <View key={field.id}>
-            <Text style={s.small}>
-              {field.label}
-              {field.required && ' *'}
-            </Text>
-            {field.choices ? (
-              field.choices.map((choice) => (
-                <Button
-                  key={choice.id}
-                  label={(choice.id === read(field) ? '✓ ' : '') + choice.label}
-                  tone={choice.id === read(field) ? 'primary' : 'secondary'}
-                  onPress={() => setValues((previous) => ({ ...previous, [field.id]: choice.id }))}
-                  disabled={busy}
+      {editing &&
+        fields
+          .filter((field) => !agent || (field.section ?? 'Main') === section)
+          .map((field) => (
+            <View key={field.id}>
+              <Text style={s.small}>
+                {field.label}
+                {field.required && ' *'}
+              </Text>
+              {field.choices ? (
+                <View style={ui.sections}>
+                  {field.choices.map((choice) => (
+                    <Button
+                      key={choice.id}
+                      label={(choice.id === read(field) ? '✓ ' : '') + choice.label}
+                      tone={choice.id === read(field) ? 'primary' : 'secondary'}
+                      onPress={() =>
+                        setValues((previous) => ({
+                          ...previous,
+                          [field.id]: choice.id,
+                        }))
+                      }
+                      disabled={busy}
+                    />
+                  ))}
+                </View>
+              ) : (
+                <TextInput
+                  accessibilityLabel={field.label}
+                  multiline={field.id === 'prompt'}
+                  editable={!busy}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType={
+                    field.type === 'number' ? 'decimal-pad' : field.type === 'url' ? 'url' : 'default'
+                  }
+                  secureTextEntry={field.type === 'secret'}
+                  autoComplete="off"
+                  importantForAutofill="no"
+                  value={read(field)}
+                  placeholder={field.placeholder}
+                  placeholderTextColor={c.muted}
+                  style={[s.input, field.id === 'prompt' && ui.instructions]}
+                  onChangeText={(value) =>
+                    setValues((previous) => ({
+                      ...previous,
+                      [field.id]: value,
+                    }))
+                  }
                 />
-              ))
-            ) : (
-              <TextInput
-                accessibilityLabel={field.label}
-                multiline={field.id === 'prompt'}
-                editable={!busy}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType={
-                  field.type === 'number' ? 'decimal-pad' : field.type === 'url' ? 'url' : 'default'
-                }
-                secureTextEntry={field.type === 'secret'}
-                autoComplete="off"
-                importantForAutofill="no"
-                value={read(field)}
-                placeholder={field.placeholder}
-                placeholderTextColor={c.muted}
-                style={s.input}
-                onChangeText={(value) => setValues((previous) => ({ ...previous, [field.id]: value }))}
-              />
-            )}
-          </View>
-        ))}
-      {expanded &&
-        item.options.map((option) => (
+              )}
+            </View>
+          ))}
+      {editing &&
+        options.map((option) => (
           <Button
             key={option.id}
-            disabled={invalid || busy || snapshot.status !== 'online'}
+            disabled={
+              invalid ||
+              busy ||
+              snapshot.status !== 'online' ||
+              (!!agent && (option.id === 'save' ? !dirty : dirty))
+            }
             label={option.label}
             onPress={() =>
               confirm(option.label, option.confirm ?? item.title, () =>
@@ -167,7 +255,11 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
                     return;
                   }
                   const input = fields.length
-                    ? Object.fromEntries(fields.map((field) => [field.id, read(field)]))
+                    ? Object.fromEntries(
+                        fields
+                          .filter((field) => !agent || values[field.id] !== undefined)
+                          .map((field) => [field.id, read(field)]),
+                      )
                     : undefined;
                   await client.configure(item, option.id, input);
                   close();
@@ -179,6 +271,20 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
     </View>
   );
 }
+
+const ui = StyleSheet.create({
+  sections: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  section: {
+    paddingHorizontal: 12,
+    minHeight: 44,
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: c.wash,
+  },
+  selected: { backgroundColor: c.blue },
+  selectedText: { color: c.white },
+  instructions: { minHeight: 128, textAlignVertical: 'top' },
+});
 
 export function Disconnect({ client, busy, run }: Operations) {
   return (

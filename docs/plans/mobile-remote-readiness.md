@@ -19,6 +19,8 @@ An owner can enable private Android access from the local browser on a signed ap
 
 ## Live acceptance still required
 
+The owner confirmed a real Android connection after invitation and separate approval through the development bridge. The Android 0.0.5 emulator fixture also exercised agent folding, agent settings, opening a Narad thread, force-stop and restart, background and resume, and revocation during an open chat. Gateway rejected the revoked phone and the thread disappeared. These checks used a disposable registry and synthetic settings. Physical device network switching and signed appliance acceptance remain open.
+
 The development bridge completed a live trial on an empty reused network with the exact Kautuka policy. Gateway setup created a restricted client, issued a server key and discovered the registered server through the Envoy test route. The temporary token returned HTTP 401 after revocation. The client also issued a test phone key, successfully revoked it and received an empty active-key inventory. The Linux trial used an isolated credential store. It did not exercise default-policy replacement, the signed appliance supervisor, automatic phone deletion or a physical phone claim.
 
 - [ ] Install a signed six-role test release in a disposable Linux appliance. Verify default-off behavior, denied egress, explicit owner approval for the API, relay startup and restart. Record release digest and redacted authorization decisions.
