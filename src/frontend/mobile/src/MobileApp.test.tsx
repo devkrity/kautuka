@@ -220,6 +220,34 @@ it('opens the selected conversation, discloses mirroring, sends and disables sta
   set('Message', 'Hello');
   await tap('Send message');
   expect(client.send).toHaveBeenCalledWith('Hello');
+  const text = '## Summary\n\n**Ready**\n\n```js\nfoo()\n```';
+  NativeModules.Kautuka.copyText = jest.fn();
+  show({
+    sessions: [{ ...session, activeRootRunId: 'run' }],
+    messages: [{ id: 'reply', role: 'assistant', text }],
+    queue: { messages: [{ id: 'q', content: 'Waiting' }], throughOrder: 1 },
+    entries: [{ sequence: 1, type: 'run.started', time: '2026-12-18T00:00:00Z' }],
+  });
+  expect(visibleText()).toContain('Summary');
+  expect(visibleText()).toContain('Waiting');
+  await tap('Copy response');
+  await tap('Copy code');
+  expect(NativeModules.Kautuka.copyText.mock.calls).toEqual([[text], ['foo()']]);
+  await tap('Journal');
+  expect(visibleText()).toContain('run.started');
+  await tap('Chat');
+  let finish!: () => void;
+  jest.mocked(client.send).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  set('Message', 'Next');
+  await tap('Send message');
+  expect(visibleText()).toContain('Sending…');
+  await act(async () => finish());
+  expect(visibleText()).not.toContain('Sending…');
   set('Message', 'Unsent draft');
   show({ status: 'offline' });
   expect(field('Send message').disabled).toBe(true);

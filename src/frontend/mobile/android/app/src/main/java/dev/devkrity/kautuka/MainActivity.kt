@@ -1,6 +1,13 @@
 package dev.devkrity.kautuka
 
+import android.app.Dialog
 import android.content.Intent
+import android.view.WindowManager
+import android.widget.Button
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import com.facebook.react.bridge.Promise
 import android.widget.Toast
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -8,12 +15,106 @@ import com.facebook.react.defaults.DefaultReactActivityDelegate
 
 class MainActivity : ReactActivity() {
 
+  private val preferences by lazy { getSharedPreferences("privacy", MODE_PRIVATE) }
+  private var shield: Dialog? = null
+  private var prompting = false
+  private var changing: Promise? = null
+  private var visible = false
+  private val methods = BiometricManager.Authenticators.BIOMETRIC_WEAK or
+      BiometricManager.Authenticators.DEVICE_CREDENTIAL
+
+  override fun onStart() {
+    super.onStart()
+    visible = true
+    if (preferences.getBoolean("lock", false)) {
+      cover()
+      authenticate()
+    }
+  }
+
+  override fun onStop() {
+    visible = false
+    if (preferences.getBoolean("lock", false)) cover()
+    super.onStop()
+  }
+
+  override fun onDestroy() {
+    shield?.dismiss()
+    shield = null
+    changing?.resolve(false)
+    changing = null
+    super.onDestroy()
+  }
+
+  private fun cover() {
+    if (shield != null || isFinishing || isDestroyed) return
+    shield = Dialog(this, android.R.style.Theme_Material_Light_NoActionBar_Fullscreen).apply {
+      window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      setCancelable(false)
+      setContentView(Button(this@MainActivity).apply {
+        text = "Unlock Kautuka"
+        filterTouchesWhenObscured = true
+        setOnClickListener { authenticate() }
+      })
+      show()
+    }
+  }
+
+  fun changeLock(promise: Promise) {
+    if (!visible || prompting || shield != null ||
+        BiometricManager.from(this).canAuthenticate(methods) != BiometricManager.BIOMETRIC_SUCCESS) {
+      promise.resolve(false)
+      return
+    }
+    changing = promise
+    authenticate()
+  }
+
+  private fun authenticate() {
+    if (prompting || !visible) return
+    prompting = true
+    val callback = object : BiometricPrompt.AuthenticationCallback() {
+      override fun onAuthenticationError(code: Int, message: CharSequence) {
+        prompting = false
+        changing?.resolve(false)
+        changing = null
+      }
+      override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+        prompting = false
+        if (changing != null) {
+          val enabled = !preferences.getBoolean("lock", false)
+          changing?.resolve(preferences.edit().putBoolean("lock", enabled).commit())
+          changing = null
+        }
+        if (visible) {
+          shield?.dismiss()
+          shield = null
+        }
+      }
+    }
+    val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), callback)
+    prompt.authenticate(BiometricPrompt.PromptInfo.Builder()
+      .setTitle("Verify to access Kautuka")
+      .setAllowedAuthenticators(methods).build())
+  }
+
   override fun onCreate(savedInstanceState: android.os.Bundle?) {
     window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     val incoming = intent
     setIntent(cleanIntent())
     super.onCreate(savedInstanceState)
     window.decorView.filterTouchesWhenObscured = true
+    // Edge-to-edge windows receive IME insets instead of a resized content view.
+    if (android.os.Build.VERSION.SDK_INT >= 35) {
+        val content = findViewById<android.view.View>(android.R.id.content)
+        content.setOnApplyWindowInsetsListener { view, insets ->
+            val keyboard = insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+            val navigation = insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+            view.setPadding(0, 0, 0, (keyboard - navigation).coerceAtLeast(0))
+            insets
+        }
+        content.requestApplyInsets()
+    }
     review(incoming)
   }
 

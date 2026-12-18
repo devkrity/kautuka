@@ -21,6 +21,9 @@ type Connector = {
   name: string;
   enabled: boolean;
   scope: string;
+  toolCount?: number | null;
+  toolNames?: string[];
+  description?: string;
   isInternalSystemConnector?: boolean;
   transport: string;
 };
@@ -232,6 +235,55 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
   for (const agent of agents) {
     if (!(agent.scope === 'system' ? admin : agent.ownerUserId === me.id)) continue;
     const bindings = agent.mcpBindings ?? [];
+    const permissions: SettingField[] = [];
+    const policy = agent.approvalConfig;
+    for (const binding of bindings) {
+      const id = binding.connectorId;
+      const connector = visible.find((entry) => entry.id === id);
+      if (!connector) continue;
+      const choices = [
+        { id: 'OwnContext', label: 'No access' },
+        { id: 'OwnContextWithAgentFiles', label: 'Can read' },
+      ];
+      if (agent.sandbox?.enabled) choices.push({ id: 'OwnContextWithEditableAgentFiles', label: 'Can edit' });
+      if (binding.context === 'AgentContext')
+        choices.push({ id: 'AgentContext', label: 'Within agent sandbox' });
+      permissions.push({
+        id: JSON.stringify([id]),
+        section: 'Connectors',
+        label: connector.name + ' · Agent Files',
+        value: binding.context,
+        choices,
+      });
+      const ask = policy?.requireMcpFunctionFilters?.[id] ?? [];
+      const off = policy?.disabledMcpFunctions?.[id] ?? [];
+      // Do not translate wildcard rules or blanket approval into a finite list of today's tools.
+      if (
+        [...ask, ...off].some((pattern) => pattern.includes('*')) ||
+        (policy?.requireMcpIds?.includes(id) && !ask.length)
+      ) {
+        permissions.push({
+          id: JSON.stringify([id, null]),
+          section: 'Connectors',
+          label: 'Connector-wide rules apply. Review these in the browser.',
+          choices: [],
+        });
+        continue;
+      }
+      for (const tool of connector.toolNames ?? []) {
+        permissions.push({
+          id: JSON.stringify([id, tool]),
+          section: 'Connectors',
+          label: connector.name + ' · ' + tool,
+          value: off.includes(tool) ? 'off' : ask.includes(tool) ? 'ask' : 'on',
+          choices: [
+            { id: 'off', label: 'Off' },
+            { id: 'ask', label: 'Ask' },
+            { id: 'on', label: 'On' },
+          ],
+        });
+      }
+    }
     const options = visible
       .filter((entry) => entry.enabled && (agent.scope === 'user' || entry.scope === 'system'))
       .map((connector) => {
@@ -280,6 +332,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
             value: agent.systemPrompt ?? '',
           },
           ...agentFields(agent),
+          ...permissions,
         ],
         options: [
           {
@@ -296,8 +349,38 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         if (!current || current.revision !== agent.revision)
           throw new InputError('The agent changed. Refresh and check its settings again.');
         let changes: Partial<Agent>;
-        if (option === 'save') changes = agentChanges(current, fields);
-        else {
+        if (option === 'save') {
+          changes = agentChanges(current, fields);
+          for (const field of permissions) {
+            const value = fields[field.id];
+            if (value === undefined || value === field.value) continue;
+            if (!field.choices?.some((choice) => choice.id === value))
+              throw new InputError('Invalid connector choice.');
+            const [id, tool] = JSON.parse(field.id) as [string, string?];
+            if (!tool) {
+              changes.mcpBindings = (changes.mcpBindings ?? current.mcpBindings ?? []).map((b) =>
+                b.connectorId === id ? { ...b, context: value } : b,
+              );
+              continue;
+            }
+            const config = { ...(changes.approvalConfig ?? current.approvalConfig) };
+            for (const [key, mode] of [
+              ['disabledMcpFunctions', 'off'],
+              ['requireMcpFunctionFilters', 'ask'],
+            ] as const) {
+              const map = { ...config[key] };
+              const names = (map[id] ?? []).filter((name) => name !== tool);
+              if (value === mode) names.push(tool);
+              if (names.length) map[id] = names;
+              else delete map[id];
+              config[key] = map;
+            }
+            const ids = (config.requireMcpIds ?? []).filter((x) => x !== id);
+            if (config.requireMcpFunctionFilters?.[id]?.length) ids.push(id);
+            config.requireMcpIds = ids;
+            changes.approvalConfig = config;
+          }
+        } else {
           const connectorId = option.slice('connector:'.length);
           const bound = bindings.some((b) => b.connectorId === connectorId);
           changes = {
@@ -343,8 +426,19 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         group: 'Connectors',
         id: 'connector-' + connector.id,
         title: connector.name,
-        detail: connector.enabled ? 'On for your account' : 'Off for your account',
+        detail: [
+          connector.enabled ? 'On for your account' : 'Off for your account',
+          connector.transport,
+          connector.scope,
+          connector.toolCount == null ? 'Tools not discovered' : connector.toolCount + ' tools',
+        ].join(' · '),
+        connectorInfo: [connector.description, connector.toolNames?.join(', ')].filter(Boolean).join('\n'),
         options: [
+          {
+            id: 'test',
+            label: 'Test connection',
+            confirm: 'Test ' + connector.name + ' using the saved settings and refresh its tools?',
+          },
           {
             id: 'toggle',
             label: action,
@@ -352,7 +446,17 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
           },
         ],
       },
-      save: async () => {
+      save: async (option) => {
+        if (option === 'test') {
+          const test = await request<{ success: boolean; toolCount: number }>('/api/connectors/test', {
+            id: connector.id,
+            transport: connector.transport,
+          });
+          if (!test.success)
+            throw new InputError('Connection test failed. Check credentials and network access.');
+          Alert.alert('Connection successful', connector.name + ' · ' + test.toolCount + ' tools found');
+          return;
+        }
         await request(
           '/api/connectors/' + enc(connector.id) + '/enabled',
           { enabled: !connector.enabled },

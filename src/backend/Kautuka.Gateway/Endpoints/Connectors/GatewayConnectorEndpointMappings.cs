@@ -40,6 +40,10 @@ internal static class GatewayConnectorEndpointMappings
             string initialUserRevision = revisions.Get(revisionKey, user.Id, includeSystem: false);
             string initialCombinedRevision = revisions.Get(revisionKey, user.Id, includeSystem: true);
             bool savedConnector = TryGetAccessibleConnector(request, user, catalog, out GatewayMcpServer? saved);
+            // Phones may retest a visible saved destination only, without overriding its environment.
+            if (context.Features.Get<Kautuka.Gateway.Hosting.RemoteConnection>() is not null
+                && (!savedConnector || saved is null || hasCallerEnvironment))
+                return Results.NotFound();
             if (savedConnector && saved is not null)
             {
                 if (!UsesStoredDestination(request, saved))

@@ -37,7 +37,7 @@ export type Decision = {
 };
 
 export type SettingField = {
-  section?: 'Main' | 'Persona' | 'Runtime';
+  section?: 'Connectors' | 'Main' | 'Persona' | 'Runtime';
   id: string;
   label: string;
   type?: 'text' | 'secret' | 'number' | 'url';
@@ -49,6 +49,7 @@ export type SettingField = {
 
 export type Setting = {
   group?: string;
+  connectorInfo?: string;
   agent?: {
     id: string;
     revision: number;
@@ -63,6 +64,13 @@ export type Setting = {
   options: { id: string; label: string; confirm?: string }[];
 };
 
+export type Queue = {
+  messages: { id: string; content: string }[];
+  throughOrder: number;
+  maintenanceMessage?: string;
+};
+export type Entry = { sequence: number; type: string; time: string; run?: string; label?: string };
+
 export type Snapshot = {
   status: 'unpaired' | 'pairing' | 'confirm' | 'connecting' | 'online' | 'offline' | 'revoked';
   notice?: string;
@@ -73,6 +81,9 @@ export type Snapshot = {
   sessions: Session[];
   activeSessionId?: string;
   messages: Message[];
+  entries?: Entry[];
+  queue?: Queue;
+  queueError?: boolean;
   attachments?: { id: string; name: string }[];
   queuedFiles?: { id: string; name: string }[];
   decisions: Decision[];
@@ -94,6 +105,7 @@ export interface MobileClient {
   configure(setting: Setting, optionId: string, values?: Record<string, string>): Promise<void>;
   attach?(): Promise<void>;
   removeFile?(id: string): void;
+  removeQueued?(target: { messageId: string } | { throughOrder: number }): Promise<void>;
   stopRun?(): Promise<void>;
   download?(id: string): Promise<void>;
 }

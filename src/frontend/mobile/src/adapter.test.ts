@@ -159,6 +159,48 @@ it('preserves a session creation intent across failed acknowledgements and keeps
   expect(client.getSnapshot().sessions.map((item) => item.destinations)).toEqual([['Slack']]);
 });
 
+it('clears stale directory and unfinished bubble state for the completed root only', async () => {
+  await client.refresh();
+  await client.open({ ...client.getSnapshot().sessions[0]!, activeRootRunId: 'root', status: 'In progress' });
+  const stream = wire.watch.mock.calls.find(([path]) => path.includes('/stream?'))!;
+  const frame = (seq: number, type: string, body: object) =>
+    DeviceEventEmitter.emit('KautukaEvent', {
+      streamId: stream[1],
+      data: JSON.stringify({
+        type,
+        protocolVersion: 'narad/v1',
+        sessionId: record.id,
+        eventId: 'event-' + seq,
+        sessionSequence: seq,
+        timestamp: '2026-08-05T00:00:00Z',
+        runId: 'root',
+        rootRunId: 'root',
+        sequence: seq - 1,
+        ...body,
+      }),
+    });
+  frame(2, 'run.started', { trigger: 'user' });
+  frame(3, 'message.text.started', { messageId: 'reply', role: 'assistant', messageScope: 'run' });
+  expect(client.getSnapshot().messages.at(-1)?.pending).toBe(true);
+  frame(4, 'run.finished', {});
+  expect(client.getSnapshot().messages.at(-1)?.pending).toBe(false);
+  expect(client.getSnapshot().sessions[0]?.activeRootRunId).toBeUndefined();
+});
+
+it('lists and removes queued follow-ups while a run is active', async () => {
+  const path = '/api/narad/v1/agents/helper/sessions/session-1/queue';
+  const queue = { messages: [{ id: 'next', content: 'Later' }], throughOrder: 3 };
+  overrides[path] = response(queue);
+  await client.refresh();
+  await client.open({ ...client.getSnapshot().sessions[0]!, activeRootRunId: 'running' });
+  await client.send('Later');
+  await Promise.resolve();
+  expect(client.getSnapshot().queue).toEqual(queue);
+  expect(client.getSnapshot().entries?.[0]?.type).toBe('message.user.recorded');
+  await client.removeQueued!({ messageId: 'next' });
+  expect(wire.request).toHaveBeenCalledWith('POST', path + '/remove', JSON.stringify({ messageId: 'next' }));
+});
+
 it('keeps the same request ID when retrying after an uncertain send', async () => {
   await client.refresh();
   await client.open(client.getSnapshot().sessions[0]!);
@@ -234,6 +276,41 @@ it('checks agent revision before saving and preserves other settings', async () 
   expect(JSON.parse(put[2])).toMatchObject({
     systemPrompt: 'Changed',
     approvalConfig: agent.approvalConfig,
+  });
+});
+
+it('keeps unrelated policy while changing file access and approvals', async () => {
+  overrides['/api/settings/agents'] = response({
+    agents: [
+      { ...agent, sandbox: { enabled: true }, mcpBindings: [{ connectorId: 'docs', context: 'OwnContext' }] },
+    ],
+  });
+  overrides['/api/connectors'] = response({
+    connectors: [
+      {
+        id: 'docs',
+        name: 'Office',
+        enabled: true,
+        scope: 'system',
+        transport: 'container',
+        toolNames: ['edit'],
+      },
+    ],
+  });
+  await client.refresh();
+  const item = client.getSnapshot().settings.find((entry) => entry.agent)!;
+  await client.configure(item, 'save', {
+    [JSON.stringify(['docs'])]: 'OwnContextWithAgentFiles',
+    [JSON.stringify(['docs', 'edit'])]: 'ask',
+  });
+  const put = wire.request.mock.calls.find(([method]) => method === 'PUT')!;
+  expect(JSON.parse(put[2])).toMatchObject({
+    mcpBindings: [{ connectorId: 'docs', context: 'OwnContextWithAgentFiles' }],
+    approvalConfig: {
+      ...agent.approvalConfig,
+      requireMcpIds: ['docs'],
+      requireMcpFunctionFilters: { docs: ['edit'] },
+    },
   });
 });
 

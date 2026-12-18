@@ -1,6 +1,11 @@
 import { DeviceEventEmitter } from 'react-native';
-import { createNaradReducer, classifyWireRecord, NARAD_PROFILE_IDS, setNaradClientDebugEnabled } from '@devkrity/narad';
-import type { Message, Session } from './client';
+import {
+  createNaradReducer,
+  classifyWireRecord,
+  NARAD_PROFILE_IDS,
+  setNaradClientDebugEnabled,
+} from '@devkrity/narad';
+import type { Entry, Message, Session } from './client';
 import { enc, narad, native, request } from './gateway';
 
 // Never record conversation frames in Android logs.
@@ -45,13 +50,17 @@ export function watch(path: string, consume: (event: unknown) => void, ended: ()
 
 export class Journal {
   private readonly reducer;
+  readonly entries: Entry[] = [];
+  readonly ended = new Set<string>();
+  private readonly owners = new Map<string, string>();
+  private readonly completed = new Set<string>();
   private readonly base: string;
   private readonly agent: string;
   private stopStream?: () => void;
   get streaming() {
     return !!this.stopStream;
   }
-  constructor(readonly session: Session) {
+  constructor(readonly session: Session, private readonly terminal?: (kind: string) => void) {
     const { conversation, graph, progress, ui } = NARAD_PROFILE_IDS;
     this.reducer = createNaradReducer({
       sessionId: session.id,
@@ -62,15 +71,49 @@ export class Journal {
   }
 
   private apply(event: unknown) {
+    const before = this.reducer.getSnapshot().lastSessionSequence;
     const result = this.reducer.apply(event);
     if (result.gap || result.resyncRequired || result.error) throw new Error('Session requires recovery');
+    const frame = event as {
+      sessionSequence: number;
+      timestamp: string;
+      type: string;
+      runId?: string;
+      rootRunId?: string;
+      messageId?: string;
+      toolName?: string;
+      stepName?: string;
+      label?: string;
+    };
+    if (!(frame.sessionSequence > before)) return;
+    const { type, runId, rootRunId, messageId } = frame;
+    if (messageId && (rootRunId || runId)) this.owners.set(messageId, rootRunId || runId!);
+    if (messageId && type === 'message.text.completed') this.completed.add(messageId);
+    if (runId && ['run.finished', 'run.error', 'run.cancelled'].includes(type)) {
+      if (!this.ended.has(runId) && (!rootRunId || rootRunId === runId)) this.terminal?.(type);
+      this.ended.add(runId);
+    }
+    // Journal metadata only. Never duplicate message bodies, tool arguments or credentials.
+    const label = frame.toolName ?? frame.stepName ?? frame.label;
+    const last = this.entries[this.entries.length - 1];
+    if (type.endsWith('.delta') && last?.type === type && last.run === runId) this.entries.pop();
+    this.entries.push({
+      sequence: frame.sessionSequence,
+      type,
+      time: frame.timestamp,
+      run: runId,
+      label: typeof label === 'string' ? label : undefined,
+    });
   }
 
   messages(): Message[] {
     return this.reducer.getSnapshot().conversation.messages.map((message) => ({
       id: message.messageId,
       role: message.role,
-      pending: message.streaming,
+      pending:
+        message.streaming &&
+        !this.completed.has(message.messageId) &&
+        !this.ended.has(this.owners.get(message.messageId) ?? ''),
       text: message.redacted ? message.displayReplacement ?? 'Message hidden' : message.content,
     }));
   }

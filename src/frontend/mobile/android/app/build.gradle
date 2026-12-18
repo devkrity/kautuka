@@ -83,8 +83,8 @@ android {
         applicationId "dev.devkrity.kautuka"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 5
-        versionName "0.0.5"
+        versionCode 6
+        versionName "0.0.6"
     }
     buildTypes {
         debug {
@@ -116,6 +116,7 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     debugImplementation(files("libs/transport.aar"))
     previewImplementation(files("libs/transport.aar"))

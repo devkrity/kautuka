@@ -102,7 +102,7 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
     ? item.options
     : item.options.filter((option) =>
         section === 'Connectors'
-          ? option.id.startsWith('connector:')
+          ? option.id.startsWith('connector:') || (option.id === 'save' && dirty)
           : option.id === 'save' && ['Main', 'Persona', 'Runtime'].includes(section),
       );
   const dirty = fields.some(
@@ -167,10 +167,12 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
           {section === 'Connectors' && (
             <>
               <Text style={s.strong}>Allowed connectors</Text>
+              <Text style={s.small}>
+                Can edit includes deleting working files. Chat attachments remain read-only. Ask requires
+                approval for that tool.
+              </Text>
               <Text style={s.body}>{agent.connectors.join(', ') || 'No connectors allowed.'}</Text>
-              {dirty && (
-                <Text style={s.small}>Save your changes on Main before changing connector access.</Text>
-              )}
+              {dirty && <Text style={s.small}>Save changes before adding or removing connectors.</Text>}
             </>
           )}
         </>
@@ -181,6 +183,11 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
           label={expanded ? 'Close options' : 'Show options'}
           onPress={() => (expanded ? close() : setExpanded(true))}
         />
+      )}
+      {editing && !!item.connectorInfo && (
+        <Text selectable style={s.body}>
+          {item.connectorInfo}
+        </Text>
       )}
       {editing &&
         fields

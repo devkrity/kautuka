@@ -3,6 +3,9 @@ import { NativeModules } from 'react-native';
 import type { Decision, Session } from './client';
 
 export type Wire = {
+  background(enabled: boolean): void;
+  privacySettings(): Promise<{ alerts: boolean }>;
+  notifyEvent(kind: string): void;
   request(method: string, path: string, body: string): Promise<{ status: number; body: string }>;
   restore(): Promise<boolean>;
   pendingCode(): Promise<string | null>;
@@ -65,6 +68,12 @@ export type Agent = {
     allowMultipleToolCalls?: boolean | null;
     allowConcurrentInvocation?: boolean | null;
     maxParallelTools?: number | null;
+  };
+  sandbox?: { enabled: boolean };
+  approvalConfig?: {
+    requireMcpIds?: string[];
+    requireMcpFunctionFilters?: Record<string, string[]>;
+    disabledMcpFunctions?: Record<string, string[]>;
   };
   mcpBindings?: { connectorId: string; context: string }[];
 };

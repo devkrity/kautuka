@@ -51,6 +51,83 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
         }
     }
 
+    private val privacy = app.getSharedPreferences("privacy", android.content.Context.MODE_PRIVATE)
+    private val notifications = app.getSystemService(android.app.NotificationManager::class.java)
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!privacy.getBoolean("alerts", false) || !app.hasActiveReactInstance()) return
+            app.emitDeviceEvent("KautukaBackground", null)
+            handler.postDelayed(this, 45000)
+        }
+    }
+
+    @ReactMethod fun privacySettings(promise: Promise) {
+        promise.resolve(Arguments.createMap().apply {
+            putBoolean("lock", privacy.getBoolean("lock", false))
+            putBoolean("alerts", privacy.getBoolean("alerts", false) && notifications.areNotificationsEnabled())
+        })
+    }
+
+    @ReactMethod fun changeLock(promise: Promise) {
+        app.runOnUiQueueThread {
+            (app.currentActivity as? MainActivity)?.changeLock(promise) ?: promise.resolve(false)
+        }
+    }
+
+    @ReactMethod fun alerts(enabled: Boolean) {
+        privacy.edit().putBoolean("alerts", enabled).apply()
+        if (!enabled) {
+            handler.removeCallbacks(tick)
+            notifications.cancelAll()
+        }
+    }
+
+    @ReactMethod fun background(enabled: Boolean) {
+        handler.removeCallbacks(tick)
+        if (enabled && privacy.getBoolean("alerts", false)) handler.postDelayed(tick, 15000)
+        if (!enabled) notifications.cancelAll()
+    }
+
+    @ReactMethod fun notifyEvent(kind: String) {
+        if (!privacy.getBoolean("alerts", false) || !notifications.areNotificationsEnabled()) return
+        val (id, text) = when (kind) {
+            "run.finished" -> 1 to "A response is ready."
+            "run.error" -> 1 to "A run failed. Open the journal for details."
+            "run.cancelled" -> 1 to "A run stopped."
+            "review" -> 2 to "A request is waiting for review."
+            "offline" -> 3 to "Connection lost. Open Kautuka to reconnect."
+            "revoked" -> 3 to "This phone no longer has access."
+            "online" -> { notifications.cancel(3); return }
+            else -> return
+        }
+        val channel = "activity"
+        if (android.os.Build.VERSION.SDK_INT >= 26) notifications.createNotificationChannel(
+            android.app.NotificationChannel(channel, "Kautuka activity", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        val open = android.app.PendingIntent.getActivity(app, 0, android.content.Intent(app, MainActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = androidx.core.app.NotificationCompat.Builder(app, channel)
+            .setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("Kautuka")
+            .setContentText(text).setContentIntent(open).setAutoCancel(true)
+            .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PRIVATE).build()
+        runCatching { notifications.notify(id, notification) }
+    }
+
+    @ReactMethod fun copyText(text: String) {
+        val clip = android.content.ClipData.newPlainText("Kautuka", text)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            clip.description.extras = android.os.PersistableBundle().apply {
+                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        val copied = runCatching {
+            app.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+        }.isSuccess
+        if (!copied || android.os.Build.VERSION.SDK_INT < 33) app.runOnUiQueueThread {
+            android.widget.Toast.makeText(app, if (copied) "Copied" else "Could not copy", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
     @ReactMethod fun requestId(promise: Promise) = promise.resolve(UUID.randomUUID().toString())
 
     @ReactMethod fun scanInvitation(promise: Promise) {
@@ -161,6 +238,7 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
     }
 
     @ReactMethod fun disconnect(promise: Promise) = async(promise) {
+        alerts(false)
         synchronized(state) {
             val id = state.getString("id", null)
             watches.values.forEach { it.cancel() }

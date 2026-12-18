@@ -1,15 +1,26 @@
 import React, { useRef, useState } from 'react';
 import { Alert, FlatList, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Copy, RichText } from './RichText';
 import type { Message, Session } from './client';
 import type { Operations } from './Pairing';
 import { Button, c, s } from './design';
 
-type Props = Operations & { session: Session; back(): void };
+type Props = Operations & { session: Session; draft: string; setDraft(value: string): void; back(): void };
 
-export function Conversation({ client, session, snapshot, run, busy, back }: Props) {
-  const [draft, setDraft] = useState('');
+export function Conversation({ client, session, snapshot, run, busy, back, draft, setDraft }: Props) {
   const list = useRef<FlatList<Message>>(null);
   const following = useRef(true);
+  const [sending, setSending] = useState(false);
+  const offset = useRef(0);
+  const [showJump, setShowJump] = useState(false);
+  const [journal, setJournal] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const waiting = snapshot.queue?.messages ?? [];
+  function jump(animated: boolean) {
+    following.current = true;
+    setShowJump(false);
+    list.current?.scrollToEnd({ animated });
+  }
   const online = snapshot.status === 'online';
   const destinations = session.destinations?.join(', ');
 
@@ -18,9 +29,14 @@ export function Conversation({ client, session, snapshot, run, busy, back }: Pro
     if (!online || !text || busy) return;
     run(async () => {
       if (client.getSnapshot().activeSessionId !== session.id) return;
-      following.current = true;
-      await client.send(text);
-      setDraft('');
+      setSending(true);
+      try {
+        await client.send(text);
+        setDraft('');
+        jump(false);
+      } finally {
+        setSending(false);
+      }
     });
   }
 
@@ -34,6 +50,7 @@ export function Conversation({ client, session, snapshot, run, busy, back }: Pro
           </Text>
           <Text style={s.small}>{[session.agentName, session.status].filter(Boolean).join(' · ')}</Text>
         </View>
+        <Button label={journal ? 'Chat' : 'Journal'} tone="secondary" onPress={() => setJournal(!journal)} />
         {session.activeRootRunId && client.stopRun && (
           <Button
             label="Stop"
@@ -61,44 +78,142 @@ export function Conversation({ client, session, snapshot, run, busy, back }: Pro
       <Text style={[s.small, chat.destinations]}>
         {destinations
           ? 'Also sent to ' + destinations + '. Replies stay in their original threads.'
-          : session.destinations ? 'No linked channels for this helper.' : 'Linked personal channels may receive this conversation.'}
+          : session.destinations
+          ? 'No linked channels for this helper.'
+          : 'Linked personal channels may receive this conversation.'}
       </Text>
-      <FlatList
-        ref={list}
-        style={s.fill}
-        contentContainerStyle={s.section}
-        data={snapshot.messages}
-        keyExtractor={(item) => item.id}
-        onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
-          following.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 96;
-        }}
-        onContentSizeChange={() => {
-          if (following.current) list.current?.scrollToEnd({ animated: false });
-        }}
-        ListEmptyComponent={
-          <Text style={s.small}>
-            {online ? 'Send a message to get started.' : 'Waiting for a connection.'}
-          </Text>
-        }
-        renderItem={({ item }) => {
-          const mine = item.role === 'user';
-          return (
-            <View style={[chat.bubble, mine && chat.mine]}>
-              <Text style={s.small}>
-                {mine ? 'You' : item.role === 'system' ? 'Kautuka' : session.agentName}
+      {journal ? (
+        <FlatList
+          style={s.fill}
+          contentContainerStyle={s.section}
+          data={[...(snapshot.entries ?? [])].reverse()}
+          keyExtractor={(item) => String(item.sequence)}
+          ListEmptyComponent={<Text style={s.small}>No Narad events yet.</Text>}
+          ListHeaderComponent={<Text style={s.strong}>Narad journal · newest first</Text>}
+          renderItem={({ item }) => (
+            <View>
+              <Text selectable style={s.strong}>
+                #{item.sequence} {item.type}
               </Text>
-              <Text selectable style={s.body}>
-                {item.text}
+              <Text selectable style={s.small}>
+                {[new Date(item.time).toLocaleTimeString(), item.label, item.run].filter(Boolean).join(' · ')}
               </Text>
-              {item.pending && (
-                <Text accessibilityLiveRegion="polite" style={s.small}>
-                  In progress…
-                </Text>
-              )}
             </View>
-          );
-        }}
-      />
+          )}
+        />
+      ) : (
+        <View style={s.fill}>
+          <FlatList
+            keyboardShouldPersistTaps="handled"
+            ref={list}
+            style={s.fill}
+            contentContainerStyle={s.section}
+            data={snapshot.messages}
+            keyExtractor={(item) => item.id}
+            onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
+              const nearEnd = contentSize.height - contentOffset.y - layoutMeasurement.height < 96;
+              if (nearEnd || contentOffset.y < offset.current) following.current = nearEnd;
+              offset.current = contentOffset.y;
+              setShowJump(!following.current);
+            }}
+            onLayout={() => {
+              if (following.current) jump(false);
+            }}
+            onContentSizeChange={() => {
+              if (following.current) list.current?.scrollToEnd({ animated: false });
+            }}
+            ListEmptyComponent={
+              <Text style={s.small}>
+                {online ? 'Send a message to get started.' : 'Waiting for a connection.'}
+              </Text>
+            }
+            renderItem={({ item }) => {
+              const mine = item.role === 'user';
+              return (
+                <View style={[chat.bubble, mine && chat.mine]}>
+                  <Text style={s.small}>
+                    {mine ? 'You' : item.role === 'system' ? 'Kautuka' : session.agentName}
+                  </Text>
+                  {mine ? (
+                    <Text selectable style={s.body}>
+                      {item.text}
+                    </Text>
+                  ) : (
+                    <RichText text={item.text} />
+                  )}
+                  {!mine && !!item.text && <Copy text={item.text} label="Copy response" />}
+                  {item.pending && (
+                    <Text accessibilityLiveRegion="polite" style={s.small}>
+                      In progress…
+                    </Text>
+                  )}
+                </View>
+              );
+            }}
+          />
+          {showJump && (
+            <View style={chat.jump}>
+              <Button label="Jump to latest" icon="down" onPress={() => jump(true)} />
+            </View>
+          )}
+        </View>
+      )}
+      {snapshot.queueError && <Text style={s.small}>Could not refresh waiting messages.</Text>}
+      {!!snapshot.queue?.maintenanceMessage && (
+        <Text style={s.small}>{snapshot.queue.maintenanceMessage}</Text>
+      )}
+      {!!waiting.length && (
+        <View style={chat.queue}>
+          <View style={s.row}>
+            <View style={s.fill}>
+              <Button
+                tone="secondary"
+                label={waiting.length + ' queued · ' + (collapsed ? 'Show' : 'Hide')}
+                onPress={() => setCollapsed(!collapsed)}
+              />
+            </View>
+            {client.removeQueued && (
+              <Button
+                label="Clear queue"
+                tone="danger"
+                disabled={busy || !online || snapshot.queueError}
+                onPress={() => {
+                  const throughOrder = snapshot.queue!.throughOrder;
+                  Alert.alert('Remove these waiting messages?', 'The current run will continue.', [
+                    { text: 'Cancel' },
+                    {
+                      text: 'Clear queue',
+                      onPress: () => {
+                        if (client.getSnapshot().activeSessionId === session.id)
+                          run(() => client.removeQueued!({ throughOrder }));
+                      },
+                    },
+                  ]);
+                }}
+              />
+            )}
+          </View>
+          {!collapsed && (
+            <ScrollView style={chat.waiting} keyboardShouldPersistTaps="handled">
+              {waiting.map((item, i) => (
+                <View style={s.row} key={item.id}>
+                  <Text selectable style={[s.body, s.fill]}>
+                    {i + 1}. {item.content}
+                  </Text>
+                  {client.removeQueued && (
+                    <Button
+                      label="Remove"
+                      tone="secondary"
+                      disabled={busy || !online || snapshot.queueError}
+                      onPress={() => run(() => client.removeQueued!({ messageId: item.id }))}
+                    />
+                  )}
+                </View>
+              ))}
+            </ScrollView>
+          )}
+        </View>
+      )}
       {client.download && !!snapshot.attachments?.length && (
         <View>
           <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={chat.files}>
@@ -129,6 +244,11 @@ export function Conversation({ client, session, snapshot, run, busy, back }: Pro
           </ScrollView>
         </View>
       )}
+      {sending && (
+        <Text accessibilityLiveRegion="polite" style={chat.sending}>
+          Sending…
+        </Text>
+      )}
       <View style={[s.row, chat.composer]}>
         {client.attach && (
           <Button
@@ -142,7 +262,7 @@ export function Conversation({ client, session, snapshot, run, busy, back }: Pro
         )}
         <TextInput
           accessibilityLabel="Message"
-          placeholder="Write a message"
+          placeholder={session.activeRootRunId ? 'Queue a follow-up' : 'Write a message'}
           placeholderTextColor={c.muted}
           multiline
           style={[s.input, s.fill, chat.draft]}
@@ -163,6 +283,10 @@ export function Conversation({ client, session, snapshot, run, busy, back }: Pro
 }
 
 const chat = StyleSheet.create({
+  jump: { position: 'absolute', bottom: 8, alignSelf: 'center' },
+  queue: { backgroundColor: c.wash, paddingHorizontal: 10, paddingVertical: 4 },
+  waiting: { maxHeight: 108 },
+  sending: { color: c.blue, paddingHorizontal: 16 },
   files: { gap: 8, padding: 10 },
   header: { marginHorizontal: 16, paddingVertical: 12 },
   bubble: { maxWidth: '94%', alignSelf: 'flex-start', gap: 5 },

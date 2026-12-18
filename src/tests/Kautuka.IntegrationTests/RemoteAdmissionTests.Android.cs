@@ -37,7 +37,17 @@ public sealed partial class RemoteAdmissionTests
         string peer = await ReadAsync("peer");
         var message = NaradTestSupport.AuthorityEvent("event-1", NaradEventTypes.MessageUserRecorded, "session-1", 1,
             body: new JsonObject { ["messageId"] = "msg-1", ["messageScope"] = "run", ["content"] = "Hello from Gateway" });
-        await using WebApplication app = await NaradTestSupport.BuildAppAsync([message], configureHost: builder =>
+        await using WebApplication app = await NaradTestSupport.BuildAppAsync([
+            message,
+            NaradTestSupport.AuthorityEvent("event-2", NaradEventTypes.MessageTextStarted, "session-1", 2,
+                body: new JsonObject { ["messageId"] = "reply", ["role"] = "assistant", ["messageScope"] = "run" }),
+            NaradTestSupport.AuthorityEvent("event-3", NaradEventTypes.MessageTextDelta, "session-1", 3,
+                body: new JsonObject { ["messageId"] = "reply", ["delta"] = "## Preview\n\n" +
+                    string.Join("\n", Enumerable.Range(1, 28).Select(i => $"- **Item** {i}")) +
+                    "\n\n```js\nconst ready = true;\n```\n\nHello from Gateway" }),
+            NaradTestSupport.AuthorityEvent("event-4", NaradEventTypes.MessageTextCompleted, "session-1", 4,
+                body: new JsonObject { ["messageId"] = "reply" }),
+        ], configureHost: builder =>
         {
             builder.Configuration["Kautuka:RemoteAccess:Enabled"] = "true";
             builder.Services.AddSingleton(fixture.Database);

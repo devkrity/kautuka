@@ -6,6 +6,12 @@ The feature is opt-in. Keep the local browser available during setup and recover
 
 **Home** shows the latest four conversations. **Chats** groups conversations under each agent. Tap an agent name to collapse or expand the group, or tap the plus button beside an agent to start a chat with that agent. Search opens matching groups temporarily. Clearing the search restores your previous choices in the current app session.
 
+Tap **Journal** inside a chat to see Narad events, newest first. The journal groups consecutive deltas of the same type for a run and omits raw arguments and private message bodies. Tap **Chat** to return. Use **Jump to latest** after scrolling up. **Copy response** copies the original Markdown. **Copy code** copies only the snippet.
+
+**Sending…** means the phone is waiting for Gateway. Send a follow-up during a run to put it in the session queue. Remove a waiting message or clear the displayed queue without stopping the active run. Drafts are held in memory while you switch tabs. The bottom menu hides while you type in chat.
+
+In **More → Connectors**, expand a saved connector to inspect discovered tools, test the connection or change account enablement. If Office is enabled but missing tools after a bundle change, run **Test connection** as the owner and start a new run. Under an agent’s **Connectors**, select file access and individual tool permissions. **Can edit** includes deleting working files and requires a compatible Gateway and enabled sandbox. Use the browser to manage wildcard and whole-connector approval policies.
+
 Open the settings button beside an editable agent or go to **More → Agents**. **Main** contains the name, model and instructions. **Persona** controls style, tone, verbosity and response variety. **Runtime** includes time limits and tool concurrency. Changes stay in the form while you switch sections. Save before leaving the editor or changing connector access. Each connector change requires separate confirmation.
 
 **Skills** lists attachments. Use the browser to change them or configure **Channels**. Remote access still follows the account's existing permissions.
@@ -55,9 +61,13 @@ The custom scheme `kautuka://pair#…` has [no verified app association](https:/
 
 The Android receiver checks the route, payload format, network address and certificate before presenting a review. The app keeps the direct invitation in process memory and passes an opaque reference to the review screen. The certificate in an invitation is supplied by its sender. These checks cannot verify who sent it.
 
+## Lock this phone
+
+Under **More → This phone**, turn on app lock and verify with Android. Returning to the app requires [biometrics or the device screen lock](https://developer.android.com/identity/sign-in/biometric-auth). Anyone who knows that screen lock can unlock Kautuka. This protects the screen. It does not disconnect the private network or pause notifications.
+
 ## Background notifications
 
-This preview has no Android background alert service. Open the app to catch up. Existing channel notifications can help for conversations already shared with those channels. Do not rely on a phone alert for time-sensitive approval requests.
+Enable **More → This phone → Turn on notifications** to receive generic alerts for the currently followed chat finishing, failing or stopping, new Inbox requests and loss of contact with Gateway. Android can delay or stop the background process. Kautuka uses the existing Narad stream and periodically checks for changes while the process is running. It cannot deliver events over a lost connection. Reopen the app to catch up. Existing channel notifications can help for conversations already shared with those channels. Do not rely on a phone alert for time-sensitive approval requests.
 
 | Option | Delivery and operational cost |
 | --- | --- |
@@ -66,7 +76,7 @@ This preview has no Android background alert service. Open the app to catch up. 
 | User-started sync session | A visible foreground service could keep a connection active for a bounded session. Android 15 and later [limit dataSync services](https://developer.android.com/develop/background-work/services/fgs/timeout) for apps targeting API 35 or higher to six hours of background use per 24 hours. Bringing the app to the foreground resets that timer. This cannot provide a permanent listener. |
 | Firebase Cloud Messaging | [FCM requires a trusted sender](https://firebase.google.com/docs/cloud-messaging/server-environment) authorized for the app’s Firebase project. A shared publisher sender would introduce middleware. A self-managed project would require matching app configuration and secure sender setup on each installation. Never distribute a shared project credential to phones or customer installations. |
 
-If delayed alerts are useful, start with opt-in WorkManager checks. Request [notification permission on Android 13 and later](https://developer.android.com/develop/ui/views/notifications/notification-permission) only when the user enables them. Keep lock-screen text generic, verify the paired account and fetch the current state before displaying private details. Require in-app confirmation for decisions. Stop checks and clear alerts on disconnect or confirmed revocation.
+Request [notification permission on Android 13 and later](https://developer.android.com/develop/ui/views/notifications/notification-permission) only when the user enables them. Keep lock-screen text generic, verify the paired account and fetch the current state before displaying private details. Require in-app confirmation for decisions. Stop checks and clear alerts on disconnect or confirmed revocation.
 
 ## Boundaries
 

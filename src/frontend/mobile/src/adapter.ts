@@ -1,5 +1,5 @@
-import { AppState } from 'react-native';
-import type { MobileClient, Snapshot, Session } from './client';
+import { AppState, DeviceEventEmitter } from 'react-native';
+import type { MobileClient, Queue, Snapshot, Session } from './client';
 import {
   type Account,
   type Agent,
@@ -36,6 +36,10 @@ export function mobileClient(): MobileClient {
   let settings: Editor[] = [];
   let stopWorkspace: (() => void) | undefined;
   let foreground = true;
+  let monitoring = false;
+  function alertEvent(kind: string) {
+    if (!foreground && monitoring) native.notifyEvent(kind);
+  }
   let scheduled: ReturnType<typeof setTimeout> | undefined;
   let retry: { kind: string; signature: string; requestId: string } | undefined;
   let epoch = 0;
@@ -47,6 +51,8 @@ export function mobileClient(): MobileClient {
     listeners.forEach((listener) => listener());
   };
   function pause() {
+    clearTimeout(poll);
+    pollVersion++;
     clearTimeout(scheduled);
     stopWorkspace?.();
     stopWorkspace = undefined;
@@ -54,6 +60,8 @@ export function mobileClient(): MobileClient {
   }
   function reset(status: Snapshot['status'], notice?: string) {
     pause();
+    monitoring = false;
+    if (!foreground) native.background?.(false);
     epoch++;
     retry = undefined;
     journal = undefined;
@@ -72,8 +80,11 @@ export function mobileClient(): MobileClient {
 
   function unavailable(error: unknown) {
     if (error instanceof ApiError && error.status === 401) {
+      const notify = monitoring && !foreground;
       reset('revoked', 'This phone could not sign in. Check whether the owner paused or removed access.');
+      if (notify) native.notifyEvent('revoked');
     } else {
+      if (state.status !== 'offline') alertEvent('offline');
       pause();
       emit({ status: 'offline', notice: 'Could not reach Kautuka. Check your connection and try again.' });
       schedule(10000);
@@ -84,11 +95,50 @@ export function mobileClient(): MobileClient {
     const result = await request<{ assets: FileRecord[] }>(filePath(id));
     return result.assets.map(file);
   }
+  let poll: ReturnType<typeof setTimeout> | undefined;
+  let pollVersion = 0;
+  async function queue(stream: Journal) {
+    clearTimeout(poll);
+    const version = ++pollVersion;
+    if (!foreground || stream !== journal || !account) return;
+    try {
+      const data = await request<Queue>(base(stream.session) + '/queue');
+      if (!Array.isArray(data.messages)) throw new Error('Queue unavailable');
+      if (stream === journal && version === pollVersion) emit({ queue: data, queueError: false });
+    } catch (error) {
+      if (stream !== journal || version !== pollVersion) return;
+      if (error instanceof ApiError && error.status === 401) return unavailable(error);
+      emit({ queueError: true });
+    }
+    if (stream === journal && version === pollVersion && foreground && listeners.size)
+      poll = setTimeout(
+        () => {
+          void queue(stream);
+        },
+        state.queue?.messages.length ||
+          state.sessions.find((x) => x.id === stream.session.id)?.activeRootRunId
+          ? 1500
+          : 5000,
+      );
+  }
+  function publish(stream: Journal) {
+    const sessions = state.sessions.map((item) =>
+      item.id === stream.session.id && item.activeRootRunId && stream.ended.has(item.activeRootRunId)
+        ? {
+            ...item,
+            activeRootRunId: undefined,
+            status: item.status === 'In progress' ? undefined : item.status,
+          }
+        : item,
+    );
+    emit({ sessions, messages: stream.messages(), entries: stream.entries });
+  }
   function follow(stream: Journal) {
-    if (!foreground || stream !== journal) return;
+    if ((!foreground && !monitoring) || stream !== journal) return;
+    void queue(stream);
     stream.follow(
       () => {
-        if (stream === journal) emit({ messages: stream.messages() });
+        if (stream === journal) publish(stream);
       },
       () => schedule(1000),
     );
@@ -133,6 +183,12 @@ export function mobileClient(): MobileClient {
               old.id === item.id && old.kind === item.kind && JSON.stringify(old) === JSON.stringify(item),
           ) ?? item,
       );
+      if (state.status === 'offline') alertEvent('online');
+      if (
+        state.inboxAvailable &&
+        stable.some((item) => !state.decisions.some((old) => old.id === item.id && old.kind === item.kind))
+      )
+        alertEvent('review');
       emit({
         agents: agents.filter((a) => a.enabled !== false).map(({ id, name }) => ({ id, name })),
         sessions,
@@ -147,14 +203,16 @@ export function mobileClient(): MobileClient {
         journal = undefined;
         emit({ messages: [], activeSessionId: undefined, attachments: [], queuedFiles: [] });
       } else if (active) {
-        if (full) active.stop();
+        const root = sessions.find((item) => item.id === active.session.id)?.activeRootRunId;
+        if (full || (!root && state.messages.some((message) => message.pending))) active.stop();
         const [, attachments] = await Promise.all([
           active.streaming ? Promise.resolve() : active.catchUp(),
           loadFiles(active.session.id).catch(missing('files', [])),
         ]);
         if (generation !== epoch) return;
         if (active === journal) {
-          emit({ messages: active.messages(), attachments });
+          emit({ attachments });
+          publish(active);
           if (!active.streaming) follow(active);
         }
       }
@@ -222,7 +280,9 @@ export function mobileClient(): MobileClient {
     online();
     const generation = ++epoch;
     journal?.stop();
-    const next = new Journal(session);
+    const next = new Journal(session, (kind) => {
+      if (journal === next) alertEvent(kind);
+    });
     try {
       const [, attachments] = await Promise.all([next.catchUp(), loadFiles(session.id)]);
       if (generation !== epoch) return;
@@ -232,6 +292,9 @@ export function mobileClient(): MobileClient {
         sessions,
         activeSessionId: session.id,
         messages: next.messages(),
+        entries: next.entries,
+        queue: undefined,
+        queueError: false,
         attachments,
         queuedFiles: [],
         notice: undefined,
@@ -281,13 +344,39 @@ export function mobileClient(): MobileClient {
       listeners.add(listener);
       const events = AppState.addEventListener('change', (status) => {
         foreground = status === 'active';
-        if (!foreground) pause();
-        else schedule(1500);
+        if (!foreground) {
+          clearTimeout(poll);
+          clearTimeout(scheduled);
+          stopWorkspace?.();
+          stopWorkspace = undefined;
+          void native
+            .privacySettings?.()
+            .then((prefs) => {
+              if (foreground || !account || !listeners.size) return;
+              monitoring = prefs.alerts;
+              if (!monitoring) pause();
+              else native.background(true);
+            })
+            .catch(() => {
+              if (!foreground) pause();
+            });
+        } else {
+          monitoring = false;
+          native.background?.(false);
+          schedule(1500);
+        }
+      });
+      const background = DeviceEventEmitter.addListener('KautukaBackground', () => {
+        if (!foreground && monitoring && account && !syncing) void sync(false);
       });
       return () => {
+        background.remove();
         events.remove();
         listeners.delete(listener);
-        if (!listeners.size) pause();
+        if (!listeners.size) {
+          pause();
+          native.background?.(false);
+        }
       };
     },
     async refresh() {
@@ -356,7 +445,13 @@ export function mobileClient(): MobileClient {
       });
       retry = undefined;
       emit({ queuedFiles: [], notice: undefined });
+      if (journal) void queue(journal);
       schedule();
+    },
+    async removeQueued(target) {
+      const session = current();
+      await write(() => request(base(session) + '/queue/remove', target));
+      if (journal) void queue(journal);
     },
     async stopRun() {
       const session = current();

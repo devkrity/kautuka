@@ -99,7 +99,8 @@ internal static class RemoteAccess
 
     internal static bool Allowed(string method, string? template) => method switch
     {
-        "GET" => template is "/api/auth/me" or "/api/remote/devices"
+        "GET" => template is "/api/narad/v1/agents/{agentId}/sessions/{sessionId}/queue"
+            or "/api/auth/me" or "/api/remote/devices"
             or "/api/narad/v1/capabilities" or "/api/narad/v1/sessions"
             or "/api/narad/v1/sessions/{sessionId}" or "/api/narad/v1/sessions/{sessionId}/events"
             or "/api/narad/v1/sessions/{sessionId}/stream" or "/api/narad/v1/sessions/{sessionId}/watch"
@@ -109,7 +110,8 @@ internal static class RemoteAccess
             or "/api/network-access/requests" or "/api/network-access/rules"
             or "/api/sessions/{sessionId}/assets" or "/api/sessions/{sessionId}/assets/{assetId}"
             or "/api/settings/provider-types" or "/api/connectors" or "/api/connectors/{serverId}",
-        "POST" => template is "/api/remote/claim" or "/api/remote/invitations" or "/api/remote/devices/{id}/approve"
+        "POST" => template is "/api/narad/v1/agents/{agentId}/sessions/{sessionId}/queue/remove"
+            or "/api/connectors/test" or "/api/remote/claim" or "/api/remote/invitations" or "/api/remote/devices/{id}/approve"
             or "/api/narad/v1/sessions" or "/api/narad/v1/agents/{agentId}/sessions/{sessionId}/messages"
             or "/api/narad/v1/commands/resolve-interrupt"
             or "/api/narad/v1/agents/{agentId}/sessions/{sessionId}/commands/stop-active-root"

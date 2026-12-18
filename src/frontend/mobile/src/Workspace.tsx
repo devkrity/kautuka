@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   BackHandler,
+  Keyboard,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -11,6 +12,7 @@ import {
 } from 'react-native';
 import { Disconnect, Preference, Review } from './Actions';
 import type { Session } from './client';
+import { Privacy } from './Privacy';
 import { Conversation } from './Conversation';
 import { Brand, Button, c, Icon, Row, s } from './design';
 import type { Operations } from './Pairing';
@@ -23,6 +25,16 @@ export function Workspace(operations: Operations) {
   const { agents, sessions, decisions, settings, user, installation, activeSessionId, status } = snapshot;
   const online = status === 'online';
   const [tab, setTab] = useState<Tab>('Home');
+  const [keyboard, setKeyboard] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboard(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboard(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [reading, setReading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [search, setSearch] = useState('');
@@ -124,7 +136,14 @@ export function Workspace(operations: Operations) {
         </View>
       )}
       {reading && active ? (
-        <Conversation key={active.id} {...operations} session={active} back={() => go('Chats')} />
+        <Conversation
+          key={active.id}
+          {...operations}
+          session={active}
+          draft={drafts[active.id] ?? ''}
+          setDraft={(text) => setDrafts((old) => ({ ...old, [active.id]: text }))}
+          back={() => go('Chats')}
+        />
       ) : (
         <>
           <View style={[s.row, ui.toolbar]}>
@@ -343,6 +362,7 @@ export function Workspace(operations: Operations) {
                       <Text style={s.heading}>{user || 'My account'}</Text>
                       {!!installation && <Text style={s.body}>{installation}</Text>}
                     </View>
+                    <Privacy />
                     {settings.length > 0 && <Text style={s.heading}>Settings</Text>}
                     {groups.map((name) => (
                       <View key={name} style={s.gap}>
@@ -379,29 +399,31 @@ export function Workspace(operations: Operations) {
               </>
             )}
           </ScrollView>
-          <View style={ui.nav} accessibilityRole="tablist">
-            {tabs.map((name) => {
-              const selected = name === tab;
-              const color = selected ? c.blue : c.muted;
-              return (
-                <Pressable
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected }}
-                  accessibilityLabel={name}
-                  onPress={() => go(name)}
-                  key={name}
-                  style={({ pressed }) => [ui.tab, pressed && s.pressed]}
-                >
-                  <View style={[ui.pill, selected && ui.highlight]}>
-                    <Icon name={name} color={color} />
-                    {name === 'Inbox' && decisions.length > 0 && <View style={ui.badge} />}
-                  </View>
-                  <Text style={[ui.label, { color }]}>{name}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
         </>
+      )}
+      {!(reading && keyboard) && (
+        <View style={ui.nav} accessibilityRole="tablist">
+          {tabs.map((name) => {
+            const selected = name === tab;
+            const color = selected ? c.blue : c.muted;
+            return (
+              <Pressable
+                accessibilityRole="tab"
+                accessibilityState={{ selected }}
+                accessibilityLabel={name}
+                onPress={() => go(name)}
+                key={name}
+                style={({ pressed }) => [ui.tab, pressed && s.pressed]}
+              >
+                <View style={[ui.pill, selected && ui.highlight]}>
+                  <Icon name={name} color={color} />
+                  {name === 'Inbox' && decisions.length > 0 && <View style={ui.badge} />}
+                </View>
+                <Text style={[ui.label, { color }]}>{name}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
       )}
     </>
   );
