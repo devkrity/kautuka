@@ -66,10 +66,21 @@ internal static partial class GatewayAppBootstrap
         bool networkListenerRequested =
             !string.IsNullOrWhiteSpace(configuredAddress) || !IPAddress.IsLoopback(publicInterface);
 
+        // The native Windows launcher uses loopback for existing services.
+        // Mobile traffic always gets a separate TLS Unix socket, never a TCP port.
+        if (!networkListenerRequested && OperatingSystem.IsWindows()
+            && builder.Configuration.GetValue<bool>("Kautuka:RemoteAccess:Enabled"))
+        {
+            if (!System.Net.Sockets.Socket.OSSupportsUnixDomainSockets)
+                throw new PlatformNotSupportedException("Mobile access requires Unix domain sockets.");
+            string root = KautukaHostNetworkPolicy.ResolveSocketRoot(builder.Configuration);
+            RemoteAccess.Configure(builder, Path.Combine(root, "gateway-remote", "gateway-remote.sock"));
+        }
+
         if (!networkListenerRequested && network.Gateway.IsUnixSocket)
         {
             builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(network.Gateway, _ => { }));
-            RemoteAccess.Configure(builder);
+            if (!OperatingSystem.IsWindows()) RemoteAccess.Configure(builder);
             return;
         }
 

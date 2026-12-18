@@ -29,3 +29,9 @@ Android preview 0.0.2 adds an option for an administrator who also owns the Tail
 On your phone, scan or paste the invitation. Approve the device named **kautuka-mobile** with only **tag:kautuka-mobile** on the intended network at login.tailscale.com. Return to Kautuka within five minutes. Confirm matching numbers from an existing signed-in Kautuka session as usual. Browser sign-in establishes network membership only. It cannot approve the phone in Gateway.
 
 For a member's phone, use a managed or manually generated single-use key. Members should never sign in as the network owner. If a sign-in succeeds but pairing fails, remove the unused device in Tailscale before repeating setup.
+
+## Windows development listener
+
+The Windows development launcher uses loopback TCP for its existing services. With Kautuka__RemoteAccess__Enabled=true and the default local Gateway binding, the separate mutual TLS listener uses the Unix domain socket gateway-remote/gateway-remote.sock under the native socket root. There is no additional TCP binding. The listener fails to start without Windows AF_UNIX support. An explicit Gateway listen address disables the Windows mobile listener.
+
+This option alone cannot connect a Linux container to a native Windows socket. Development across WSL 2 needs a separate local byte relay between the two socket namespaces. Keep it restricted to the dedicated remote socket and verify that an unpaired certificate gets no account data before connecting a tailnet. The signed Linux appliance uses a direct mount and needs no Windows relay.

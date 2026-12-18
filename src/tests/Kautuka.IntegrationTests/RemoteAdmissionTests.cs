@@ -22,6 +22,21 @@ namespace Kautuka.IntegrationTests;
 public sealed partial class RemoteAdmissionTests
 {
     [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    public void NativeWindowsMobileListenerRequiresOptInAndLocalGateway(bool enabled, bool explicitAddress, bool expected)
+    {
+        if (!OperatingSystem.IsWindows() || !System.Net.Sockets.Socket.OSSupportsUnixDomainSockets) return;
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration[KautukaHostNetworkPolicy.TransportConfigurationKey] = "tcp";
+        builder.Configuration["Kautuka:RemoteAccess:Enabled"] = enabled.ToString();
+        builder.Configuration["Kautuka:Gateway:ListenAddress"] = explicitAddress ? "127.0.0.1" : null;
+        GatewayAppBootstrap.ConfigureProductionServer(builder, IPAddress.Loopback);
+        Assert.Equal(expected, builder.Services.Any(static service => service.ServiceType == typeof(RemoteDeviceStore)));
+    }
+
+    [Theory]
     [InlineData("GET", "/api/connectors", true)]
     [InlineData("GET", "/api/settings/provider-types", true)]
     [InlineData("POST", "/api/credentials/connector-drafts", true)]
