@@ -99,14 +99,15 @@ async function verifyPlatformPayload(archive, deployment) {
 
     if (deployment) {
       const services = deployment.services;
-      if (!services || Object.keys(services).length !== applianceRoles.length) {
-        throw new Error('signed appliance deployment must declare the five service images');
+      const roles = Object.hasOwn(services ?? {}, 'remotehost') ? [...applianceRoles, 'remotehost'] : applianceRoles;
+      if (!services || Object.keys(services).length !== roles.length) {
+        throw new Error('signed appliance deployment must declare the five core images and may include RemoteHost');
       }
       const imageDirectory = path.join(tempRoot, 'service-images');
       if (!(await fs.lstat(imageDirectory).catch(() => null))?.isDirectory()) {
         throw new Error('platform archive is missing a regular appliance service-images directory');
       }
-      for (const role of applianceRoles) {
+      for (const role of roles) {
         const expected = /@(sha256:[a-f0-9]{64})$/.exec(services[role]?.image ?? '')?.[1];
         if (!expected) throw new Error(`signed image digest missing for appliance role ${role}`);
         const imagePath = path.join(imageDirectory, `${role}.tar`);

@@ -14,6 +14,7 @@ version="$5"
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 image_dir="$script_dir/../src/images/appliance-service"
 roles=(credentialshost channelhost gateway webhost updateservice)
+if [[ "${KAUTUKA_BUILD_REMOTEHOST:-0}" == 1 ]]; then roles+=(remotehost); fi
 repository_pattern='(localhost|[a-z0-9-]+(\.[a-z0-9-]+)+)(:[0-9]{1,5})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+'
 
 [[ "$base" =~ ^$repository_pattern@sha256:[0-9a-f]{64}$ ]] || { echo 'Runtime base must be digest-pinned.' >&2; exit 1; }
@@ -49,8 +50,10 @@ for role in "${roles[@]}"; do
     tag="$temporary_repository/$role:build"
     repository="$repository_prefix-$role"
     tags+=("$tag")
+    containerfile="$image_dir/Containerfile"
+    if [[ "$role" == remotehost ]]; then containerfile="$script_dir/../src/remotehost/Dockerfile"; fi
     podman build --layers --format oci --pull=missing \
-        --file "$image_dir/Containerfile" --ignorefile "$image_dir/ContainerIgnore" \
+        --file "$containerfile" --ignorefile "$image_dir/ContainerIgnore" \
         --build-arg "RUNTIME_BASE=$base" --build-arg "SERVICE_ROLE=$role" \
         --build-arg "SERVICE_VERSION=$version" -t "$tag" "$payloads/$role" >&2
 

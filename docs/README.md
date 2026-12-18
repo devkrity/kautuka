@@ -4,6 +4,8 @@ This directory explains the system that the current code implements. Code, schem
 
 ## Start here
 
+- [Android remote access preview](operations/android-remote-access.md) — private networking, pairing and recovery.
+
 - [User getting started guide](getting-started.md) — installation, first run, and troubleshooting.
 - [Developer guide](development/README.md) — clean checkout, launch, tests, and contributions.
 

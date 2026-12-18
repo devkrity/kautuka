@@ -47,7 +47,8 @@ public static partial class ApplianceDeploymentManifest
         var images = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (JsonProperty service in services.EnumerateObject())
         {
-            if (!RequiredRoles.Contains(service.Name, StringComparer.Ordinal) || service.Value.ValueKind != JsonValueKind.Object || images.ContainsKey(service.Name))
+            if ((service.Name != "remotehost" && !RequiredRoles.Contains(service.Name, StringComparer.Ordinal))
+                || service.Value.ValueKind != JsonValueKind.Object || images.ContainsKey(service.Name))
                 throw new InvalidDataException("Unknown, duplicate or invalid appliance service.");
             string? image = null;
             foreach (JsonProperty field in service.Value.EnumerateObject())
@@ -59,7 +60,7 @@ public static partial class ApplianceDeploymentManifest
             if (image is null || !IsPinnedImage(image)) throw new InvalidDataException("Invalid appliance image reference.");
             images.Add(service.Name, image);
         }
-        if (images.Count != RequiredRoles.Length) throw new InvalidDataException("Missing appliance service.");
+        if (RequiredRoles.Any(role => !images.ContainsKey(role))) throw new InvalidDataException("Missing appliance service.");
         return new(version, hookAbi, images.ToFrozenDictionary(StringComparer.Ordinal));
     }
 

@@ -16,6 +16,15 @@ public sealed class ApplianceDeploymentManifestTests
         string.Join(',', new[] { "credentialshost", "channelhost", "gateway", "webhost", "updateservice" }.Select(Service)) + "}}}";
     private static ApplianceDeploymentDescriptor? Parse(string text) => ApplianceDeploymentManifest.Parse(Encoding.UTF8.GetBytes(text));
 
+    [Fact]
+    public void SignedRemoteHostIsOptionalAndCannotReplaceARequiredRole()
+    {
+        string extended = Valid().Replace(Service("gateway"), Service("gateway") + "," + Service("remotehost"), StringComparison.Ordinal);
+        Assert.Equal(6, Parse(extended)!.Images.Count);
+        Assert.Throws<InvalidDataException>(() => Parse(Valid().Replace(Service("gateway"), Service("remotehost"), StringComparison.Ordinal)));
+        Assert.Throws<InvalidDataException>(() => Parse(extended.Replace(Service("remotehost"), Service("remotehost") + "," + Service("remotehost"), StringComparison.Ordinal)));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("v1.2.3-preview.9")]

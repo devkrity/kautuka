@@ -122,10 +122,11 @@ async function loadApplianceDeployment(deploymentPath) {
       || deployment.hookAbi < 1 || deployment.hookAbi > 2147483647) {
     throw new Error("Appliance deployment requires schemaVersion 1, a positive hookAbi, and services.");
   }
-  if (!hasFields(deployment.services, applianceServiceRoles)) {
-    throw new Error("Appliance deployment must declare exactly the five supported service roles.");
+  const roles = Object.hasOwn(deployment.services ?? {}, "remotehost") ? [...applianceServiceRoles, "remotehost"] : applianceServiceRoles;
+  if (!hasFields(deployment.services, roles)) {
+    throw new Error("Appliance deployment requires all five core services and permits only RemoteHost as an optional role.");
   }
-  for (const role of applianceServiceRoles) {
+  for (const role of roles) {
     const service = deployment.services[role];
     const image = service?.image;
     const match = typeof image === "string" && image.length <= 512 && pinnedImage.exec(image);

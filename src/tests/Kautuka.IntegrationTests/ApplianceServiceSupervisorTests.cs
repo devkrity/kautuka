@@ -73,6 +73,35 @@ public sealed class ApplianceServiceSupervisorTests
     }
 
     [Theory]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(true, true, false)]
+    public async Task RemoteHostRequiresOptInSignedImageAndBoundary(bool enabled, bool hasSignedImage, bool verifying)
+    {
+        int calls = 0;
+        var podman = new PodmanCommandRunner((_, _) => { calls++; throw new InvalidOperationException("Unexpected Podman call."); });
+        var images = new Dictionary<string, string>();
+        if (hasSignedImage) images.Add("remotehost", "registry.example/remotehost@sha256:" + Id);
+        var release = new VerifiedApplianceRelease("v1", "1", new ApplianceDeploymentDescriptor(1, 1, images));
+        string temp = Path.GetTempPath();
+        using var supervisor = new ApplianceServiceSupervisor(podman, release, temp, temp, temp,
+            NullLogger<ApplianceServiceSupervisor>.Instance, verificationMode: verifying, enableRemoteHost: enabled);
+        if (enabled && hasSignedImage && !verifying)
+        {
+            InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => supervisor.EnsureRunningAsync("remotehost", TestContext.Current.CancellationToken));
+            Assert.Contains("egress boundary", error.Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+                () => supervisor.EnsureRunningAsync("remotehost", TestContext.Current.CancellationToken));
+        }
+        Assert.Equal(0, calls);
+    }
+
+    [Theory]
     [InlineData(0, true)]
     [InlineData(1, false)]
     public async Task MaintenanceDrainsOnlyOwnedContainersAfterManagerRestart(int stopExitCode, bool expected)

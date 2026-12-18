@@ -230,8 +230,9 @@ validate_appliance_image_payload() {
     local source="$1"
     [[ -d "$source" && ! -L "$source" ]] || fail 'signed appliance release is missing its service image directory'
     local role archive
-    for role in credentialshost channelhost gateway webhost updateservice; do
+    for role in credentialshost channelhost gateway webhost updateservice remotehost; do
         archive="$source/$role.tar"
+        if [[ "$role" == remotehost && ! -e "$archive" && ! -L "$archive" ]]; then continue; fi
         [[ -f "$archive" && ! -L "$archive" && -s "$archive" ]] \
             || fail "signed appliance release is missing a regular service image archive for $role"
     done
@@ -241,7 +242,8 @@ install_appliance_image_payload() {
     local source="$1" destination="$2/service-images" role
     [[ ! -e "$destination" && ! -L "$destination" ]] || fail 'service image destination already exists'
     install -d -o root -g root -m 0755 -- "$destination"
-    for role in credentialshost channelhost gateway webhost updateservice; do
+    for role in credentialshost channelhost gateway webhost updateservice remotehost; do
+        if [[ "$role" == remotehost && ! -e "$source/$role.tar" && ! -L "$source/$role.tar" ]]; then continue; fi
         install -T -o root -g root -m 0644 -- "$source/$role.tar" "$destination/$role.tar"
     done
 }

@@ -1122,7 +1122,7 @@ stage_appliance_version() {
         if [[ -e "$stage_extract_root/service-images" || -L "$stage_extract_root/service-images" ]]; then
             [[ -d "$stage_extract_root/service-images" && ! -L "$stage_extract_root/service-images" ]] || return 1
             install -d -m 0755 "$appliance_stage_root/service-images"
-            for role in credentialshost channelhost gateway webhost updateservice; do
+            for role in credentialshost channelhost gateway webhost updateservice remotehost; do
                 archive="$stage_extract_root/service-images/$role.tar"
                 [[ -e "$archive" || -L "$archive" ]] || continue
                 [[ -f "$archive" && ! -L "$archive" && -s "$archive" ]] || return 1
@@ -1966,7 +1966,7 @@ retain_appliance_snapshot() {
 retire_superseded_appliance_images() {
     local previous="$1" current="$2" manager=/opt/kautuka/manager
     local versions="$manager/versions" directory version role path
-    local roles=(credentialshost channelhost gateway webhost updateservice)
+    local roles=(credentialshost channelhost gateway webhost updateservice remotehost)
     local obsolete=() archives=()
     [[ "$(readlink -f -- "$manager/current")" == "$versions/$current" ]] || return 1
     for directory in /opt /opt/kautuka "$manager" "$versions"; do
@@ -1992,6 +1992,7 @@ retire_superseded_appliance_images() {
         done
         for role in "${roles[@]}"; do
             path="$directory/$role.tar"
+            if [[ "$role" == remotehost && ! -e "$path" && ! -L "$path" ]]; then continue; fi
             if [[ "$version" != "$current" && "$version" != "$previous" && ! -e "$path" && ! -L "$path" ]]; then
                 continue
             fi

@@ -37,7 +37,7 @@ func main() {
 func run(ctx context.Context) error {
 	if buildfeatures.HasUDPTransport || buildfeatures.HasNATTraversal || buildfeatures.HasPortMapper ||
 		buildfeatures.HasLogTail || buildfeatures.HasNetLog || buildfeatures.HasOAuthKey ||
-		buildfeatures.HasServe || buildfeatures.HasWebClient || buildfeatures.HasPeerAPIServer {
+		buildfeatures.HasServe || buildfeatures.HasWebClient || buildfeatures.HasPeerAPIServer || !buildfeatures.HasUseProxy {
 		return errors.New("restricted tsnet build required")
 	}
 	if err := checkEnvironment(); err != nil {
@@ -53,6 +53,11 @@ func run(ctx context.Context) error {
 		}
 	}
 
+	adapter, err := startEgressAdapter()
+	if err != nil {
+		return errors.New("restricted egress unavailable")
+	}
+	defer adapter.Close()
 	node := &tsnet.Server{
 		Dir:           stateDir,
 		Hostname:      "kautuka",

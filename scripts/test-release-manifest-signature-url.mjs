@@ -147,6 +147,17 @@ try {
   }
 
   const platformPayload = path.join(tempRoot, "linux-payload");
+  const optional = structuredClone(deployment);
+  optional.services.remotehost = { image: `ghcr.io/devkrity/kautuka-remotehost@sha256:${"f".repeat(64)}` };
+  await fs.writeFile(deploymentPath, JSON.stringify(optional));
+  generate(["--appliance-deployment", deploymentPath]);
+  const extendedBytes = await fs.readFile(path.join(outputDir, "kautuka-platform-release.json"));
+  const extendedSignature = Buffer.from((await fs.readFile(path.join(outputDir, "kautuka-platform-release.sig"), "utf8")).trim(), "base64");
+  assert.deepEqual(JSON.parse(extendedBytes).applianceDeployment, optional);
+  assert.equal(cryptoVerify("sha256", extendedBytes, publicKey, extendedSignature), true);
+  optional.services.remotehost.image = "ghcr.io/devkrity/kautuka-remotehost:latest";
+  await fs.writeFile(deploymentPath, JSON.stringify(optional));
+  assert.notEqual(generateRaw(["--appliance-deployment", deploymentPath]).status, 0);
   await fs.mkdir(path.join(platformPayload, "service-images"), { recursive: true });
   const tar = spawnSync("tar", ["-czf", path.join(outputDir, "kautuka-linux-amd64.tar.gz"),
     "-C", platformPayload, "service-images"], { encoding: "utf8" });

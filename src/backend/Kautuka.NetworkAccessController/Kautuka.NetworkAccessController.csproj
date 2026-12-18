@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="network-access-defaults.json" />
+    <EmbeddedResource Include="../../remotehost/tailscale-hosts.txt" LogicalName="Kautuka.RemoteHost.TailscaleHosts" />
     <None Include="network-access-defaults.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
