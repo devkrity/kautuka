@@ -1,6 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+vi.mock('@/lib/authState', () => ({ getAccessToken: () => 'local-test' }));
+afterEach(() => vi.unstubAllGlobals());
 import { RemoteAccess } from '@/features/settings/components/RemoteAccess';
 
 const api = vi.hoisted(() => ({
@@ -32,6 +34,54 @@ beforeEach(() => {
 });
 
 describe('Remote access', () => {
+  it.each(['shared', 'new', 'error'])(
+    'checks a %s network before making changes',
+    async (state) => {
+      const user = userEvent.setup();
+      const revision = 'a'.repeat(64);
+      const token = 'tskey-api-test-example';
+      api.get.mockResolvedValue({ data: { ...data, setupAvailable: true } });
+      const send = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: state !== 'error',
+          json: async () => ({ state, deviceCount: 0, revision }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ state: 'starting', tokenRevoked: false }),
+        });
+      vi.stubGlobal('fetch', send);
+      render(<RemoteAccess admin />);
+      await user.click(await screen.findByText('Set up Tailscale'));
+      await user.type(screen.getByLabelText('Temporary API access token'), token);
+      await user.click(screen.getByText('Check network'));
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0]).toEqual('/api/remote/setup');
+      expect(JSON.parse((send.mock.calls[0][1] as { body: string }).body)).toMatchObject({
+        token,
+        apply: false,
+        cleanup: false,
+      });
+      expect(screen.queryByDisplayValue(token)).toBeNull();
+      if (state !== 'new') {
+        expect(await screen.findByText(/Revoke the temporary token/)).toBeTruthy();
+        expect(screen.queryByText('Configure this network')).toBeNull();
+        return;
+      }
+      api.get.mockResolvedValue({ data: { ...data, setupState: 'starting' } });
+      await user.click(screen.getByLabelText(/Also remove phones/));
+      await user.click(screen.getByText('Configure this network'));
+      expect(JSON.parse((send.mock.calls[1][1] as { body: string }).body)).toEqual({
+        token,
+        apply: true,
+        revision,
+        cleanup: true,
+      });
+      expect(await screen.findByText(/Connecting this server/)).toBeTruthy();
+      expect(screen.getByText(/Revoke the temporary token in Tailscale now/)).toBeTruthy();
+    }
+  );
   it('offers browser enrolment only for an administrator pairing their own phone without a key', async () => {
     const user = userEvent.setup();
     render(<RemoteAccess admin />);

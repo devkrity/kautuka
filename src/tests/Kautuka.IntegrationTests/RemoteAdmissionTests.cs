@@ -271,7 +271,7 @@ public sealed partial class RemoteAdmissionTests
         await app.StopAsync(ct);
     }
 
-    private sealed class Fixture : IDisposable
+    internal sealed class Fixture : IDisposable
     {
         internal string Root { get; } = Directory.CreateTempSubdirectory("ra").FullName;
         internal KautukaDatabase Database { get; }

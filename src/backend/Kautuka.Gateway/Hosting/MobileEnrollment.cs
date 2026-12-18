@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -19,13 +20,10 @@ internal static class MobileEnrollment
 
     internal static async Task<bool> AddKeyAsync(HttpContext context, string user, bool away, JsonObject invitation)
     {
-        if (!Available || context.Features.Get<RemoteConnection>() is not null) return false;
+        if (context.Features.Get<RemoteConnection>() is not null) return false;
         try
         {
-            var config = new FileInfo(ConfigPath);
-            if (config.LinkTarget is not null || config.Length > 8192 ||
-                (config.UnixFileMode & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite)) != 0)
-                return false;
+            if (!OperatingSystem.IsLinux()) return false;
             var transport = context.RequestServices.GetRequiredService<GatewayOutboundHttpTransport>();
             using HttpMessageHandler? handler = transport.CreateScopedHandler(
                 () => new GatewayEgressScope(user, null, null, "mobile-enrollment", null, PublicOnly: true));
@@ -35,18 +33,29 @@ internal static class MobileEnrollment
                 Timeout = TimeSpan.FromSeconds(12),
                 MaxResponseContentBufferSize = 32768,
             };
-            string json = await File.ReadAllTextAsync(ConfigPath, context.RequestAborted).ConfigureAwait(false);
-            return await IssueAsync(http, json, away, invitation, context.RequestAborted).ConfigureAwait(false);
+            if (Available)
+            {
+                var config = new FileInfo(ConfigPath);
+                if (config.LinkTarget is not null || config.Length > 8192 ||
+                    (config.UnixFileMode & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite)) != 0)
+                    return false;
+                string json = await File.ReadAllTextAsync(ConfigPath, context.RequestAborted).ConfigureAwait(false);
+                return await IssueAsync(http, json, away, invitation, context.RequestAborted).ConfigureAwait(false);
+            }
+            var vault = context.RequestServices.GetService<MobileEnrollmentVault>();
+            if (vault is null || await vault.ReadAsync(context.RequestAborted).ConfigureAwait(false) is not { } grant) return false;
+            return await IssueAsync(http, grant, away, invitation, context.RequestAborted,
+                context.RequestServices.GetRequiredService<RemoteDeviceStore>()).ConfigureAwait(false);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or HttpRequestException
-            or OperationCanceledException or JsonException or InvalidOperationException or FormatException or KeyNotFoundException)
+        catch (Exception error) when (error is not OutOfMemoryException)
         {
             // Do not copy upstream bodies, request headers or secret-bearing parser errors into diagnostics.
             return false;
         }
     }
 
-    internal static async Task<bool> IssueAsync(HttpClient http, string json, bool away, JsonObject invitation, CancellationToken ct)
+    internal static async Task<bool> IssueAsync(HttpClient http, string json, bool away, JsonObject invitation,
+        CancellationToken ct, RemoteDeviceStore? store = null)
     {
         using var configuration = JsonDocument.Parse(json);
         var settings = configuration.RootElement;
@@ -57,12 +66,13 @@ internal static class MobileEnrollment
             ip.GetAddressBytes() is not [100, >= 64 and <= 127, _, _] ||
             string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(secret)) return false;
 
+        bool cleanup = store is not null && settings.GetProperty("serverMarker").GetString() is { Length: 64 };
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["grant_type"] = "client_credentials",
             ["client_id"] = clientId,
             ["client_secret"] = secret,
-            ["scope"] = "auth_keys",
+            ["scope"] = cleanup ? "auth_keys devices:posture_attributes" : "auth_keys",
             ["tags"] = MobileTag,
         });
         using var auth = await http.PostAsync(TokenEndpoint, form, ct).ConfigureAwait(false);
@@ -89,6 +99,9 @@ internal static class MobileEnrollment
                 },
             },
         };
+        string marker = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        if (cleanup)
+            body["capabilities"]!["devices"]!["create"]!["nodeAttributes"] = new JsonObject { ["custom:kautuka-pairing"] = marker };
         using var request = new HttpRequestMessage(HttpMethod.Post, KeysEndpoint);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
         request.Content = new StringContent(body.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
@@ -96,9 +109,22 @@ internal static class MobileEnrollment
         if (!response.IsSuccessStatusCode) return false;
         using var issued = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false));
         var result = issued.RootElement;
+        if (store is not null)
+        {
+            string keyId = result.GetProperty("id").GetString()!;
+            if (!store.AttachAuthKey(invitation["id"]!.GetValue<string>(), keyId, marker))
+            {
+                await MobileSetup.RevokeAsync(http, access, keyId).ConfigureAwait(false);
+                return false;
+            }
+        }
         var create = result.GetProperty("capabilities").GetProperty("devices").GetProperty("create");
         var tags = create.GetProperty("tags");
         string? key = result.GetProperty("key").GetString();
+        if (store is not null && (key is null || MobileSetup.KeyId(key, "tskey-auth-") != result.GetProperty("id").GetString()))
+            return false;
+        if (cleanup && (!create.TryGetProperty("nodeAttributes", out var attributes) || attributes.GetPropertyCount() != 1 ||
+            attributes.GetProperty("custom:kautuka-pairing").GetString() != marker)) return false;
         if (create.GetProperty("reusable").GetBoolean() || create.GetProperty("ephemeral").GetBoolean()
             || !create.GetProperty("preauthorized").GetBoolean() || tags.GetArrayLength() != 1
             || tags[0].GetString() != MobileTag || key is null || !key.StartsWith("tskey-auth-", StringComparison.Ordinal)

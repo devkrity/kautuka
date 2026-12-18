@@ -5,6 +5,7 @@ import { apiClient } from '@/lib/apiClient';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { settingsAdmin } from '../api/settingsAdmin';
+import { RemoteSetup } from './RemoteSetup';
 
 interface Device {
   id: string;
@@ -16,6 +17,10 @@ interface Device {
 }
 
 interface Inventory {
+  setupAvailable?: boolean;
+  setupState?: 'available' | 'starting' | 'ready' | 'unavailable';
+  managedCleanup?: boolean;
+  cleanupPending?: number;
   managedEnrollment?: boolean;
   enabled: boolean;
   paused: boolean;
@@ -312,6 +317,20 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
           {error}
         </p>
       )}
+      {admin && !state.paused && !pairing && (
+        <RemoteSetup refresh={refresh} available={state.setupAvailable === true} />
+      )}
+      {admin && state.setupState === 'starting' && (
+        <p role="status">Connecting this server to Tailscale. Refresh to check progress.</p>
+      )}
+      {admin && state.setupState === 'unavailable' && (
+        <p role="alert">Cannot check Tailscale setup. Check network access and refresh.</p>
+      )}
+      {admin && !!state.cleanupPending && (
+        <p role="status">
+          Pending Tailscale removals ({state.cleanupPending}). Kautuka will retry automatically.
+        </p>
+      )}
       {state.paused ? (
         <p>Paired phones cannot use Kautuka until an administrator resumes access.</p>
       ) : pairing ? (
@@ -357,8 +376,9 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
             {removing === device.id ? (
               <>
                 <p>
-                  This removes Kautuka access. Remove the phone or revoke the unused key in
-                  Tailscale separately.
+                  {state.managedCleanup
+                    ? 'This removes Kautuka access immediately. Kautuka will also remove verified phones enrolled through automatic setup. Remove older phones in Tailscale separately.'
+                    : 'This removes Kautuka access. Remove the phone or revoke the unused key in Tailscale separately.'}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -400,118 +420,126 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
       {!state.paused && !pairing && state.managedEnrollment && !admin && (
         <p>Ask the owner for a QR code or private invitation. Return here to confirm your phone.</p>
       )}
-      {!state.paused && !pairing && (!state.managedEnrollment || admin) && (
-        <section className="space-y-4 rounded-xl border bg-card p-4">
-          <h3 className="font-semibold">Connect a phone</h3>
-          {managed ? (
-            <p>Choose who will use this phone. Kautuka will create a single-use connection key.</p>
-          ) : ownerLogin ? (
-            <p>
-              Sign in to Tailscale on your own phone and approve the kautuka-mobile tag. Requires
-              Android preview 0.0.2 or later.
-            </p>
-          ) : (
-            <p className="text-muted-foreground">
-              {admin
-                ? 'In Tailscale, create a single-use key tagged '
-                : 'Ask the owner for the RemoteHost address and a single-use Tailscale key tagged '}
-              <code>tag:kautuka-mobile</code>. Only allow this tag to reach RemoteHost on port 443.
-              Never use a reusable or owner key.
-            </p>
-          )}
-          {admin && (
-            <label className="block space-y-1">
-              Account for this phone
-              <select
-                className="input block w-full"
+      {!state.paused &&
+        !pairing &&
+        state.setupState !== 'starting' &&
+        state.setupState !== 'unavailable' &&
+        (!state.managedEnrollment || admin) && (
+          <section className="space-y-4 rounded-xl border bg-card p-4">
+            <h3 className="font-semibold">Connect a phone</h3>
+            {managed ? (
+              <p>
+                Choose who will use this phone. Kautuka will create a single-use connection key.
+              </p>
+            ) : ownerLogin ? (
+              <p>
+                Sign in to Tailscale on your own phone and approve the kautuka-mobile tag. Requires
+                Android preview 0.0.2 or later.
+              </p>
+            ) : (
+              <p className="text-muted-foreground">
+                {admin
+                  ? 'In Tailscale, create a single-use key tagged '
+                  : 'Ask the owner for the RemoteHost address and a single-use Tailscale key tagged '}
+                <code>tag:kautuka-mobile</code>. Only allow this tag to reach RemoteHost on port
+                443. Never use a reusable or owner key.
+              </p>
+            )}
+            {admin && (
+              <label className="block space-y-1">
+                Account for this phone
+                <select
+                  className="input block w-full"
+                  disabled={busy}
+                  value={userId}
+                  onChange={(e) => {
+                    setUserId(e.target.value);
+                    setBrowserLogin(false);
+                    setKey('');
+                  }}
+                >
+                  <option value="">My account</option>
+                  {users.map((person) => (
+                    <option key={person.id} value={person.id}>
+                      {person.username}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {!managed && admin && !userId && (
+              <Button
+                type="button"
+                variant="outline"
                 disabled={busy}
-                value={userId}
-                onChange={(e) => {
-                  setUserId(e.target.value);
-                  setBrowserLogin(false);
+                onClick={() => {
                   setKey('');
+                  setBrowserLogin(!browserLogin);
                 }}
               >
-                <option value="">My account</option>
-                {users.map((person) => (
-                  <option key={person.id} value={person.id}>
-                    {person.username}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {!managed && admin && !userId && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => {
-                setKey('');
-                setBrowserLogin(!browserLogin);
-              }}
-            >
-              {ownerLogin ? 'Use a single-use key' : 'Sign in to Tailscale on my phone'}
-            </Button>
-          )}
-          {!managed && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="space-y-1">
-                RemoteHost Tailscale IPv4 address
-                <Input
-                  disabled={busy}
-                  value={peer}
-                  autoComplete="off"
-                  placeholder="100.x.x.x"
-                  onChange={(e) => setPeer(e.target.value)}
-                />
-                {!!peer && !validPeer && (
-                  <span className="text-destructive">Enter the 100.x address from Tailscale.</span>
-                )}
-              </label>
-              {!ownerLogin && (
+                {ownerLogin ? 'Use a single-use key' : 'Sign in to Tailscale on my phone'}
+              </Button>
+            )}
+            {!managed && (
+              <div className="grid gap-3 sm:grid-cols-2">
                 <label className="space-y-1">
-                  Single-use Tailscale key
+                  RemoteHost Tailscale IPv4 address
                   <Input
-                    type="password"
                     disabled={busy}
-                    autoComplete="new-password"
-                    value={key}
-                    onChange={(e) => setKey(e.target.value)}
+                    value={peer}
+                    autoComplete="off"
+                    placeholder="100.x.x.x"
+                    onChange={(e) => setPeer(e.target.value)}
                   />
-                  {!!key && !validKey && (
-                    <span className="text-destructive">Enter a Tailscale auth key.</span>
+                  {!!peer && !validPeer && (
+                    <span className="text-destructive">
+                      Enter the 100.x address from Tailscale.
+                    </span>
                   )}
                 </label>
-              )}
-            </div>
-          )}
-          {admin && (
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                disabled={busy}
-                checked={remote}
-                onChange={(e) => setRemote(e.target.checked)}
-              />
-              Send a private invitation instead of scanning here (24 hours)
-            </label>
-          )}
-          {!managed && !ownerLogin && (
-            <p className="text-muted-foreground">
-              The key stays in this browser until you share the invitation. The Tailscale key has
-              its own expiry.
-            </p>
-          )}
-          <Button
-            type="button"
-            disabled={busy || (!managed && ((!ownerLogin && !validKey) || !validPeer))}
-            onClick={invite}
-          >
-            {remote ? 'Create invitation' : 'Show QR code for 5 minutes'}
-          </Button>
-        </section>
-      )}
+                {!ownerLogin && (
+                  <label className="space-y-1">
+                    Single-use Tailscale key
+                    <Input
+                      type="password"
+                      disabled={busy}
+                      autoComplete="new-password"
+                      value={key}
+                      onChange={(e) => setKey(e.target.value)}
+                    />
+                    {!!key && !validKey && (
+                      <span className="text-destructive">Enter a Tailscale auth key.</span>
+                    )}
+                  </label>
+                )}
+              </div>
+            )}
+            {admin && (
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={remote}
+                  onChange={(e) => setRemote(e.target.checked)}
+                />
+                Send a private invitation instead of scanning here (24 hours)
+              </label>
+            )}
+            {!managed && !ownerLogin && (
+              <p className="text-muted-foreground">
+                The key stays in this browser until you share the invitation. The Tailscale key has
+                its own expiry.
+              </p>
+            )}
+            <Button
+              type="button"
+              disabled={busy || (!managed && ((!ownerLogin && !validKey) || !validPeer))}
+              onClick={invite}
+            >
+              {remote ? 'Create invitation' : 'Show QR code for 5 minutes'}
+            </Button>
+          </section>
+        )}
     </div>
   );
 }

@@ -20,6 +20,7 @@ const (
 	gatewaySocket = "/run/kautuka/gateway-remote/gateway-remote.sock"
 	stateDir      = "/data/tsnet"
 	keyFile       = "/run/kautuka/remotehost/auth-key"
+	setupKeyFile  = "/run/kautuka/gateway-remote/enroll-once"
 	serverTag     = "tag:kautuka-remotehost"
 	mobileTag     = "tag:kautuka-mobile"
 )
@@ -43,14 +44,9 @@ func run(ctx context.Context) error {
 	if err := checkEnvironment(); err != nil {
 		return err
 	}
-	key, err := readKey(keyFile)
+	key, err := enrollmentKey(stateDir+"/tailscaled.state", keyFile, setupKeyFile)
 	if err != nil {
 		return err
-	}
-	if key == "" {
-		if _, err := os.Stat(stateDir + "/tailscaled.state"); err != nil {
-			return errors.New("missing RemoteHost enrollment")
-		}
 	}
 
 	adapter, err := startEgressAdapter()
@@ -89,6 +85,31 @@ func run(ctx context.Context) error {
 		return errors.New("private listener stopped")
 	}
 	return nil
+}
+
+// Gateway places only a short-lived server key in the shared, read-only
+// socket directory. A restart must never replace an existing node identity.
+func enrollmentKey(state, manual, automatic string) (string, error) {
+	if info, err := os.Lstat(state); err == nil {
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return "", errors.New("invalid RemoteHost state")
+		}
+		return "", nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", errors.New("unreadable RemoteHost state")
+	}
+	key, err := readKey(manual)
+	if err != nil || key != "" {
+		return key, err
+	}
+	key, err = readKey(automatic)
+	if err != nil {
+		return "", err
+	}
+	if key == "" {
+		return "", errors.New("missing RemoteHost enrollment")
+	}
+	return key, nil
 }
 
 func checkEnvironment() error {

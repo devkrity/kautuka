@@ -12,6 +12,8 @@ using Microsoft.Data.Sqlite;
 
 namespace Kautuka.Gateway.Domain.Auth;
 
+internal sealed record RemoteCleanup(string KeyId, string Marker, long? AbsentSince);
+
 internal sealed class RemoteDeviceStore : IDisposable
 {
     private readonly string connectionString;
@@ -46,6 +48,9 @@ internal sealed class RemoteDeviceStore : IDisposable
                 generation INTEGER NOT NULL, issuer_generation INTEGER NOT NULL, issuer_device TEXT);
             CREATE TABLE IF NOT EXISTS devices.remote_access_state(
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1), paused INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS devices.managed_enrollments(
+                invitation_id TEXT PRIMARY KEY, key_id TEXT UNIQUE NOT NULL, marker TEXT UNIQUE NOT NULL,
+                revoked INTEGER NOT NULL DEFAULT 0, absent_since INTEGER);
             INSERT OR IGNORE INTO remote_access_state VALUES(1,0);
             """);
         SetupPossession.RestrictToOwner(devicePath);
@@ -168,13 +173,7 @@ internal sealed class RemoteDeviceStore : IDisposable
             """ + " " + PendingAuthority, new { id, recipient, code, approvingDevice, now = Now }) == 1;
     }
 
-    public JsonObject List(string userId, bool admin)
-    {
-        using var db = Open();
-        var rows = new JsonArray();
-        using var cmd = db.CreateCommand();
-        cmd.CommandText = """
-            SELECT d.id,d.user_id,d.label,d.approved,d.confirmation,d.expires,
+    private const string Revoked = """
                 d.generation<>COALESCE((SELECT generation FROM auth_user_session_generations WHERE user_id=d.user_id),0)
                 OR NOT EXISTS (SELECT 1 FROM runtime_users u WHERE u.user_id=d.user_id AND u.is_active
                     AND (d.user_id=d.issuer OR u.role='user'))
@@ -184,6 +183,66 @@ internal sealed class RemoteDeviceStore : IDisposable
                         AND (d.user_id=d.issuer OR i.role='admin'))
                     OR (d.issuer_device IS NOT NULL AND NOT EXISTS (SELECT 1 FROM remote_devices src
                         WHERE src.fingerprint=d.issuer_device AND src.user_id=d.issuer AND src.approved=1))))
+        """;
+
+    // Independent of remote_devices so expiry, account revocation and explicit removal
+    // all survive restarts and a concurrent cancellation during key issuance.
+    internal bool AttachAuthKey(string id, string keyId, string marker)
+    {
+        if (keyId.Length is < 1 or > 128 || !keyId.All(char.IsAsciiLetterOrDigit)
+            || marker.Length != 64 || !marker.All(char.IsAsciiHexDigitLower)) return false;
+        using var db = Open();
+        return db.Execute("""
+            INSERT OR IGNORE INTO managed_enrollments(invitation_id,key_id,marker)
+            VALUES(@id,@keyId,@marker)
+            """, new { id, keyId, marker }) == 1;
+    }
+
+    internal IReadOnlyList<RemoteCleanup> PendingCleanup()
+    {
+        using var db = Open();
+        db.Execute($"""
+            UPDATE managed_enrollments SET revoked=1
+            WHERE revoked=0 AND NOT EXISTS (
+                SELECT 1 FROM remote_devices d WHERE d.id=managed_enrollments.invitation_id
+                AND (d.approved=1 OR d.expires>@now) AND NOT ({Revoked}))
+            """, new { now = Now });
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT key_id,marker,absent_since FROM managed_enrollments WHERE revoked=1 ORDER BY rowid";
+        using var reader = cmd.ExecuteReader();
+        List<RemoteCleanup> rows = [];
+        while (reader.Read())
+            rows.Add(new(reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetInt64(2)));
+        return rows;
+    }
+
+    internal void CompleteCleanup(RemoteCleanup work, bool absent)
+    {
+        using var db = Open();
+        using var cmd = db.CreateCommand();
+        cmd.Parameters.AddWithValue("@keyId", work.KeyId);
+        cmd.Parameters.AddWithValue("@marker", work.Marker);
+        // A key may have just been exchanged. Allow time for control-plane inventory
+        // to converge, requiring a second successful scan before forgetting it.
+        if (absent && (work.AbsentSince is null || work.AbsentSince > Now - 300))
+        {
+            cmd.Parameters.AddWithValue("@now", Now);
+            cmd.CommandText = """
+                UPDATE managed_enrollments SET absent_since=COALESCE(absent_since,@now)
+                WHERE key_id=@keyId AND marker=@marker AND revoked=1
+                """;
+        }
+        else cmd.CommandText = "DELETE FROM managed_enrollments WHERE key_id=@keyId AND marker=@marker AND revoked=1";
+        cmd.ExecuteNonQuery();
+    }
+
+    public JsonObject List(string userId, bool admin)
+    {
+        using var db = Open();
+        var rows = new JsonArray();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT d.id,d.user_id,d.label,d.approved,d.confirmation,d.expires,({Revoked})
             FROM remote_devices d
             WHERE (@admin OR d.user_id=@userId) AND (d.approved OR d.expires>@now) ORDER BY d.rowid DESC
             """;

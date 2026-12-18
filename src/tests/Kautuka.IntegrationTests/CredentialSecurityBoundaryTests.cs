@@ -722,7 +722,7 @@ public sealed class CredentialSecurityBoundaryTests
         }
     }
 
-    private sealed class TestCallContext : ServerCallContext
+    internal sealed class TestCallContext : ServerCallContext
     {
         public static readonly TestCallContext Instance = new();
         private readonly Dictionary<object, object> state = [];

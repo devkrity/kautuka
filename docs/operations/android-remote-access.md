@@ -4,6 +4,21 @@ The feature is opt-in. Keep the local browser available during setup and recover
 
 ## Owner setup
 
+### Guided setup for an unused Tailscale network
+
+The guided preview requires a signed Linux appliance with RemoteHost enabled, CredentialsHost available and the Gateway network policy allowing HTTPS to `api.tailscale.com`. The Windows development bridge and existing manually provisioned installations keep the manual options below. Enabling RemoteHost in Manager remains an installation step.
+
+1. Use a new, dedicated Tailscale network. Leave its default access policy unchanged and keep it empty. Avoid adding another device during setup.
+2. Sign in to the local Kautuka browser as an administrator. Open **Settings → Remote access**. In the [Tailscale keys console](https://login.tailscale.com/admin/settings/keys), create an administrator API access token with the shortest lifetime available. It carries your administrative privileges. Keep it out of chat, screenshots, logs and support bundles.
+3. Enter the token in the local setup form. Review the network check. Setup refuses an occupied network, other active keys and incompatible access rules. The installer can resume from the exact Kautuka policy when the network is still empty. Applying setup changes the entire default policy to permit only the mobile tag to reach the server tag on TCP 443. A concurrent change prevents overwriting the policy.
+4. Choose whether to enable automatic Tailscale device removal. Basic setup retains permission to issue and revoke phone registration keys and read device inventory. Automatic removal also requires device administration and custom device posture permissions. These grant significant authority in the dedicated network. [Tailscale limits custom attributes to Premium and Enterprise](https://tailscale.com/docs/features/device-posture). Keep this option off for other plans.
+5. Confirm the change. Gateway creates a restricted OAuth client in Tailscale, saves its secret in CredentialsHost and hands RemoteHost a short-lived, single-use server key. RemoteHost never receives the administrator token or OAuth secret. Refresh the device list after the server joins. Kautuka discovers the private address and can then issue invitations for the owner and members.
+6. Verify revocation of the setup token in Tailscale. Revoke it yourself after a cancelled inspection, failed operation or uncertain outcome. A lost response can leave credentials in the console. Review any unused Kautuka credentials before retrying. An applied policy can remain in place after later steps fail. Do not reset a shared network to recover setup.
+
+**Removing access.** Gateway blocks a removed phone locally first. A background job checks revoked, disabled or expired registrations every minute and retries failed network cleanup across restarts. Basic setup revokes unused keys. Remove already registered phones separately in the Tailscale console. With automatic removal, Gateway requires a unique matching enrollment marker and checks the device identity and tag again before deletion. Ambiguous matches stay pending. Manual or existing phones without a marker require manual removal in either mode.
+
+### Existing networks and manual provisioning
+
 Follow the [RemoteHost provisioning instructions](../../src/remotehost/README.md) to build and provision the optional signed role, configure the two Tailscale tags, and enable Manager. No router rule, public web address or hosted Devkrity service is needed. Keep all existing local socket permissions in place. Do not publish a container port.
 
 1. In the local browser open Settings → Remote access. Choose the intended account. With [one-time owner setup](../../src/remotehost/README.md#one-time-owner-setup-for-automatic-phone-keys), choose the recipient and generate an invitation. Gateway asks Tailscale for a fresh single-use key using a dedicated local OAuth credential. The phone and browser receive only the temporary network key. Without that setup, enter the private server address and a short-lived, single-use mobile-tagged key manually. Review tailnet permissions independently.

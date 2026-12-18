@@ -7,6 +7,31 @@ import (
 	"testing"
 )
 
+func TestManagedEnrollmentNeverReplacesPersistedIdentity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permissions")
+	}
+	dir := t.TempDir()
+	state := filepath.Join(dir, "tailscaled.state")
+	manual := filepath.Join(dir, "auth-key")
+	automatic := filepath.Join(dir, "enroll-once")
+	if _, err := enrollmentKey(state, manual, automatic); err == nil {
+		t.Fatal("missing enrollment accepted")
+	}
+	if err := os.WriteFile(automatic, []byte("tskey-auth-managed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := enrollmentKey(state, manual, automatic); err != nil || key != "tskey-auth-managed" {
+		t.Fatal("managed enrollment unavailable")
+	}
+	if err := os.WriteFile(state, []byte("persisted"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := enrollmentKey(state, manual, automatic); err != nil || key != "" {
+		t.Fatal("persisted identity replaced")
+	}
+}
+
 func TestRejectEnvironmentCredentialsAndAlternateControl(t *testing.T) {
 	for _, name := range []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CONTROL_URL", "TS_CLIENT_SECRET", "TS_ID_TOKEN"} {
 		t.Run(name, func(t *testing.T) {

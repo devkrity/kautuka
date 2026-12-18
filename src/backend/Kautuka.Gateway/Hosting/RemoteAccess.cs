@@ -32,6 +32,12 @@ internal static class RemoteAccess
     {
         if (!builder.Configuration.GetValue<bool>("Kautuka:RemoteAccess:Enabled")) return;
         builder.Services.AddSingleton<RemoteDeviceStore>();
+        if (OperatingSystem.IsLinux() && builder.Configuration.GetValue<bool>("Kautuka:Appliance:Enabled"))
+        {
+            builder.Services.AddSingleton<MobileEnrollmentVault>();
+            builder.Services.AddSingleton<MobileSetup>();
+            builder.Services.AddHostedService<MobileCleanupService>();
+        }
         AddLimits(builder.Services);
         var listener = socketPath is null ? endpoint : endpoint with { SocketPath = socketPath };
         builder.Services.AddSingleton(new RemoteListener(listener));
@@ -120,16 +126,38 @@ internal static class RemoteAccess
     internal static void Map(WebApplication app)
     {
         var store = app.Services.GetService<RemoteDeviceStore>();
-        app.MapGet("/api/remote/devices", (HttpContext ctx, IGatewayAuthGuard auth) =>
+        var setup = app.Services.GetService<MobileSetup>();
+        app.MapGet("/api/remote/devices", async (HttpContext ctx, IGatewayAuthGuard auth) =>
         {
             if (!auth.TryAuthorize(ctx, out var user) || user is null) return Results.Unauthorized();
             ctx.Response.Headers.CacheControl = "no-store";
             var inventory = store?.List(user.Id, GatewayOwnershipAccess.IsAdmin(user)) ??
                 new JsonObject { ["enabled"] = false, ["paused"] = false, ["devices"] = new JsonArray() };
             inventory["managedEnrollment"] = store is not null && MobileEnrollment.Available;
+            if (store is not null && setup is not null && !MobileEnrollment.Available &&
+                GatewayOwnershipAccess.IsAdmin(user) && ctx.Features.Get<RemoteConnection>() is null)
+            {
+                string state = await setup.StatusAsync(ctx.RequestAborted).ConfigureAwait(false);
+                inventory["setupAvailable"] = state == "available";
+                inventory["setupState"] = state == "managed" ? "ready" : state;
+                inventory["managedEnrollment"] = state is "ready" or "managed";
+                inventory["managedCleanup"] = state == "managed";
+                inventory["cleanupPending"] = store.PendingCleanup().Count;
+            }
             return Json(inventory);
         });
         if (store is null) return;
+        if (setup is not null)
+        {
+            app.MapPost("/api/remote/setup", async (HttpContext ctx, JsonElement body, IGatewayAuthGuard auth) =>
+            {
+                ctx.Response.Headers.CacheControl = "no-store";
+                if (ctx.Features.Get<RemoteConnection>() is not null) return Results.NotFound();
+                var denied = auth.RequireAdmin(ctx, out var owner);
+                if (denied is not null || owner is null) return denied ?? Results.Unauthorized();
+                return await setup.SetupAsync(body, owner.Id, ctx.RequestAborted).ConfigureAwait(false);
+            });
+        }
         app.GrantSocketGroupAccessWhenStarted(app.Services.GetRequiredService<RemoteListener>().Endpoint);
         app.Use(async (ctx, next) =>
         {
