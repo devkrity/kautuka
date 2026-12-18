@@ -224,18 +224,27 @@ it('opens the selected conversation, discloses mirroring, sends and disables sta
   NativeModules.Kautuka.copyText = jest.fn();
   show({
     sessions: [{ ...session, activeRootRunId: 'run' }],
-    messages: [{ id: 'reply', role: 'assistant', text }],
+    messages: [
+      {
+        id: 'reply',
+        role: 'assistant',
+        text,
+        time: '2026-12-18T00:00:00Z',
+        stage: 'Working…',
+        actions: [{ id: '1', label: 'Reading document', status: 'active' }],
+        usage: { promptTokens: 23, completionTokens: 13, totalTokens: 36 },
+      },
+    ],
     queue: { messages: [{ id: 'q', content: 'Waiting' }], throughOrder: 1 },
-    entries: [{ sequence: 1, type: 'run.started', time: '2026-12-18T00:00:00Z' }],
   });
   expect(visibleText()).toContain('Summary');
   expect(visibleText()).toContain('Waiting');
   await tap('Copy response');
   await tap('Copy code');
   expect(NativeModules.Kautuka.copyText.mock.calls).toEqual([[text], ['foo()']]);
-  await tap('Journal');
-  expect(visibleText()).toContain('run.started');
-  await tap('Chat');
+  expect(visibleText()).toContain('Reading document');
+  expect(visibleText()).toContain('36 tokens');
+  expect(visibleText()).not.toContain('Copy response');
   let finish!: () => void;
   jest.mocked(client.send).mockImplementationOnce(
     () =>

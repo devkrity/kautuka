@@ -5,7 +5,7 @@ import {
   NARAD_PROFILE_IDS,
   setNaradClientDebugEnabled,
 } from '@devkrity/narad';
-import type { Entry, Message, Session } from './client';
+import type { Action, Message, Session } from './client';
 import { enc, narad, native, request } from './gateway';
 
 // Never record conversation frames in Android logs.
@@ -50,7 +50,7 @@ export function watch(path: string, consume: (event: unknown) => void, ended: ()
 
 export class Journal {
   private readonly reducer;
-  readonly entries: Entry[] = [];
+
   readonly ended = new Set<string>();
   private readonly owners = new Map<string, string>();
   private readonly completed = new Set<string>();
@@ -76,14 +76,10 @@ export class Journal {
     if (result.gap || result.resyncRequired || result.error) throw new Error('Session requires recovery');
     const frame = event as {
       sessionSequence: number;
-      timestamp: string;
       type: string;
       runId?: string;
       rootRunId?: string;
       messageId?: string;
-      toolName?: string;
-      stepName?: string;
-      label?: string;
     };
     if (!(frame.sessionSequence > before)) return;
     const { type, runId, rootRunId, messageId } = frame;
@@ -93,29 +89,74 @@ export class Journal {
       if (!this.ended.has(runId) && (!rootRunId || rootRunId === runId)) this.terminal?.(type);
       this.ended.add(runId);
     }
-    // Journal metadata only. Never duplicate message bodies, tool arguments or credentials.
-    const label = frame.toolName ?? frame.stepName ?? frame.label;
-    const last = this.entries[this.entries.length - 1];
-    if (type.endsWith('.delta') && last?.type === type && last.run === runId) this.entries.pop();
-    this.entries.push({
-      sequence: frame.sessionSequence,
-      type,
-      time: frame.timestamp,
-      run: runId,
-      label: typeof label === 'string' ? label : undefined,
-    });
   }
 
   messages(): Message[] {
-    return this.reducer.getSnapshot().conversation.messages.map((message) => ({
+    const snapshot = this.reducer.getSnapshot();
+    const rows: Message[] = snapshot.conversation.messages.map((message) => ({
       id: message.messageId,
       role: message.role,
+      time: message.timestamp,
+      root: message.rootRunId ?? this.owners.get(message.messageId) ?? message.runId,
       pending:
         message.streaming &&
         !this.completed.has(message.messageId) &&
-        !this.ended.has(this.owners.get(message.messageId) ?? ''),
+        !this.ended.has(message.rootRunId ?? this.owners.get(message.messageId) ?? ''),
       text: message.redacted ? message.displayReplacement ?? 'Message hidden' : message.content,
     }));
+    // One row per public action, updated in place by Narad's reducer.
+    // Deliberately exclude reasoning, tool inputs, outputs and private progress.
+    const actions = new Map<string, Action[]>();
+    function add(root: string, action: Action) {
+      const list = actions.get(root) ?? [];
+      list.push(action);
+      actions.set(root, list);
+    }
+    for (const steps of snapshot.progressByRun.values())
+      for (const step of steps.values()) {
+        if (step.privacy === 'public')
+          add(step.rootRunId, {
+            id: 'progress:' + step.runId + ':' + step.progressId,
+            label: step.label,
+            time: step.recordedAt,
+            status: step.status,
+          });
+      }
+    for (const tool of snapshot.tools.values()) {
+      add(tool.rootRunId, {
+        id: 'tool:' + tool.toolCallId,
+        label: tool.toolName,
+        time: tool.startedAt,
+        status: tool.open ? 'active' : tool.outcome ?? 'completed',
+      });
+    }
+    for (const interrupt of snapshot.interrupts.values()) {
+      if (interrupt.rootRunId)
+        add(interrupt.rootRunId, {
+          id: 'request:' + interrupt.interruptId,
+          label: interrupt.open ? 'Waiting for approval' : 'Approval resolved',
+          time: interrupt.requestedAt,
+          status: interrupt.open ? 'active' : 'completed',
+        });
+    }
+    const last = new Map<string, Message>();
+    for (const row of rows) if (row.root) last.set(row.root, row);
+    for (const [root, row] of last) {
+      const run = snapshot.runs.get(root);
+      row.actions = actions.get(root)?.sort((a, b) => (a.time ?? '').localeCompare(b.time ?? ''));
+      row.usage = run?.usage;
+      row.stage =
+        run?.state === 'paused'
+          ? 'Waiting for input'
+          : run?.state === 'running'
+          ? 'Working…'
+          : run?.state === 'error'
+          ? 'Run failed'
+          : run?.state === 'cancelled'
+          ? 'Stopped'
+          : undefined;
+    }
+    return rows;
   }
 
   async catchUp() {

@@ -35,18 +35,24 @@ public sealed partial class RemoteAdmissionTests
             return (await File.ReadAllTextAsync(path, ct)).Trim();
         }
         string peer = await ReadAsync("peer");
-        var message = NaradTestSupport.AuthorityEvent("event-1", NaradEventTypes.MessageUserRecorded, "session-1", 1,
+        var message = NaradTestSupport.AuthorityEvent("event-1", NaradEventTypes.MessageUserRecorded, "session-1", 2, "turn", "turn", 2,
             body: new JsonObject { ["messageId"] = "msg-1", ["messageScope"] = "run", ["content"] = "Hello from Gateway" });
         await using WebApplication app = await NaradTestSupport.BuildAppAsync([
+            NaradTestSupport.AuthorityEvent("start", NaradEventTypes.RunStarted, "session-1", 1, "turn", "turn", 1,
+                body: new JsonObject { ["trigger"] = "user" }),
             message,
-            NaradTestSupport.AuthorityEvent("event-2", NaradEventTypes.MessageTextStarted, "session-1", 2,
+            NaradTestSupport.AuthorityEvent("progress", "progress.recorded", "session-1", 3, "turn", "turn", 3,
+                body: new JsonObject { ["progressId"] = "step", ["category"] = "model", ["label"] = "Preparing preview", ["status"] = "completed", ["privacy"] = "public" }),
+            NaradTestSupport.AuthorityEvent("event-2", NaradEventTypes.MessageTextStarted, "session-1", 4, "turn", "turn", 4,
                 body: new JsonObject { ["messageId"] = "reply", ["role"] = "assistant", ["messageScope"] = "run" }),
-            NaradTestSupport.AuthorityEvent("event-3", NaradEventTypes.MessageTextDelta, "session-1", 3,
+            NaradTestSupport.AuthorityEvent("event-3", NaradEventTypes.MessageTextDelta, "session-1", 5, "turn", "turn", 5,
                 body: new JsonObject { ["messageId"] = "reply", ["delta"] = "## Preview\n\n" +
                     string.Join("\n", Enumerable.Range(1, 28).Select(i => $"- **Item** {i}")) +
                     "\n\n```js\nconst ready = true;\n```\n\nHello from Gateway" }),
-            NaradTestSupport.AuthorityEvent("event-4", NaradEventTypes.MessageTextCompleted, "session-1", 4,
+            NaradTestSupport.AuthorityEvent("event-4", NaradEventTypes.MessageTextCompleted, "session-1", 6, "turn", "turn", 6,
                 body: new JsonObject { ["messageId"] = "reply" }),
+            NaradTestSupport.AuthorityEvent("end", NaradEventTypes.RunFinished, "session-1", 7, "turn", "turn", 7,
+                body: new JsonObject { ["usage"] = new JsonObject { ["promptTokens"] = 123, ["completionTokens"] = 45, ["totalTokens"] = 168 } }),
         ], configureHost: builder =>
         {
             builder.Configuration["Kautuka:RemoteAccess:Enabled"] = "true";

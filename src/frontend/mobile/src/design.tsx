@@ -21,6 +21,8 @@ const paths = {
   Inbox: 'M2 14 6 4h12l4 10v6H2ZM2 14h6l2 3h4l2-3h6',
   More: 'M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM14 14h6v6h-6Z',
   back: 'M20 12H4m7-7-7 7 7 7',
+  copy: 'M8 8h12v13H8zM15 5V3H3v13h2',
+  check: 'm4 12 5 5L20 6',
   down: 'm6 9 6 6 6-6',
   settings: 'M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z',
   next: 'm9 6 6 6-6 6',

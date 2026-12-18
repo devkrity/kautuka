@@ -1,16 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, NativeModules, PermissionsAndroid, Platform, Text, View } from 'react-native';
-import { Button, s } from './design';
+import { Alert, NativeModules, PermissionsAndroid, Platform, Switch, Text, View } from 'react-native';
+import { c, s } from './design';
 
-const phone = NativeModules.Kautuka;
 export function Privacy() {
+  const phone = NativeModules.Kautuka;
+  const [busy, working] = useState(false);
+  async function apply(change: () => Promise<void>) {
+    working(true);
+    try {
+      await change();
+    } catch {
+      Alert.alert('Could not update phone settings');
+    } finally {
+      working(false);
+    }
+  }
   const [prefs, set] = useState<{ lock: boolean; alerts: boolean }>();
   async function refresh() {
     set(await phone.privacySettings());
   }
   useEffect(() => {
-    if (phone?.privacySettings) void refresh();
-  }, []);
+    if (phone?.privacySettings) void phone.privacySettings().then(set);
+  }, [phone]);
   if (!prefs) return null;
   async function changeLock() {
     if (!(await phone.changeLock()))
@@ -36,21 +47,36 @@ export function Privacy() {
   return (
     <View style={s.card}>
       <Text style={s.heading}>This phone</Text>
-      <Text style={s.small}>Unlock with biometrics or your screen lock when you return.</Text>
-      <Button
-        tone="secondary"
-        label={prefs.lock ? 'Turn off app lock' : 'Turn on app lock'}
-        onPress={changeLock}
-      />
-      <Text style={s.small}>
-        Get alerts for the open chat, new requests and lost connections while Kautuka runs in the background.
-        Android may pause delivery. Message contents stay private.
-      </Text>
-      <Button
-        tone="secondary"
-        label={prefs.alerts ? 'Turn off notifications' : 'Turn on notifications'}
-        onPress={toggle}
-      />
+      <View style={s.row}>
+        <View style={s.fill}>
+          <Text style={s.strong}>App lock</Text>
+          <Text style={s.small}>Use biometrics or your screen lock when you return.</Text>
+        </View>
+        <Switch
+          accessibilityLabel="App lock"
+          trackColor={{ true: c.blue }}
+          thumbColor={c.white}
+          disabled={busy}
+          value={prefs.lock}
+          onValueChange={() => apply(changeLock)}
+        />
+      </View>
+      <View style={s.row}>
+        <View style={s.fill}>
+          <Text style={s.strong}>Notifications</Text>
+          <Text style={s.small}>
+            Replies, approvals and connection alerts while running in the background.
+          </Text>
+        </View>
+        <Switch
+          accessibilityLabel="Notifications"
+          trackColor={{ true: c.blue }}
+          thumbColor={c.white}
+          disabled={busy}
+          value={prefs.alerts}
+          onValueChange={() => apply(toggle)}
+        />
+      </View>
     </View>
   );
 }

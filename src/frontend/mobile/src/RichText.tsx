@@ -1,17 +1,26 @@
 import React, { memo } from 'react';
 import { Alert, Linking, NativeModules, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { marked, type Token } from 'marked';
-import { c, s } from './design';
+import { c, s, Icon } from './design';
 
 export function Copy({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = React.useState(false);
+  React.useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      hitSlop={6}
-      onPress={() => NativeModules.Kautuka.copyText(text)}
+      style={md.copy}
+      onPress={() => {
+        NativeModules.Kautuka.copyText(text);
+        setCopied(true);
+      }}
     >
-      <Text style={md.link}>{label}</Text>
+      <Icon name={copied ? 'check' : 'copy'} size={18} color={copied ? c.green : c.muted} />
     </Pressable>
   );
 }
@@ -147,6 +156,7 @@ export const RichText = memo(function FormattedMessage({ text }: { text: string 
   }
 });
 const md = StyleSheet.create({
+  copy: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   body: { gap: 8 },
   bold: { fontWeight: '700' },
   italic: { fontStyle: 'italic' },

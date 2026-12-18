@@ -9,7 +9,13 @@ export type Session = {
   activeRootRunId?: string;
 };
 
+export type Action = { id: string; label: string; time?: string; status: string };
 export type Message = {
+  time?: string;
+  root?: string;
+  actions?: Action[];
+  stage?: string;
+  usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number; elapsedMs?: number };
   id: string;
   role: 'user' | 'assistant' | 'system';
   text: string;
@@ -65,12 +71,10 @@ export type Setting = {
 };
 
 export type Queue = {
-  messages: { id: string; content: string }[];
+  messages: { id: string; content: string; order?: number }[];
   throughOrder: number;
   maintenanceMessage?: string;
 };
-export type Entry = { sequence: number; type: string; time: string; run?: string; label?: string };
-
 export type Snapshot = {
   status: 'unpaired' | 'pairing' | 'confirm' | 'connecting' | 'online' | 'offline' | 'revoked';
   notice?: string;
@@ -81,7 +85,7 @@ export type Snapshot = {
   sessions: Session[];
   activeSessionId?: string;
   messages: Message[];
-  entries?: Entry[];
+  outgoing?: Message[];
   queue?: Queue;
   queueError?: boolean;
   attachments?: { id: string; name: string }[];

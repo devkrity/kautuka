@@ -11,6 +11,7 @@ export type Wire = {
   pendingCode(): Promise<string | null>;
   pair(link: string): Promise<string>;
   disconnect(): Promise<void>;
+  turnId(owner: string, agent: string, session: string, request: string): Promise<string>;
   requestId(): Promise<string>;
   upload(path: string): Promise<string | null>;
   download(path: string, name: string): Promise<void>;

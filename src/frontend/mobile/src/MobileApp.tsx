@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, AppState, StatusBar, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  AppState,
+  StatusBar,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { MobileClient } from './client';
 import { c, s } from './design';
@@ -45,22 +53,24 @@ export function MobileApp({ client }: { client: MobileClient }) {
     (status === 'connecting' && !installation && !user);
   const operations = { client, snapshot, busy, run };
   return (
-    <SafeAreaView style={s.root}>
-      <StatusBar barStyle="dark-content" />
-      <View style={s.canvas}>
-        {(notice || error) && (
-          <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.notice}>
-            {notice || 'Couldn’t finish that action. Check the connection and refresh before trying again.'}
-          </Text>
-        )}
-        {busy && <ActivityIndicator color={c.blue} style={styles.progress} accessibilityLabel="Working" />}
-        {pairing ? (
-          <Pairing {...operations} />
-        ) : (
-          <Workspace {...operations} key={JSON.stringify([installation, user])} />
-        )}
-      </View>
-    </SafeAreaView>
+    <KeyboardAvoidingView style={s.fill} behavior="padding">
+      <SafeAreaView style={s.root}>
+        <StatusBar barStyle="dark-content" />
+        <View style={s.canvas}>
+          {(notice || error) && (
+            <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.notice}>
+              {notice || 'Couldn’t finish that action. Check the connection and refresh before trying again.'}
+            </Text>
+          )}
+          {busy && <ActivityIndicator color={c.blue} style={styles.progress} accessibilityLabel="Working" />}
+          {pairing ? (
+            <Pairing {...operations} />
+          ) : (
+            <Workspace {...operations} key={JSON.stringify([installation, user])} />
+          )}
+        </View>
+      </SafeAreaView>
+    </KeyboardAvoidingView>
   );
 }
 

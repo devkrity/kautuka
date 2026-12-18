@@ -32,7 +32,30 @@ class MainActivity : ReactActivity() {
     }
   }
 
+  private var selection: Dialog? = null
+
+  fun choose(title: String, labels: Array<String>, current: Int, promise: Promise) {
+    if (!visible || shield != null || selection != null) {
+      promise.resolve(null)
+      return
+    }
+    var chosen: Int? = null
+    selection = androidx.appcompat.app.AlertDialog.Builder(this)
+      .setTitle(title)
+      .setSingleChoiceItems(labels, current) { dialog, index ->
+        chosen = index
+        dialog.dismiss()
+      }
+      .setNegativeButton(android.R.string.cancel, null)
+      .setOnDismissListener { selection = null; promise.resolve(chosen) }
+      .create().apply {
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        show()
+      }
+  }
+
   override fun onStop() {
+    selection?.dismiss()
     visible = false
     if (preferences.getBoolean("lock", false)) cover()
     super.onStop()
@@ -104,17 +127,6 @@ class MainActivity : ReactActivity() {
     setIntent(cleanIntent())
     super.onCreate(savedInstanceState)
     window.decorView.filterTouchesWhenObscured = true
-    // Edge-to-edge windows receive IME insets instead of a resized content view.
-    if (android.os.Build.VERSION.SDK_INT >= 35) {
-        val content = findViewById<android.view.View>(android.R.id.content)
-        content.setOnApplyWindowInsetsListener { view, insets ->
-            val keyboard = insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
-            val navigation = insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
-            view.setPadding(0, 0, 0, (keyboard - navigation).coerceAtLeast(0))
-            insets
-        }
-        content.requestApplyInsets()
-    }
     review(incoming)
   }
 

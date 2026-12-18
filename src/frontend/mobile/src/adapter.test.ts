@@ -13,6 +13,7 @@ jest.mock('./gateway', () => {
     pair: jest.fn(),
     disconnect: jest.fn(),
     requestId: jest.fn(),
+    turnId: jest.fn(async (_owner, _agent, _session, id) => 'turn-' + id),
   };
   return jest.requireActual('./gateway');
 });
@@ -182,9 +183,44 @@ it('clears stale directory and unfinished bubble state for the completed root on
   frame(2, 'run.started', { trigger: 'user' });
   frame(3, 'message.text.started', { messageId: 'reply', role: 'assistant', messageScope: 'run' });
   expect(client.getSnapshot().messages.at(-1)?.pending).toBe(true);
-  frame(4, 'run.finished', {});
+  frame(4, 'progress.recorded', {
+    progressId: 'model',
+    privacy: 'public',
+    category: 'model',
+    label: 'Preparing preview',
+    status: 'active',
+  });
+  expect(client.getSnapshot().messages.at(-1)?.actions?.[0]?.label).toBe('Preparing preview');
+  frame(5, 'progress.recorded', {
+    progressId: 'model',
+    privacy: 'public',
+    category: 'model',
+    label: 'Preparing preview',
+    status: 'completed',
+  });
+  frame(6, 'run.finished', { usage: { promptTokens: 123, completionTokens: 45, totalTokens: 168 } });
+  expect(client.getSnapshot().messages.at(-1)?.usage?.totalTokens).toBe(168);
+  expect(client.getSnapshot().messages.at(-1)?.actions).toHaveLength(1);
+  expect(client.getSnapshot().messages.at(-1)?.time).toBe('2026-08-05T00:00:00Z');
   expect(client.getSnapshot().messages.at(-1)?.pending).toBe(false);
   expect(client.getSnapshot().sessions[0]?.activeRootRunId).toBeUndefined();
+});
+
+it('keeps a sent prompt until the matching journal echo even with repeated text', async () => {
+  await client.refresh();
+  await client.open(client.getSnapshot().sessions[0]!);
+  await client.send('Again');
+  await client.send('Again');
+  const sent = client.getSnapshot().outgoing!;
+  expect(sent).toHaveLength(2);
+  const stream = wire.watch.mock.calls.find(([path]) => path.includes('/stream?'))!;
+  const root = sent[0]!.root;
+  DeviceEventEmitter.emit('KautukaEvent', {
+    streamId: stream[1],
+    data: JSON.stringify({ ...authority(2), content: 'Again', runId: root, rootRunId: root, sequence: 1 }),
+  });
+  expect(client.getSnapshot().outgoing).toEqual([sent[1]]);
+  expect(client.getSnapshot().messages.at(-1)?.text).toBe('Again');
 });
 
 it('lists and removes queued follow-ups while a run is active', async () => {
@@ -196,7 +232,7 @@ it('lists and removes queued follow-ups while a run is active', async () => {
   await client.send('Later');
   await Promise.resolve();
   expect(client.getSnapshot().queue).toEqual(queue);
-  expect(client.getSnapshot().entries?.[0]?.type).toBe('message.user.recorded');
+  expect(client.getSnapshot().outgoing?.[0]?.text).toBe('Later');
   await client.removeQueued!({ messageId: 'next' });
   expect(wire.request).toHaveBeenCalledWith('POST', path + '/remove', JSON.stringify({ messageId: 'next' }));
 });

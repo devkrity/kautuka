@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Alert, FlatList, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Copy, RichText } from './RichText';
+import { Turn } from './Turn';
 import type { Message, Session } from './client';
 import type { Operations } from './Pairing';
 import { Button, c, s } from './design';
@@ -9,18 +9,23 @@ type Props = Operations & { session: Session; draft: string; setDraft(value: str
 
 export function Conversation({ client, session, snapshot, run, busy, back, draft, setDraft }: Props) {
   const list = useRef<FlatList<Message>>(null);
-  const following = useRef(true);
+
   const [sending, setSending] = useState(false);
-  const offset = useRef(0);
+
   const [showJump, setShowJump] = useState(false);
-  const [journal, setJournal] = useState(false);
+
   const [collapsed, setCollapsed] = useState(false);
   const waiting = snapshot.queue?.messages ?? [];
   function jump(animated: boolean) {
-    following.current = true;
-    setShowJump(false);
-    list.current?.scrollToEnd({ animated });
+    list.current?.scrollToOffset({ offset: 0, animated });
   }
+  const data = [
+    ...snapshot.messages,
+    ...(snapshot.outgoing ?? []).map((item) => ({
+      ...item,
+      stage: waiting.some((q) => q.id === item.root) ? 'Queued' : 'Sent · waiting for agent',
+    })),
+  ].reverse();
   const online = snapshot.status === 'online';
   const destinations = session.destinations?.join(', ');
 
@@ -50,7 +55,7 @@ export function Conversation({ client, session, snapshot, run, busy, back, draft
           </Text>
           <Text style={s.small}>{[session.agentName, session.status].filter(Boolean).join(' · ')}</Text>
         </View>
-        <Button label={journal ? 'Chat' : 'Journal'} tone="secondary" onPress={() => setJournal(!journal)} />
+
         {session.activeRootRunId && client.stopRun && (
           <Button
             label="Stop"
@@ -82,82 +87,30 @@ export function Conversation({ client, session, snapshot, run, busy, back, draft
           ? 'No linked channels for this helper.'
           : 'Linked personal channels may receive this conversation.'}
       </Text>
-      {journal ? (
+      <View style={s.fill}>
         <FlatList
+          inverted
+          keyboardShouldPersistTaps="handled"
+          ref={list}
           style={s.fill}
           contentContainerStyle={s.section}
-          data={[...(snapshot.entries ?? [])].reverse()}
-          keyExtractor={(item) => String(item.sequence)}
-          ListEmptyComponent={<Text style={s.small}>No Narad events yet.</Text>}
-          ListHeaderComponent={<Text style={s.strong}>Narad journal · newest first</Text>}
-          renderItem={({ item }) => (
-            <View>
-              <Text selectable style={s.strong}>
-                #{item.sequence} {item.type}
-              </Text>
-              <Text selectable style={s.small}>
-                {[new Date(item.time).toLocaleTimeString(), item.label, item.run].filter(Boolean).join(' · ')}
-              </Text>
-            </View>
-          )}
+          data={data}
+          keyExtractor={(item) => item.id}
+          scrollEventThrottle={32}
+          onScroll={({ nativeEvent }) => setShowJump(nativeEvent.contentOffset.y > 12)}
+          ListEmptyComponent={
+            <Text style={s.small}>
+              {online ? 'Send a message to get started.' : 'Waiting for a connection.'}
+            </Text>
+          }
+          renderItem={({ item }) => <Turn item={item} name={session.agentName} />}
         />
-      ) : (
-        <View style={s.fill}>
-          <FlatList
-            keyboardShouldPersistTaps="handled"
-            ref={list}
-            style={s.fill}
-            contentContainerStyle={s.section}
-            data={snapshot.messages}
-            keyExtractor={(item) => item.id}
-            onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
-              const nearEnd = contentSize.height - contentOffset.y - layoutMeasurement.height < 96;
-              if (nearEnd || contentOffset.y < offset.current) following.current = nearEnd;
-              offset.current = contentOffset.y;
-              setShowJump(!following.current);
-            }}
-            onLayout={() => {
-              if (following.current) jump(false);
-            }}
-            onContentSizeChange={() => {
-              if (following.current) list.current?.scrollToEnd({ animated: false });
-            }}
-            ListEmptyComponent={
-              <Text style={s.small}>
-                {online ? 'Send a message to get started.' : 'Waiting for a connection.'}
-              </Text>
-            }
-            renderItem={({ item }) => {
-              const mine = item.role === 'user';
-              return (
-                <View style={[chat.bubble, mine && chat.mine]}>
-                  <Text style={s.small}>
-                    {mine ? 'You' : item.role === 'system' ? 'Kautuka' : session.agentName}
-                  </Text>
-                  {mine ? (
-                    <Text selectable style={s.body}>
-                      {item.text}
-                    </Text>
-                  ) : (
-                    <RichText text={item.text} />
-                  )}
-                  {!mine && !!item.text && <Copy text={item.text} label="Copy response" />}
-                  {item.pending && (
-                    <Text accessibilityLiveRegion="polite" style={s.small}>
-                      In progress…
-                    </Text>
-                  )}
-                </View>
-              );
-            }}
-          />
-          {showJump && (
-            <View style={chat.jump}>
-              <Button label="Jump to latest" icon="down" onPress={() => jump(true)} />
-            </View>
-          )}
-        </View>
-      )}
+        {showJump && (
+          <View style={chat.jump}>
+            <Button compact label="Jump to latest" icon="down" onPress={() => jump(true)} />
+          </View>
+        )}
+      </View>
       {snapshot.queueError && <Text style={s.small}>Could not refresh waiting messages.</Text>}
       {!!snapshot.queue?.maintenanceMessage && (
         <Text style={s.small}>{snapshot.queue.maintenanceMessage}</Text>
@@ -289,14 +242,6 @@ const chat = StyleSheet.create({
   sending: { color: c.blue, paddingHorizontal: 16 },
   files: { gap: 8, padding: 10 },
   header: { marginHorizontal: 16, paddingVertical: 12 },
-  bubble: { maxWidth: '94%', alignSelf: 'flex-start', gap: 5 },
-  mine: {
-    alignSelf: 'flex-end',
-    padding: 14,
-    backgroundColor: c.pale,
-    borderRadius: 18,
-    borderBottomRightRadius: 4,
-  },
   composer: {
     borderTopColor: c.border,
     borderTopWidth: StyleSheet.hairlineWidth,

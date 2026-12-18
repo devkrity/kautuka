@@ -1,8 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Alert,
+  NativeModules,
+  ScrollView,
+  Switch,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import type { Decision, Setting } from './client';
 import type { Operations } from './Pairing';
-import { Button, c, s } from './design';
+import { Button, Icon, c, s } from './design';
 
 function confirm(label: string, detail: string | undefined, apply: () => void) {
   if (!detail) return apply();
@@ -121,7 +131,13 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
       {!!item.detail && <Text style={s.small}>{item.detail}</Text>}
       {agent && (
         <>
-          <View style={ui.sections} accessibilityRole="tablist">
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={ui.sections}
+            accessibilityRole="tablist"
+          >
             {['Main', 'Persona', 'Connectors', 'Skills', 'Runtime', 'Channels'].map((name) => (
               <Pressable
                 key={name}
@@ -134,7 +150,7 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
                 <Text style={[s.strong, section === name && ui.selectedText]}>{name}</Text>
               </Pressable>
             ))}
-          </View>
+          </ScrollView>
           {section === 'Persona' && !agent.persona && (
             <Text style={s.body}>Open Persona on your computer to set up a profile.</Text>
           )}
@@ -199,22 +215,34 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
                 {field.required && ' *'}
               </Text>
               {field.choices ? (
-                <View style={ui.sections}>
-                  {field.choices.map((choice) => (
-                    <Button
-                      key={choice.id}
-                      label={(choice.id === read(field) ? '✓ ' : '') + choice.label}
-                      tone={choice.id === read(field) ? 'primary' : 'secondary'}
-                      onPress={() =>
-                        setValues((previous) => ({
-                          ...previous,
-                          [field.id]: choice.id,
-                        }))
+                field.choices.length > 0 && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={field.label}
+                    accessibilityValue={{
+                      text: field.choices.find((choice) => choice.id === read(field))?.label,
+                    }}
+                    disabled={busy}
+                    style={ui.choice}
+                    onPress={async () => {
+                      const choices = field.choices!;
+                      const index = await NativeModules.Kautuka.choose(
+                        field.label,
+                        choices.map((choice) => choice.label),
+                        choices.findIndex((choice) => choice.id === read(field)),
+                      );
+                      if (typeof index === 'number' && choices[index]) {
+                        const value = choices[index]!.id;
+                        setValues((previous) => ({ ...previous, [field.id]: value }));
                       }
-                      disabled={busy}
-                    />
-                  ))}
-                </View>
+                    }}
+                  >
+                    <Text style={[s.body, s.fill]}>
+                      {field.choices.find((choice) => choice.id === read(field))?.label ?? 'Select'}
+                    </Text>
+                    <Icon name="down" color={c.muted} size={18} />
+                  </Pressable>
+                )
               ) : (
                 <TextInput
                   accessibilityLabel={field.label}
@@ -243,53 +271,78 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
             </View>
           ))}
       {editing &&
-        options.map((option) => (
-          <Button
-            key={option.id}
-            disabled={
-              invalid ||
-              busy ||
-              snapshot.status !== 'online' ||
-              (!!agent && (option.id === 'save' ? !dirty : dirty))
-            }
-            label={option.label}
-            onPress={() =>
-              confirm(option.label, option.confirm ?? item.title, () =>
-                run(async () => {
-                  const current = client.getSnapshot();
-                  if (current.status !== 'online' || !current.settings.includes(item)) {
-                    await client.refresh();
-                    return;
-                  }
-                  const input = fields.length
-                    ? Object.fromEntries(
-                        fields
-                          .filter((field) => !agent || values[field.id] !== undefined)
-                          .map((field) => [field.id, read(field)]),
-                      )
-                    : undefined;
-                  await client.configure(item, option.id, input);
-                  close();
-                }),
-              )
-            }
-          />
-        ))}
+        options.map((option) =>
+          option.id.startsWith('connector:') || option.id === 'toggle' ? (
+            <View key={option.id} style={s.row}>
+              <Text style={[s.body, s.fill]}>
+                {agent ? option.label.replace(/^(Allow|Remove) /, '') : 'Enabled for my account'}
+              </Text>
+              <Switch
+                accessibilityLabel={option.label}
+                value={option.label.startsWith('Remove ') || option.label === 'Turn off'}
+                disabled={busy || dirty || snapshot.status !== 'online'}
+                trackColor={{ true: c.blue }}
+                thumbColor={c.white}
+                onValueChange={() =>
+                  confirm(option.label, option.confirm, () => run(() => client.configure(item, option.id)))
+                }
+              />
+            </View>
+          ) : (
+            <Button
+              key={option.id}
+              disabled={
+                invalid ||
+                busy ||
+                snapshot.status !== 'online' ||
+                (!!agent && (option.id === 'save' ? !dirty : dirty))
+              }
+              label={option.label}
+              onPress={() =>
+                confirm(option.label, option.confirm ?? item.title, () =>
+                  run(async () => {
+                    const current = client.getSnapshot();
+                    if (current.status !== 'online' || !current.settings.includes(item)) {
+                      await client.refresh();
+                      return;
+                    }
+                    const input = fields.length
+                      ? Object.fromEntries(
+                          fields
+                            .filter((field) => !agent || values[field.id] !== undefined)
+                            .map((field) => [field.id, read(field)]),
+                        )
+                      : undefined;
+                    await client.configure(item, option.id, input);
+                    close();
+                  }),
+                )
+              }
+            />
+          ),
+        )}
     </View>
   );
 }
 
 const ui = StyleSheet.create({
-  sections: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  section: {
-    paddingHorizontal: 12,
-    minHeight: 44,
-    justifyContent: 'center',
-    borderRadius: 12,
-    backgroundColor: c.wash,
+  choice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 48,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
   },
-  selected: { backgroundColor: c.blue },
-  selectedText: { color: c.white },
+  sections: { gap: 12 },
+  section: {
+    paddingHorizontal: 4,
+    minHeight: 48,
+    justifyContent: 'center',
+    borderBottomWidth: 3,
+    borderColor: 'transparent',
+  },
+  selected: { borderColor: c.blue },
+  selectedText: { color: c.blue },
   instructions: { minHeight: 128, textAlignVertical: 'top' },
 });
 

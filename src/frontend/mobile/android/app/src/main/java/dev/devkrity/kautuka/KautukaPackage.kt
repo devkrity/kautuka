@@ -69,6 +69,15 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
         })
     }
 
+    @ReactMethod fun choose(title: String, labels: ReadableArray, current: Int, promise: Promise) {
+        val choices = Array(labels.size()) { labels.getString(it).orEmpty() }
+        app.runOnUiQueueThread {
+            val activity = app.currentActivity as? MainActivity
+            if (activity == null || activity.isFinishing || activity.isDestroyed) promise.resolve(null)
+            else activity.choose(title, choices, current, promise)
+        }
+    }
+
     @ReactMethod fun changeLock(promise: Promise) {
         app.runOnUiQueueThread {
             (app.currentActivity as? MainActivity)?.changeLock(promise) ?: promise.resolve(false)
@@ -126,6 +135,14 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
         if (!copied || android.os.Build.VERSION.SDK_INT < 33) app.runOnUiQueueThread {
             android.widget.Toast.makeText(app, if (copied) "Copied" else "Could not copy", android.widget.Toast.LENGTH_SHORT).show()
         }
+    }
+
+    // Match NaradIntentRequestHandler.BuildTurnId so queue and journal echoes
+    // can replace a local send even when identical prompts are submitted twice.
+    @ReactMethod fun turnId(owner: String, agent: String, session: String, request: String, promise: Promise) {
+        val key = listOf(owner, agent, session).joinToString("") { "${it.length}:$it" } + request
+        val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
+        promise.resolve(bytes.take(16).joinToString("") { "%02x".format(it) })
     }
 
     @ReactMethod fun requestId(promise: Promise) = promise.resolve(UUID.randomUUID().toString())

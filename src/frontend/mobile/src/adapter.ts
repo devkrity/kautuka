@@ -33,6 +33,16 @@ export function mobileClient(): MobileClient {
   let state = empty('unpaired');
   let account: Account | undefined;
   let journal: Journal | undefined;
+  const sent = new Map<string, { session: string; time: string; text: string }>();
+  function outgoing(session: string, messages: Snapshot['messages']) {
+    for (const message of messages) if (message.root && message.role === 'user') sent.delete(message.root);
+    return Array.from(sent, ([root, item]) => ({
+      ...item,
+      root,
+      id: 'sent:' + root,
+      role: 'user' as const,
+    })).filter((item) => item.session === session);
+  }
   let settings: Editor[] = [];
   let stopWorkspace: (() => void) | undefined;
   let foreground = true;
@@ -65,6 +75,7 @@ export function mobileClient(): MobileClient {
     epoch++;
     retry = undefined;
     journal = undefined;
+    sent.clear();
     account = undefined;
     settings = [];
     state = empty(status);
@@ -131,7 +142,8 @@ export function mobileClient(): MobileClient {
           }
         : item,
     );
-    emit({ sessions, messages: stream.messages(), entries: stream.entries });
+    const messages = stream.messages();
+    emit({ sessions, messages, outgoing: outgoing(stream.session.id, messages) });
   }
   function follow(stream: Journal) {
     if ((!foreground && !monitoring) || stream !== journal) return;
@@ -204,7 +216,11 @@ export function mobileClient(): MobileClient {
         emit({ messages: [], activeSessionId: undefined, attachments: [], queuedFiles: [] });
       } else if (active) {
         const root = sessions.find((item) => item.id === active.session.id)?.activeRootRunId;
-        if (full || (!root && state.messages.some((message) => message.pending))) active.stop();
+        const awaitingEcho = state.outgoing?.some(
+          (item) => !state.queue?.messages.some((q) => q.id === item.root),
+        );
+        if (full || awaitingEcho || (!root && state.messages.some((message) => message.pending)))
+          active.stop();
         const [, attachments] = await Promise.all([
           active.streaming ? Promise.resolve() : active.catchUp(),
           loadFiles(active.session.id).catch(missing('files', [])),
@@ -287,12 +303,13 @@ export function mobileClient(): MobileClient {
       const [, attachments] = await Promise.all([next.catchUp(), loadFiles(session.id)]);
       if (generation !== epoch) return;
       journal = next;
+      const messages = next.messages();
       const sessions = [session, ...state.sessions.filter((item) => item.id !== session.id)];
       emit({
         sessions,
         activeSessionId: session.id,
-        messages: next.messages(),
-        entries: next.entries,
+        messages,
+        outgoing: outgoing(session.id, messages),
         queue: undefined,
         queueError: false,
         attachments,
@@ -435,22 +452,37 @@ export function mobileClient(): MobileClient {
       const session = current();
       const assetIds = (state.queuedFiles ?? []).map((item) => item.id);
       const id = await requestId('send', JSON.stringify([session.id, message, assetIds]));
+      const time = new Date().toISOString();
+      const turn = await native.turnId(account!.id, session.agentId, session.id, id);
+      if (current().id !== session.id) throw new Error('Session changed');
       await write(async () => {
-        const result = await request<{ status: string }>(base(session) + '/messages', {
+        const result = await request<{ status: string; detail?: string }>(base(session) + '/messages', {
           message,
           assetIds,
           requestId: id,
         });
         if (!['accepted', 'already_applied'].includes(result.status)) throw new Error('Message rejected');
+        if (!result.detail && state.activeSessionId === session.id)
+          sent.set(turn, { session: session.id, time, text: message });
       });
       retry = undefined;
-      emit({ queuedFiles: [], notice: undefined });
+      emit({ queuedFiles: [], notice: undefined, outgoing: outgoing(session.id, state.messages) });
       if (journal) void queue(journal);
       schedule();
     },
     async removeQueued(target) {
       const session = current();
-      await write(() => request(base(session) + '/queue/remove', target));
+      const ids =
+        state.queue?.messages.filter((item) =>
+          'messageId' in target
+            ? target.messageId === item.id
+            : (item.order ?? Infinity) <= target.throughOrder,
+        ) ?? [];
+      const result = await write(() => request<{ removed: number }>(base(session) + '/queue/remove', target));
+      if (result.removed > 0) {
+        for (const item of ids) sent.delete(item.id);
+        emit({ outgoing: outgoing(session.id, state.messages) });
+      }
       if (journal) void queue(journal);
     },
     async stopRun() {

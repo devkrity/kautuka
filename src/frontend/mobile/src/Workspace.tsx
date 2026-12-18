@@ -172,15 +172,18 @@ export function Workspace(operations: Operations) {
           >
             {editor ? (
               <>
-                <Button
-                  label={tab === 'Chats' ? 'Back to chats' : 'Back to agents'}
-                  icon="back"
-                  tone="secondary"
-                  onPress={() => setEditing('')}
-                />
-                <Text style={s.hero} accessibilityRole="header">
-                  {editor.title}
-                </Text>
+                <View style={s.row}>
+                  <Button
+                    compact
+                    label={tab === 'Chats' ? 'Back to chats' : 'Back to agents'}
+                    icon="back"
+                    tone="secondary"
+                    onPress={() => setEditing('')}
+                  />
+                  <Text style={[s.heading, s.fill]} accessibilityRole="header">
+                    {editor.title}
+                  </Text>
+                </View>
                 <Preference key={editor.id + '-' + editor.agent!.revision} item={editor} {...operations} />
               </>
             ) : creating ? (
