@@ -76,6 +76,30 @@ public sealed class MobileSetupTests
         Assert.True(handler.Revoked);
     }
 
+    [Theory]
+    [InlineData("repair", "server", "100.70.2.4", false, "rotate")]
+    [InlineData("repair", "other", "100.70.2.4", false, null)]
+    [InlineData("repair", "server", "100.70.2.5", false, null)]
+    [InlineData("repair", "", "100.70.2.4", true, "migrate")]
+    [InlineData("custom", "", "100.70.2.4", true, null)]
+    [InlineData("retry", "", "", false, "retry")]
+    [InlineData("retry", "", "100.70.2.4", false, null)]
+    [InlineData("compatible", "", "", false, null)]
+    [InlineData("repair", "server", "100.70.2.4", true, null)]
+    public async Task RecoveryRequiresOriginalInstallation(string scenario, string node, string peer, bool legacy, string? expected)
+    {
+        using var handler = new ControlPlane(scenario);
+        using var http = new HttpClient(handler);
+        var saved = new JsonObject { ["clientId"] = "mobile", ["peer"] = peer, ["nodeId"] = node };
+        var plan = await MobileSetup.InspectRepairAsync(http, Token, "owner", saved, Proof, legacy, TestContext.Current.CancellationToken);
+        Assert.Equal(expected, plan?.State);
+        Assert.Equal(0, handler.Writes);
+        if (plan is null) return;
+        var other = await MobileSetup.InspectRepairAsync(http, Token, "other", saved, Proof, legacy, TestContext.Current.CancellationToken);
+        Assert.NotEqual(plan.Revision, other!.Revision);
+        Assert.DoesNotContain(Token, plan.Revision, StringComparison.Ordinal);
+    }
+
     private sealed class ControlPlane(string scenario) : HttpMessageHandler
     {
         public int Writes { get; private set; }
@@ -102,14 +126,15 @@ public sealed class MobileSetupTests
                     Assert.Equal(MobileSetup.Policy, body);
                     return scenario == "concurrent" ? new HttpResponseMessage(HttpStatusCode.PreconditionFailed) : Reply("{}");
                 case "/api/v2/tailnet/-/acl":
-                    var response = Reply(scenario == "compatible" || Writes != 0 ? MobileSetup.Policy :
+                    var response = Reply(scenario is "compatible" or "repair" or "retry" || Writes != 0 ? MobileSetup.Policy :
                         scenario == "custom" ? """{"acls":[]}""" : """{"grants":[{"src":["*"],"dst":["*"],"ip":["*"]}]}""");
                     response.Headers.ETag = new EntityTagHeaderValue("\"revision\"");
                     return response;
                 case "/api/v2/tailnet/-/keys?all=true":
+                    if (scenario is "repair" or "retry") return Reply("""{"keys":[{"keyType":"client","id":"mobile","tags":["tag:kautuka-mobile"]}]}""");
                     return Reply(scenario == "keys" ? """{"keys":[{},{}]}""" : """{"keys":[{"id":"review","keyType":"api"}]}""");
                 case "/api/v2/tailnet/-/devices":
-                    return Reply(registered || scenario == "existing" ?
+                    return Reply(registered || scenario is "existing" or "repair" ?
                         """{"devices":[{"nodeId":"server","connectedToControl":true,"authorized":true,"isExternal":false,"tags":["tag:kautuka-remotehost"],"addresses":["100.70.2.4"]}]}""" :
                         """{"devices":[]}""");
                 case "/api/v2/device/server/attributes":

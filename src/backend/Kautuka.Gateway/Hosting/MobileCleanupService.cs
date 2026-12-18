@@ -23,7 +23,7 @@ internal sealed class MobileCleanupService(RemoteDeviceStore store, MobileEnroll
         {
             try
             {
-                if (File.Exists(MobileSetup.BootstrapFile))
+                if (File.Exists(MobileSetup.BootstrapFile) || !File.Exists(MobileSetup.ConsentFile))
                     await setup.StatusAsync(stoppingToken).ConfigureAwait(false);
                 var pending = store.PendingCleanup();
                 if (pending.Count != 0)

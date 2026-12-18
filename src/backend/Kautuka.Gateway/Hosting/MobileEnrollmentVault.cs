@@ -15,9 +15,9 @@ internal sealed class MobileEnrollmentVault(CredentialResolverService resolver)
     internal async Task<bool> IsConfiguredAsync(CancellationToken ct)
         => (await resolver.ListSystemKeysAsync(ct).ConfigureAwait(false)).Contains(Key, StringComparer.Ordinal);
 
-    internal async Task SaveAsync(string peer, string clientId, string clientSecret, CancellationToken ct, string ownerId = "", string serverMarker = "")
+    internal async Task SaveAsync(string peer, string clientId, string clientSecret, CancellationToken ct, string ownerId = "", string serverMarker = "", string nodeId = "")
     {
-        if (!Valid(peer, clientId, clientSecret, ownerId, serverMarker))
+        if ((nodeId.Length != 0 && !MobileSetup.SafeId(nodeId)) || !Valid(peer, clientId, clientSecret, ownerId, serverMarker))
             throw new ArgumentException("Invalid mobile enrollment configuration.");
 
         // Replace the whole grant in one mutation so rotations never mix credentials.
@@ -29,6 +29,7 @@ internal sealed class MobileEnrollmentVault(CredentialResolverService resolver)
             ["ownerId"] = ownerId,
             ["serverMarker"] = serverMarker,
         };
+        if (nodeId.Length != 0) grant["nodeId"] = nodeId;
         var entries = new Dictionary<string, string>(StringComparer.Ordinal) { [Key] = grant.ToJsonString() };
         if (await resolver.SetSystemAsync(entries, ct).ConfigureAwait(false) != 1)
             throw new InvalidOperationException("Mobile enrollment was not saved.");
@@ -42,7 +43,8 @@ internal sealed class MobileEnrollmentVault(CredentialResolverService resolver)
         {
             using var grant = JsonDocument.Parse(value);
             var root = grant.RootElement;
-            if (root.ValueKind == JsonValueKind.Object && root.GetPropertyCount() == 5
+            if (root.ValueKind == JsonValueKind.Object && (root.GetPropertyCount() == 5 && !root.TryGetProperty("nodeId", out _)
+                    || root.GetPropertyCount() == 6 && MobileSetup.SafeId(Field(root, "nodeId")))
                 && Valid(Field(root, "peer"), Field(root, "clientId"), Field(root, "clientSecret"),
                     Field(root, "ownerId"), Field(root, "serverMarker")))
                 return value;

@@ -11,11 +11,22 @@ namespace Kautuka.Gateway.Hosting;
 
 // This service is only registered for the appliance Gateway with scoped CONNECT egress.
 // The administrator token is confined to two short requests, never saved in the vault.
-internal sealed class MobileSetup(MobileEnrollmentVault vault, GatewayOutboundHttpTransport transport) : IDisposable
+internal sealed partial class MobileSetup(MobileEnrollmentVault vault, GatewayOutboundHttpTransport transport) : IDisposable
 {
     internal const string Api = "https://api.tailscale.com/api/v2/";
     internal const string ServerTag = "tag:kautuka-remotehost";
     internal const string PhoneTag = "tag:kautuka-mobile";
+    internal const string ConsentFile = "/run/kautuka/gateway-remote/owner-enabled";
+    internal static void SignalConsent()
+    {
+        if (!OperatingSystem.IsLinux() || File.Exists(ConsentFile)) return;
+        using var file = new FileStream(ConsentFile, new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+        });
+    }
     internal const string BootstrapFile = "/run/kautuka/gateway-remote/enroll-once";
     internal const string Scopes = "auth_keys devices:core devices:posture_attributes";
     internal const string BasicScopes = "auth_keys devices:core:read";
@@ -187,8 +198,14 @@ internal sealed class MobileSetup(MobileEnrollmentVault vault, GatewayOutboundHt
         if (!await gate.WaitAsync(0, ct).ConfigureAwait(false)) return Results.Conflict();
         try
         {
-            if (MobileEnrollment.Available || await vault.IsConfiguredAsync(ct).ConfigureAwait(false) ||
-                File.Exists(BootstrapFile)) return Results.Conflict();
+            var saved = await vault.ReadAsync(ct).ConfigureAwait(false);
+            var previous = saved ?? await MobileEnrollment.ReadLegacyAsync(ct).ConfigureAwait(false);
+            if (previous is not null)
+            {
+                using var repair = Client(user);
+                return await RepairAsync(repair, body, user, value.GetString()!, flag.GetBoolean(), previous, saved is null, ct).ConfigureAwait(false);
+            }
+            if (File.Exists(BootstrapFile)) return Results.Conflict();
             using var http = Client(user);
             string token = value.GetString()!;
             string tokenId = KeyId(token, "tskey-api-");
@@ -220,6 +237,21 @@ internal sealed class MobileSetup(MobileEnrollmentVault vault, GatewayOutboundHt
         finally { gate.Release(); }
     }
 
+    private static async Task StageServerKeyAsync(string staging, string key, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+        using (var file = new FileStream(staging, new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+        }))
+        {
+            await file.WriteAsync(Encoding.ASCII.GetBytes(key), ct).ConfigureAwait(false);
+        }
+    }
+
     private async Task ProvisionAsync(HttpClient http, string token, string user, bool cleanup, CancellationToken ct)
     {
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
@@ -235,16 +267,7 @@ internal sealed class MobileSetup(MobileEnrollmentVault vault, GatewayOutboundHt
             var server = await CreateServerKeyAsync(http, token, marker, ct).ConfigureAwait(false);
             try
             {
-                using (var file = new FileStream(staging, new FileStreamOptions
-                {
-                    Mode = FileMode.CreateNew,
-                    Access = FileAccess.Write,
-                    Share = FileShare.None,
-                    UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
-                }))
-                {
-                    await file.WriteAsync(Encoding.ASCII.GetBytes(server.Key), ct).ConfigureAwait(false);
-                }
+                await StageServerKeyAsync(staging, server.Key, ct).ConfigureAwait(false);
                 await vault.SaveAsync("", grant.Id, grant.Secret, ct, user, marker).ConfigureAwait(false);
                 saved = true;
                 File.Move(staging, BootstrapFile);
@@ -280,7 +303,7 @@ internal sealed class MobileSetup(MobileEnrollmentVault vault, GatewayOutboundHt
         return doc.RootElement.GetProperty("access_token").GetString() ?? throw new JsonException();
     }
 
-    internal static async Task<string?> DiscoverAsync(HttpClient client, string access, string marker, CancellationToken ct)
+    internal static async Task<string?> DiscoverAsync(HttpClient client, string access, string marker, CancellationToken ct, Action<string>? remember = null)
     {
         if (marker.Length is not (0 or 64)) return null;
         var (inventory, _) = await SendAsync(client, HttpMethod.Get, "tailnet/-/devices", access, null, ct).ConfigureAwait(false);
@@ -298,7 +321,7 @@ internal sealed class MobileSetup(MobileEnrollmentVault vault, GatewayOutboundHt
         {
             var peer = address!.GetValue<string>();
             if (IPAddress.TryParse(peer, out var ip) && ip.ToString() == peer &&
-                ip.GetAddressBytes() is [100, >= 64 and <= 127, _, _]) return peer;
+                ip.GetAddressBytes() is [100, >= 64 and <= 127, _, _]) { remember?.Invoke(id); return peer; }
         }
         return null;
     }
@@ -309,7 +332,12 @@ internal sealed class MobileSetup(MobileEnrollmentVault vault, GatewayOutboundHt
         try
         {
             string? saved = await vault.ReadAsync(ct).ConfigureAwait(false);
-            if (saved is null) return "available";
+            if (saved is null)
+            {
+                File.Delete(ConsentFile);
+                return MobileEnrollment.Available ? "legacy" : "available";
+            }
+            SignalConsent();
             var config = JsonNode.Parse(saved)!;
             if (config["peer"]!.GetValue<string>().Length > 0)
                 return config["serverMarker"]!.GetValue<string>().Length == 64 ? "managed" : "ready";
@@ -319,10 +347,12 @@ internal sealed class MobileSetup(MobileEnrollmentVault vault, GatewayOutboundHt
             string marker = config["serverMarker"]!.GetValue<string>();
             using var http = Client(owner);
             string access = await AccessAsync(http, id, secret, marker.Length > 0, ct).ConfigureAwait(false);
-            string? peer = await DiscoverAsync(http, access, marker, ct).ConfigureAwait(false);
-            if (peer is null) return "starting";
+            string node = "";
+            string? peer = await DiscoverAsync(http, access, marker, ct, value => node = value).ConfigureAwait(false);
+            if (peer is null) return File.Exists(BootstrapFile) && File.GetLastWriteTimeUtc(BootstrapFile) > DateTime.UtcNow.AddMinutes(-10)
+                ? "starting" : "interrupted";
+            await vault.SaveAsync(peer, id, secret, ct, owner, marker, node).ConfigureAwait(false);
             File.Delete(BootstrapFile);
-            await vault.SaveAsync(peer, id, secret, ct, owner, marker).ConfigureAwait(false);
             return marker.Length > 0 ? "managed" : "ready";
         }
         catch (Exception error) when (error is not OutOfMemoryException) { return "unavailable"; }

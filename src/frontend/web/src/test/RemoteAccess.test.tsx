@@ -34,6 +34,33 @@ beforeEach(() => {
 });
 
 describe('Remote access', () => {
+  it.each([
+    ['legacy', 'migrate'],
+    ['interrupted', 'retry'],
+    ['ready', 'rotate'],
+  ])('reviews %s repairs separately', async (setupState, state) => {
+    const user = userEvent.setup();
+    api.get.mockResolvedValue({
+      data: { ...data, setupState, managedEnrollment: setupState !== 'interrupted' },
+    });
+    const send = vi
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => ({ state, revision: 'c'.repeat(64) }) });
+    vi.stubGlobal('fetch', send);
+    render(<RemoteAccess admin />);
+    await user.click(
+      await screen.findByText(
+        setupState === 'legacy' ? 'Migrate existing setup' : 'Repair connection'
+      )
+    );
+    await user.type(screen.getByLabelText('Temporary API access token'), 'tskey-api-test-example');
+    await user.click(screen.getByText('Check network'));
+    expect(await screen.findByText('Confirm repair')).toBeTruthy();
+    expect(screen.queryByLabelText(/Also remove phones/)).toBeNull();
+    await user.click(screen.getByText('Cancel setup'));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/If you created a temporary token/)).toBeTruthy();
+  });
   it.each(['shared', 'new', 'error'])(
     'checks a %s network before making changes',
     async (state) => {

@@ -6,7 +6,9 @@ The feature is opt-in. Keep the local browser available during setup and recover
 
 ### Guided setup for an unused Tailscale network
 
-The guided preview requires a signed Linux appliance with RemoteHost enabled, CredentialsHost available and the Gateway network policy allowing HTTPS to `api.tailscale.com`. The Windows development bridge and existing manually provisioned installations keep the manual options below. Enabling RemoteHost in Manager remains an installation step.
+Guided setup requires a signed Linux appliance release containing RemoteHost, CredentialsHost and Gateway network permission for public HTTPS to `api.tailscale.com`. With the Manager remote access setting unset, a local administrator can start setup in Settings. Manager waits for Gateway to signal a saved owner grant before starting the relay. Explicit `false` disables setup and the relay. Explicit `true` retains manual provisioning. Windows development bridges keep manual pairing.
+
+[Tailscale OAuth clients](https://tailscale.com/docs/features/oauth-clients) use the client credentials flow. A normal device login does not grant network administration. Use the temporary administrator token only in the local browser.
 
 1. Use a new, dedicated Tailscale network. Leave its default access policy unchanged and keep it empty. Avoid adding another device during setup.
 2. Sign in to the local Kautuka browser as an administrator. Open **Settings → Remote access**. In the [Tailscale keys console](https://login.tailscale.com/admin/settings/keys), create an administrator API access token with the shortest lifetime available. It carries your administrative privileges. Keep it out of chat, screenshots, logs and support bundles.
@@ -16,6 +18,14 @@ The guided preview requires a signed Linux appliance with RemoteHost enabled, Cr
 6. Verify revocation of the setup token in Tailscale. Revoke it yourself after a cancelled inspection, failed operation or uncertain outcome. A lost response can leave credentials in the console. Review any unused Kautuka credentials before retrying. An applied policy can remain in place after later steps fail. Do not reset a shared network to recover setup.
 
 **Removing access.** Gateway blocks a removed phone locally first. A background job checks revoked, disabled or expired registrations every minute and retries failed network cleanup across restarts. Basic setup revokes unused keys. Remove already registered phones separately in the Tailscale console. With automatic removal, Gateway requires a unique matching enrollment marker and checks the device identity and tag again before deletion. Ambiguous matches stay pending. Manual or existing phones without a marker require manual removal in either mode.
+
+### Recovery and migration
+
+- **Repair connection** checks the original network using a new temporary token. The check reads policy, devices and, for older grants, client metadata. Confirm only after checking the intended operation. Revoke the temporary token on cancellation or error.
+- If a server key expired before registration, Kautuka can replace it after ten minutes on an empty network if the original tagged client still exists and works. A missing runtime key can also be replaced. The relay keeps its saved node identity. A corrupt or partially written tsnet identity requires operator recovery.
+- For an enrolled server, Kautuka verifies the saved node ID, address, server tag, connection, expected policy and any stored server marker. Other devices must have only the phone tag. Kautuka can rotate a revoked credential when the stored node ID proves the installation. Earlier grants without a node ID require the original active tagged client. No recovery path edits access rules or deletes devices.
+- **Migrate existing setup** is for the previous owner-only JSON credential file on a manually enabled appliance. It requires a matching active tagged client and server address on a network with the exact Kautuka policy. The encrypted grant takes precedence after successful migration. Test a new invitation, then revoke the previous OAuth client in Tailscale and retire the old file. Keep the existing server state. Older phones remain paired and require manual network removal.
+- If the checks fail, keep the existing network intact. A shared network, a hand-configured phone without a saved issuer, or multiple server candidates need a separate migration plan. Do not delete live phones or reset a network to bypass refusal.
 
 ### Existing networks and manual provisioning
 

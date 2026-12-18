@@ -127,20 +127,24 @@ internal static class RemoteAccess
     {
         var store = app.Services.GetService<RemoteDeviceStore>();
         var setup = app.Services.GetService<MobileSetup>();
+        bool guidedOnly = app.Configuration.GetValue<bool>("Kautuka:RemoteAccess:GuidedOnly");
         app.MapGet("/api/remote/devices", async (HttpContext ctx, IGatewayAuthGuard auth) =>
         {
             if (!auth.TryAuthorize(ctx, out var user) || user is null) return Results.Unauthorized();
             ctx.Response.Headers.CacheControl = "no-store";
             var inventory = store?.List(user.Id, GatewayOwnershipAccess.IsAdmin(user)) ??
                 new JsonObject { ["enabled"] = false, ["paused"] = false, ["devices"] = new JsonArray() };
-            inventory["managedEnrollment"] = store is not null && MobileEnrollment.Available;
-            if (store is not null && setup is not null && !MobileEnrollment.Available &&
+            inventory["managedEnrollment"] = store is not null && (guidedOnly || MobileEnrollment.Available);
+            if (guidedOnly && !File.Exists(MobileSetup.ConsentFile) && !GatewayOwnershipAccess.IsAdmin(user))
+                inventory["enabled"] = false;
+            if (store is not null && setup is not null &&
                 GatewayOwnershipAccess.IsAdmin(user) && ctx.Features.Get<RemoteConnection>() is null)
             {
                 string state = await setup.StatusAsync(ctx.RequestAborted).ConfigureAwait(false);
                 inventory["setupAvailable"] = state == "available";
                 inventory["setupState"] = state == "managed" ? "ready" : state;
-                inventory["managedEnrollment"] = state is "ready" or "managed";
+                inventory["managedEnrollment"] = state is "ready" or "managed" or "legacy";
+                inventory["guidedOnly"] = guidedOnly;
                 inventory["managedCleanup"] = state == "managed";
                 inventory["cleanupPending"] = store.PendingCleanup().Count;
             }
@@ -176,7 +180,7 @@ internal static class RemoteAccess
             }
             ctx.Features.Set(remoteConnection);
             string? route = (ctx.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText;
-            if (!Allowed(ctx.Request.Method, route) || !ctx.Request.IsHttps || ctx.Request.Host.Host != "kautuka.internal")
+            if ((guidedOnly && !File.Exists(MobileSetup.ConsentFile)) || !Allowed(ctx.Request.Method, route) || !ctx.Request.IsHttps || ctx.Request.Host.Host != "kautuka.internal")
             {
                 ctx.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
@@ -227,6 +231,7 @@ internal static class RemoteAccess
             if (!auth.TryAuthorize(ctx, out var user) || user is null) return Results.Unauthorized();
             if (body.ValueKind != JsonValueKind.Object) return Results.BadRequest();
             bool managed = body.TryGetProperty("managed", out var automatic) && automatic.ValueKind == JsonValueKind.True;
+            if (guidedOnly && (!managed || !File.Exists(MobileSetup.ConsentFile))) return Results.Conflict();
             if (managed && (!GatewayOwnershipAccess.IsAdmin(user) || ctx.Features.Get<RemoteConnection>() is not null))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             bool remote = body.TryGetProperty("remote", out var mode) && mode.ValueKind == JsonValueKind.True;

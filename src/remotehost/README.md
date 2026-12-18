@@ -16,7 +16,7 @@ The executable refuses to start with unrestricted tsnet features. The release bu
 
 ## Provisioning contract
 
-- Manager requires a signed RemoteHost image and `Kautuka__RemoteAccess__Enabled=true`. Verification mode never activates the relay. Restart Manager to apply the setting.
+- Manager requires a signed RemoteHost image. With `Kautuka__RemoteAccess__Enabled` unset, follow [guided setup](../../docs/operations/android-remote-access.md). Gateway signals owner consent through the read-only relay socket mount and hands off a one-use server key. Verification mode and explicit `false` keep the relay off. The following manual steps require explicit `true` and a Manager restart.
 - Use a customer-owned tailnet with a single server tag `tag:kautuka-remotehost` and single phone tag `tag:kautuka-mobile`. Grant the phone tag TCP 443 to the server tag only. Review all other grants and ACLs because permissions add together.
 - For initial enrolment, provision a short-lived, single-use, server-tagged auth key in `<stateRoot>/security/remotehost/auth-key` with mode 0600 and the Manager service account as owner. Remove it after successful enrolment. The relay persists its identity in `<stateRoot>/remotehost/tsnet`. Do not copy that directory between installations. Never pass account-level credentials or OAuth secrets to RemoteHost.
 - The relay checks the server tag before opening its listener and verifies the mobile tag for each new connection. Tailnet access alone grants no Kautuka identity. Removing a phone from Kautuka must invalidate Gateway access immediately. Remove the device from the tailnet separately.

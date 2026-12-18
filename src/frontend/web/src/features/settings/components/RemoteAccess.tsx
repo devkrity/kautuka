@@ -18,7 +18,8 @@ interface Device {
 
 interface Inventory {
   setupAvailable?: boolean;
-  setupState?: 'available' | 'starting' | 'ready' | 'unavailable';
+  setupState?: 'available' | 'starting' | 'ready' | 'unavailable' | 'legacy' | 'interrupted';
+  guidedOnly?: boolean;
   managedCleanup?: boolean;
   cleanupPending?: number;
   managedEnrollment?: boolean;
@@ -318,7 +319,14 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
         </p>
       )}
       {admin && !state.paused && !pairing && (
-        <RemoteSetup refresh={refresh} available={state.setupAvailable === true} />
+        <RemoteSetup
+          refresh={refresh}
+          available={
+            state.setupAvailable === true ||
+            ['legacy', 'ready', 'interrupted', 'unavailable'].includes(state.setupState ?? '')
+          }
+          mode={state.setupState}
+        />
       )}
       {admin && state.setupState === 'starting' && (
         <p role="status">Connecting this server to Tailscale. Refresh to check progress.</p>
@@ -423,6 +431,8 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
       {!state.paused &&
         !pairing &&
         state.setupState !== 'starting' &&
+        state.setupState !== 'interrupted' &&
+        (!state.guidedOnly || state.managedEnrollment) &&
         state.setupState !== 'unavailable' &&
         (!state.managedEnrollment || admin) && (
           <section className="space-y-4 rounded-xl border bg-card p-4">

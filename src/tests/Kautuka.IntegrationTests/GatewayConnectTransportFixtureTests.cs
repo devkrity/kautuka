@@ -48,6 +48,20 @@ public sealed class GatewayConnectTransportFixtureTests
             try { await rejectedHandshake; throw new InvalidOperationException("Wrong server name was accepted."); }
             catch (Exception error) when (error is IOException or System.Security.Authentication.AuthenticationException) { }
         }
+        using (var mobile = new GatewayConnectTransport("127.0.0.1", port, "envoy.test", ca, client))
+        {
+            var tunnel = ReceiveDeniedConnectAsync(listener, server, client, timeout.Token);
+            using var review = new HttpRequestMessage(HttpMethod.Get, "https://api.tailscale.com/api/v2/tailnet/-/keys?all=true");
+            review.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "synthetic-review-secret");
+            await Assert.ThrowsAsync<HttpRequestException>(() => mobile.SendAsync(review,
+                new("owner", null, null, "mobile-enrollment", null, PublicOnly: true), timeout.Token));
+            string headers = await tunnel;
+            Assert.StartsWith("CONNECT api.tailscale.com:443 HTTP/1.1", headers, StringComparison.Ordinal);
+            Assert.Contains("x-kautuka-user: owner", headers, StringComparison.Ordinal);
+            Assert.Contains("x-kautuka-purpose: mobile-enrollment", headers, StringComparison.Ordinal);
+            Assert.DoesNotContain("synthetic-review-secret", headers, StringComparison.Ordinal);
+            Assert.DoesNotContain("/api/v2", headers, StringComparison.Ordinal);
+        }
         using var transport = new GatewayConnectTransport("127.0.0.1", port, "envoy.test", ca, client, maximumScopes: 1);
         Task<string> serverTask = ReceiveDeniedConnectAsync(listener, server, client, timeout.Token);
         using var request = new HttpRequestMessage(HttpMethod.Get, "https://EXAMPLE.COM/path") { Version = HttpVersion.Version30, VersionPolicy = HttpVersionPolicy.RequestVersionExact };

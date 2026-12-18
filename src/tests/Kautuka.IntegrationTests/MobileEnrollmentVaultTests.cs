@@ -48,11 +48,12 @@ public sealed class MobileEnrollmentVaultTests
             Assert.Equal("owner", original.RootElement.GetProperty("ownerId").GetString());
             Assert.Equal(new string('b', 64), original.RootElement.GetProperty("serverMarker").GetString());
             Assert.Equal("first-synthetic-secret", original.RootElement.GetProperty("clientSecret").GetString());
-            await current.SaveAsync("100.64.0.4", "next-client", "next-synthetic-secret", ct, "owner");
+            await current.SaveAsync("100.64.0.4", "next-client", "next-synthetic-secret", ct, "owner", nodeId: "serverNode");
             string rotated = Assert.IsType<string>(await current.ReadAsync(ct));
             Assert.DoesNotContain("first-synthetic-secret", rotated, StringComparison.Ordinal);
             using var updated = JsonDocument.Parse(rotated);
             Assert.Equal("100.64.0.4", updated.RootElement.GetProperty("peer").GetString());
+            Assert.Equal("serverNode", updated.RootElement.GetProperty("nodeId").GetString());
             Assert.Equal("next-client", updated.RootElement.GetProperty("clientId").GetString());
             Assert.Equal("", updated.RootElement.GetProperty("serverMarker").GetString());
             Assert.Equal("next-synthetic-secret", updated.RootElement.GetProperty("clientSecret").GetString());

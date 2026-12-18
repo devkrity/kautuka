@@ -18,6 +18,16 @@ internal static class MobileEnrollment
 
     internal static bool Available => OperatingSystem.IsLinux() && File.Exists(ConfigPath);
 
+    internal static async Task<string?> ReadLegacyAsync(CancellationToken ct)
+    {
+        if (!OperatingSystem.IsLinux() || !Available) return null;
+        var config = new FileInfo(ConfigPath);
+        if (config.LinkTarget is not null || config.Length > 8192 ||
+            (config.UnixFileMode & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite)) != 0)
+            throw new InvalidOperationException("Check legacy enrollment file permissions.");
+        return await File.ReadAllTextAsync(ConfigPath, ct).ConfigureAwait(false);
+    }
+
     internal static async Task<bool> AddKeyAsync(HttpContext context, string user, bool away, JsonObject invitation)
     {
         if (context.Features.Get<RemoteConnection>() is not null) return false;
@@ -33,17 +43,13 @@ internal static class MobileEnrollment
                 Timeout = TimeSpan.FromSeconds(12),
                 MaxResponseContentBufferSize = 32768,
             };
-            if (Available)
-            {
-                var config = new FileInfo(ConfigPath);
-                if (config.LinkTarget is not null || config.Length > 8192 ||
-                    (config.UnixFileMode & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite)) != 0)
-                    return false;
-                string json = await File.ReadAllTextAsync(ConfigPath, context.RequestAborted).ConfigureAwait(false);
-                return await IssueAsync(http, json, away, invitation, context.RequestAborted).ConfigureAwait(false);
-            }
             var vault = context.RequestServices.GetService<MobileEnrollmentVault>();
-            if (vault is null || await vault.ReadAsync(context.RequestAborted).ConfigureAwait(false) is not { } grant) return false;
+            string? grant = vault is null ? null : await vault.ReadAsync(context.RequestAborted).ConfigureAwait(false);
+            if (grant is null)
+            {
+                var json = await ReadLegacyAsync(context.RequestAborted).ConfigureAwait(false);
+                return json is not null && await IssueAsync(http, json, away, invitation, context.RequestAborted).ConfigureAwait(false);
+            }
             return await IssueAsync(http, grant, away, invitation, context.RequestAborted,
                 context.RequestServices.GetRequiredService<RemoteDeviceStore>()).ConfigureAwait(false);
         }

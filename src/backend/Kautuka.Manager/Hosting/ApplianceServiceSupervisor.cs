@@ -29,7 +29,7 @@ internal sealed partial class ApplianceServiceSupervisor(
     int publishedWebPort = WorkloadRulesetRenderer.WebHostPort,
     ApplianceRecoveryPage? recoveryPage = null,
     bool confineManagerPeers = false,
-    bool enableRemoteHost = false) : BackgroundService
+    bool enableRemoteHost = false, bool offerRemoteSetup = false) : BackgroundService
 {
     private const string ManagedLabel = "io.kautuka.appliance.service";
     private const string ReleaseLabel = "io.kautuka.appliance.release";
@@ -49,7 +49,14 @@ internal sealed partial class ApplianceServiceSupervisor(
     private readonly Service observability = new(ObservabilityRole, ApplianceTelemetry.StateName, networked: true);
     private readonly Service updater = new(UpdateRole, "updateService", networked: true);
     private readonly Service remoteHost = new(RemoteRole, "remotehost", networked: true);
-    private bool RemoteEnabled => enableRemoteHost && !verificationMode && release.Deployment.Images.ContainsKey(RemoteRole);
+    private bool RemoteCapable => (enableRemoteHost || offerRemoteSetup) && !verificationMode && release.Deployment.Images.ContainsKey(RemoteRole);
+    internal bool RemoteEnabled => RemoteCapable && (enableRemoteHost || HasRemoteConsent(socketRoot));
+
+    private static bool HasRemoteConsent(string root)
+    {
+        var marker = new FileInfo(Path.Combine(root, "gateway-remote", "owner-enabled"));
+        return marker.Exists && marker.LinkTarget is null && marker.Length == 0;
+    }
     private long nextServiceRetryUtcTicks;
     private DateTimeOffset nextTelemetryProvisioningUtc;
     private volatile bool cohortReady;
@@ -95,11 +102,19 @@ internal sealed partial class ApplianceServiceSupervisor(
             // downgrades to releases which no longer ship a relay.
             while (!await DrainPreviousRemoteHostAsync(stoppingToken).ConfigureAwait(false))
                 await Task.Delay(reconcileDelay, stoppingToken).ConfigureAwait(false);
+            if (RemoteCapable && !enableRemoteHost && OperatingSystem.IsLinux())
+            {
+                // A previous process may have left a signal in the runtime directory.
+                // Only a Gateway with a saved owner grant can renew it.
+                var directory = Directory.CreateDirectory(Path.Combine(socketRoot, "gateway-remote"),
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                File.Delete(Path.Combine(RequireMountSource(directory.FullName, directory: true), "owner-enabled"));
+            }
             var imageIds = await new ApplianceRoleImageImporter(podman)
                 .EnsureAsync(release.Deployment, versionDirectory, stoppingToken, requireVerificationFence: verificationMode).ConfigureAwait(false);
             foreach (Service service in new[] { credentials, channel, gateway, webHost, updater })
                 service.RuntimeImageId = imageIds[service.Role];
-            if (RemoteEnabled) remoteHost.RuntimeImageId = imageIds[RemoteRole];
+            if (RemoteCapable) remoteHost.RuntimeImageId = imageIds[RemoteRole];
             else if (enableRemoteHost && !verificationMode)
                 LogReconcileFailed(logger, RemoteRole, "The selected signed release does not include RemoteHost.");
             while (!stoppingToken.IsCancellationRequested)
@@ -272,7 +287,7 @@ internal sealed partial class ApplianceServiceSupervisor(
             gateway.ContainerName, webHost.ContainerName];
         if (superviseObservability) args.Add(observability.ContainerName);
         if (superviseUpdateService) args.Add(updater.ContainerName);
-        if (RemoteEnabled) args.Add(remoteHost.ContainerName);
+        if (RemoteCapable) args.Add(remoteHost.ContainerName);
 
         try
         {
@@ -573,7 +588,7 @@ internal sealed partial class ApplianceServiceSupervisor(
                 "--volume", $"{peerSocket}:/run/kautuka/gateway-remote:ro,z",
             ]);
             string key = Path.Combine(stateRoot, "security", RemoteRole, "auth-key");
-            if (File.Exists(key))
+            if (enableRemoteHost && File.Exists(key))
                 args.AddRange(["--volume", $"{RequireMountSource(key, directory: false)}:/run/kautuka/remotehost/auth-key:ro,Z"]);
             args.Add(image);
             return args;
@@ -725,15 +740,16 @@ internal sealed partial class ApplianceServiceSupervisor(
 
     private void AddGatewayPeerMounts(List<string> args, string dataRoot)
     {
-        if (RemoteEnabled && OperatingSystem.IsLinux())
+        if (RemoteCapable && OperatingSystem.IsLinux())
         {
             string issuer = Path.Combine(stateRoot, "security", "mobile-enrollment.json");
-            if (File.Exists(issuer) && (File.GetUnixFileMode(issuer) & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite)) == 0)
+            if (enableRemoteHost && File.Exists(issuer) && (File.GetUnixFileMode(issuer) & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite)) == 0)
                 args.AddRange(["--volume", $"{RequireMountSource(issuer, directory: false)}:/run/kautuka/mobile-enrollment.json:ro,Z"]);
             string remote = Directory.CreateDirectory(Path.Combine(socketRoot, "gateway-remote"),
                 UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute).FullName;
             args.AddRange([
                 "--env", "Kautuka__RemoteAccess__Enabled=true",
+                "--env", $"Kautuka__RemoteAccess__GuidedOnly={!enableRemoteHost}",
                 "--volume", $"{RequireMountSource(remote, directory: true)}:/run/kautuka/gateway-remote:z",
             ]);
         }

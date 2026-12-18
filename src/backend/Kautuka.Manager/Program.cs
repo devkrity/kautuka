@@ -164,7 +164,8 @@ if (applianceEnabled)
         verificationSidecars: verifyAppliance ? sp.GetRequiredService<WorkspaceSidecarSupervisor>() : null,
         publishedWebPort: publishedWebPort, recoveryPage: new ApplianceRecoveryPage(publishedWebPort),
         confineManagerPeers: confineManagerPeers,
-        enableRemoteHost: builder.Configuration.GetValue<bool>("Kautuka:RemoteAccess:Enabled")));
+        enableRemoteHost: builder.Configuration.GetValue<bool>("Kautuka:RemoteAccess:Enabled"),
+        offerRemoteSetup: builder.Configuration["Kautuka:RemoteAccess:Enabled"] is null));
     AddApplianceVerificationService(sp => sp.GetRequiredService<ApplianceServiceSupervisor>());
     builder.Services.AddSingleton<Func<(string ReleaseId, bool VerificationMode, bool Ready, bool TelemetryIntakeFailed)>>(sp =>
     {

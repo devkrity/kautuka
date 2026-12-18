@@ -73,6 +73,34 @@ public sealed class ApplianceServiceSupervisorTests
     }
 
     [Theory]
+    [InlineData(true, true, false, true)]
+    [InlineData(false, true, false, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, true, true, false)]
+    public void GuidedRemoteHostWaitsForLocalConsent(bool offered, bool hasImage, bool verifying, bool expected)
+    {
+        var podman = new PodmanCommandRunner((_, _) => throw new InvalidOperationException());
+        var images = new Dictionary<string, string>();
+        if (hasImage) images.Add("remotehost", "registry.example/remotehost@sha256:" + Id);
+        var release = new VerifiedApplianceRelease("v1", "1", new ApplianceDeploymentDescriptor(1, 1, images));
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var supervisor = new ApplianceServiceSupervisor(podman, release, root.FullName, root.FullName, root.FullName,
+                NullLogger<ApplianceServiceSupervisor>.Instance, verificationMode: verifying, offerRemoteSetup: offered);
+            Assert.False(supervisor.RemoteEnabled);
+            string path = Path.Combine(root.CreateSubdirectory("gateway-remote").FullName, "owner-enabled");
+            File.WriteAllText(path, "invalid");
+            Assert.False(supervisor.RemoteEnabled);
+            File.WriteAllBytes(path, []);
+            Assert.Equal(expected, supervisor.RemoteEnabled);
+            File.Delete(path);
+            Assert.False(supervisor.RemoteEnabled);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Theory]
     [InlineData(false, true, false)]
     [InlineData(true, false, false)]
     [InlineData(true, true, true)]
