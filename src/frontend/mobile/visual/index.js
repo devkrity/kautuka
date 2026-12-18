@@ -150,6 +150,9 @@ function fixture(page, settings) {
       root: 'run',
       time: time(1),
       pending: running,
+      reasoningLive: running,
+      reasoning:
+        'The walkthrough needs a free slot before Friday. I checked the shared calendar against the delivery window and found an opening on Thursday afternoon.',
       actions: [
         { id: 'a', label: 'Read studio calendar', status: 'completed', time: time(1) },
         { id: 'b', label: 'Check availability', status: running ? 'active' : 'completed', time: time(1) },

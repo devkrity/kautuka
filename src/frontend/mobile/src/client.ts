@@ -31,6 +31,8 @@ export type Message = {
   id: string;
   role: 'user' | 'assistant' | 'system';
   text: string;
+  reasoning?: string;
+  reasoningLive?: boolean;
   pending?: boolean;
 };
 

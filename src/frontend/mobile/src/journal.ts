@@ -120,11 +120,29 @@ export class Journal {
 
   messages(): Message[] {
     const snapshot = this.reducer.getSnapshot();
+    // Match the browser's public conversation snapshot by message identity.
+    // Never attach orphaned reasoning to an unrelated message or resumed run.
+    const reasoning = new Map<string, string>();
+    const streaming = new Set<string>();
+    for (const part of snapshot.conversation.reasoning) {
+      if (!part.messageId || !part.content.trim()) continue;
+      reasoning.set(part.messageId, (reasoning.get(part.messageId) ?? '') + part.content);
+      if (!part.completed) streaming.add(part.messageId);
+    }
     const rows: Message[] = snapshot.conversation.messages.map((message) => ({
       id: message.messageId,
       role: message.role,
       time: message.timestamp,
       root: message.rootRunId ?? this.owners.get(message.messageId) ?? message.runId,
+      ...(message.role === 'assistant' && !message.redacted && reasoning.has(message.messageId)
+        ? {
+            reasoning: reasoning.get(message.messageId),
+            reasoningLive:
+              streaming.has(message.messageId) &&
+              !this.completed.has(message.messageId) &&
+              !this.ended.has(message.rootRunId ?? this.owners.get(message.messageId) ?? ''),
+          }
+        : {}),
       pending:
         message.streaming &&
         !this.completed.has(message.messageId) &&
@@ -132,7 +150,7 @@ export class Journal {
       text: message.redacted ? message.displayReplacement ?? 'Message hidden' : message.content,
     }));
     // One row per public action, updated in place by Narad's reducer.
-    // Deliberately exclude reasoning, tool inputs, outputs and private progress.
+    // Deliberately exclude tool inputs, outputs and private progress.
     const actions = new Map<string, Action[]>();
     function add(root: string, action: Action) {
       const list = actions.get(root) ?? [];
@@ -235,10 +253,7 @@ export class Journal {
           // Reduce every delta in order, but project at most once per screen frame.
           // Lifecycle and redaction records must take effect immediately.
           const type = (event as { type: string }).type;
-          // Reasoning never appears in the UI. Keep its sequence without
-          // rebuilding every displayed message on each private token.
-          if (type === 'reasoning.delta') return;
-          if (type === 'message.text.delta') {
+          if (type === 'message.text.delta' || type === 'reasoning.delta') {
             if (this.paint === undefined)
               this.paint = requestAnimationFrame(() => {
                 this.paint = undefined;

@@ -65,6 +65,30 @@ function Activity({ item }: { item: Message }) {
   );
 }
 
+function Reasoning({ text, live }: { text: string; live: boolean }) {
+  const { s, c } = useDesign();
+  const ui = useStyles();
+  const [expanded, setExpanded] = useState<boolean>();
+  const open = expanded ?? live;
+  return (
+    <View style={ui.reasoning}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Reasoning"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setExpanded(!open)}
+        style={[ui.line, ui.reasoningHeader]}
+      >
+        <Text style={[ui.caption, s.fill]}>Reasoning</Text>
+        <Icon name={open ? 'down' : 'next'} color={c.muted} size={16} />
+      </Pressable>
+      <Text style={s.small} selectable={open} numberOfLines={open ? undefined : 2}>
+        {text}
+      </Text>
+    </View>
+  );
+}
+
 function Usage({ usage }: { usage: NonNullable<Message['usage']> }) {
   const ui = useStyles();
   const { promptTokens: input, completionTokens: output, totalTokens, elapsedMs } = usage;
@@ -100,7 +124,12 @@ export const Turn = React.memo(
             {!!item.time && <Text style={[ui.meta, ui.trailing]}>{stamp(item.time)}</Text>}
           </>
         ) : (
-          <RichText text={item.text} />
+          <>
+            {item.role === 'assistant' && !!item.reasoning && (
+              <Reasoning text={item.reasoning} live={!!item.reasoningLive} />
+            )}
+            {!!item.text && <RichText text={item.text} />}
+          </>
         )}
       </View>
     );
@@ -108,7 +137,7 @@ export const Turn = React.memo(
       <View style={ui.turn}>
         {mine && message}
         <Activity item={item} />
-        {!mine && !!item.text && message}
+        {!mine && (!!item.text || !!item.reasoning) && message}
         {((!mine && !!item.text) || item.usage) && (
           <View style={ui.line}>
             {!mine && !!item.text && <Copy text={item.text} label="Copy response" />}
@@ -123,6 +152,8 @@ export const Turn = React.memo(
     a.agent === b.agent &&
     a.item.id === b.item.id &&
     a.item.text === b.item.text &&
+    a.item.reasoning === b.item.reasoning &&
+    a.item.reasoningLive === b.item.reasoningLive &&
     a.item.pending === b.item.pending &&
     a.item.time === b.item.time &&
     a.item.role === b.item.role &&
@@ -145,6 +176,14 @@ const useStyles = themed((c) =>
       backgroundColor: c.pale,
       borderRadius: 20,
       borderBottomRightRadius: 4,
+    },
+    reasoningHeader: { minHeight: 44 },
+    reasoning: {
+      backgroundColor: c.wash,
+      borderRadius: 14,
+      paddingHorizontal: 12,
+      paddingBottom: 10,
+      marginVertical: 3,
     },
     activity: { borderLeftWidth: 2, borderColor: c.border, paddingLeft: 10, gap: 3, marginVertical: 4 },
     caption: { fontSize: 13, fontWeight: '500', color: c.muted, flexShrink: 1 },

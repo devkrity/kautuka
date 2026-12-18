@@ -335,6 +335,7 @@ it('opens the selected conversation, discloses mirroring, sends and disables sta
         text,
         time: '2026-12-18T00:00:00Z',
         stage: 'Working…',
+        reasoning: 'The calendar is free on Tuesday.',
         actions: [{ id: '1', label: 'Reading document', status: 'active' }],
         usage: { promptTokens: 23, completionTokens: 13, totalTokens: 36 },
       },
@@ -342,6 +343,10 @@ it('opens the selected conversation, discloses mirroring, sends and disables sta
     queue: { messages: [{ id: 'q', content: 'Waiting' }], throughOrder: 1 },
   });
   expect(visibleText()).toContain('Summary');
+  expect(field('Reasoning').accessibilityState.expanded).toBe(false);
+  await tap('Reasoning');
+  expect(field('Reasoning').accessibilityState.expanded).toBe(true);
+  expect(visibleText()).toContain('The calendar is free on Tuesday.');
   await tap('1 queued');
   expect(visibleText()).toContain('Waiting');
   await tap('Copy response');

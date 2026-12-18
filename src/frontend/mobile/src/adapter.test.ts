@@ -349,13 +349,29 @@ it('paints ordered partial Narad text before the response finishes', async () =>
     frame(2, 'run.started', { trigger: 'user' });
     frame(3, 'message.text.started', { messageId: 'reply', role: 'assistant', messageScope: 'run' });
 
-    frame(4, 'message.text.delta', { messageId: 'reply', delta: 'Hel' });
-    frame(5, 'message.text.delta', { messageId: 'reply', delta: 'lo' });
+    const part = { reasoningId: 'why', messageId: 'reply' };
+    frame(4, 'reasoning.started', part);
+    frame(5, 'reasoning.delta', { ...part, delta: 'Checking ' });
+    frame(6, 'reasoning.delta', { ...part, delta: 'the dates.' });
+    await jest.advanceTimersByTimeAsync(20);
+    expect(client.getSnapshot().messages.at(-1)).toMatchObject({
+      reasoning: 'Checking the dates.',
+      reasoningLive: true,
+      text: '',
+    });
+    frame(7, 'reasoning.completed', part);
+    expect(client.getSnapshot().messages.at(-1)?.reasoningLive).toBe(false);
+    frame(8, 'message.text.delta', { messageId: 'reply', delta: 'Hel' });
+    frame(9, 'message.text.delta', { messageId: 'reply', delta: 'lo' });
     await jest.advanceTimersByTimeAsync(20);
     expect(client.getSnapshot().messages.at(-1)).toMatchObject({ text: 'Hello', pending: true });
-    frame(6, 'message.text.delta', { messageId: 'reply', delta: '!' });
-    frame(7, 'message.text.completed', { messageId: 'reply', text: 'Hello!' });
-    expect(client.getSnapshot().messages.at(-1)?.text).toBe('Hello!');
+    frame(10, 'message.text.delta', { messageId: 'reply', delta: '!' });
+    frame(11, 'message.text.completed', { messageId: 'reply', text: 'Hello!' });
+    expect(client.getSnapshot().messages.at(-1)).toMatchObject({
+      text: 'Hello!',
+      reasoning: 'Checking the dates.',
+      reasoningLive: false,
+    });
   } finally {
     unsubscribe();
     jest.useRealTimers();
