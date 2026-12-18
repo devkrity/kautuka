@@ -104,21 +104,21 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
             store.getCertificate(alias).encoded, signer, browser)
     }
 
+    @ReactMethod fun invitationReview(promise: Promise) {
+        promise.resolve(if (state.contains("id")) null else InvitationReview.summary())
+    }
+
+    @ReactMethod fun dismissInvitation(handle: String) = InvitationReview.dismiss(handle)
+
     @ReactMethod fun pair(link: String, promise: Promise) = async(promise) {
         synchronized(state) {
             require(client == null && !state.contains("id"))
-            val uri = Uri.parse(link)
-            require(link.length < 12000 && uri.scheme == "kautuka" && uri.host == "pair")
-            val invitation = JSONObject(String(Base64.decode(requireNotNull(uri.fragment), Base64.URL_SAFE), Charsets.UTF_8))
-            val id = invitation.getString("id")
-            val peer = invitation.getString("peer")
-            val cert = invitation.getString("certificate")
-            val ownerSignIn = invitation.optString("enrollment") == "owner-browser"
-            val key = if (ownerSignIn) {
-                require(!invitation.has("key"))
-                ""
-            } else invitation.getString("key").also { require(it.startsWith("tskey-auth-")) }
-            require(id.matches(Regex("[a-f0-9]{32}")))
+            val invitation = InvitationReview.consume(link)
+            val id = invitation.id
+            val peer = invitation.peer
+            val cert = invitation.certificate
+            val ownerSignIn = invitation.ownerSignIn
+            val key = invitation.key
             val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
                 .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
                 .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256).build()
@@ -126,7 +126,7 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
             var node: Transport? = null
             try {
                 node = connect(id, peer, key, cert, ownerSignIn)
-                val body = JSONObject().put("id", id).put("secret", invitation.getString("secret"))
+                val body = JSONObject().put("id", id).put("secret", invitation.secret)
                     .put("label", android.os.Build.MODEL.take(64)).toString()
                 val (status, data) = perform(node, "POST", "/api/remote/claim", body.toByteArray())
                 require(status == 200)

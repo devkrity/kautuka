@@ -12,6 +12,29 @@ Follow the [RemoteHost provisioning instructions](../../src/remotehost/README.md
 4. A local invitation lasts five minutes and an away invitation lasts up to 24 hours. Once claimed, confirm promptly. If a claim fails after network enrolment, remove the stale tailnet node and issue a new invitation and key. Network keys have a separate lifetime.
 5. Remove a lost device from Kautuka and the tailnet. Pause in Kautuka blocks remote application access. It leaves the network process running. Disable the Manager option and restart to turn off the role. Protect the installation certificate, registry and node state during backup. Re-pair after an identity replacement.
 
+## Open a private invitation on Android
+
+Prefer **Scan QR code** from inside Kautuka when both devices are nearby. If the owner sent a private invitation and the messaging app makes it tappable, choose Kautuka to open it. If it appears as plain text, copy the complete invitation, open Kautuka yourself and select **Paste invitation**. Never paste it into a web search, URL shortener or support request.
+
+An opened link shows **Review invitation**. Verify the displayed address with the owner through a trusted channel. The address alone cannot identify the owner. Choose **Dismiss invitation** for an unexpected request or if a member is asked to sign in as the network owner. Choose **Connect this phone** only after verification. Then compare the six digits in your existing Kautuka session. Opening a link by itself does not join a network or approve a device. A review closes after five minutes. Reopen the invitation if it is still valid. A phone waiting for approval or already paired will keep its current account.
+
+The custom scheme `kautuka://pair#…` has [no verified app association](https://developer.android.com/privacy-and-security/risks/unsafe-use-of-deeplinks). Another app may register for it, and messaging apps and the operating system can retain links. If a link opens an unexpected app, revoke the invitation and the associated Tailscale key, review network devices and create a fresh invitation. The in-app scanner avoids routing the invitation through an external link handler. A future [verified Android App Link](https://developer.android.com/training/app-links) would require an HTTPS domain with a signing certificate association and a safe browser fallback.
+
+The Android receiver checks the route, payload format, network address and certificate before presenting a review. The app keeps the direct invitation in process memory and passes an opaque reference to the review screen. The certificate in an invitation is supplied by its sender. These checks cannot verify who sent it.
+
+## Background notifications
+
+This preview has no Android background alert service. Open the app to catch up. Existing channel notifications can help for conversations already shared with those channels. Do not rely on a phone alert for time-sensitive approval requests.
+
+| Option | Delivery and operational cost |
+| --- | --- |
+| Direct connection while the app is open | Continue using authenticated Narad events and catch up when the phone reconnects. [Android Doze](https://developer.android.com/training/monitoring-device-state/doze-standby) can suspend background networking, so an idle socket cannot guarantee timely delivery. |
+| Periodic direct checks | [WorkManager](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work#schedule-periodic-work) can schedule authenticated checks with no external server. Its minimum periodic interval is 15 minutes. Battery and connectivity constraints can delay checks further. Each check may need to reconnect to the private network. |
+| User-started sync session | A visible foreground service could keep a connection active for a bounded session. Android 15 and later [limit dataSync services](https://developer.android.com/develop/background-work/services/fgs/timeout) for apps targeting API 35 or higher to six hours of background use per 24 hours. Bringing the app to the foreground resets that timer. This cannot provide a permanent listener. |
+| Firebase Cloud Messaging | [FCM requires a trusted sender](https://firebase.google.com/docs/cloud-messaging/server-environment) authorized for the app’s Firebase project. A shared publisher sender would introduce middleware. A self-managed project would require matching app configuration and secure sender setup on each installation. Never distribute a shared project credential to phones or customer installations. |
+
+If delayed alerts are useful, start with opt-in WorkManager checks. Request [notification permission on Android 13 and later](https://developer.android.com/develop/ui/views/notifications/notification-permission) only when the user enables them. Keep lock-screen text generic, verify the paired account and fetch the current state before displaying private details. Require in-app confirmation for decisions. Stop checks and clear alerts on disconnect or confirmed revocation.
+
 ## Boundaries
 
 RemoteHost accepts only mobile-tagged peers on its private tsnet listener. It relays TLS bytes to a dedicated Unix socket. Gateway verifies the device certificate against its registry, rechecks user and session generation, applies a route allowlist and invokes ordinary authorization. Browser tokens, cookies and forwarded identity headers do not grant phone access. The device key stays in Android Keystore. The application stores the installation pin and network state in private application storage. Do not copy these between phones.
@@ -21,6 +44,8 @@ Use the [Android build and verification guide](../../src/frontend/mobile/README.
 ## Verification before use
 
 The [private emulator exercise](../../src/frontend/mobile/README.md#private-emulator-exercise) checks Android pairing, a cold restart, Narad history and revocation with disposable test data. It cannot verify your tailnet permissions, appliance network policies, camera or cellular connectivity. Complete those checks separately before relying on remote access.
+
+For Android invitation handling, install the current emulatorTest APK on an unlocked, unpaired disposable portrait emulator. In `src/frontend/mobile/android` run `pwsh -File ./test-invitation.ps1 -Serial emulator-5560` using the emulator’s actual serial. This separate exercise sends synthetic intents only to the fixture package. It checks startup, dismissal, malformed links, replacement attempts and the two invitation modes without making a claim.
 
 ## Pair an owner's own phone through the browser
 

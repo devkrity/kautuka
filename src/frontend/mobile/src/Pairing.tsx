@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  DeviceEventEmitter,
   NativeModules,
   ScrollView,
   StyleSheet,
@@ -55,13 +56,44 @@ function PairIllustration() {
   );
 }
 
+type Review = { handle: string; peer: string; ownerSignIn: boolean; remainingMs: number };
+
 export function Pairing({ client, snapshot, busy, run }: Operations) {
   const [manual, setManual] = useState(false);
   const [invitation, setInvitation] = useState('');
+  const [review, setReview] = useState<Review | null>(null);
 
   const { status, user, installation, pairingCode } = snapshot;
+  useEffect(() => {
+    if (!review) return;
+    const timeout = setTimeout(() => {
+      NativeModules.Kautuka.dismissInvitation(review.handle);
+      setReview(null);
+    }, review.remainingMs);
+    return () => clearTimeout(timeout);
+  }, [review]);
+
+  useEffect(() => {
+    if (status !== 'unpaired' || busy || review) return;
+    let active = true;
+    async function checkInvitation() {
+      try {
+        const next: Review | null = await NativeModules.Kautuka.invitationReview();
+        if (active && next) setReview(next);
+      } catch {
+        // Older native builds still support scanning and pasting.
+      }
+    }
+    const listener = DeviceEventEmitter.addListener('KautukaInvitation', checkInvitation);
+    void checkInvitation();
+    return () => {
+      active = false;
+      listener.remove();
+    };
+  }, [status, busy, review]);
+
   function connect(code: string) {
-    if (!code.trim()) return Promise.resolve();
+    if (!code.trim() || code.trim().startsWith('review:')) return Promise.resolve();
     setInvitation('');
     return client.pair(code.trim());
   }
@@ -115,10 +147,50 @@ export function Pairing({ client, snapshot, busy, run }: Operations) {
           </Text>
           {status === 'pairing' && (
             <Text style={s.body}>
-              If Tailscale opens, approve only kautuka-mobile in your own network. Return here after signing in.
+              If Tailscale opens, approve only kautuka-mobile in your own network. Return here after signing
+              in.
             </Text>
           )}
           {!busy && <Button label="Cancel" tone="secondary" onPress={() => run(() => client.disconnect())} />}
+        </>
+      ) : review ? (
+        <>
+          <View style={s.gap}>
+            <Text accessibilityRole="header" style={s.hero}>
+              Review invitation
+            </Text>
+            <Text style={s.body}>
+              Only continue if you expected this invitation. Check the private address with the owner before
+              connecting.
+            </Text>
+            <Text style={s.strong}>{review.peer}</Text>
+            <Text style={s.body}>
+              {review.ownerSignIn
+                ? 'This opens Tailscale sign-in. Continue only if you own the network.'
+                : 'This adds your phone to the owner’s private network for Kautuka.'}
+            </Text>
+          </View>
+          <Button
+            label="Connect this phone"
+            disabled={busy}
+            onPress={() =>
+              run(async () => {
+                setReview(null);
+                setInvitation('');
+                setManual(false);
+                await client.pair(review.handle);
+              })
+            }
+          />
+          <Button
+            label="Dismiss invitation"
+            tone="secondary"
+            disabled={busy}
+            onPress={() => {
+              NativeModules.Kautuka.dismissInvitation(review.handle);
+              setReview(null);
+            }}
+          />
         </>
       ) : (
         <>

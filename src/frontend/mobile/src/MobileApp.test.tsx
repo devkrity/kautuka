@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, NativeModules } from 'react-native';
+import { Alert, DeviceEventEmitter, NativeModules } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { MobileClient, Snapshot } from './client';
 import { MobileApp } from './MobileApp';
@@ -52,6 +52,10 @@ function update(part: Partial<Snapshot>) {
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  NativeModules.Kautuka = {
+    invitationReview: jest.fn().mockResolvedValue(null),
+    dismissInvitation: jest.fn(),
+  };
   snapshot = { status: 'unpaired', agents: [], decisions: [], messages: [], sessions: [], settings: [] };
   await act(async () => {
     tree = create(<MobileApp client={client} />);
@@ -71,6 +75,75 @@ const field = (label: string) => tree.root.findAllByProps({ accessibilityLabel: 
 const tap = (label: string) => act(async () => field(label).onPress());
 const set = (label: string, value: string) => act(() => field(label).onChangeText(value));
 const show = (patch: Partial<Snapshot>) => act(() => update(patch));
+
+const review = { handle: 'review:private', peer: '100.71.42.3', ownerSignIn: true, remainingMs: 300000 };
+it('shows a cold-start invitation without connecting until the recipient confirms', async () => {
+  // Native retains this reference through initial restore until dismissed or consumed.
+  NativeModules.Kautuka.invitationReview.mockResolvedValue(review);
+  await act(async () => {
+    tree.unmount();
+    tree = create(<MobileApp client={client} />);
+  });
+  expect(visibleText()).toContain(review.peer);
+  expect(visibleText()).toContain('own the network');
+  expect(visibleText()).not.toContain(review.handle);
+  expect(client.pair).not.toHaveBeenCalled();
+  NativeModules.Kautuka.invitationReview.mockResolvedValue(null);
+  await tap('Connect this phone');
+  expect(client.pair).toHaveBeenCalledWith(review.handle);
+  expect(client.confirm).not.toHaveBeenCalled();
+});
+
+it('ignores replacement events and preserves typed input when a warm invitation is dismissed', async () => {
+  await tap('Paste invitation');
+  set('Invitation', 'private text');
+  NativeModules.Kautuka.invitationReview.mockResolvedValueOnce({ ...review, ownerSignIn: false });
+  await act(async () => {
+    DeviceEventEmitter.emit('KautukaInvitation');
+  });
+  expect(visibleText()).toContain('private network');
+  const count = NativeModules.Kautuka.invitationReview.mock.calls.length;
+  await act(async () => {
+    DeviceEventEmitter.emit('KautukaInvitation', { handle: 'replacement' });
+  });
+  expect(NativeModules.Kautuka.invitationReview).toHaveBeenCalledTimes(count);
+  await tap('Dismiss invitation');
+  expect(NativeModules.Kautuka.dismissInvitation).toHaveBeenCalledWith(review.handle);
+  expect(field('Invitation').value).toBe('private text');
+  set('Invitation', review.handle);
+  await tap('Continue');
+  expect(client.pair).not.toHaveBeenCalled();
+});
+
+it('discards an expired invitation without connecting', async () => {
+  jest.useFakeTimers();
+  try {
+    NativeModules.Kautuka.invitationReview.mockResolvedValueOnce(review);
+    await act(async () => {
+      DeviceEventEmitter.emit('KautukaInvitation');
+    });
+    expect(visibleText()).toContain(review.peer);
+    await act(async () => {
+      jest.advanceTimersByTime(review.remainingMs);
+    });
+    expect(visibleText()).not.toContain(review.peer);
+    expect(NativeModules.Kautuka.dismissInvitation).toHaveBeenCalledWith(review.handle);
+    expect(client.pair).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('keeps an existing number check safe from incoming links', async () => {
+  show({ status: 'confirm', pairingCode: '432198' });
+  NativeModules.Kautuka.invitationReview.mockClear();
+  await act(async () => {
+    DeviceEventEmitter.emit('KautukaInvitation');
+  });
+  expect(NativeModules.Kautuka.invitationReview).not.toHaveBeenCalled();
+  expect(visibleText()).toContain('432198');
+  expect(client.pair).not.toHaveBeenCalled();
+});
 
 it('submits an invitation only after entry, then requires an independent code check', async () => {
   await tap('Paste invitation');
@@ -101,7 +174,7 @@ it('opens the selected conversation, discloses mirroring, sends and disables sta
   await tap('Chats');
   const row = tree.root.findAll(
     (node) =>
-      node.props.accessibilityRole === 'button' && !!node.props.onPress && !node.props.accessibilityLabel,
+      node.props.accessibilityRole === 'button' && !!node.props.onPress && !node.props.accessibilityLabel
   )[0]!;
   await act(async () => row.props.onPress());
   expect(client.open).toHaveBeenCalledWith(session);
