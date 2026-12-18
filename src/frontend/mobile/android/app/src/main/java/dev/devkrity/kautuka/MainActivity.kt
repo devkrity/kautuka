@@ -13,7 +13,7 @@ import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultReactActivityDelegate
 
-class MainActivity : ReactActivity() {
+open class MainActivity : ReactActivity() {
 
   private val preferences by lazy { getSharedPreferences("privacy", MODE_PRIVATE) }
   private var shield: Dialog? = null
@@ -34,6 +34,11 @@ class MainActivity : ReactActivity() {
 
   private var selection: Dialog? = null
 
+  protected open fun showSelection(dialog: Dialog) {
+    dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    dialog.show()
+  }
+
   fun choose(title: String, labels: Array<String>, current: Int, promise: Promise) {
     if (!visible || shield != null || selection != null) {
       promise.resolve(null)
@@ -48,10 +53,7 @@ class MainActivity : ReactActivity() {
       }
       .setNegativeButton(android.R.string.cancel, null)
       .setOnDismissListener { selection = null; promise.resolve(chosen) }
-      .create().apply {
-        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        show()
-      }
+      .create().also(::showSelection)
   }
 
   override fun onStop() {

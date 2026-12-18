@@ -444,12 +444,26 @@ it('restores the pending confirmation number without claiming a second time', as
 });
 
 it('validates runtime limits and preserves unrelated persona and runtime options', async () => {
-  const persona = { tone: 'neutral', style: 'helper', temperature: 0.4, verbosity: 'normal', icon: 'star' };
+  const persona = {
+    tone: 'neutral',
+    style: 'helper',
+    temperature: 0.4,
+    verbosity: 'normal',
+    icon: '🧭',
+    color: '#2563EB',
+  };
   overrides['/api/settings/agents'] = response({
     agents: [{ ...agent, persona, runtime: { hitlExpiryAction: 'abort', maxParallelTools: 3 } }],
   });
   await client.refresh();
   const item = client.getSnapshot().settings.find((entry) => entry.group === 'Agents')!;
+  expect(client.getSnapshot().agents[0]).toEqual({
+    id: agent.id,
+    name: agent.name,
+    icon: '🧭',
+    color: '#2563EB',
+  });
+  expect(item.agent).toMatchObject({ icon: '🧭', color: '#2563EB' });
   await expect(client.configure(item, 'save', { maxParallelTools: '65' })).rejects.toThrow();
   await expect(client.configure(item, 'save', { temperature: '2' })).rejects.toThrow();
   expect(wire.request.mock.calls.some(([method]) => method === 'PUT')).toBe(false);

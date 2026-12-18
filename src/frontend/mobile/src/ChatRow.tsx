@@ -1,7 +1,38 @@
 import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import type { Session } from './client';
+import { agentIdentity, type AgentIdentity, type Session } from './client';
 import { themed, useDesign } from './design';
+
+export function AgentAvatar({ agent, size = 38 }: { agent?: AgentIdentity; size?: number }) {
+  const { icon, color } = agentIdentity(agent);
+  return (
+    <View
+      importantForAccessibility="no-hide-descendants"
+      style={[
+        identity.circle,
+        {
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          backgroundColor: color + '20',
+          borderColor: color,
+        },
+      ]}
+    >
+      <Text
+        numberOfLines={1}
+        allowFontScaling={false}
+        style={[identity.icon, { fontSize: Math.round(size * 0.54) }]}
+      >
+        {icon}
+      </Text>
+    </View>
+  );
+}
+const identity = StyleSheet.create({
+  icon: { includeFontPadding: false },
+  circle: { alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+});
 
 export function Avatar({ name, small = false }: { name: string; small?: boolean }) {
   const ui = useStyles();
@@ -41,12 +72,14 @@ function timeLabel(value?: string) {
 
 export function ChatRow({
   session,
+  agent,
   grouped,
   draft,
   disabled,
   onPress,
 }: {
   session: Session;
+  agent?: AgentIdentity;
   grouped?: boolean;
   draft?: string;
   disabled: boolean;
@@ -65,7 +98,7 @@ export function ChatRow({
       style={[s.row, ui.row, grouped && ui.grouped, disabled && s.disabled]}
       onPress={onPress}
     >
-      {!grouped && <Avatar name={session.agentName} />}
+      {!grouped && <AgentAvatar agent={agent} />}
       <View style={s.fill}>
         <View style={s.row}>
           <Text style={[grouped ? s.body : s.strong, s.fill]} numberOfLines={grouped ? 2 : 1}>

@@ -1,4 +1,5 @@
 import { AppState, DeviceEventEmitter } from 'react-native';
+import { agentIdentity } from './client';
 import type { MobileClient, Queue, Snapshot, Session } from './client';
 import {
   type Account,
@@ -241,7 +242,9 @@ export function mobileClient(): MobileClient {
       )
         alertEvent('review');
       emit({
-        agents: agents.filter((a) => a.enabled !== false).map(({ id, name }) => ({ id, name })),
+        agents: agents
+          .filter((a) => a.enabled !== false)
+          .map(({ id, name, persona }) => ({ id, name, ...agentIdentity(persona) })),
         sessions,
         decisions: stable,
         inboxAvailable: !sections.includes('Inbox'),

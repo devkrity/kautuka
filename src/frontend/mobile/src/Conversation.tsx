@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Alert, FlatList, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Avatar } from './ChatRow';
+import { AgentAvatar } from './ChatRow';
 import { Turn } from './Turn';
 import type { Message, Session } from './client';
 import type { Operations } from './Pairing';
@@ -11,6 +11,7 @@ type Props = Operations & { session: Session; draft: string; setDraft(value: str
 export function Conversation({ client, session, snapshot, run, busy, back, draft, setDraft }: Props) {
   const { c, s } = useDesign();
   const chat = useStyles();
+  const agent = snapshot.agents.find((a) => a.id === session.agentId);
   const list = useRef<FlatList<Message>>(null);
 
   const [sending, setSending] = useState(false);
@@ -52,7 +53,7 @@ export function Conversation({ client, session, snapshot, run, busy, back, draft
     <View style={s.fill}>
       <View style={[s.row, chat.header]}>
         <Button compact label="Back to chats" icon="back" onPress={back} tone="secondary" />
-        <Avatar name={session.agentName} small />
+        <AgentAvatar agent={agent} size={32} />
         <View style={s.fill}>
           <Text style={s.strong} numberOfLines={1}>
             {session.title || 'New chat'}
@@ -100,17 +101,21 @@ export function Conversation({ client, session, snapshot, run, busy, back, draft
           keyboardShouldPersistTaps="handled"
           ref={list}
           style={s.fill}
-          contentContainerStyle={s.section}
+          contentContainerStyle={[s.section, !snapshot.messages.length && chat.start]}
           data={data}
           keyExtractor={(item) => item.id}
           scrollEventThrottle={32}
           onScroll={({ nativeEvent }) => setShowJump(nativeEvent.contentOffset.y > 12)}
           ListEmptyComponent={
-            <Text style={s.small}>
-              {online ? 'Send a message to get started.' : 'Waiting for a connection.'}
-            </Text>
+            <View style={chat.welcome}>
+              <AgentAvatar agent={agent} />
+              <Text style={s.heading}>{session.agentName}</Text>
+              <Text style={s.small}>
+                {online ? 'Send a message to get started.' : 'Waiting for a connection.'}
+              </Text>
+            </View>
           }
-          renderItem={({ item }) => <Turn item={item} name={session.agentName} />}
+          renderItem={({ item }) => <Turn agent={agent} item={item} name={session.agentName} />}
         />
         {showJump && (
           <View style={chat.jump}>
@@ -245,6 +250,8 @@ export function Conversation({ client, session, snapshot, run, busy, back, draft
 
 const useStyles = themed((c) =>
   StyleSheet.create({
+    start: { flexGrow: 1, justifyContent: 'center' },
+    welcome: { alignItems: 'center', gap: 8 },
     jump: { position: 'absolute', bottom: 8, alignSelf: 'center' },
     queue: { backgroundColor: c.wash, paddingHorizontal: 10, paddingVertical: 4 },
     waiting: { maxHeight: 108 },

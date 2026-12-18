@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import type { Message } from './client';
+import { AgentAvatar } from './ChatRow';
+import type { AgentIdentity, Message } from './client';
 import { Icon, useDesign, themed } from './design';
 import { Copy, RichText } from './RichText';
 
@@ -77,7 +78,7 @@ function Usage({ usage }: { usage: NonNullable<Message['usage']> }) {
   return parts.length ? <Text style={[ui.meta, ui.grow]}>{parts.join(' · ')}</Text> : null;
 }
 
-export function Turn({ item, name }: { item: Message; name: string }) {
+export function Turn({ item, name, agent }: { item: Message; name: string; agent?: AgentIdentity }) {
   const { s } = useDesign();
   const ui = useStyles();
   const mine = item.role === 'user';
@@ -85,6 +86,7 @@ export function Turn({ item, name }: { item: Message; name: string }) {
     <View style={[ui.bubble, mine && ui.mine]}>
       {!mine && (
         <View style={ui.line}>
+          {item.role === 'assistant' && <AgentAvatar agent={agent} size={24} />}
           <Text style={ui.caption}>{item.role === 'system' ? 'Kautuka' : name}</Text>
           <Text style={ui.meta}>{stamp(item.time)}</Text>
         </View>

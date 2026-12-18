@@ -57,6 +57,8 @@ export type Agent = {
   revision: number;
   systemPrompt?: string;
   persona?: {
+    icon?: string;
+    color?: string;
     style: string;
     tone: string;
     verbosity: string;

@@ -113,7 +113,7 @@ it('follows appearance changes and stores the chosen phone theme', async () => {
   show({ status: 'online', user: 'Owner' });
   await tap('More');
   const paper = () => StyleSheet.flatten(tree.root.findByType(SafeAreaView).props.style).backgroundColor;
-  expect(paper()).toBe('#FBFBFA');
+  expect(paper()).toBe('#F7F8FB');
   await tap('Theme');
   expect(phone.choose).toHaveBeenCalledWith('Theme', ['System', 'Light', 'Dark'], 0);
   expect(phone.setTheme).toHaveBeenCalledWith('Dark');
@@ -283,6 +283,20 @@ it('opens the selected conversation, discloses mirroring, sends and disables sta
   expect(field('Send message').disabled).toBe(true);
   show({ status: 'revoked' });
   expect(visibleText()).not.toContain('Unsent draft');
+});
+
+it('keeps original approval inputs accessible and never merges duplicate fields', async () => {
+  const detail = '{"to":"jordan@example.org","file":"Plan.pdf"}';
+  show({ status: 'online', decisions: [{ ...decision, kind: 'approval', detail }] });
+  await tap('Inbox');
+  expect(visibleText()).toContain('Plan.pdf');
+  await tap('Show original');
+  expect(visibleText()).toContain(detail);
+  await tap('Show fields');
+  const duplicate = '{"to":"first","to":"second"}';
+  show({ decisions: [{ ...decision, kind: 'approval', detail: duplicate }] });
+  expect(visibleText()).toContain(duplicate);
+  expect(visibleText()).not.toContain('Show original');
 });
 
 it('applies only actions offered by the server and removes resolved requests', async () => {

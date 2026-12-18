@@ -13,7 +13,7 @@ import {
 import { Disconnect, Preference, Review } from './Actions';
 import type { Session } from './client';
 import { Privacy } from './Privacy';
-import { Avatar, ChatRow } from './ChatRow';
+import { AgentAvatar, Avatar, ChatRow } from './ChatRow';
 import { Conversation } from './Conversation';
 import { Brand, Button, Icon, Row, useDesign, themed } from './design';
 import type { Operations } from './Pairing';
@@ -54,7 +54,7 @@ export function Workspace(operations: Operations) {
   const query = search.trim().toLowerCase();
   const visible =
     tab === 'Home'
-      ? sessions.slice(0, 4)
+      ? sessions.slice(0, 6)
       : sessions.filter((item) => (item.title + ' ' + item.agentName).toLowerCase().includes(query));
 
   const buckets = new Map<string, { name: string; chats: Session[] }>();
@@ -204,6 +204,7 @@ export function Workspace(operations: Operations) {
                     setEditing('');
                   }}
                 />
+                {editor?.agent && <AgentAvatar agent={editor.agent} size={32} />}
                 <Text style={[s.heading, s.fill]} numberOfLines={1} accessibilityRole="header">
                   {editor?.title ?? (group || 'New chat')}
                 </Text>
@@ -283,7 +284,7 @@ export function Workspace(operations: Operations) {
                         accessibilityLabel={'Settings for ' + item.title}
                         onPress={() => editAgent(item.agent!.id)}
                       >
-                        <Avatar name={item.title} />
+                        <AgentAvatar agent={item.agent} />
                         <View style={s.fill}>
                           <Text style={s.strong}>{item.title}</Text>
                           <Text numberOfLines={1} style={s.small}>
@@ -306,6 +307,7 @@ export function Workspace(operations: Operations) {
                   {agents.map((agent) => (
                     <Row
                       key={agent.id}
+                      leading={<AgentAvatar agent={agent} />}
                       title={agent.name}
                       disabled={!online || busy}
                       onPress={() => create(agent.id)}
@@ -410,7 +412,7 @@ export function Workspace(operations: Operations) {
                                 onPress={() => toggle((old) => ({ ...old, [id]: expanded }))}
                                 style={[s.row, s.fill, ui.agentHeader]}
                               >
-                                <Avatar name={name} small />
+                                <AgentAvatar agent={agents.find((a) => a.id === id)} size={32} />
                                 <Text style={[s.strong, s.fill]}>{name}</Text>
                                 <Text style={ui.hint}>{chats.length}</Text>
                                 <Icon name={expanded ? 'down' : 'next'} color={c.muted} size={16} />
@@ -457,6 +459,7 @@ export function Workspace(operations: Operations) {
                       visible.map((item) => (
                         <ChatRow
                           key={item.id}
+                          agent={agents.find((a) => a.id === item.agentId)}
                           session={item}
                           draft={drafts[item.id]}
                           disabled={busy || !online}
@@ -498,7 +501,7 @@ export function Workspace(operations: Operations) {
                       <View style={s.fill}>
                         <Text style={s.heading}>{user || 'My account'}</Text>
                         {!!installation && <Text style={s.body}>{installation}</Text>}
-                        <Text style={s.small}>Connected account</Text>
+                        <Text style={s.small}>{online ? 'Connected account' : 'Offline'}</Text>
                       </View>
                     </View>
                     <Privacy />
@@ -611,7 +614,7 @@ const useStyles = themed((c) =>
     agentHeader: { minHeight: 48 },
     children: {
       marginLeft: 17,
-      paddingLeft: 26,
+      paddingLeft: 24,
       borderLeftWidth: 1,
       borderColor: c.border,
       paddingVertical: 4,

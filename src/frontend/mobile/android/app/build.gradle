@@ -6,7 +6,9 @@ apply plugin: "com.facebook.react"
  * This is the configuration block to customize your React Native Android app.
  * By default you don't need to apply any configuration, just uncomment the lines you need.
  */
+def visualOnly = project.hasProperty("kautukaVisual")
 react {
+    if (visualOnly) entryFile = file("../../visual/index.js")
     debuggableVariants = []
     /* Folders */
     //   The root of your project, i.e. where "package.json" lives. Default is '../..'
@@ -83,10 +85,19 @@ android {
         applicationId "dev.devkrity.kautuka"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 9
-        versionName "0.0.9"
+        versionCode 10
+        versionName "0.0.10"
     }
     buildTypes {
+        if (visualOnly) {
+            visual {
+                initWith release
+                matchingFallbacks = ["release"]
+                applicationIdSuffix ".visual"
+                signingConfig signingConfigs.debug
+                versionNameSuffix "-visual-only"
+            }
+        }
         debug {
             signingConfig signingConfigs.debug
         }
@@ -113,7 +124,14 @@ android {
     }
 }
 
+androidComponents {
+    beforeVariants(selector().all()) { variant ->
+        if (visualOnly && variant.buildType != "visual") variant.enable = false
+    }
+}
+
 dependencies {
+    if (visualOnly) visualImplementation(files("libs/emulator.aar"))
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation("androidx.biometric:biometric:1.1.0")

@@ -1,3 +1,14 @@
+export type AgentIdentity = { icon?: string; color?: string };
+
+export function agentIdentity(persona?: AgentIdentity): Required<AgentIdentity> {
+  const icon = persona?.icon?.trim();
+  const color = persona?.color;
+  return {
+    icon: icon && icon.length <= 16 && !/[\r\n]/.test(icon) ? icon : '🤖',
+    color: color && /^#[0-9a-f]{6}$/i.test(color) ? color : '#0F766E',
+  };
+}
+
 export type Session = {
   id: string;
   title: string;
@@ -56,7 +67,7 @@ export type SettingField = {
 export type Setting = {
   group?: string;
   connectorInfo?: string;
-  agent?: {
+  agent?: AgentIdentity & {
     id: string;
     revision: number;
     skills: string[];
@@ -81,7 +92,7 @@ export type Snapshot = {
   pairingCode?: string;
   installation?: string;
   user?: string;
-  agents: { id: string; name: string }[];
+  agents: (AgentIdentity & { id: string; name: string })[];
   sessions: Session[];
   activeSessionId?: string;
   messages: Message[];

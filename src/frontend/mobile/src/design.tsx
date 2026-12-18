@@ -3,17 +3,17 @@ import { useColorScheme, Pressable, StyleSheet, Text, View } from 'react-native'
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
 const light = {
-  paper: '#FBFBFA',
+  paper: '#F7F8FB',
   white: '#FFFFFF',
   surface: '#FFFFFF',
   onPrimary: '#FFFFFF',
   danger: '#FFEBE8',
   notice: '#FFF1D9',
-  ink: '#102448',
+  ink: '#1C2432',
   muted: '#52617A',
-  blue: '#1858E8',
-  wash: '#EEF2F8',
-  pale: '#E7EFFF',
+  blue: '#255AC3',
+  wash: '#E9EDF4',
+  pale: '#DBE7FF',
   border: '#D8DCE3',
   green: '#247B61',
   red: '#BA1A1A',
@@ -123,7 +123,8 @@ type ButtonProps = {
 
 export function Button({ label, onPress, icon, disabled, compact, tone = 'primary' }: ButtonProps) {
   const { c, s } = useDesign();
-  const color = tone === 'danger' ? c.red : tone === 'secondary' ? c.blue : c.onPrimary;
+  const color =
+    disabled && !compact ? c.muted : tone === 'danger' ? c.red : tone === 'secondary' ? c.blue : c.onPrimary;
   return (
     <Pressable
       accessibilityRole="button"
@@ -139,7 +140,7 @@ export function Button({ label, onPress, icon, disabled, compact, tone = 'primar
         compact && s.compact,
         compact && tone === 'secondary' && s.plain,
         pressed && s.pressed,
-        disabled && s.disabled,
+        disabled && (compact ? s.disabled : s.inactive),
       ]}
     >
       {icon && <Icon name={icon} color={color} />}
@@ -149,11 +150,13 @@ export function Button({ label, onPress, icon, disabled, compact, tone = 'primar
 }
 
 export function Row({
+  leading,
   title,
   detail,
   onPress,
   disabled,
 }: {
+  leading?: React.ReactNode;
   title: string;
   detail?: string;
   onPress(): void;
@@ -167,6 +170,7 @@ export function Row({
       onPress={onPress}
       style={({ pressed }) => [s.row, s.item, pressed && s.pressed, disabled && s.disabled]}
     >
+      {leading}
       <View style={s.fill}>
         <Text style={s.strong}>{title}</Text>
         {!!detail && <Text style={s.small}>{detail}</Text>}
@@ -185,8 +189,8 @@ export const useDesign = themed((c) => ({
     body: { color: c.ink, fontSize: 15, lineHeight: 22 },
     strong: { color: c.ink, fontSize: 15, fontWeight: '500', lineHeight: 21, letterSpacing: -0.1 },
     small: { color: c.muted, fontSize: 13, lineHeight: 18 },
-    hero: { color: c.ink, fontSize: 23, fontWeight: '500', letterSpacing: -0.45, lineHeight: 30 },
-    heading: { color: c.ink, fontSize: 18, fontWeight: '500', lineHeight: 24, letterSpacing: -0.25 },
+    hero: { color: c.ink, fontSize: 20, fontWeight: '500', letterSpacing: -0.45, lineHeight: 30 },
+    heading: { color: c.ink, fontSize: 17, fontWeight: '500', lineHeight: 24, letterSpacing: -0.25 },
     brand: { fontSize: 19, letterSpacing: -0.45, fontWeight: '500', color: c.ink },
     row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     gap: { gap: 12 },
@@ -227,6 +231,7 @@ export const useDesign = themed((c) => ({
     compact: { width: 48, minHeight: 48, paddingHorizontal: 0 },
     secondary: { backgroundColor: c.pale },
     danger: { backgroundColor: c.danger },
+    inactive: { backgroundColor: c.wash },
     disabled: { opacity: 0.48 },
     pressed: { opacity: 0.68 },
     input: {

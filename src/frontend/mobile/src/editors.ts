@@ -1,4 +1,5 @@
 import { Alert } from 'react-native';
+import { agentIdentity } from './client';
 import type { Setting, SettingField } from './client';
 import { ApiError, enc, native, request, type Account, type Agent, type Device } from './gateway';
 
@@ -134,14 +135,14 @@ function agentFields(agent: Agent): SettingField[] {
       label: 'Response variety (0–1)',
       section: 'Persona',
       type: 'number',
-      value: String(persona.temperature),
+      value: String(persona.temperature ?? ''),
       required: true,
     });
   }
   for (const [id, label] of [
-    ['maxRunDurationSeconds', 'Max run duration (seconds)'],
-    ['hitlExpirySeconds', 'HITL expiry (seconds)'],
-    ['maxParallelTools', 'Max parallel tools (1–64)'],
+    ['maxRunDurationSeconds', 'Run time limit (seconds)'],
+    ['hitlExpirySeconds', 'Time to review a request (seconds)'],
+    ['maxParallelTools', 'Tools running at once (1–64)'],
   ] as const)
     fields.push({
       id,
@@ -149,17 +150,21 @@ function agentFields(agent: Agent): SettingField[] {
       section: 'Runtime',
       type: 'number',
       value: String(agent.runtime?.[id] ?? ''),
-      placeholder: 'Inherit',
+      placeholder: 'Use Kautuka default',
     });
   for (const [id, label] of [
-    ['allowMultipleToolCalls', 'Allow multiple tool calls'],
-    ['allowConcurrentInvocation', 'Allow concurrent invocation'],
+    ['allowMultipleToolCalls', 'Allow multiple tools in one step'],
+    ['allowConcurrentInvocation', 'Run tools at the same time'],
   ] as const)
     fields.push({
       id,
       label,
       section: 'Runtime',
-      choices: choices(['inherit', 'enabled', 'disabled']),
+      choices: [
+        { id: 'inherit', label: 'Use Kautuka default' },
+        { id: 'enabled', label: 'On' },
+        { id: 'disabled', label: 'Off' },
+      ],
       value: agent.runtime?.[id] == null ? 'inherit' : agent.runtime[id] ? 'enabled' : 'disabled',
     });
   return fields;
@@ -278,7 +283,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
           value: off.includes(tool) ? 'off' : ask.includes(tool) ? 'ask' : 'on',
           choices: [
             { id: 'off', label: 'Off' },
-            { id: 'ask', label: 'Ask' },
+            { id: 'ask', label: 'Ask before use' },
             { id: 'on', label: 'On' },
           ],
         });
@@ -305,6 +310,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         agent: {
           id: agent.id,
           revision: agent.revision,
+          ...agentIdentity(agent.persona),
           persona: !!agent.persona,
           connectors: bindings.map((b) => visible.find((v) => v.id === b.connectorId)?.name ?? b.connectorId),
           skills: (agent.skillAttachments ?? []).map((skill) => skill.skillId + ' · ' + skill.mode),

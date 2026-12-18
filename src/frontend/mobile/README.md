@@ -39,6 +39,32 @@ Run `./gradlew.bat :app:assemblePreview :app:assembleRelease :app:lintRelease` i
 
 The check verifies signatures, signer continuity, increasing version code, package identity, manifest flags, bundled JS, both transport ABIs and APK alignment. For an independently signed production upgrade supply `-Variant release` and a trusted prior production APK. Never use a preview signer as the production baseline.
 
+## Offline visual review
+
+Use a disposable x86_64 Android emulator and the dependencies above. This package has a separate app ID, synthetic accounts and an in-memory client. Its manifest removes internet access and the pairing handler. Only its own activity and choice dialog allow screenshots. Never enter private data or distribute this APK.
+
+```powershell
+../../mobiletransport/build-emulator-fixture.ps1
+Set-Location android
+./gradlew.bat :app:assembleVisual -PkautukaVisual=true -PreactNativeArchitectures=x86_64
+adb -e install -r app/build/outputs/apk/visual/app-visual.apk
+$component = 'dev.devkrity.kautuka.visual/dev.devkrity.kautuka.VisualActivity'
+adb -e shell am start -W -n $component
+# Once Home appears, reset the fixture at any time
+adb -e shell am start -n $component --es page running
+```
+
+The visual Gradle property disables all other variants. Omit it to build the protected preview. Inspect the merged permissions with Android's aapt and confirm the visual package has no INTERNET permission.
+
+Use `adb -e shell cmd uimode night yes` and `no` on the emulator. Restore the previous setting afterwards. With PowerShell 7.4 or later use `adb -e exec-out screencap -p > screen.png` while the synthetic activity is visible. Inspect actual pixels in each theme, including the following states.
+
+* Use `home` for recent chats, grouped sessions, search, new chat, inbox, More, each settings group and all six agent sections. Compare agent identities across surfaces. Expand tool inputs and check the original before confirming.
+* Open the first conversation from `home`, `history` and `running`. Check the keyboard, delayed send, file chips, live actions, queue, stop confirmation and jump to latest.
+* Use `alerts`, `empty` and `offline` for phone preferences, empty lists and unavailable actions.
+* Use `unpaired`, `review`, `pairing`, `confirm`, `connecting` and `revoked` for onboarding and recovery.
+
+The fixture is for presentation. Saves, approvals, transfers, scanning, real biometric challenges and transport still require separate functional tests.
+
 ## Private emulator exercise
 
 Use a disposable x86_64 Android emulator. This build has package suffix `.fixture` and a loopback-only control URL. Never install it as a preview. The preview, debug and release variants use the normal transport. The test uses real Android Keystore, tsnet, Envoy, RemoteHost, Gateway admission, Kestrel and Narad with a temporary registry, synthetic account and seeded event. Settings replies and the Tailscale control service are fixtures.
