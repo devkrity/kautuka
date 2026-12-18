@@ -18,6 +18,10 @@ Remote access follows the account's existing permissions. If the Gateway does no
 
 In **More → Agents → New agent**, choose a name and model and add instructions. The new personal agent starts without attached connectors or skills. Open **Persona** to change its icon, colour and response style. **Runtime** keeps conversation and sandbox controls together. Expand **Advanced limits** for timing and concurrency.
 
+At the bottom of **Main**, open **Revision history** to see when an agent changed. Tap a revision to compare it with the previous one. History is read-only. Remote access requires permission to manage the agent. The app requests comparisons only when you open them.
+
+To reuse an agent’s setup, save any edits and choose **Duplicate agent**. Give the copy a unique name and confirm. Find it in **More → Agents**. The new personal agent keeps the model, instructions and persona. Review instructions for references to tools or files before using the copy. It starts with the defaults for a new agent, with no attached skills, connectors, delegation grants or copied conversations. Duplication requires the original model to be available.
+
 In **Skills**, tap an installed skill to review its permissions. Enable the agent sandbox before granting access. Choose **Ask first** to approve each use. Check the file access separately. If the package changes while you are editing, refresh and review it again. The remote catalogue omits package paths, environment keys and source metadata. Use the browser to import packages.
 
 **Channels** shows account configuration. A configured bot may still need network access. After pairing Telegram, you can set a separate bot for one agent or switch back to the account bot. Leaving this section clears an unsaved token. Gateway restricts phone edits to agent Telegram registrations and uses the paired account address. Use the browser for account-wide bot changes and Slack setup.

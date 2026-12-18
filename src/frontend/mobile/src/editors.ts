@@ -437,6 +437,35 @@ function applyAgentTools(
     throw new InputError('Disable all agent tools in Connectors before exposing this agent.');
 }
 
+async function createPersonal(
+  id: string,
+  name: string,
+  model: string,
+  prompt: string,
+  persona?: Agent['persona'],
+) {
+  await request(
+    '/api/settings/agents/' + enc(id),
+    {
+      name: name,
+      modelId: model,
+      systemPrompt: prompt,
+      superExecMode: 'disabled',
+      mcpBindings: [],
+      skillAttachments: [],
+      toolExposure: { exposedAsTool: false },
+      persona: { ...defaultPersona, ...persona },
+      session: {
+        historyEnabled: true,
+        maxHistoryRuns: 5,
+        summariesEnabled: true,
+        memoryFactExtractionEnabled: true,
+      },
+      sandbox: { enabled: false, allowedLanguages: [], maxMemory: '512m', maxTimeout: 30 },
+    },
+    'PUT',
+  );
+}
 export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
   const admin = me.role.toLowerCase() === 'admin';
   const [{ models }, { connectors }, { devices }, catalog, channels] = await Promise.all([
@@ -484,27 +513,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         const latest = await request<{ agents: Agent[] }>('/api/settings/agents');
         if (latest.agents.some((a) => a.id === pendingId))
           throw new InputError('This agent was already created. Refresh the list.');
-        await request(
-          '/api/settings/agents/' + enc(pendingId),
-          {
-            name: fields.name.trim(),
-            modelId: fields.model,
-            systemPrompt: fields.prompt ?? '',
-            superExecMode: 'disabled',
-            mcpBindings: [],
-            skillAttachments: [],
-            toolExposure: { exposedAsTool: false },
-            persona: defaultPersona,
-            session: {
-              historyEnabled: true,
-              maxHistoryRuns: 5,
-              summariesEnabled: true,
-              memoryFactExtractionEnabled: true,
-            },
-            sandbox: { enabled: false, allowedLanguages: [], maxMemory: '512m', maxTimeout: 30 },
-          },
-          'PUT',
-        );
+        await createPersonal(pendingId, fields.name.trim(), fields.model!, fields.prompt ?? '');
         pendingId = undefined;
       },
     });
@@ -512,6 +521,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
   const visible = connectors.filter((entry) => !entry.isInternalSystemConnector);
   for (const agent of agents) {
     if (!(agent.scope === 'system' ? admin : agent.ownerUserId === me.id)) continue;
+    let copyId: string | undefined;
     const channel = channelStatus(channels, agent.id);
     const tools = agentTools(agent, agents);
     const bindings = agent.mcpBindings ?? [];
@@ -639,6 +649,9 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
             label: 'Save changes',
             confirm: 'Update ' + agent.name + '?',
           },
+          ...(models.some((m) => m.id === agent.modelId)
+            ? [{ id: 'duplicate', label: 'Duplicate agent' }]
+            : []),
           ...(channel?.telegram
             ? [{ id: 'bot', label: channel.separate ? 'Replace bot' : 'Use separate bot' }]
             : []),
@@ -651,6 +664,17 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         const current = latest.find((a) => a.id === agent.id);
         if (!current || current.revision !== agent.revision)
           throw new InputError('The agent changed. Refresh and check its settings again.');
+        if (option === 'duplicate') {
+          const name = fields.copyName?.trim();
+          if (!name || latest.some((a) => a.name.trim().toLowerCase() === name.toLowerCase()))
+            throw new InputError('Choose a different name for the copy.');
+          copyId ??= 'agent-' + (await native.requestId());
+          if (latest.some((a) => a.id === copyId))
+            throw new InputError('Refresh the agent list before making another copy.');
+          await createPersonal(copyId, name, current.modelId, current.systemPrompt ?? '', current.persona);
+          copyId = undefined;
+          return;
+        }
         if (option === 'bot' || option === 'resetBot') {
           const clear = option === 'resetBot';
           const token = fields.botToken?.trim();

@@ -55,6 +55,8 @@ const client: MobileClient = {
   send: jest.fn(),
   create: jest.fn(),
   decide: jest.fn(),
+  revisions: jest.fn(),
+  changes: jest.fn(),
   configure: jest.fn(),
   attach: jest.fn(),
   download: jest.fn(),
@@ -503,4 +505,37 @@ it('keeps advanced settings folded and discards an unfinished bot token when lea
   await tap('Set up separate bot');
   expect(field('Telegram bot token').value).toBe('');
   expect(client.configure).not.toHaveBeenCalled();
+});
+
+it('loads history on demand and confirms a named personal copy', async () => {
+  const item = {
+    id: 'agent-a',
+    title: 'My Assistant',
+    detail: 'Model',
+    group: 'Agents',
+    agent: { id: 'a', revision: 2, skills: [], connectors: [], persona: true },
+    options: [{ id: 'duplicate', label: 'Duplicate agent' }],
+  };
+  jest
+    .mocked(client.revisions)
+    .mockResolvedValue([{ revision: 2, createdAt: '2026-12-01T00:00:00Z', changedSettingNames: ['Tone'] }]);
+  jest
+    .mocked(client.changes)
+    .mockResolvedValue([{ settingName: 'Tone', before: 'Neutral', after: 'Friendly' }]);
+  show({ status: 'online', agents: [{ id: 'a', name: item.title }], sessions: [session], settings: [item] });
+  await tap('Chats');
+  await tap('Settings for My Assistant');
+  expect(client.revisions).not.toHaveBeenCalled();
+  await tap('Revision history');
+  expect(client.changes).not.toHaveBeenCalled();
+  await tap('Revision 2');
+  expect(visibleText()).toContain('Friendly');
+  await tap('Duplicate agent');
+  expect(visibleText()).not.toContain('Friendly');
+  set('Copy name', 'Helper');
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  await tap('Create copy');
+  expect(client.configure).not.toHaveBeenCalled();
+  await act(async () => alert.mock.calls[0]![2]![1]!.onPress!());
+  expect(client.configure).toHaveBeenCalledWith(item, 'duplicate', { copyName: 'Helper' });
 });

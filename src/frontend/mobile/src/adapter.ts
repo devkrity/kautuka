@@ -1,6 +1,6 @@
 import { AppState, DeviceEventEmitter } from 'react-native';
 import { agentIdentity } from './client';
-import type { MobileClient, Queue, Snapshot, Session } from './client';
+import type { MobileClient, Queue, Revision, RevisionChange, Snapshot, Session } from './client';
 import {
   type Account,
   type Agent,
@@ -571,6 +571,29 @@ export function mobileClient(): MobileClient {
         }
       });
       await sync(false);
+    },
+    async revisions(item) {
+      online();
+      if (!item.agent || !settings.some((entry) => entry.item === item)) throw new Error('Settings changed');
+      const result = await request<{ revisions: Revision[] }>(
+        '/api/settings/agents/' + enc(item.agent.id) + '/revisions',
+      );
+      return result.revisions.sort((a, b) => b.revision - a.revision);
+    },
+    async changes(item, revision) {
+      online();
+      if (
+        !item.agent ||
+        !settings.some((entry) => entry.item === item) ||
+        !Number.isSafeInteger(revision) ||
+        revision < 1
+      )
+        throw new Error('Settings changed');
+      return (
+        await request<{ changes: RevisionChange[] }>(
+          '/api/settings/agents/' + enc(item.agent.id) + '/revisions/' + revision + '/diff',
+        )
+      ).changes;
     },
     async configure(item, option, values) {
       online();

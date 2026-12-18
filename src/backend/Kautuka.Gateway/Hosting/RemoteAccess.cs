@@ -109,6 +109,8 @@ internal static class RemoteAccess
             or "/api/settings/agents" or "/api/settings/models" or "/api/settings/providers"
             or "/api/network-access/requests" or "/api/network-access/rules"
             or "/api/sessions/{sessionId}/assets" or "/api/sessions/{sessionId}/assets/{assetId}"
+            or "/api/settings/agents/{agentId}/revisions"
+            or "/api/settings/agents/{agentId}/revisions/{revision}/diff"
             or "/api/skills" or "/api/settings/me/channels"
             or "/api/settings/provider-types" or "/api/connectors" or "/api/connectors/{serverId}",
         "POST" => template is "/api/narad/v1/agents/{agentId}/sessions/{sessionId}/queue/remove"

@@ -56,6 +56,10 @@ public sealed partial class RemoteAdmissionTests
     }
 
     [Theory]
+    [InlineData("GET", "/api/settings/agents/{agentId}/revisions", true)]
+    [InlineData("GET", "/api/settings/agents/{agentId}/revisions/{revision}/diff", true)]
+    [InlineData("PUT", "/api/settings/agents/{agentId}/revisions", false)]
+    [InlineData("POST", "/api/settings/agents/{agentId}/revisions/{revision}/restore", false)]
     [InlineData("GET", "/api/skills", true)]
     [InlineData("GET", "/api/skills/{skillId}", false)]
     [InlineData("POST", "/api/skills/import", false)]

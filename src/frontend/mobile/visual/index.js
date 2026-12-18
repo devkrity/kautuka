@@ -209,6 +209,18 @@ function fixture(page, settings) {
     stopRun: noop,
     removeQueued: async () => update({ queue: undefined }),
     decide: noop,
+    revisions: async () => [
+      { revision: 3, createdAt: '2026-12-18T08:40:00Z', changedSettingNames: ['Tone', 'History limit'] },
+      { revision: 2, createdAt: '2026-12-17T02:12:00Z', changedSettingNames: ['Instructions'] },
+      { revision: 1, createdAt: '2026-12-15T20:05:00Z', changedSettingNames: [] },
+    ],
+    changes: async (_, revision) =>
+      revision === 3
+        ? [
+            { settingName: 'Tone', before: 'Neutral', after: 'Friendly' },
+            { settingName: 'History limit', before: 5, after: 10 },
+          ]
+        : [{ settingName: 'Instructions', before: null, after: 'Help me plan my week.' }],
     configure: noop,
     pair: async () => update({ status: 'confirm' }),
     confirm: async () => update({ status: 'online' }),

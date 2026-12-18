@@ -654,3 +654,54 @@ it('limits Telegram changes to the selected agent and never includes the token i
   );
   expect(JSON.stringify(client.getSnapshot().settings)).not.toContain('example');
 });
+
+it('copies saved identity and instructions without inheriting agent permissions', async () => {
+  overrides['/api/settings/agents'] = response({
+    agents: [
+      {
+        ...agent,
+        persona: { icon: '🎲' },
+        toolExposure: { exposedAsTool: true },
+        sandbox: { enabled: true },
+        approvalConfig: { agentToolIds: ['other'] },
+        skillAttachments: [{ skillId: 'plan', mode: 1 }],
+        mcpBindings: [{ connectorId: 'docs' }],
+      },
+    ],
+  });
+  await client.refresh();
+  const item = client.getSnapshot().settings.find((row) => row.agent)!;
+  await expect(client.configure(item, 'duplicate', { copyName: ' assistant ' })).rejects.toThrow();
+  await client.configure(item, 'duplicate', { copyName: ' Scout ' });
+  const puts = wire.request.mock.calls.filter(([m]) => m === 'PUT');
+  expect(puts).toHaveLength(1);
+  expect(puts[0]![1]).toMatch(/^\/api\/settings\/agents\/agent-id-/);
+  const payload = JSON.parse(puts[0]![2]);
+  expect(payload).toMatchObject({
+    name: 'Scout',
+    modelId: agent.modelId,
+    systemPrompt: agent.systemPrompt,
+    persona: { icon: '🎲' },
+    mcpBindings: [],
+    skillAttachments: [],
+    sandbox: { enabled: false },
+    toolExposure: { exposedAsTool: false },
+  });
+  expect(payload.approvalConfig).toBeUndefined();
+});
+it('loads saved revisions newest first and requests only a selected comparison', async () => {
+  const path = '/api/settings/agents/helper/revisions';
+  overrides[path] = response({ revisions: [{ revision: 1 }, { revision: 3 }] });
+  overrides[path + '/3/diff'] = response({
+    changes: [{ settingName: 'Tone', before: 'neutral', after: 'friendly' }],
+  });
+  await client.refresh();
+  const item = client.getSnapshot().settings.find((row) => row.agent)!;
+  expect(await client.revisions(item)).toEqual([{ revision: 3 }, { revision: 1 }]);
+  await expect(client.changes(item, 0)).rejects.toThrow();
+  expect(await client.changes(item, 3)).toHaveLength(1);
+  expect(wire.request.mock.calls.filter(([, p]) => p.includes('/revisions')).map(([, p]) => p)).toEqual([
+    path,
+    path + '/3/diff',
+  ]);
+});

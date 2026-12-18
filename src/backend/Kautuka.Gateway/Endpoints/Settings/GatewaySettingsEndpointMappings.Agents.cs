@@ -183,7 +183,8 @@ internal static partial class GatewaySettingsEndpointMappings
                     statusCode: StatusCodes.Status404NotFound);
             }
 
-            if (!GatewayOwnershipAccess.CanAccessAgent(user, agent))
+            if (!GatewayOwnershipAccess.CanAccessAgent(user, agent)
+                || (context.Features.Get<Hosting.RemoteConnection>() is not null && !GatewayOwnershipAccess.CanManageAgent(user, agent)))
             {
                 return Results.Json(
                     new GatewayErrorResponse("Forbidden."),
@@ -224,7 +225,8 @@ internal static partial class GatewaySettingsEndpointMappings
                     statusCode: StatusCodes.Status404NotFound);
             }
 
-            if (!GatewayOwnershipAccess.CanAccessAgent(user, agent))
+            if (!GatewayOwnershipAccess.CanAccessAgent(user, agent)
+                || (context.Features.Get<Hosting.RemoteConnection>() is not null && !GatewayOwnershipAccess.CanManageAgent(user, agent)))
             {
                 return Results.Json(
                     new GatewayErrorResponse("Forbidden."),

@@ -67,6 +67,8 @@ export type SettingField = {
   choices?: { id: string; label: string }[];
 };
 
+export type Revision = { revision: number; createdAt: string; changedSettingNames: string[] };
+export type RevisionChange = { settingName: string; before: unknown; after: unknown };
 export type Setting = {
   group?: string;
   connectorInfo?: string;
@@ -123,6 +125,8 @@ export interface MobileClient {
   create(agentId: string): Promise<void>;
   send(text: string): Promise<void>;
   decide(decision: Decision, actionId: string, reason?: string): Promise<void>;
+  revisions(setting: Setting): Promise<Revision[]>;
+  changes(setting: Setting, revision: number): Promise<RevisionChange[]>;
   configure(setting: Setting, optionId: string, values?: Record<string, string>): Promise<void>;
   attach?(): Promise<void>;
   removeFile?(id: string): void;

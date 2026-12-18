@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, NativeModules, Switch, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AgentActions } from './AgentActions';
 import { AgentAvatar } from './ChatRow';
 import type { Decision, Setting } from './client';
 import type { Operations } from './Pairing';
@@ -243,9 +244,7 @@ function ChannelOptions({
         />
       )}
       <Text style={s.heading}>Slack</Text>
-      <Text style={s.body}>
-        {status.slack ? 'Account bot configured' : 'No active account bot'}
-      </Text>
+      <Text style={s.body}>{status.slack ? 'Account bot configured' : 'No active account bot'}</Text>
       <Text style={s.small}>
         Slack uses your account connection. Check the conversation header for where replies are sent.
       </Text>
@@ -801,6 +800,16 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
               actionButton(option)
             ),
           )}
+      {agent && section === 'Main' && snapshot.status === 'online' && (
+        <AgentActions
+          key={item.id + ':' + agent.revision}
+          client={client}
+          item={item}
+          dirty={dirty}
+          busy={busy}
+          run={run}
+        />
+      )}
     </View>
   );
 }
