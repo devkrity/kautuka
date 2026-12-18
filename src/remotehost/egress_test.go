@@ -29,24 +29,20 @@ import (
 // The upstream proxy resolver can only be installed once per process.
 var testProxy atomic.Pointer[url.URL]
 var configureTestProxy = sync.OnceValue(func() error {
-	return tshttpproxy.SetProxyFunc(func(*url.URL) (*url.URL, error) { return testProxy.Load(), nil })
+	return tshttpproxy.SetProxyFunc(func(target *url.URL) (*url.URL, error) {
+		if target.Hostname() == "127.0.0.1" {
+			return nil, nil
+		} // local testcontrol
+		return testProxy.Load(), nil
+	})
 })
 
 // Exercise the upstream DERP client's real dial path with an explicit map IP.
 // Both ends stay on loopback. Only the test substitutes the synthetic Envoy hop.
 func TestDERPClientUsesAdapterEvenWithMapIP(t *testing.T) {
 	const hostname = "derp1f.tailscale.com"
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	template := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{hostname}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour)}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
 	target := httptest.NewUnstartedServer(http.NotFoundHandler())
-	target.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS13}
+	target.TLS = &tls.Config{Certificates: []tls.Certificate{relayCertificate(t, hostname)}, MinVersion: tls.VersionTLS13}
 	target.StartTLS()
 	defer target.Close()
 	destination := throughEnvoy(t, target.Listener.Addr())
@@ -108,4 +104,18 @@ func TestOnlyReviewedControlAndRelayNamesReachEnvoy(t *testing.T) {
 			t.Errorf("unexpected egress for %s %s, status %d", tc.method, tc.target, w.Code)
 		}
 	}
+}
+
+func relayCertificate(t *testing.T, hostname string) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{hostname}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }

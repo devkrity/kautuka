@@ -54,3 +54,13 @@ Tailscale v1.106.7 can dial explicit IP addresses in the relay map. Its `SystemD
 The offline DERP test uses the real upstream dialer and a local pinned certificate. It does not exercise the production network. Before enabling a release, verify image admission, mounts and SELinux, approved control and relay TLS across Envoy, blocked direct UDP and arbitrary destinations, revocation during streaming, and uninterrupted local operation during a tailnet outage. Confirm that disabling the role and restarting Manager stops the relay and removes access to the remote socket.
 
 For a real local proxy hop, put the Envoy binary in PATH and set `KAUTUKA_TEST_ENVOY=1` when running the tagged relay tests on Linux. The test launches Envoy with a loopback listener that accepts only the fixture's reviewed SNI and forwards to a temporary TLS server. It needs no tailnet credentials. The test's local routing table replaces the appliance's synthetic destination and NAC.
+
+## Embedded tailnet integration test
+
+On Linux, with Envoy in PATH and the build tags above, run:
+
+```sh
+KAUTUKA_TEST_ENVOY=1 CGO_ENABLED=0 go test -mod=readonly -tags "$tags,kautuka_tailnet_test" -count=3 -timeout=125s ./...
+```
+
+This starts two embedded tsnet peers, a loopback test control server, one local DERP region, a real Envoy and a mutually authenticated TLS endpoint on a Unix socket. The control service accepts fixture tags. Both peers run with the restricted RemoteHost flags so the test can direct DERP through the same proxy. The phone peer requests a session directory over the private listener. The production relay checks the peer tag and copies the encrypted bytes to the socket. This tests the data path independently of Android Keystore, Kestrel and live tailnet authorisation. The Go test control server exists only in the tagged test build.

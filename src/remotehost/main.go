@@ -76,15 +76,9 @@ func run(ctx context.Context) error {
 	if status.Self == nil || status.Self.Tags == nil || status.Self.Tags.Len() != 1 || status.Self.Tags.At(0) != serverTag {
 		return errors.New("unexpected RemoteHost network role")
 	}
-	local, err := node.LocalClient()
+	allow, err := mobileAdmission(node)
 	if err != nil {
-		return errors.New("private network identity unavailable")
-	}
-	allow := func(ctx context.Context, addr string) bool {
-		lookup, cancel := context.WithTimeout(ctx, connectTimeout)
-		defer cancel()
-		peer, err := local.WhoIs(lookup, addr)
-		return err == nil && peer != nil && peer.Node != nil && len(peer.Node.Tags) == 1 && peer.Node.Tags[0] == mobileTag
+		return err
 	}
 	listener, err := node.Listen("tcp", ":443")
 	if err != nil {
@@ -123,4 +117,19 @@ func readKey(path string) (string, error) {
 		return "", errors.New("invalid RemoteHost enrollment key")
 	}
 	return key, nil
+}
+
+func mobileAdmission(node *tsnet.Server) (func(context.Context, string) bool, error) {
+	local, err := node.LocalClient()
+	if err != nil {
+		return nil, errors.New("private network identity unavailable")
+	}
+	allow := func(ctx context.Context, addr string) bool {
+		lookup, cancel := context.WithTimeout(ctx, connectTimeout)
+		defer cancel()
+		peer, err := local.WhoIs(lookup, addr)
+		return err == nil && peer != nil && peer.Node != nil && len(peer.Node.Tags) == 1 && peer.Node.Tags[0] == mobileTag
+	}
+
+	return allow, nil
 }
