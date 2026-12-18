@@ -14,7 +14,7 @@ In **More → Connectors**, expand a saved connector to inspect discovered tools
 
 Open the settings button beside an editable agent or go to **More → Agents**. Under **More**, each settings category opens its own screen. Tap a row to view its options. Use Back to return to the previous screen. **Main** contains the name, model and instructions. **Persona** controls style, tone, verbosity and response variety. **Runtime** includes time limits and tool concurrency. Changes stay in the form while you switch sections. Save before leaving the editor or changing connector access. Tap a setting to choose its value in the Android dialog. Review and save permission changes before leaving.
 
-**Skills** lists attachments. Use the browser to change them or configure **Channels**. Remote access still follows the account's existing permissions.
+Remote access follows the account's existing permissions. If the Gateway does not support skill or channel settings on Android, use the browser until the Gateway is updated.
 
 In **More → Agents → New agent**, choose a name and model and add instructions. The new personal agent starts without attached connectors or skills. Open **Persona** to change its icon, colour and response style. **Runtime** keeps conversation and sandbox controls together. Expand **Advanced limits** for timing and concurrency.
 
