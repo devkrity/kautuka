@@ -245,6 +245,7 @@ it('opens the selected conversation, discloses mirroring, sends and disables sta
     attachments: [{ id: 'x', name: 'receipt.pdf' }],
   });
   await tap('Chats');
+  await tap('Planner chats');
   await tap('Open Trip');
   expect(client.open).toHaveBeenCalledWith(session);
   expect(visibleText()).toContain('My Slack DM');
@@ -365,16 +366,17 @@ it('prioritizes recent chats and opens settings categories as separate screens',
 it('preserves the current search and draft across the conversation back action', async () => {
   show({ status: 'online', sessions: [session], agents: [{ id: 'a', name: 'Planner' }] });
   await tap('Chats');
-  set('Search chats or helpers', 'trip');
+  await tap('Planner chats');
+  set('Search conversations', 'trip');
   await tap('Open Trip');
   set('Message', 'Pick up here');
   await tap('Back to chats');
-  expect(field('Search chats or helpers').value).toBe('trip');
+  expect(field('Search conversations').value).toBe('trip');
   expect(visibleText()).toContain('Draft');
   await tap('Open Trip');
   expect(field('Message').value).toBe('Pick up here');
 });
-it('keeps groups independent and restores them after search, refresh and navigation', async () => {
+it('shows only agents first and remembers an open thread across tabs without reopening it', async () => {
   const agents = [
     { id: 'a', name: 'Planner' },
     { id: 'b', name: 'Research' },
@@ -382,18 +384,27 @@ it('keeps groups independent and restores them after search, refresh and navigat
   const sessions = [session, { ...session, id: '2', title: 'Notes', agentId: 'b', agentName: 'Research' }];
   show({ status: 'online', agents, sessions });
   await tap('Chats');
-  await tap('Planner chats');
   expect(visibleText()).not.toContain('Trip');
-  expect(visibleText()).toContain('Notes');
-  set('Search chats or helpers', 'trip');
+  expect(visibleText()).not.toContain('Notes');
+  await tap('Planner chats');
   expect(visibleText()).toContain('Trip');
   expect(visibleText()).not.toContain('Notes');
-  set('Search chats or helpers', '');
+  await tap('Open Trip');
+  set('Message', 'Unsent');
+  await tap('Inbox');
   show({ sessions: [...sessions].reverse() });
+  await tap('Chats');
+  expect(field('Message').value).toBe('Unsent');
+  expect(client.open).toHaveBeenCalledTimes(1);
+  await tap('Back to chats');
   await tap('Home');
   await tap('Chats');
-  expect(field('Planner chats').accessibilityState.expanded).toBe(false);
-  await tap('New chat with Research');
+  expect(visibleText()).toContain('Trip');
+  await tap('Back to agents');
+  await tap('Research chats');
+  expect(visibleText()).toContain('Notes');
+  expect(visibleText()).not.toContain('Trip');
+  await tap('New chat');
   expect(client.create).toHaveBeenCalledWith('b');
 });
 it('opens only the selected editable agent and retains changes across sections', async () => {
@@ -416,6 +427,7 @@ it('opens only the selected editable agent and retains changes across sections',
   show({ status: 'online', agents, sessions: [session], settings: [item] });
   await tap('Chats');
   expect(tree.root.findAllByProps({ accessibilityLabel: 'Settings for Other' })).toHaveLength(0);
+  await tap('Planner chats');
   await tap('Settings for Planner');
   set('Name', 'Planner 2');
   await tap('Persona');
@@ -461,6 +473,7 @@ it('shows Roller under Agent Tools and confirms a change from Ask first to Trust
     settings: [item],
   });
   await tap('Chats');
+  await tap('My Assistant chats');
   await tap('Settings for My Assistant');
   await tap('Connectors');
   expect(visibleText()).toContain('Agent Tools');
@@ -499,6 +512,7 @@ it('keeps advanced settings folded and discards an unfinished bot token when lea
     ],
   });
   await tap('Chats');
+  await tap('My Assistant chats');
   await tap('Settings for My Assistant');
   await tap('Runtime');
   expect(visibleText()).not.toContain('Run duration');
@@ -537,6 +551,7 @@ it('loads history on demand and confirms a named personal copy', async () => {
     .mockResolvedValue([{ settingName: 'Tone', before: 'Neutral', after: 'Friendly' }]);
   show({ status: 'online', agents: [{ id: 'a', name: item.title }], sessions: [session], settings: [item] });
   await tap('Chats');
+  await tap('My Assistant chats');
   await tap('Settings for My Assistant');
   expect(client.revisions).not.toHaveBeenCalled();
   await tap('Revision history');

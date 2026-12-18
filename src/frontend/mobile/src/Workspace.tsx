@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Animated,
   BackHandler,
   DeviceEventEmitter,
   NativeModules,
@@ -73,8 +74,20 @@ export function Workspace(operations: Operations) {
   }, [creating]);
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState('');
-  const [folded, setFolded] = useState<Record<string, boolean>>({});
-  const [searchFolded, setSearchFolded] = useState<Record<string, boolean>>({});
+  const [agentId, setAgentId] = useState('');
+  const resume = useRef('');
+  const slide = useRef(new Animated.Value(0)).current;
+  const selectAgent = React.useCallback(
+    (id: string) => {
+      Keyboard.dismiss();
+      setAgentId(id);
+      setSearch('');
+      restore.current = id ? 'chats:' + id : 'Chats';
+      slide.setValue(id ? 48 : -48);
+      Animated.timing(slide, { toValue: 0, duration: 180, useNativeDriver: true }).start();
+    },
+    [slide],
+  );
   const [group, setGroup] = useState('');
   const [refresh, renew] = useState(0);
   const extras = client.openGroup
@@ -85,22 +98,31 @@ export function Workspace(operations: Operations) {
     ...extras,
   ];
   const active = sessions.find((session) => session.id === activeSessionId);
+  useEffect(() => {
+    if (!active && reading) {
+      setReading(false);
+      resume.current = '';
+    }
+  }, [active, reading]);
   const query = search.trim().toLowerCase();
+  const directory = new Map(agents.map((a) => [a.id, a.name]));
+  const totals = new Map<string, number>();
+  for (const session of sessions) {
+    if (!directory.has(session.agentId)) directory.set(session.agentId, session.agentName);
+    totals.set(session.agentId, (totals.get(session.agentId) ?? 0) + 1);
+  }
+  const inside = tab === 'Chats' && directory.has(agentId);
+  const selectedAgent = agents.find((a) => a.id === agentId);
+  const listed = Array.from(directory).filter(([, name]) => name.toLowerCase().includes(query));
   const visible =
     tab === 'Home'
       ? sessions.slice(0, 6)
-      : sessions.filter((item) => (item.title + ' ' + item.agentName).toLowerCase().includes(query));
-
-  const buckets = new Map<string, { name: string; chats: Session[] }>();
-  if (tab === 'Chats') {
-    for (const agent of agents) buckets.set(agent.id, { name: agent.name, chats: [] });
-    for (const chat of visible) {
-      if (!buckets.has(chat.agentId)) buckets.set(chat.agentId, { name: chat.agentName, chats: [] });
-      buckets.get(chat.agentId)!.chats.push(chat);
-    }
-  }
+      : sessions.filter(
+          (item) => item.agentId === agentId && (item.title || 'Untitled chat').toLowerCase().includes(query),
+        );
   const editor = settings.find((item) => item.agent?.id === editing && !!editing);
-  const screen = editing || (creating ? 'create' : tab === 'More' && group ? group : tab);
+  const screen =
+    editing || (creating ? 'create' : tab === 'More' && group ? group : inside ? 'chats:' + agentId : tab);
   const restore = useRef('');
   function editAgent(id: string) {
     Keyboard.dismiss();
@@ -108,23 +130,36 @@ export function Workspace(operations: Operations) {
     setEditing(id);
     if (tab === 'More') setGroup('Agents');
   }
-  function go(next: Tab) {
+  function go(next: Tab, root = false) {
     Keyboard.dismiss();
     if (next === tab && !reading && !editing && !creating) {
       scroll.current?.scrollTo({ y: 0, animated: true });
-      positions.current[next] = 0;
+      positions.current[screen] = 0;
     }
-    if (reading && next === 'Chats') restore.current = 'Chats';
+    if (reading && active) {
+      resume.current = active.id;
+      setAgentId(active.agentId);
+    }
     setEditing('');
     setGroup('');
     setTab(next);
     setCreating(false);
-    setReading(false);
-    if (next !== 'Chats') {
-      setSearch('');
-      positions.current.Chats = 0;
+    const returning = next === 'Chats' && !root && !!active && (reading || resume.current === active.id);
+    setReading(returning);
+    if (root) {
+      resume.current = '';
+      setAgentId('');
     }
+    if (next !== tab || root) setSearch('');
+    if (next === 'Chats' && !root) restore.current = agentId ? 'chats:' + agentId : 'Chats';
   }
+
+  const leaveChat = React.useCallback(() => {
+    Keyboard.dismiss();
+    resume.current = '';
+    setReading(false);
+    restore.current = screen;
+  }, [screen]);
 
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -133,7 +168,7 @@ export function Workspace(operations: Operations) {
         return true;
       }
       if (reading || creating) {
-        setReading(false);
+        if (reading) leaveChat();
         setCreating(false);
         return true;
       }
@@ -146,6 +181,10 @@ export function Workspace(operations: Operations) {
         setSearch('');
         return true;
       }
+      if (inside) {
+        selectAgent('');
+        return true;
+      }
       if (tab !== 'Home') {
         setTab('Home');
         return true;
@@ -153,27 +192,28 @@ export function Workspace(operations: Operations) {
       return false;
     });
     return () => listener.remove();
-  }, [reading, creating, tab, editing, group, search]);
+  }, [reading, creating, tab, editing, group, search, inside, leaveChat, selectAgent]);
 
   function open(item: Session) {
     run(async () => {
       await client.open(item);
-      setFolded((old) => ({ ...old, [item.agentId]: false }));
+      setAgentId(item.agentId);
       Keyboard.dismiss();
       restore.current = screen;
       setReading(true);
     });
   }
 
-  function create(agentId: string) {
+  function create(targetId: string) {
     run(async () => {
-      await client.create(agentId);
+      await client.create(targetId);
       const sessionId = client.getSnapshot().activeSessionId;
       if (sessionId && ask !== undefined) {
         setFocusChat(sessionId);
         if (ask) setDrafts((old) => ({ ...old, [sessionId]: ask }));
       }
-      setFolded((old) => ({ ...old, [agentId]: false }));
+      setAgentId(targetId);
+      setSearch('');
       restore.current = tab;
       setCreating(false);
       setReading(true);
@@ -184,8 +224,10 @@ export function Workspace(operations: Operations) {
     <Button
       label="New chat"
       icon="compose"
-      disabled={!online || busy || !agents.length}
-      onPress={() => (agents.length === 1 ? create(agents[0]!.id) : setCreating(true))}
+      disabled={!online || busy || !agents.length || (inside && !selectedAgent)}
+      onPress={() =>
+        inside ? create(agentId) : agents.length === 1 ? create(agents[0]!.id) : setCreating(true)
+      }
     />
   );
 
@@ -217,13 +259,10 @@ export function Workspace(operations: Operations) {
           focusPrompt={focusChat === active.id}
           draft={drafts[active.id] ?? ''}
           setDraft={(text) => setDrafts((old) => ({ ...old, [active.id]: text }))}
-          back={() => {
-            Keyboard.dismiss();
-            setReading(false);
-          }}
+          back={leaveChat}
         />
       ) : (
-        <View style={s.fill}>
+        <Animated.View style={[s.fill, { transform: [{ translateX: slide }] }]}>
           <View style={[s.row, ui.toolbar]}>
             {editor || creating || group ? (
               <>
@@ -253,6 +292,29 @@ export function Workspace(operations: Operations) {
                 <Text style={[s.heading, s.fill]} numberOfLines={1} accessibilityRole="header">
                   {editor?.title ?? (group || (ask !== undefined ? 'Ask Kautuka' : 'New chat'))}
                 </Text>
+              </>
+            ) : inside ? (
+              <>
+                <Button
+                  compact
+                  label="Back to agents"
+                  icon="back"
+                  tone="secondary"
+                  onPress={() => selectAgent('')}
+                />
+                <AgentAvatar agent={selectedAgent} size={32} />
+                <Text style={[s.heading, s.fill]} numberOfLines={1} accessibilityRole="header">
+                  {directory.get(agentId)}
+                </Text>
+                {settings.some((item) => item.agent?.id === agentId) && (
+                  <Button
+                    compact
+                    icon="settings"
+                    tone="secondary"
+                    label={'Settings for ' + directory.get(agentId)}
+                    onPress={() => editAgent(agentId)}
+                  />
+                )}
               </>
             ) : (
               <>
@@ -414,18 +476,14 @@ export function Workspace(operations: Operations) {
                     <Icon name="next" size={18} />
                   </Pressable>
                 )}
-                {tab === 'Chats' && sessions.length > 0 && (
+                {tab === 'Chats' && (inside ? totals.has(agentId) : directory.size > 5) && (
                   <View style={[s.row, ui.search]}>
                     <Icon name="search" color={c.muted} />
                     <TextInput
                       value={search}
-                      onChangeText={(value) => {
-                        setSearch(value);
-                        setSearchFolded({});
-                        positions.current.Chats = 0;
-                      }}
-                      placeholder="Search chats or agents"
-                      accessibilityLabel="Search chats or helpers"
+                      onChangeText={setSearch}
+                      placeholder={inside ? 'Search conversations' : 'Search agents'}
+                      accessibilityLabel={inside ? 'Search conversations' : 'Search agents'}
                       placeholderTextColor={c.muted}
                       style={[s.fill, s.body, ui.searchBox]}
                     />
@@ -450,86 +508,52 @@ export function Workspace(operations: Operations) {
                             accessibilityRole="button"
                             accessibilityLabel="All chats"
                             hitSlop={10}
-                            onPress={() => go('Chats')}
+                            onPress={() => go('Chats', true)}
                           >
                             <Text style={ui.link}>View all</Text>
                           </Pressable>
                         )}
                       </View>
                     )}
-                    {visible.length === 0 && (tab === 'Home' || !!query || !agents.length) && (
+                    {(tab === 'Home' || inside ? visible.length === 0 : listed.length === 0) && (
                       <Text style={[s.small, ui.empty]}>
                         {query
-                          ? 'No matching chats.'
+                          ? inside
+                            ? 'No matching conversations.'
+                            : 'No matching agents.'
                           : !online
                           ? 'Reconnect to load your chats.'
+                          : inside
+                          ? 'No conversations yet.'
                           : !agents.length
-                          ? 'Set up a helper in Kautuka on your computer to start chatting.'
+                          ? 'Set up an agent in Kautuka to start chatting.'
                           : 'Your conversations will appear here.'}
                       </Text>
                     )}
                     {tab === 'Chats' &&
-                      Array.from(buckets, ([id, { name, chats }]) => {
-                        if (query && !chats.length) return null;
-                        const expanded = !(query ? searchFolded : folded)[id];
-                        const toggle = query ? setSearchFolded : setFolded;
-                        return (
-                          <View key={id} style={ui.agent}>
-                            <View style={s.row}>
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={name + ' chats'}
-                                accessibilityState={{ expanded }}
-                                onPress={() => toggle((old) => ({ ...old, [id]: expanded }))}
-                                style={[s.row, s.fill, ui.agentHeader]}
-                              >
-                                <AgentAvatar agent={agents.find((a) => a.id === id)} size={32} />
-                                <Text style={[s.strong, s.fill]}>{name}</Text>
-                                <Text style={ui.hint}>{chats.length}</Text>
-                                <Icon name={expanded ? 'down' : 'next'} color={c.muted} size={16} />
-                              </Pressable>
-                              {settings.some((item) => item.agent?.id === id) && (
-                                <Button
-                                  compact
-                                  icon="settings"
-                                  tone="secondary"
-                                  label={'Settings for ' + name}
-                                  onPress={() => editAgent(id)}
-                                />
-                              )}
-                              {agents.some((agent) => agent.id === id) && (
-                                <Button
-                                  compact
-                                  icon="add"
-                                  tone="secondary"
-                                  label={'New chat with ' + name}
-                                  disabled={busy || !online}
-                                  onPress={() => create(id)}
-                                />
-                              )}
-                            </View>
-                            {expanded && (
-                              <View style={ui.children}>
-                                {!chats.length && <Text style={s.small}>No chats yet</Text>}
-                                {chats.map((item) => (
-                                  <ChatRow
-                                    grouped
-                                    key={item.id}
-                                    session={item}
-                                    draft={drafts[item.id]}
-                                    disabled={busy || !online}
-                                    onPress={() => open(item)}
-                                  />
-                                ))}
-                              </View>
-                            )}
-                          </View>
-                        );
-                      })}
-                    {tab === 'Home' &&
+                      !inside &&
+                      listed.map(([id, name]) => (
+                        <Pressable
+                          key={id}
+                          accessibilityRole="button"
+                          accessibilityLabel={name + ' chats'}
+                          android_ripple={{ color: '#8295B228' }}
+                          onPress={() => selectAgent(id)}
+                          style={[s.row, ui.agent]}
+                        >
+                          <AgentAvatar agent={agents.find((a) => a.id === id)} />
+                          <Text numberOfLines={1} style={[s.strong, s.fill]}>
+                            {name}
+                          </Text>
+                          <Text style={ui.hint}>{totals.get(id) ?? 0}</Text>
+                          <Icon name="next" size={18} color={c.muted} />
+                        </Pressable>
+                      ))}
+                    {(tab === 'Home' || inside) &&
                       visible.map((item) => (
                         <ChatRow
                           key={item.id}
+                          grouped={inside}
                           agent={agents.find((a) => a.id === item.agentId)}
                           session={item}
                           draft={drafts[item.id]}
@@ -629,10 +653,10 @@ export function Workspace(operations: Operations) {
               </>
             )}
           </ScrollView>
-          {!editor && !creating && !keyboard && (tab === 'Chats' || tab === 'Home') && (
+          {!editor && !creating && !keyboard && (tab === 'Home' || (inside && selectedAgent)) && (
             <View style={ui.fab}>{newChat}</View>
           )}
-        </View>
+        </Animated.View>
       )}
       {!(reading && keyboard) && (
         <View style={ui.nav} accessibilityRole="tablist">
@@ -688,17 +712,10 @@ const useStyles = themed((c) =>
     link: { color: c.blue, fontWeight: '500', fontSize: 13 },
     account: { gap: 14, paddingVertical: 6 },
     agent: {
-      paddingVertical: 4,
+      minHeight: 64,
+      paddingVertical: 10,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderColor: c.border,
-    },
-    agentHeader: { minHeight: 48 },
-    children: {
-      marginLeft: 17,
-      paddingLeft: 24,
-      borderLeftWidth: 1,
-      borderColor: c.border,
-      paddingVertical: 4,
     },
     toolbar: { paddingLeft: 18, paddingRight: 8, minHeight: 56 },
     online: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.green },
