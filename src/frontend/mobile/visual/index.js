@@ -26,9 +26,29 @@ const agents = ['My Assistant', 'Roller', 'Atlas', 'Pip'].map((name, i) => ({
   },
   sandbox: { enabled: true },
   mcpBindings: [{ connectorId: 'office', context: 'OwnContext' }],
-  skillAttachments: [{ skillId: 'weekly-planning', mode: 'auto' }],
+  skillAttachments: [{ skillId: 'weekly-planning', mode: 2, context: 'OwnContext' }],
 }));
 const data = {
+  skills: [
+    {
+      id: 'weekly-planning',
+      name: 'Weekly planning',
+      description: 'Organise tasks and check deadlines.',
+      enabled: true,
+      packageHash: 'example',
+    },
+    {
+      id: 'research',
+      name: 'Research notes',
+      description: 'Collect notes from a brief.',
+      enabled: true,
+      packageHash: 'test',
+    },
+  ],
+  channels: [
+    { providerKey: 'telegram', status: 'ACTIVE', paired: true, registrationId: 'test:default' },
+    { providerKey: 'slack', status: 'ACTIVE', registrationId: 'team:default' },
+  ],
   models: [{ id: 'everyday', modelName: 'Gemma 4', providerId: 'Studio' }],
   connectors: ['Office documents', 'Calendar', 'Mail'].map((name, i) => ({
     name,

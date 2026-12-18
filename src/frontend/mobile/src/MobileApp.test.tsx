@@ -458,3 +458,49 @@ it('shows Roller under Agent Tools and confirms a change from Ask first to Trust
   await act(async () => alert.mock.calls[0]![2]![1]!.onPress!());
   expect(client.configure).toHaveBeenCalledWith(item, 'save', { 'agentTool:roller': 'on' });
 });
+
+it('keeps advanced settings folded and discards an unfinished bot token when leaving Channels', async () => {
+  show({
+    status: 'online',
+    agents: [{ id: 'a', name: 'My Assistant' }],
+    sessions: [session],
+    settings: [
+      {
+        id: 'agent-a',
+        title: 'My Assistant',
+        detail: 'Model',
+        group: 'Agents',
+        agent: {
+          id: 'a',
+          revision: 1,
+          skills: [],
+          connectors: [],
+          persona: true,
+          channels: { telegram: true, separate: false, slack: true },
+        },
+        fields: [{ id: 'timeout', section: 'Runtime', label: 'Run duration', value: '120' }],
+        options: [{ id: 'connector:calendar', label: 'Allow Calendar', confirm: 'Add Calendar?' }],
+      },
+    ],
+  });
+  await tap('Chats');
+  await tap('Settings for My Assistant');
+  await tap('Runtime');
+  expect(visibleText()).not.toContain('Run duration');
+  await tap('Advanced limits');
+  expect(visibleText()).toContain('Run duration');
+  await tap('Connectors');
+  expect(visibleText()).not.toContain('Calendar');
+  await tap('Manage connectors');
+  expect(visibleText()).toContain('Calendar');
+  await tap('Channels');
+  expect(visibleText()).toContain('Account bot configured');
+  await tap('Set up separate bot');
+  expect(field('Telegram bot token').secureTextEntry).toBe(true);
+  set('Telegram bot token', 'test-only');
+  await tap('Main');
+  await tap('Channels');
+  await tap('Set up separate bot');
+  expect(field('Telegram bot token').value).toBe('');
+  expect(client.configure).not.toHaveBeenCalled();
+});

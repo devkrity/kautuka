@@ -361,7 +361,7 @@ it('allows a member to check their own phone and preserves network decision revi
 
 it('checks agent revision before saving and preserves other settings', async () => {
   await client.refresh();
-  const item = client.getSnapshot().settings.find((entry) => entry.group === 'Agents')!;
+  const item = client.getSnapshot().settings.find((entry) => entry.agent)!;
   overrides['/api/settings/agents'] = response({
     agents: [{ ...agent, revision: 4 }],
   });
@@ -456,7 +456,7 @@ it('validates runtime limits and preserves unrelated persona and runtime options
     agents: [{ ...agent, persona, runtime: { hitlExpiryAction: 'abort', maxParallelTools: 3 } }],
   });
   await client.refresh();
-  const item = client.getSnapshot().settings.find((entry) => entry.group === 'Agents')!;
+  const item = client.getSnapshot().settings.find((entry) => entry.agent)!;
   expect(client.getSnapshot().agents[0]).toEqual({
     id: agent.id,
     name: agent.name,
@@ -571,4 +571,86 @@ it('allows explicit removal of a missing target without touching Roller', async 
     agentToolIds: ['roller'],
     approvalRequiredAgentToolIds: ['roller'],
   });
+});
+
+const skillCatalog = [
+  { id: 'plan', name: 'Planning', enabled: true, packageHash: 'one', description: 'Plan a week' },
+];
+async function withSkills(enabled = true) {
+  overrides['/api/skills'] = response({ skills: skillCatalog });
+  overrides['/api/settings/agents'] = response({
+    agents: [
+      {
+        ...agent,
+        sandbox: { enabled, maxTimeout: 40 },
+        skillAttachments: [{ skillId: 'plan', mode: enabled ? 2 : 0, context: 'OwnContextWithAgentFiles' }],
+        session: { maxHistoryRuns: 4, summaryModelId: 'private' },
+      },
+    ],
+  });
+  await client.refresh();
+  return client.getSnapshot().settings.find((row) => row.agent)!;
+}
+it('keeps numeric skill permissions, context and history settings when editing persona', async () => {
+  const item = await withSkills();
+  expect(item.fields?.find((f) => f.id === 'skill:plan')?.value).toBe('require_approval');
+  await client.configure(item, 'save', { icon: '🧭', color: '#2563EB', memory: 'no' });
+  expect(JSON.parse(wire.request.mock.calls.find(([method]) => method === 'PUT')![2])).toMatchObject({
+    skillAttachments: [{ skillId: 'plan', mode: 'require_approval', context: 'OwnContextWithAgentFiles' }],
+    persona: { icon: '🧭', color: '#2563EB' },
+    session: { memoryFactExtractionEnabled: false, maxHistoryRuns: 4, summaryModelId: 'private' },
+  });
+});
+it('rejects a changed skill package before granting access', async () => {
+  const item = await withSkills();
+  overrides['/api/skills'] = response({ skills: [{ ...skillCatalog[0], packageHash: 'changed' }] });
+  await expect(client.configure(item, 'save', { 'skill:plan': 'trusted' })).rejects.toThrow();
+  expect(wire.request.mock.calls.some(([m]) => m === 'PUT')).toBe(false);
+});
+it('requires a sandbox and preserves its resource limits when setting up a skill', async () => {
+  const item = await withSkills(false);
+  await expect(client.configure(item, 'save', { 'skill:plan': 'trusted' })).rejects.toThrow();
+  await client.configure(item, 'save', {
+    'skill:plan': 'require_approval',
+    'context:plan': 'OwnContext',
+    sandbox: 'yes',
+  });
+  const write = JSON.parse(wire.request.mock.calls.find(([method]) => method === 'PUT')![2]);
+  expect(write.sandbox).toEqual({ enabled: true, maxTimeout: 40 });
+  expect(write.skillAttachments).toEqual([
+    { skillId: 'plan', mode: 'require_approval', context: 'OwnContext' },
+  ]);
+});
+it('creates a personal agent with no tools or sandbox', async () => {
+  await client.refresh();
+  const item = client.getSnapshot().settings.find((row) => row.id === 'add-agent')!;
+  await client.configure(item, 'create', { name: 'Scout', model: 'model' });
+  expect(JSON.parse(wire.request.mock.calls.find(([method]) => method === 'PUT')![2])).toMatchObject({
+    name: 'Scout',
+    modelId: 'model',
+    superExecMode: 'disabled',
+    mcpBindings: [],
+    skillAttachments: [],
+    sandbox: { enabled: false },
+  });
+});
+it('limits Telegram changes to the selected agent and never includes the token in settings', async () => {
+  overrides['/api/settings/me/channels'] = response({
+    channels: [{ providerKey: 'telegram', registrationId: 'user:default', status: 'ACTIVE', paired: true }],
+  });
+  overrides['/api/settings/me/channels/telegram'] = response({ success: true });
+  await client.refresh();
+  const item = client.getSnapshot().settings.find((row) => row.agent)!;
+  await client.configure(item, 'bot', { botToken: 'example' });
+  expect(wire.request).toHaveBeenCalledWith(
+    'PUT',
+    '/api/settings/me/channels/telegram',
+    JSON.stringify({
+      attachmentRole: 'agent',
+      attachmentSubject: agent.id,
+      clear: false,
+      settings: { bot_token: 'example' },
+    }),
+  );
+  expect(JSON.stringify(client.getSnapshot().settings)).not.toContain('example');
 });

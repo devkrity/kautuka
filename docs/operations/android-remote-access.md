@@ -16,6 +16,12 @@ Open the settings button beside an editable agent or go to **More → Agents**. 
 
 **Skills** lists attachments. Use the browser to change them or configure **Channels**. Remote access still follows the account's existing permissions.
 
+In **More → Agents → New agent**, choose a name and model and add instructions. The new personal agent starts without attached connectors or skills. Open **Persona** to change its icon, colour and response style. **Runtime** keeps conversation and sandbox controls together. Expand **Advanced limits** for timing and concurrency.
+
+In **Skills**, tap an installed skill to review its permissions. Enable the agent sandbox before granting access. Choose **Ask first** to approve each use. Check the file access separately. If the package changes while you are editing, refresh and review it again. The remote catalogue omits package paths, environment keys and source metadata. Use the browser to import packages.
+
+**Channels** shows account configuration. A configured bot may still need network access. After pairing Telegram, you can set a separate bot for one agent or switch back to the account bot. Leaving this section clears an unsaved token. Gateway restricts phone edits to agent Telegram registrations and uses the paired account address. Use the browser for account-wide bot changes and Slack setup.
+
 ## Owner setup
 
 ### Guided setup for an unused Tailscale network

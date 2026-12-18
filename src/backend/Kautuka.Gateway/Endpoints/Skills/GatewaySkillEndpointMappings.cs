@@ -16,8 +16,15 @@ internal static class GatewaySkillEndpointMappings
             if (!auth.TryAuthorize(context, out GatewayUser? user) || user is null)
                 return Results.Unauthorized();
 
+            IEnumerable<GatewaySkillListItem> skills = catalog.ListSkills()
+                .Where(skill => GatewayOwnershipAccess.CanAccessSkill(user, skill)).Select(ToSkillPayload);
+            if (context.Features.Get<Hosting.RemoteConnection>() is not null)
+            {
+                skills = skills.Select(skill => skill with { PackagePath = "", EnvKeys = [], SourceMetadata = [] });
+            }
+
             return Results.Json(
-                new GatewaySkillsResponse([.. catalog.ListSkills().Where(skill => GatewayOwnershipAccess.CanAccessSkill(user, skill)).Select(ToSkillPayload)]),
+                new GatewaySkillsResponse([.. skills]),
                 KautukaJsonContext.Default.GatewaySkillsResponse);
         });
 

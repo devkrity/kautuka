@@ -39,6 +39,18 @@ Run `./gradlew.bat :app:assemblePreview :app:assembleRelease :app:lintRelease` i
 
 The check verifies signatures, signer continuity, increasing version code, package identity, manifest flags, bundled JS, both transport ABIs and APK alignment. For an independently signed production upgrade supply `-Variant release` and a trusted prior production APK. Never use a preview signer as the production baseline.
 
+## Agent settings on Android
+
+From More → Agents, choose New agent to create a personal agent with a name, model and instructions. The sandbox starts off and the app does not attach connectors or skills. Open an existing agent here or from Chats to edit it.
+
+* Main and Persona cover the model, instructions, tool exposure, icon, colour and response style.
+* Connectors keeps other agents visible. Expand a connector for file access and tool permissions or open Manage connectors to attach or remove one.
+* Skills lists installed skills available to the signed-in user. Expand one to review its description, approval mode and file access. Enable the sandbox in Runtime before granting access. A changed package must be reviewed again.
+* Runtime contains sandbox and conversation settings. Expand Advanced limits only when needed.
+* Channels shows account configuration. For paired Telegram accounts, you can set up a separate bot for this agent or return to the account bot. Leaving Channels discards an unsaved token. A configured Slack bot can still be blocked by network policy.
+
+The Gateway must support remote skill and channel discovery. Remote requests cannot import skill packages or change account-wide bot credentials. In the visual fixture, exercise the collapsed panels and switch sections while editing a dummy token. Use a disposable account for live bot changes.
+
 ## Agents as tools on Android
 
 In More → Agents, open the agent that will do the work. Under Main, turn on Expose as tool and describe what it does. Save the change. In the calling agent’s Connectors section, Agent Tools lists exposed agents separately from ordinary connectors. Disabled prevents calls, Ask first requires approval, and Trusted allows a call without a separate delegation prompt. Other tool and network policies still apply. An exposed agent cannot delegate to another agent.

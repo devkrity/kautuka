@@ -22,6 +22,25 @@ namespace Kautuka.IntegrationTests;
 public sealed partial class RemoteAdmissionTests
 {
     [Theory]
+    [InlineData("telegram", "agent", true, "{}", true)]
+    [InlineData("telegram", "agent", false, "{\"bot_token\":\"example\"}", true)]
+    [InlineData("telegram", "chat", true, "{}", false)]
+    [InlineData("slack", "agent", true, "{}", false)]
+    [InlineData("telegram", "agent", false, "{\"bot_token\":\"example\",\"channel_device_id\":\"other\"}", false)]
+    public void RemoteBotChangesAreAgentOnly(string channel, string role, bool clear, string settings, bool expected)
+    {
+        var body = new JsonObject
+        {
+            ["attachmentRole"] = role,
+            ["attachmentSubject"] = "assistant",
+            ["clear"] = clear,
+            ["settings"] = JsonNode.Parse(settings),
+        };
+        using var doc = System.Text.Json.JsonDocument.Parse(body.ToJsonString());
+        Assert.Equal(expected, Kautuka.Gateway.Endpoints.Settings.GatewaySettingsEndpointMappings.IsAgentBotUpdate(channel, doc.RootElement));
+    }
+
+    [Theory]
     [InlineData(true, false, true)]
     [InlineData(false, false, false)]
     [InlineData(true, true, false)]
@@ -37,6 +56,12 @@ public sealed partial class RemoteAdmissionTests
     }
 
     [Theory]
+    [InlineData("GET", "/api/skills", true)]
+    [InlineData("GET", "/api/skills/{skillId}", false)]
+    [InlineData("POST", "/api/skills/import", false)]
+    [InlineData("GET", "/api/settings/me/channels", true)]
+    [InlineData("PUT", "/api/settings/me/channels/{channelType}", true)]
+    [InlineData("PUT", "/api/settings/users/{userId}/channels/{channelType}", false)]
     [InlineData("GET", "/api/connectors", true)]
     [InlineData("GET", "/api/settings/provider-types", true)]
     [InlineData("POST", "/api/credentials/connector-drafts", true)]

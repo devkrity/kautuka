@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 using Grpc.Core;
 
@@ -10,6 +11,52 @@ namespace Kautuka.Gateway.Endpoints.Settings;
 
 internal static partial class GatewaySettingsEndpointMappings
 {
+    private static IResult ChannelResult(HttpContext context, GatewayUserChannelsResponse response)
+    {
+        if (context.Features.Get<Hosting.RemoteConnection>() is null)
+            return Results.Json(response, KautukaJsonContext.Default.GatewayUserChannelsResponse);
+
+        JsonArray channels = [];
+        foreach (var channel in response.Channels.Where(c => c.ProviderKey is "telegram" or "slack"))
+        {
+            channels.Add((JsonNode)new JsonObject
+            {
+                ["providerKey"] = channel.ProviderKey,
+                ["registrationId"] = channel.RegistrationId,
+                ["status"] = channel.Status,
+                ["paired"] = !string.IsNullOrWhiteSpace(channel.ExternalUserId)
+                    || !string.IsNullOrWhiteSpace(channel.Settings["channel_device_id"]?.ToString()),
+            });
+        }
+
+        return Results.Json(new JsonObject
+        {
+            ["channels"] = channels,
+            ["success"] = response.ChannelSetup?.Success ?? true,
+        }, KautukaJsonContext.Default.JsonObject);
+    }
+
+    // Phones may only set or clear the Telegram bot of an owned agent.
+    // ChannelAttachmentRegistry verifies ownership and derives the address from the account.
+    internal static bool IsAgentBotUpdate(string channelType, JsonElement body)
+    {
+        if (channelType != "telegram" || body.ValueKind != JsonValueKind.Object ||
+            body.EnumerateObject().Count() != 4 ||
+            !body.TryGetProperty("attachmentRole", out var role) || role.ValueKind != JsonValueKind.String || !role.ValueEquals("agent"u8) ||
+            !body.TryGetProperty("attachmentSubject", out var subject) || subject.ValueKind != JsonValueKind.String ||
+            string.IsNullOrWhiteSpace(subject.GetString()) ||
+            !body.TryGetProperty("clear", out var clear) ||
+            !body.TryGetProperty("settings", out var settings) || settings.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (clear.ValueKind == JsonValueKind.True) return !settings.EnumerateObject().Any();
+        return clear.ValueKind == JsonValueKind.False && settings.EnumerateObject().Count() == 1 &&
+            settings.TryGetProperty("bot_token", out var token) && token.ValueKind == JsonValueKind.String &&
+            !string.IsNullOrWhiteSpace(token.GetString());
+    }
+
     private static void MapUserSettingsEndpoints(WebApplication app)
     {
         app.MapGet("/api/settings/channels/{providerKey}/create-app", async (string providerKey,
@@ -364,7 +411,7 @@ internal static partial class GatewaySettingsEndpointMappings
             }
 
             GatewayUserChannelsResponse response = await attachments.BuildUserChannelCatalogAsync(user, null, cancellationToken).ConfigureAwait(false);
-            return Results.Json(response, KautukaJsonContext.Default.GatewayUserChannelsResponse);
+            return ChannelResult(context, response);
         });
 
         app.MapPost("/api/settings/me/channels/{providerKey}/lifecycle", async (
@@ -507,6 +554,11 @@ internal static partial class GatewaySettingsEndpointMappings
                 return Results.Json(new GatewayErrorResponse("Not authenticated."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status401Unauthorized);
             }
 
+            if (context.Features.Get<Hosting.RemoteConnection>() is not null && !IsAgentBotUpdate(channelType, body))
+            {
+                return Results.NotFound();
+            }
+
             ChannelSettingsUpdateResult? update;
             try
             {
@@ -518,7 +570,7 @@ internal static partial class GatewaySettingsEndpointMappings
                     user,
                     new GatewayChannelSetupPayload(false, "recovery_required", "Start recovery before replacing credentials or reconnecting."),
                     cancellationToken).ConfigureAwait(false);
-                return Results.Json(recovery, KautukaJsonContext.Default.GatewayUserChannelsResponse);
+                return ChannelResult(context, recovery);
             }
             catch (DuplicateChannelBotTokenException)
             {
@@ -530,7 +582,7 @@ internal static partial class GatewaySettingsEndpointMappings
                     user,
                     new GatewayChannelSetupPayload(false, exception.Code, exception.Message),
                     cancellationToken).ConfigureAwait(false);
-                return Results.Json(rejected, KautukaJsonContext.Default.GatewayUserChannelsResponse);
+                return ChannelResult(context, rejected);
             }
             if (update is null)
             {
@@ -549,7 +601,7 @@ internal static partial class GatewaySettingsEndpointMappings
                 ? null
                 : new GatewayChannelSetupPayload(provisioningResult.Success, provisioningResult.Status, provisioningResult.Detail);
             GatewayUserChannelsResponse response = await attachments.BuildUserChannelCatalogAsync(user, setup, cancellationToken).ConfigureAwait(false);
-            return Results.Json(response, KautukaJsonContext.Default.GatewayUserChannelsResponse);
+            return ChannelResult(context, response);
         });
 
         app.MapPost("/api/settings/users/{userId}/channels/{channelType}/hitl-test", async (

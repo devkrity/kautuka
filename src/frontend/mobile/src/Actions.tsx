@@ -161,6 +161,98 @@ export function Review({ item, client, snapshot, busy, run }: Operations & { ite
   );
 }
 
+function ChannelOptions({
+  item,
+  busy,
+  onCommit,
+}: {
+  item: Setting;
+  busy: boolean;
+  onCommit: (id: string, values: Record<string, string>) => void;
+}) {
+  const { s, c } = useDesign();
+  const [token, setToken] = useState('');
+  const [editing, setEditing] = useState(false);
+  const status = item.agent?.channels;
+  if (!status) return <Text style={s.small}>Channel status unavailable. Refresh to try again.</Text>;
+  return (
+    <>
+      <Text style={s.heading}>Telegram</Text>
+      <Text style={s.body}>
+        {status.separate ? 'Separate bot' : status.telegram ? 'Account bot' : 'No paired account'}
+      </Text>
+      <Text style={s.small}>
+        {status.telegram
+          ? 'A separate bot uses your existing Telegram conversation address.'
+          : 'Pair your Telegram account before adding a separate bot.'}
+      </Text>
+      {status.telegram && !editing && (
+        <Button
+          label={status.separate ? 'Replace bot' : 'Set up separate bot'}
+          tone="secondary"
+          disabled={busy}
+          onPress={() => setEditing(true)}
+        />
+      )}
+      {editing && (
+        <>
+          <TextInput
+            secureTextEntry
+            autoCorrect={false}
+            autoCapitalize="none"
+            autoComplete="off"
+            importantForAutofill="no"
+            style={s.input}
+            placeholderTextColor={c.muted}
+            placeholder="Telegram bot token"
+            accessibilityLabel="Telegram bot token"
+            value={token}
+            onChangeText={setToken}
+          />
+          <Button
+            label="Save bot"
+            disabled={busy || !token.trim()}
+            onPress={() =>
+              confirm('Save bot', 'Use a separate Telegram bot for ' + item.title + '?', () => {
+                onCommit('bot', { botToken: token.trim() });
+                setToken('');
+                setEditing(false);
+              })
+            }
+          />
+          <Button
+            label="Cancel"
+            tone="secondary"
+            onPress={() => {
+              setToken('');
+              setEditing(false);
+            }}
+          />
+        </>
+      )}
+      {status.separate && !editing && (
+        <Button
+          label="Use account bot"
+          tone="danger"
+          disabled={busy}
+          onPress={() =>
+            confirm('Use account bot', 'Disconnect the separate bot for ' + item.title + '?', () =>
+              onCommit('resetBot', {}),
+            )
+          }
+        />
+      )}
+      <Text style={s.heading}>Slack</Text>
+      <Text style={s.body}>
+        {status.slack ? 'Account bot configured' : 'No active account bot'}
+      </Text>
+      <Text style={s.small}>
+        Slack uses your account connection. Check the conversation header for where replies are sent.
+      </Text>
+    </>
+  );
+}
+
 export function Preference({ item, client, snapshot, busy, run }: Operations & { item: Setting }) {
   const { c, s } = useDesign();
   const ui = useStyles();
@@ -170,6 +262,24 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
   const agent = item.agent;
   const editing = !!agent || expanded;
   const fields = item.fields ?? [];
+  const [access, setAccess] = useState(false);
+  const [panel, setPanel] = useState('');
+  const [query, setQuery] = useState('');
+  const bound = fields.filter((f) => f.connector && f.id === JSON.stringify([f.connector]));
+  const skills = fields.filter((f) => f.skill);
+  const sandbox = (values.sandbox ?? fields.find((f) => f.id === 'sandbox')?.value) === 'yes';
+  async function choose(field: (typeof fields)[number]) {
+    const choices = field.choices!;
+    const index = await NativeModules.Kautuka.choose(
+      field.label,
+      choices.map((choice) => choice.label),
+      choices.findIndex((choice) => choice.id === read(field)),
+    );
+    if (typeof index === 'number' && choices[index]) {
+      const value = choices[index]!.id;
+      setValues((previous) => ({ ...previous, [field.id]: value }));
+    }
+  }
   const dirty = fields.some(
     (field) => values[field.id] !== undefined && values[field.id] !== (field.value ?? ''),
   );
@@ -178,19 +288,25 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
     : item.options.filter((option) =>
         section === 'Connectors'
           ? option.id.startsWith('connector:') || (option.id === 'save' && dirty)
-          : option.id === 'save' && ['Main', 'Persona', 'Runtime'].includes(section),
+          : option.id === 'save' &&
+            (['Main', 'Persona', 'Runtime'].includes(section) || (section === 'Skills' && dirty)),
       );
   const read = (field: (typeof fields)[number]) =>
     values[field.id] ?? (field.type === 'secret' ? '' : field.value ?? '');
   const tools = fields.filter((field) => field.agentTool);
   const exposed = (values.exposure ?? fields.find((field) => field.id === 'exposure')?.value) === 'yes';
   const conflict = exposed && tools.some((field) => read(field) !== 'off');
-  const summary = tools
+  const summary = fields
+    .filter((f) => f.agentTool || f.section === 'Skills' || f.id === 'sandbox')
     .filter((field) => read(field) !== field.value)
     .map((field) => field.label + ' · ' + field.choices?.find((choice) => choice.id === read(field))?.label);
   if (values.exposure && values.exposure !== fields.find((f) => f.id === 'exposure')?.value)
     summary.push(exposed ? 'Expose as tool' : 'Stop exposing as tool');
-  const invalid = conflict || fields.some((field) => field.required && !read(field).trim());
+  const invalid =
+    conflict ||
+    fields.some(
+      (field) => field.required && !read(field).trim() && (!agent || values[field.id] !== undefined),
+    );
   const toolSave =
     section === 'Connectors' && tools.some((field) => read(field) !== field.value)
       ? options.find((option) => option.id === 'save')
@@ -270,40 +386,126 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
                 accessibilityLabel={name}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: section === name }}
-                onPress={() => setSection(name)}
+                onPress={() => {
+                  setSection(name);
+                  setPanel('');
+                  setQuery('');
+                }}
                 style={[ui.section, section === name && ui.selected]}
               >
                 <Text style={[ui.sectionText, section === name && ui.selectedText]}>{name}</Text>
               </Pressable>
             ))}
           </View>
-          {section === 'Persona' && !agent.persona && (
-            <Text style={s.body}>Open Persona on your computer to set up a profile.</Text>
-          )}
-          {section === 'Runtime' && (
-            <Text style={s.small}>
-              Leave a field blank to use Kautuka’s default. Enter 0 seconds for no time limit.
-            </Text>
+          {section === 'Persona' && (
+            <View style={s.row}>
+              <AgentAvatar agent={{ icon: values.icon ?? agent.icon, color: values.color ?? agent.color }} />
+              <Text style={[s.strong, s.fill]}>{values.name || item.title}</Text>
+            </View>
           )}
           {section === 'Skills' && (
             <>
-              <Text style={s.strong}>Attached skills</Text>
-              {agent.skills.length ? (
-                agent.skills.map((name, i) => (
-                  <Text style={s.body} key={i}>
-                    {name}
-                  </Text>
-                ))
-              ) : (
-                <Text style={s.body}>No skills attached.</Text>
+              <Text style={s.heading}>Skills</Text>
+              {query.trim() !== '' &&
+                !skills.some((f) => f.label.toLowerCase().includes(query.trim().toLowerCase())) && (
+                  <Text style={s.small}>No matching skills.</Text>
+                )}
+              {!agent.catalogAvailable && (
+                <Text style={s.small}>Skill library unavailable. Refresh to try again.</Text>
               )}
-              <Text style={s.small}>Manage skill attachments in the browser.</Text>
+              {!sandbox && <Text style={s.small}>Turn on the agent sandbox in Runtime to use skills.</Text>}
+              {!skills.length && (
+                <Text style={s.body}>{agent.skills.join(', ') || 'No skills available.'}</Text>
+              )}
+              {skills.length > 4 && (
+                <TextInput
+                  style={s.input}
+                  value={query}
+                  accessibilityLabel="Search skills"
+                  onChangeText={setQuery}
+                  placeholder="Search skills"
+                  placeholderTextColor={c.muted}
+                />
+              )}
+              {skills
+                .filter((f) => f.label.toLowerCase().includes(query.trim().toLowerCase()))
+                .map((f) => {
+                  const skill = f.skill!;
+                  const mode = read(f);
+                  const context = fields.find((other) => other.id === 'context:' + f.id.slice(6))!;
+                  return (
+                    <View key={f.id} style={ui.agentTool}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={f.label}
+                        accessibilityState={{ expanded: panel === f.id }}
+                        onPress={() => setPanel(panel === f.id ? '' : f.id)}
+                        style={[s.row, ui.disclosure]}
+                      >
+                        <View style={s.fill}>
+                          <Text style={s.strong}>{f.label}</Text>
+                          <Text style={s.small}>
+                            {f.choices?.find((c1) => c1.id === mode)?.label ?? 'Unavailable'}
+                          </Text>
+                        </View>
+                        <Icon name={panel === f.id ? 'down' : 'next'} color={c.muted} />
+                      </Pressable>
+                      {panel === f.id && (
+                        <>
+                          <Text style={s.small}>
+                            {skill.available
+                              ? skill.description
+                              : 'Unavailable. Existing access can be disabled.'}
+                          </Text>
+                          <View style={ui.sections}>
+                            {f.choices?.map((opt) => {
+                              const disabled =
+                                busy || snapshot.status !== 'online' || (!sandbox && opt.id !== 'disabled');
+                              return (
+                                <Pressable
+                                  key={opt.id}
+                                  accessibilityRole="radio"
+                                  accessibilityState={{ checked: opt.id === mode, disabled }}
+                                  accessibilityLabel={f.label + ' · ' + opt.label}
+                                  disabled={disabled}
+                                  onPress={() => setValues((prev) => ({ ...prev, [f.id]: opt.id }))}
+                                  style={[ui.section, opt.id === mode && ui.selected, disabled && s.disabled]}
+                                >
+                                  <Text style={[ui.sectionText, opt.id === mode && ui.selectedText]}>
+                                    {opt.label}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                          {mode !== 'disabled' && skill.available && (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={context.label}
+                              disabled={busy || !sandbox}
+                              onPress={() => choose(context)}
+                              style={ui.choice}
+                            >
+                              <Text style={[s.body, s.fill]}>
+                                {context.choices?.find((opt) => opt.id === read(context))?.label}
+                              </Text>
+                              <Icon name="down" />
+                            </Pressable>
+                          )}
+                        </>
+                      )}
+                    </View>
+                  );
+                })}
             </>
           )}
           {section === 'Channels' && (
-            <Text style={s.body}>
-              Open this agent in the browser and choose Channels to manage Telegram and Slack connections.
-            </Text>
+            <ChannelOptions
+              key={item.id}
+              item={item}
+              busy={busy || dirty || snapshot.status !== 'online'}
+              onCommit={(id, input) => run(() => client.configure(item, id, input))}
+            />
           )}
           {section === 'Connectors' && (
             <>
@@ -362,11 +564,49 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
                 );
               })}
               {toolSave && actionButton(toolSave)}
-              <Text style={s.strong}>Allowed connectors</Text>
-              <Text style={s.small}>
-                “Can edit” also allows deleting working files. Chat attachments are always read-only.
-              </Text>
-              <Text style={s.body}>{agent.connectors.join(', ') || 'No connectors allowed.'}</Text>
+              <Text style={s.heading}>Connector permissions</Text>
+              {!bound.length && (
+                <Text style={s.small}>{agent.connectors.join(', ') || 'No connectors allowed.'}</Text>
+              )}
+              {bound.map((field) => {
+                const id = field.connector!;
+                const label = field.label.replace(/ · Agent Files$/, '');
+                const count = fields.filter((f) => f.connector === id && f.choices?.length).length - 1;
+                return (
+                  <Pressable
+                    key={id}
+                    accessibilityLabel={'Permissions for ' + label}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: panel === id }}
+                    style={[s.row, ui.disclosure]}
+                    onPress={() => {
+                      setPanel(panel === id ? '' : id);
+                      setQuery('');
+                    }}
+                  >
+                    <Text style={[s.strong, s.fill]}>{label}</Text>
+                    <Text style={s.small}>
+                      {count > 0 ? count + (count === 1 ? ' tool' : ' tools') : 'Files'}
+                    </Text>
+                    <Icon name={panel === id ? 'down' : 'next'} color={c.muted} />
+                  </Pressable>
+                );
+              })}
+              {!!panel && (
+                <Text style={s.small}>
+                  “Can edit” includes deleting working files. Chat attachments stay read-only.
+                </Text>
+              )}
+              {panel && fields.filter((f) => f.connector === panel).length > 6 ? (
+                <TextInput
+                  style={s.input}
+                  accessibilityLabel="Find a tool"
+                  placeholder="Find a tool"
+                  placeholderTextColor={c.muted}
+                  value={query}
+                  onChangeText={setQuery}
+                />
+              ) : null}
               {dirty && <Text style={s.small}>Save changes before adding or removing connectors.</Text>}
             </>
           )}
@@ -388,17 +628,49 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
             (field) =>
               !agent ||
               (!field.agentTool &&
+                field.section !== 'Skills' &&
+                (field.section !== 'Runtime' ||
+                  ['sandbox', 'history', 'summaries', 'memory'].includes(field.id) ||
+                  panel === 'limits') &&
+                (!field.connector ||
+                  (field.connector === panel &&
+                    field.label.toLowerCase().includes(query.trim().toLowerCase()))) &&
                 (field.id !== 'toolDescription' || exposed) &&
                 (field.section ?? 'Main') === section),
           )
           .map((field) => (
             <View key={field.id}>
+              {field.id === 'icon' && (
+                <View style={[s.row, ui.icons]}>
+                  {['🤖', '🔍', '💻', '📊', '🛡️', '✨', '🧭', '📝'].map((icon) => (
+                    <Pressable
+                      key={icon}
+                      style={[ui.emoji, read(field) === icon && ui.picked]}
+                      onPress={() => setValues((prev) => ({ ...prev, icon }))}
+                      accessibilityRole="button"
+                      accessibilityLabel={'Use ' + icon}
+                      accessibilityState={{ selected: read(field) === icon }}
+                    >
+                      <Text style={s.heading}>{icon}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
               {field.id === 'exposure' && (
                 <Text style={s.small}>
                   Other agents need permission to call this agent. An exposed agent cannot call other agents.
                 </Text>
               )}
-              {field.id === 'maxRunDurationSeconds' && <Text style={ui.subheading}>Time limits</Text>}
+              {field.id === 'history' && <Text style={ui.subheading}>Conversation memory</Text>}
+              {field.id === 'sandbox' && (
+                <Text style={s.small}>Skills need a sandbox. Changing this affects where tools can run.</Text>
+              )}
+              {field.id === 'maxRunDurationSeconds' && (
+                <>
+                  <Text style={ui.subheading}>Time limits</Text>
+                  <Text style={s.small}>Leave blank for defaults. Enter 0 seconds for no time limit.</Text>
+                </>
+              )}
               {field.id === 'maxParallelTools' && (
                 <>
                   <Text style={ui.subheading}>Tool use</Text>
@@ -409,7 +681,25 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
                 {field.label}
                 {field.required && ' *'}
               </Text>
-              {field.choices ? (
+              {field.id === 'color' && field.choices ? (
+                <View style={[s.row, ui.icons]}>
+                  {field.choices.map((choice) => (
+                    <Pressable
+                      key={choice.id}
+                      disabled={busy}
+                      accessibilityRole="radio"
+                      accessibilityLabel={choice.label}
+                      accessibilityState={{ checked: read(field) === choice.id }}
+                      style={ui.swatch}
+                      onPress={() => setValues((prev) => ({ ...prev, color: choice.id }))}
+                    >
+                      <View style={[ui.dot, { backgroundColor: choice.id }]}>
+                        {read(field) === choice.id && <Icon name="check" color={c.white} size={18} />}
+                      </View>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : field.choices ? (
                 field.choices.length > 0 && (
                   <Pressable
                     accessibilityRole="button"
@@ -419,18 +709,7 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
                     }}
                     disabled={busy}
                     style={ui.choice}
-                    onPress={async () => {
-                      const choices = field.choices!;
-                      const index = await NativeModules.Kautuka.choose(
-                        field.label,
-                        choices.map((choice) => choice.label),
-                        choices.findIndex((choice) => choice.id === read(field)),
-                      );
-                      if (typeof index === 'number' && choices[index]) {
-                        const value = choices[index]!.id;
-                        setValues((previous) => ({ ...previous, [field.id]: value }));
-                      }
-                    }}
+                    onPress={() => choose(field)}
                   >
                     <Text style={[s.body, s.fill]}>
                       {field.choices.find((choice) => choice.id === read(field))?.label ?? 'Select'}
@@ -441,7 +720,7 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
               ) : (
                 <TextInput
                   accessibilityLabel={field.label}
-                  maxLength={field.id === 'toolDescription' ? 200 : undefined}
+                  maxLength={field.id === 'toolDescription' ? 200 : field.id === 'icon' ? 16 : undefined}
                   multiline={field.id === 'prompt' || field.id === 'toolDescription'}
                   editable={!busy}
                   autoCapitalize="none"
@@ -466,31 +745,62 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
               )}
             </View>
           ))}
+      {section === 'Runtime' && (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Advanced limits"
+            accessibilityState={{ expanded: panel === 'limits' }}
+            style={[s.row, ui.disclosure]}
+            onPress={() => setPanel(panel === 'limits' ? '' : 'limits')}
+          >
+            <Text style={[s.strong, s.fill]}>
+              {panel === 'limits' ? 'Hide advanced limits' : 'Advanced limits'}
+            </Text>
+            <Icon name={panel === 'limits' ? 'down' : 'next'} />
+          </Pressable>
+        </>
+      )}
       {agent && section === 'Connectors' && options.some((option) => option.id.startsWith('connector:')) && (
-        <Text style={ui.subheading}>Access for {item.title}</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Manage connectors"
+          accessibilityState={{ expanded: access }}
+          onPress={() => {
+            setAccess(!access);
+            setPanel('');
+            setQuery('');
+          }}
+          style={[s.row, ui.disclosure]}
+        >
+          <Text style={[s.strong, s.fill]}>Manage connectors</Text>
+          <Icon name={access ? 'down' : 'next'} />
+        </Pressable>
       )}
       {editing &&
-        options.map((option) =>
-          option.id.startsWith('connector:') || option.id === 'toggle' ? (
-            <View key={option.id} style={s.row}>
-              <Text style={[s.body, s.fill]}>
-                {agent ? option.label.replace(/^(Allow|Remove) /, '') : 'Enabled for my account'}
-              </Text>
-              <Switch
-                accessibilityLabel={option.label}
-                value={option.label.startsWith('Remove ') || option.label === 'Turn off'}
-                disabled={busy || dirty || snapshot.status !== 'online'}
-                trackColor={{ true: c.blue }}
-                thumbColor={c.white}
-                onValueChange={() =>
-                  confirm(option.label, option.confirm, () => run(() => client.configure(item, option.id)))
-                }
-              />
-            </View>
-          ) : option === toolSave ? null : (
-            actionButton(option)
-          ),
-        )}
+        options
+          .filter((option) => !option.id.startsWith('connector:') || access)
+          .map((option) =>
+            option.id.startsWith('connector:') || option.id === 'toggle' ? (
+              <View key={option.id} style={s.row}>
+                <Text style={[s.body, s.fill]}>
+                  {agent ? option.label.replace(/^(Allow|Remove) /, '') : 'Enabled for my account'}
+                </Text>
+                <Switch
+                  accessibilityLabel={option.label}
+                  value={option.label.startsWith('Remove ') || option.label === 'Turn off'}
+                  disabled={busy || dirty || snapshot.status !== 'online'}
+                  trackColor={{ true: c.blue }}
+                  thumbColor={c.white}
+                  onValueChange={() =>
+                    confirm(option.label, option.confirm, () => run(() => client.configure(item, option.id)))
+                  }
+                />
+              </View>
+            ) : option === toolSave ? null : (
+              actionButton(option)
+            ),
+          )}
     </View>
   );
 }
@@ -517,6 +827,19 @@ const useStyles = themed((c) =>
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderColor: c.border,
     },
+    swatch: { minHeight: 48, minWidth: 48, flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
+    dot: { height: 27, width: 27, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+    icons: { flexWrap: 'wrap', gap: 0 },
+    emoji: {
+      flexBasis: '25%',
+      minWidth: 48,
+      minHeight: 48,
+      borderRadius: 24,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    picked: { backgroundColor: c.pale },
+    disclosure: { minHeight: 48 },
     choice: {
       flexDirection: 'row',
       alignItems: 'center',

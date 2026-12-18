@@ -1,3 +1,13 @@
+import {
+  getChannels,
+  channelStatus,
+  getSkills,
+  skillFields,
+  skillModes,
+  skillContexts,
+  modeOf,
+  type Skill,
+} from './agentOptions';
 import { Alert } from 'react-native';
 import { agentIdentity } from './client';
 import type { Setting, SettingField } from './client';
@@ -107,6 +117,56 @@ async function addConnector(_: string, fields: Record<string, string>) {
   }
 }
 
+async function applySkills(
+  current: Agent,
+  changes: Partial<Agent>,
+  catalog: Skill[] | undefined,
+  fields: Record<string, string>,
+) {
+  const configured = new Map(
+    (current.skillAttachments ?? []).map((a) => [a.skillId, { ...a, mode: modeOf(a.mode) }]),
+  );
+  const touched = Object.keys(fields).filter((k) => k.startsWith('skill:') || k.startsWith('context:'));
+  const ids = new Set(touched.map((k) => k.slice(k.indexOf(':') + 1)));
+  if (ids.size) {
+    const latest = (await getSkills()).skills;
+    for (const id of ids) {
+      const existing = configured.get(id);
+      const mode = fields['skill:' + id] ?? existing?.mode ?? 'disabled';
+      const context = fields['context:' + id] ?? existing?.context ?? 'OwnContext';
+      const before = catalog?.find((s) => s.id === id);
+      const now = latest.find((s) => s.id === id);
+      if (!skillModes.some((c) => c.id === mode) || !skillContexts.some((c) => c.id === context))
+        throw new InputError('Choose a valid skill permission.');
+      if (
+        mode !== 'disabled' &&
+        (!before?.enabled || !now?.enabled || before.packageHash !== now.packageHash)
+      )
+        throw new InputError('This skill changed. Refresh and review it again.');
+      configured.set(id, { ...existing, skillId: id, mode, context });
+    }
+  }
+  if ([...configured.values()].some((a) => a.mode === 'unknown'))
+    throw new InputError('An existing skill has an unrecognised permission. Refresh before saving.');
+  if (
+    !(changes.sandbox ?? current.sandbox)?.enabled &&
+    [...configured.values()].some((a) => a.mode !== 'disabled')
+  )
+    throw new InputError('Turn on the sandbox in Runtime before enabling skills.');
+  if (current.skillAttachments || ids.size) changes.skillAttachments = [...configured.values()];
+}
+
+const defaultPersona = {
+  style: 'professional',
+  tone: 'neutral',
+  verbosity: 'concise',
+  temperature: 0.7,
+  icon: '🤖',
+  color: '#0F766E',
+  category: 'general',
+};
+const colors = ['#0F766E', '#2563EB', '#7C3AED', '#DB2777', '#EA580C', '#16A34A'];
+
 function agentFields(agent: Agent): SettingField[] {
   const fields: SettingField[] = [];
   const choices = (items: string[]) =>
@@ -114,7 +174,52 @@ function agentFields(agent: Agent): SettingField[] {
       id,
       label: id.charAt(0).toUpperCase() + id.slice(1),
     }));
-  const persona = agent.persona;
+  const persona = { ...defaultPersona, ...agent.persona };
+  const toggle = [
+    { id: 'no', label: 'Off' },
+    { id: 'yes', label: 'On' },
+  ];
+  fields.push(
+    { section: 'Persona', id: 'icon', label: 'Emoji', value: persona.icon },
+    {
+      section: 'Persona',
+      id: 'color',
+      label: 'Colour',
+      value: persona.color,
+      choices: colors.map((id, i) => ({
+        id,
+        label: ['Teal', 'Blue', 'Violet', 'Pink', 'Orange', 'Green'][i]!,
+      })),
+    },
+    {
+      section: 'Runtime',
+      id: 'sandbox',
+      label: 'Agent sandbox',
+      choices: toggle,
+      value: agent.sandbox?.enabled ? 'yes' : 'no',
+    },
+    {
+      section: 'Runtime',
+      id: 'history',
+      label: 'Previous runs to remember',
+      type: 'number',
+      value: String(agent.session?.maxHistoryRuns ?? 5),
+    },
+    {
+      section: 'Runtime',
+      id: 'summaries',
+      label: 'Summarise older messages',
+      choices: toggle,
+      value: agent.session?.summariesEnabled === false ? 'no' : 'yes',
+    },
+    {
+      section: 'Runtime',
+      id: 'memory',
+      label: 'Extract memories from conversations',
+      choices: toggle,
+      value: agent.session?.memoryFactExtractionEnabled === false ? 'no' : 'yes',
+    },
+  );
   if (persona) {
     for (const [id, label, options] of [
       ['style', 'Style', ['professional', 'helper', 'analytical']],
@@ -178,11 +283,30 @@ function agentChanges(agent: Agent, fields: Record<string, string>): Partial<Age
   }
   if (fields.model !== undefined) changes.modelId = fields.model;
   if (fields.prompt !== undefined) changes.systemPrompt = fields.prompt;
+  if (fields.sandbox !== undefined) {
+    if (!['yes', 'no'].includes(fields.sandbox)) throw new InputError('Choose a sandbox setting.');
+    changes.sandbox = { ...agent.sandbox, enabled: fields.sandbox === 'yes' };
+  }
+  if (fields.history !== undefined || fields.memory !== undefined || fields.summaries !== undefined) {
+    const session = { ...agent.session };
+    if (fields.history !== undefined) {
+      if (!/^[1-9]\d*$/.test(fields.history) || Number(fields.history) > 2147483647)
+        throw new InputError('Enter a positive number of previous runs.');
+      session.maxHistoryRuns = Number(fields.history);
+    }
+    if (fields.memory !== undefined) session.memoryFactExtractionEnabled = fields.memory === 'yes';
+    if (fields.summaries !== undefined) session.summariesEnabled = fields.summaries === 'yes';
+    changes.session = session;
+  }
   if (
-    agent.persona &&
-    ['style', 'tone', 'verbosity', 'temperature'].some((key) => fields[key] !== undefined)
+    ['icon', 'color', 'style', 'tone', 'verbosity', 'temperature'].some((key) => fields[key] !== undefined)
   ) {
-    const temperature = Number(fields.temperature ?? agent.persona.temperature);
+    const persona = { ...defaultPersona, ...agent.persona };
+    const temperature = Number(fields.temperature ?? persona.temperature);
+    if (fields.icon !== undefined && (!fields.icon || fields.icon.length > 16 || /\s/.test(fields.icon)))
+      throw new InputError('Enter one emoji without spaces.');
+    if (fields.color !== undefined && !colors.includes(fields.color))
+      throw new InputError('Choose an agent colour.');
     if (
       fields.temperature?.trim() === '' ||
       !Number.isFinite(temperature) ||
@@ -191,11 +315,13 @@ function agentChanges(agent: Agent, fields: Record<string, string>): Partial<Age
     )
       throw new InputError('Response variety must be between 0 and 1.');
     changes.persona = {
-      ...agent.persona,
+      ...persona,
+      icon: fields.icon ?? persona.icon,
+      color: fields.color ?? persona.color,
       temperature,
-      style: fields.style ?? agent.persona.style,
-      tone: fields.tone ?? agent.persona.tone,
-      verbosity: fields.verbosity ?? agent.persona.verbosity,
+      style: fields.style ?? persona.style,
+      tone: fields.tone ?? persona.tone,
+      verbosity: fields.verbosity ?? persona.verbosity,
     };
   }
   const runtime = { ...agent.runtime };
@@ -313,15 +439,80 @@ function applyAgentTools(
 
 export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
   const admin = me.role.toLowerCase() === 'admin';
-  const [{ models }, { connectors }, { devices }] = await Promise.all([
+  const [{ models }, { connectors }, { devices }, catalog, channels] = await Promise.all([
     request<{ models: Model[] }>('/api/settings/models'),
     request<{ connectors: Connector[] }>('/api/connectors'),
     request<{ devices: Device[] }>('/api/remote/devices'),
+    getSkills()
+      .then((data) => data.skills)
+      .catch(() => undefined),
+    getChannels().catch(() => undefined),
   ]);
   const result: Editor[] = [];
+  if (models.length) {
+    const newId = 'add-agent';
+    let pendingId: string | undefined;
+    result.push({
+      item: {
+        group: 'Agents',
+        id: newId,
+        title: 'New agent',
+        detail: 'Start with a name and a model.',
+        fields: [
+          { id: 'name', label: 'Name', required: true },
+          {
+            id: 'model',
+            label: 'Model',
+            required: true,
+            choices: models.map((m) => ({ id: m.id, label: m.modelName + ' · ' + m.providerId })),
+            value: models[0]?.id,
+          },
+          { id: 'prompt', label: 'Instructions', placeholder: 'What should this agent help with?' },
+        ],
+        options: [
+          {
+            id: 'create',
+            label: 'Create agent',
+            confirm: 'Create a personal agent without any tools or file access?',
+          },
+        ],
+      },
+      save: async (_, fields) => {
+        if (!fields.name?.trim() || !models.some((m) => m.id === fields.model))
+          throw new InputError('Enter a name and select a model.');
+        pendingId ??= 'agent-' + (await native.requestId());
+        const latest = await request<{ agents: Agent[] }>('/api/settings/agents');
+        if (latest.agents.some((a) => a.id === pendingId))
+          throw new InputError('This agent was already created. Refresh the list.');
+        await request(
+          '/api/settings/agents/' + enc(pendingId),
+          {
+            name: fields.name.trim(),
+            modelId: fields.model,
+            systemPrompt: fields.prompt ?? '',
+            superExecMode: 'disabled',
+            mcpBindings: [],
+            skillAttachments: [],
+            toolExposure: { exposedAsTool: false },
+            persona: defaultPersona,
+            session: {
+              historyEnabled: true,
+              maxHistoryRuns: 5,
+              summariesEnabled: true,
+              memoryFactExtractionEnabled: true,
+            },
+            sandbox: { enabled: false, allowedLanguages: [], maxMemory: '512m', maxTimeout: 30 },
+          },
+          'PUT',
+        );
+        pendingId = undefined;
+      },
+    });
+  }
   const visible = connectors.filter((entry) => !entry.isInternalSystemConnector);
   for (const agent of agents) {
     if (!(agent.scope === 'system' ? admin : agent.ownerUserId === me.id)) continue;
+    const channel = channelStatus(channels, agent.id);
     const tools = agentTools(agent, agents);
     const bindings = agent.mcpBindings ?? [];
     const permissions: SettingField[] = [];
@@ -338,6 +529,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
       if (binding.context === 'AgentContext')
         choices.push({ id: 'AgentContext', label: 'Within agent sandbox' });
       permissions.push({
+        connector: id,
         id: JSON.stringify([id]),
         section: 'Connectors',
         label: connector.name + ' · Agent Files',
@@ -352,6 +544,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         (policy?.requireMcpIds?.includes(id) && !ask.length)
       ) {
         permissions.push({
+          connector: id,
           id: JSON.stringify([id, null]),
           section: 'Connectors',
           label: 'Connector-wide rules apply. Review these in the browser.',
@@ -361,6 +554,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
       }
       for (const tool of connector.toolNames ?? []) {
         permissions.push({
+          connector: id,
           id: JSON.stringify([id, tool]),
           section: 'Connectors',
           label: connector.name + ' · ' + tool,
@@ -395,7 +589,10 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
           id: agent.id,
           revision: agent.revision,
           ...agentIdentity(agent.persona),
-          persona: !!agent.persona,
+          persona: true,
+          channels: channel,
+          sandbox: agent.sandbox?.enabled,
+          catalogAvailable: !!catalog,
           connectors: bindings.map((b) => visible.find((v) => v.id === b.connectorId)?.name ?? b.connectorId),
           skills: (agent.skillAttachments ?? []).map((skill) => skill.skillId + ' · ' + skill.mode),
         },
@@ -433,6 +630,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
           { id: 'toolDescription', label: 'Tool description', value: agent.toolExposure?.description ?? '' },
           ...tools,
           ...agentFields(agent),
+          ...skillFields(agent, catalog ?? []),
           ...permissions,
         ],
         options: [
@@ -441,6 +639,10 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
             label: 'Save changes',
             confirm: 'Update ' + agent.name + '?',
           },
+          ...(channel?.telegram
+            ? [{ id: 'bot', label: channel.separate ? 'Replace bot' : 'Use separate bot' }]
+            : []),
+          ...(channel?.separate ? [{ id: 'resetBot', label: 'Use account bot' }] : []),
           ...options,
         ],
       },
@@ -449,6 +651,26 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         const current = latest.find((a) => a.id === agent.id);
         if (!current || current.revision !== agent.revision)
           throw new InputError('The agent changed. Refresh and check its settings again.');
+        if (option === 'bot' || option === 'resetBot') {
+          const clear = option === 'resetBot';
+          const token = fields.botToken?.trim();
+          const status = channelStatus(await getChannels(), current.id);
+          if (!status || status.separate !== channel?.separate || (!clear && (!status.telegram || !token)))
+            throw new InputError('Check Telegram setup and refresh before saving.');
+          const outcome = await request<{ success: boolean }>(
+            '/api/settings/me/channels/telegram',
+            {
+              attachmentRole: 'agent',
+              attachmentSubject: current.id,
+              clear,
+              settings: clear ? {} : { bot_token: token },
+            },
+            'PUT',
+          );
+          if (outcome.success !== true)
+            throw new InputError('Telegram setup could not be confirmed. Refresh before trying again.');
+          return;
+        }
         let changes: Partial<Agent>;
         if (option === 'save') {
           changes = agentChanges(current, fields);
@@ -491,6 +713,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
               : [...bindings, { connectorId, context: 'OwnContext' }],
           };
         }
+        await applySkills(current, changes, catalog, fields);
         const configuration: Record<string, unknown> = { ...current, ...changes };
         for (const key of ['id', 'scope', 'enabled', 'ownerUserId', 'revision']) delete configuration[key];
         await request('/api/settings/agents/' + enc(current.id), configuration, 'PUT');

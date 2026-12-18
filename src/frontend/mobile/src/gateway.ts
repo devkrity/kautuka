@@ -64,7 +64,8 @@ export type Agent = {
     verbosity: string;
     temperature: number;
   };
-  skillAttachments?: { skillId: string; mode: string }[];
+  skillAttachments?: { skillId: string; mode: string | number; context?: string }[];
+  session?: { maxHistoryRuns?: number; summariesEnabled?: boolean; memoryFactExtractionEnabled?: boolean };
   runtime?: {
     maxRunDurationSeconds?: number | null;
     hitlExpirySeconds?: number | null;

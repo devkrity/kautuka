@@ -55,7 +55,9 @@ export type Decision = {
 
 export type SettingField = {
   agentTool?: AgentIdentity & { id: string; revision: number; description?: string; unavailable: boolean };
-  section?: 'Connectors' | 'Main' | 'Persona' | 'Runtime';
+  section?: 'Connectors' | 'Main' | 'Persona' | 'Runtime' | 'Skills';
+  skill?: { name: string; description: string; available: boolean };
+  connector?: string;
   id: string;
   label: string;
   type?: 'text' | 'secret' | 'number' | 'url';
@@ -72,6 +74,9 @@ export type Setting = {
     id: string;
     revision: number;
     skills: string[];
+    catalogAvailable?: boolean;
+    sandbox?: boolean;
+    channels?: { telegram: boolean; separate: boolean; slack: boolean };
     connectors: string[];
     persona: boolean;
   };
