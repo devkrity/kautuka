@@ -14,7 +14,7 @@ import {
   View,
 } from 'react-native';
 import { Disconnect, Preference, Review } from './Actions';
-import { AskPicker, type AskRequest } from './AskPicker';
+import { AskPicker, canContinue, type AskRequest } from './AskPicker';
 import type { Session } from './client';
 import { MoreGroup } from './MoreGroup';
 import { Privacy } from './Privacy';
@@ -48,7 +48,8 @@ export function Workspace(operations: Operations) {
   const [reading, setReading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [ask, setAsk] = useState<AskRequest>();
-  const [askAgent, setAskAgent] = useState('');
+  const [browsing, setBrowsing] = useState(false);
+  const dialog = !!ask && !browsing;
   const pendingAsk = useRef<AskRequest | undefined>(undefined);
   const [focusChat, setFocusChat] = useState('');
   useEffect(() => {
@@ -58,15 +59,9 @@ export function Workspace(operations: Operations) {
       const incoming = await NativeModules.Kautuka.takeAsk().catch(() => null);
       if (!alive || typeof incoming?.text !== 'string') return;
       Keyboard.dismiss();
-      setEditing('');
-      setGroup('');
-      setReading(false);
-      setTab('Chats');
       pendingAsk.current = incoming;
       setAsk(incoming);
-      setAskAgent('');
-      setSearch('');
-      setCreating(true);
+      setBrowsing(false);
     };
     const subscription = DeviceEventEmitter.addListener('KautukaAsk', consume);
     void consume();
@@ -75,13 +70,11 @@ export function Workspace(operations: Operations) {
       subscription.remove();
     };
   }, [online]);
-  useEffect(() => {
-    if (!creating) {
-      setAsk(undefined);
-      setAskAgent('');
-      pendingAsk.current = undefined;
-    }
-  }, [creating]);
+  const cancelAsk = React.useCallback(() => {
+    pendingAsk.current = undefined;
+    setAsk(undefined);
+    setBrowsing(false);
+  }, []);
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState('');
   const [agentId, setAgentId] = useState('');
@@ -132,8 +125,7 @@ export function Workspace(operations: Operations) {
         );
   const editor = settings.find((item) => item.agent?.id === editing && !!editing);
   const screen =
-    editing ||
-    (creating ? 'create:' + askAgent : tab === 'More' && group ? group : inside ? 'chats:' + agentId : tab);
+    editing || (creating ? 'create' : tab === 'More' && group ? group : inside ? 'chats:' + agentId : tab);
   const restore = useRef('');
   function editAgent(id: string) {
     Keyboard.dismiss();
@@ -141,7 +133,19 @@ export function Workspace(operations: Operations) {
     setEditing(id);
     if (tab === 'More') setGroup('Agents');
   }
+  function browseChats() {
+    setEditing('');
+    setGroup('');
+    setCreating(false);
+    setReading(false);
+    resume.current = '';
+    setBrowsing(true);
+    setTab('Chats');
+    setAgentId('');
+    setSearch('');
+  }
   function go(next: Tab, root = false) {
+    if (browsing && next !== 'Chats') cancelAsk();
     Keyboard.dismiss();
     if (next === tab && !reading && !editing && !creating) {
       scroll.current?.scrollTo({ y: 0, animated: true });
@@ -174,12 +178,12 @@ export function Workspace(operations: Operations) {
 
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (editing) {
-        setEditing('');
+      if (dialog) {
+        cancelAsk();
         return true;
       }
-      if (creating && askAgent) {
-        setAskAgent('');
+      if (editing) {
+        setEditing('');
         return true;
       }
       if (reading || creating) {
@@ -200,6 +204,10 @@ export function Workspace(operations: Operations) {
         selectAgent('');
         return true;
       }
+      if (browsing) {
+        setBrowsing(false);
+        return true;
+      }
       if (tab !== 'Home') {
         setTab('Home');
         return true;
@@ -207,9 +215,23 @@ export function Workspace(operations: Operations) {
       return false;
     });
     return () => listener.remove();
-  }, [reading, creating, askAgent, tab, editing, group, search, inside, leaveChat, selectAgent]);
+  }, [
+    reading,
+    creating,
+    dialog,
+    browsing,
+    cancelAsk,
+    tab,
+    editing,
+    group,
+    search,
+    inside,
+    leaveChat,
+    selectAgent,
+  ]);
 
   function open(item: Session) {
+    if (browsing) return create(item.agentId, item);
     run(async () => {
       await client.open(item);
       setAgentId(item.agentId);
@@ -247,6 +269,11 @@ export function Workspace(operations: Operations) {
             [sessionId]: [old[sessionId], ask.text].filter(Boolean).join('\n\n'),
           }));
         NativeModules.Kautuka.rememberAsk(ask.pairing, targetId, sessionId);
+        cancelAsk();
+        setTab('Chats');
+        setEditing('');
+        setGroup('');
+        resume.current = '';
       }
       setAgentId(targetId);
       setSearch('');
@@ -269,460 +296,475 @@ export function Workspace(operations: Operations) {
 
   return (
     <>
-      {!online && (
-        <View style={[s.row, ui.banner]}>
-          <Text style={[s.small, s.fill]} accessibilityLiveRegion="polite">
-            {status === 'connecting' ? 'Reconnecting…' : 'Offline. Messages and requests may be out of date.'}
-          </Text>
-          <Button
-            tone="secondary"
-            disabled={busy}
-            label="Retry"
-            onPress={() =>
-              run(async () => {
-                await client.refresh();
-                renew((n) => n + 1);
-              })
-            }
+      <View
+        style={s.fill}
+        pointerEvents={dialog ? 'none' : 'auto'}
+        importantForAccessibility={dialog ? 'no-hide-descendants' : 'auto'}
+      >
+        {!online && (
+          <View style={[s.row, ui.banner]}>
+            <Text style={[s.small, s.fill]} accessibilityLiveRegion="polite">
+              {status === 'connecting'
+                ? 'Reconnecting…'
+                : 'Offline. Messages and requests may be out of date.'}
+            </Text>
+            <Button
+              tone="secondary"
+              disabled={busy}
+              label="Retry"
+              onPress={() =>
+                run(async () => {
+                  await client.refresh();
+                  renew((n) => n + 1);
+                })
+              }
+            />
+          </View>
+        )}
+        {reading && active ? (
+          <Conversation
+            key={active.id}
+            {...operations}
+            session={active}
+            focusPrompt={focusChat === active.id}
+            draft={drafts[active.id] ?? ''}
+            setDraft={(text) => setDrafts((old) => ({ ...old, [active.id]: text }))}
+            back={leaveChat}
           />
-        </View>
-      )}
-      {reading && active ? (
-        <Conversation
-          key={active.id}
-          {...operations}
-          session={active}
-          focusPrompt={focusChat === active.id}
-          draft={drafts[active.id] ?? ''}
-          setDraft={(text) => setDrafts((old) => ({ ...old, [active.id]: text }))}
-          back={leaveChat}
-        />
-      ) : (
-        <Animated.View style={[s.fill, { transform: [{ translateX: slide }] }]}>
-          <View style={[s.row, ui.toolbar]}>
-            {editor || creating || group ? (
-              <>
-                <Button
-                  compact
-                  label={
-                    creating
-                      ? askAgent
-                        ? 'Back to agents'
-                        : 'Cancel'
-                      : !editor
-                      ? 'Back to More'
-                      : tab === 'Chats'
-                      ? 'Back to chats'
-                      : 'Back to agents'
-                  }
-                  icon="back"
-                  tone="secondary"
-                  onPress={() => {
-                    if (creating && askAgent) {
-                      setAskAgent('');
-                      return;
-                    }
-                    if (!editor && !creating) {
-                      restore.current = 'More';
-                      setGroup('');
-                    }
-                    setCreating(false);
-                    setEditing('');
-                  }}
-                />
-                {editor?.agent && <AgentAvatar agent={editor.agent} size={32} />}
-                <Text style={[s.heading, s.fill]} numberOfLines={1} accessibilityRole="header">
-                  {editor?.title ?? (group || (ask !== undefined ? 'Ask Kautuka' : 'New chat'))}
-                </Text>
-              </>
-            ) : inside ? (
-              <>
-                <Button
-                  compact
-                  label="Back to agents"
-                  icon="back"
-                  tone="secondary"
-                  onPress={() => selectAgent('')}
-                />
-                <AgentAvatar agent={selectedAgent} size={32} />
-                <Text style={[s.heading, s.fill]} numberOfLines={1} accessibilityRole="header">
-                  {directory.get(agentId)}
-                </Text>
-                {settings.some((item) => item.agent?.id === agentId) && (
+        ) : (
+          <Animated.View style={[s.fill, { transform: [{ translateX: slide }] }]}>
+            <View style={[s.row, ui.toolbar]}>
+              {editor || creating || group ? (
+                <>
                   <Button
                     compact
-                    icon="settings"
+                    label={
+                      creating
+                        ? 'Cancel'
+                        : !editor
+                        ? 'Back to More'
+                        : tab === 'Chats'
+                        ? 'Back to chats'
+                        : 'Back to agents'
+                    }
+                    icon="back"
                     tone="secondary"
-                    label={'Settings for ' + directory.get(agentId)}
-                    onPress={() => editAgent(agentId)}
+                    onPress={() => {
+                      if (!editor && !creating) {
+                        restore.current = 'More';
+                        setGroup('');
+                      }
+                      setCreating(false);
+                      setEditing('');
+                    }}
                   />
-                )}
-              </>
-            ) : (
-              <>
-                <View style={s.fill}>
-                  {tab === 'Home' ? (
-                    <Brand />
-                  ) : (
-                    <Text style={s.heading} accessibilityRole="header">
-                      {tab}
-                    </Text>
+                  {editor?.agent && <AgentAvatar agent={editor.agent} size={32} />}
+                  <Text style={[s.heading, s.fill]} numberOfLines={1} accessibilityRole="header">
+                    {editor?.title ?? (group || 'New chat')}
+                  </Text>
+                </>
+              ) : inside ? (
+                <>
+                  <Button
+                    compact
+                    label="Back to agents"
+                    icon="back"
+                    tone="secondary"
+                    onPress={() => selectAgent('')}
+                  />
+                  <AgentAvatar agent={selectedAgent} size={32} />
+                  <Text style={[s.heading, s.fill]} numberOfLines={1} accessibilityRole="header">
+                    {directory.get(agentId)}
+                  </Text>
+                  {settings.some((item) => item.agent?.id === agentId) && (
+                    <Button
+                      compact
+                      icon="settings"
+                      tone="secondary"
+                      label={'Settings for ' + directory.get(agentId)}
+                      onPress={() => editAgent(agentId)}
+                    />
                   )}
-                </View>
-                {tab === 'Home' && (
-                  <View style={[s.row, ui.connection]}>
-                    <View style={[ui.online, !online && ui.offline]} />
-                    <Text style={ui.hint}>{online ? 'Connected' : 'Offline'}</Text>
+                </>
+              ) : (
+                <>
+                  <View style={s.fill}>
+                    {tab === 'Home' ? (
+                      <Brand />
+                    ) : (
+                      <Text style={s.heading} accessibilityRole="header">
+                        {tab}
+                      </Text>
+                    )}
                   </View>
-                )}
+                  {tab === 'Home' && (
+                    <View style={[s.row, ui.connection]}>
+                      <View style={[ui.online, !online && ui.offline]} />
+                      <Text style={ui.hint}>{online ? 'Connected' : 'Offline'}</Text>
+                    </View>
+                  )}
+                  <Button
+                    label="Refresh"
+                    compact
+                    tone="secondary"
+                    icon="refresh"
+                    disabled={busy}
+                    onPress={() =>
+                      run(async () => {
+                        await client.refresh();
+                        renew((n) => n + 1);
+                      })
+                    }
+                  />
+                </>
+              )}
+            </View>
+            {browsing && ask && !editor && (
+              <View style={[s.row, ui.banner]}>
+                <Text style={[s.small, s.fill]} numberOfLines={1}>
+                  {ask.text ? 'Shared text · ' + ask.text : 'Choose where to ask'}
+                </Text>
                 <Button
-                  label="Refresh"
                   compact
+                  icon="close"
+                  label="Cancel Ask Kautuka"
                   tone="secondary"
-                  icon="refresh"
-                  disabled={busy}
-                  onPress={() =>
+                  onPress={cancelAsk}
+                />
+              </View>
+            )}
+            <ScrollView
+              ref={scroll}
+              onScroll={(event) => {
+                if (restore.current !== screen) positions.current[screen] = event.nativeEvent.contentOffset.y;
+              }}
+              scrollEventThrottle={100}
+              onContentSizeChange={() => {
+                if (restore.current !== screen) return;
+                restore.current = '';
+                const y = positions.current[screen] ?? 0;
+                requestAnimationFrame(() => scroll.current?.scrollTo({ y, animated: false }));
+              }}
+              style={s.fill}
+              keyboardDismissMode="on-drag"
+              keyboardShouldPersistTaps="handled"
+              key={screen}
+              contentContainerStyle={[
+                s.section,
+                ui.content,
+                (tab === 'Home' || tab === 'Chats') && !editor && !creating && ui.withFab,
+              ]}
+              refreshControl={
+                <RefreshControl
+                  colors={[c.blue]}
+                  progressBackgroundColor={c.surface}
+                  refreshing={false}
+                  onRefresh={() =>
                     run(async () => {
                       await client.refresh();
                       renew((n) => n + 1);
                     })
                   }
                 />
-              </>
-            )}
-          </View>
-          <ScrollView
-            ref={scroll}
-            onScroll={(event) => {
-              if (restore.current !== screen) positions.current[screen] = event.nativeEvent.contentOffset.y;
-            }}
-            scrollEventThrottle={100}
-            onContentSizeChange={() => {
-              if (restore.current !== screen) return;
-              restore.current = '';
-              const y = positions.current[screen] ?? 0;
-              requestAnimationFrame(() => scroll.current?.scrollTo({ y, animated: false }));
-            }}
-            style={s.fill}
-            keyboardDismissMode="on-drag"
-            keyboardShouldPersistTaps="handled"
-            key={screen}
-            contentContainerStyle={[
-              s.section,
-              ui.content,
-              (tab === 'Home' || tab === 'Chats') && !editor && !creating && ui.withFab,
-            ]}
-            refreshControl={
-              <RefreshControl
-                colors={[c.blue]}
-                progressBackgroundColor={c.surface}
-                refreshing={false}
-                onRefresh={() =>
-                  run(async () => {
-                    await client.refresh();
-                    renew((n) => n + 1);
-                  })
-                }
-              />
-            }
-          >
-            {editor ? (
-              <>
-                <Preference key={editor.id + '-' + editor.agent!.revision} item={editor} {...operations} />
-              </>
-            ) : extras.includes(group) ? (
-              <MoreGroup key={group} name={group} refresh={refresh} {...operations} />
-            ) : group ? (
-              <View style={s.gap}>
-                {settings
-                  .filter((item) => item.group === group)
-                  .map((item) =>
-                    item.agent ? (
-                      <Pressable
-                        key={item.id}
-                        android_ripple={{ color: '#8295B228' }}
-                        style={[s.row, s.item]}
-                        accessibilityRole="button"
-                        accessibilityLabel={'Settings for ' + item.title}
-                        onPress={() => editAgent(item.agent!.id)}
-                      >
-                        <AgentAvatar agent={item.agent} />
-                        <View style={s.fill}>
-                          <Text style={s.strong}>{item.title}</Text>
-                          <Text numberOfLines={1} style={s.small}>
-                            {item.detail}
-                          </Text>
-                        </View>
-                        <Icon name="next" size={18} color={c.muted} />
-                      </Pressable>
-                    ) : (
-                      <Preference key={item.id} item={item} {...operations} />
-                    ),
-                  )}
-              </View>
-            ) : creating && ask ? (
-              <AskPicker
-                key={askAgent}
-                request={ask}
-                agents={agents}
-                sessions={sessions}
-                drafts={drafts}
-                disabled={!online || busy}
-                selected={askAgent}
-                select={setAskAgent}
-                choose={create}
-              />
-            ) : creating ? (
-              <>
-                <Text accessibilityRole="header" style={s.hero}>
-                  Choose an agent
-                </Text>
-                <View>
-                  {agents.map((agent) => (
-                    <Row
-                      key={agent.id}
-                      leading={<AgentAvatar agent={agent} />}
-                      title={agent.name}
-                      disabled={!online || busy}
-                      onPress={() => create(agent.id)}
-                    />
-                  ))}
-                </View>
-              </>
-            ) : (
-              <>
-                {tab === 'Home' && (!!decisions.length || snapshot.inboxAvailable === false) && (
-                  <Pressable
-                    style={[s.row, ui.attention]}
-                    android_ripple={{ color: '#8295B238' }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Review requests"
-                    onPress={() => go('Inbox')}
-                  >
-                    <Icon name="Inbox" />
-                    <View style={s.fill}>
-                      <Text style={s.strong}>
-                        {snapshot.inboxAvailable === false
-                          ? 'Inbox unavailable'
-                          : decisions.length === 1
-                          ? '1 request needs you'
-                          : decisions.length + ' requests need you'}
-                      </Text>
-                      {!!decisions[0] && (
-                        <Text numberOfLines={1} style={s.small}>
-                          {decisions[0].title}
-                        </Text>
-                      )}
-                    </View>
-                    <Icon name="next" size={18} />
-                  </Pressable>
-                )}
-                {tab === 'Chats' && (inside ? totals.has(agentId) : directory.size > 5) && (
-                  <View style={[s.row, ui.search]}>
-                    <Icon name="search" color={c.muted} />
-                    <TextInput
-                      value={search}
-                      onChangeText={setSearch}
-                      placeholder={inside ? 'Search conversations' : 'Search agents'}
-                      accessibilityLabel={inside ? 'Search conversations' : 'Search agents'}
-                      placeholderTextColor={c.muted}
-                      style={[s.fill, s.body, ui.searchBox]}
-                    />
-                    {!!search && (
-                      <Button
-                        compact
-                        icon="close"
-                        tone="secondary"
-                        label="Clear search"
-                        onPress={() => setSearch('')}
-                      />
-                    )}
-                  </View>
-                )}
-                {(tab === 'Home' || tab === 'Chats') && (
-                  <View>
-                    {tab === 'Home' && (
-                      <View style={[s.row, ui.recent]}>
-                        <Text style={[s.heading, s.fill]}>Recent chats</Text>
-                        {sessions.length > visible.length && (
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel="All chats"
-                            hitSlop={10}
-                            onPress={() => go('Chats', true)}
-                          >
-                            <Text style={ui.link}>View all</Text>
-                          </Pressable>
-                        )}
-                      </View>
-                    )}
-                    {(tab === 'Home' || inside ? visible.length === 0 : listed.length === 0) && (
-                      <Text style={[s.small, ui.empty]}>
-                        {query
-                          ? inside
-                            ? 'No matching conversations.'
-                            : 'No matching agents.'
-                          : !online
-                          ? 'Reconnect to load your chats.'
-                          : inside
-                          ? 'No conversations yet.'
-                          : !agents.length
-                          ? 'Set up an agent in Kautuka to start chatting.'
-                          : 'Your conversations will appear here.'}
-                      </Text>
-                    )}
-                    {tab === 'Chats' &&
-                      !inside &&
-                      listed.map(([id, name]) => (
+              }
+            >
+              {editor ? (
+                <>
+                  <Preference key={editor.id + '-' + editor.agent!.revision} item={editor} {...operations} />
+                </>
+              ) : extras.includes(group) ? (
+                <MoreGroup key={group} name={group} refresh={refresh} {...operations} />
+              ) : group ? (
+                <View style={s.gap}>
+                  {settings
+                    .filter((item) => item.group === group)
+                    .map((item) =>
+                      item.agent ? (
                         <Pressable
-                          key={id}
-                          accessibilityRole="button"
-                          accessibilityLabel={name + ' chats'}
+                          key={item.id}
                           android_ripple={{ color: '#8295B228' }}
-                          onPress={() => selectAgent(id)}
-                          style={[s.row, ui.agent]}
+                          style={[s.row, s.item]}
+                          accessibilityRole="button"
+                          accessibilityLabel={'Settings for ' + item.title}
+                          onPress={() => editAgent(item.agent!.id)}
                         >
-                          <AgentAvatar agent={agents.find((a) => a.id === id)} />
-                          <Text numberOfLines={1} style={[s.strong, s.fill]}>
-                            {name}
-                          </Text>
-                          <Text style={ui.hint}>{totals.get(id) ?? 0}</Text>
+                          <AgentAvatar agent={item.agent} />
+                          <View style={s.fill}>
+                            <Text style={s.strong}>{item.title}</Text>
+                            <Text numberOfLines={1} style={s.small}>
+                              {item.detail}
+                            </Text>
+                          </View>
                           <Icon name="next" size={18} color={c.muted} />
                         </Pressable>
-                      ))}
-                    {(tab === 'Home' || inside) &&
-                      visible.map((item) => (
-                        <ChatRow
-                          key={item.id}
-                          grouped={inside}
-                          agent={agents.find((a) => a.id === item.agentId)}
-                          session={item}
-                          draft={drafts[item.id]}
-                          disabled={busy || !online}
-                          onPress={() => open(item)}
-                        />
-                      ))}
-                  </View>
-                )}
-                {tab === 'Inbox' && (
-                  <>
-                    {decisions.length === 0 && (
-                      <View style={ui.caughtUp}>
-                        <View style={ui.emptyIcon}>
-                          <Icon name="Inbox" size={32} />
-                        </View>
-                        <Text style={s.heading}>
-                          {snapshot.inboxAvailable === false || !online
-                            ? 'Inbox unavailable'
-                            : 'All caught up'}
-                        </Text>
-                        <Text style={s.small}>
-                          {snapshot.inboxAvailable === false
-                            ? 'Refresh to check requests.'
-                            : online
-                            ? 'No requests waiting for your review.'
-                            : 'Reconnect to check pending requests.'}
-                        </Text>
-                      </View>
+                      ) : (
+                        <Preference key={item.id} item={item} {...operations} />
+                      ),
                     )}
-                    {decisions.map((item) => (
-                      <Review key={item.kind + ':' + item.id} item={item} {...operations} />
+                </View>
+              ) : creating ? (
+                <>
+                  <Text accessibilityRole="header" style={s.hero}>
+                    Choose an agent
+                  </Text>
+                  <View>
+                    {agents.map((agent) => (
+                      <Row
+                        key={agent.id}
+                        leading={<AgentAvatar agent={agent} />}
+                        title={agent.name}
+                        disabled={!online || busy}
+                        onPress={() => create(agent.id)}
+                      />
                     ))}
-                  </>
-                )}
-                {tab === 'More' && (
-                  <>
-                    <View style={[s.row, ui.account]}>
-                      <Avatar name={user || 'K'} />
+                  </View>
+                </>
+              ) : (
+                <>
+                  {tab === 'Home' && (!!decisions.length || snapshot.inboxAvailable === false) && (
+                    <Pressable
+                      style={[s.row, ui.attention]}
+                      android_ripple={{ color: '#8295B238' }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Review requests"
+                      onPress={() => go('Inbox')}
+                    >
+                      <Icon name="Inbox" />
                       <View style={s.fill}>
-                        <Text style={s.heading}>{user || 'My account'}</Text>
-                        {!!installation && <Text style={s.body}>{installation}</Text>}
-                        <Text style={s.small}>{online ? 'Connected account' : 'Offline'}</Text>
+                        <Text style={s.strong}>
+                          {snapshot.inboxAvailable === false
+                            ? 'Inbox unavailable'
+                            : decisions.length === 1
+                            ? '1 request needs you'
+                            : decisions.length + ' requests need you'}
+                        </Text>
+                        {!!decisions[0] && (
+                          <Text numberOfLines={1} style={s.small}>
+                            {decisions[0].title}
+                          </Text>
+                        )}
                       </View>
+                      <Icon name="next" size={18} />
+                    </Pressable>
+                  )}
+                  {tab === 'Chats' && (inside ? totals.has(agentId) : directory.size > 5) && (
+                    <View style={[s.row, ui.search]}>
+                      <Icon name="search" color={c.muted} />
+                      <TextInput
+                        value={search}
+                        onChangeText={setSearch}
+                        placeholder={inside ? 'Search conversations' : 'Search agents'}
+                        accessibilityLabel={inside ? 'Search conversations' : 'Search agents'}
+                        placeholderTextColor={c.muted}
+                        style={[s.fill, s.body, ui.searchBox]}
+                      />
+                      {!!search && (
+                        <Button
+                          compact
+                          icon="close"
+                          tone="secondary"
+                          label="Clear search"
+                          onPress={() => setSearch('')}
+                        />
+                      )}
                     </View>
-                    <Privacy />
-                    {settings.length > 0 && <Text style={s.heading}>Settings</Text>}
-                    {!!groups.length && (
-                      <View style={ui.settingsList}>
-                        {groups.map((name) => (
+                  )}
+                  {(tab === 'Home' || tab === 'Chats') && (
+                    <View>
+                      {tab === 'Home' && (
+                        <View style={[s.row, ui.recent]}>
+                          <Text style={[s.heading, s.fill]}>Recent chats</Text>
+                          {sessions.length > visible.length && (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel="All chats"
+                              hitSlop={10}
+                              onPress={() => go('Chats', true)}
+                            >
+                              <Text style={ui.link}>View all</Text>
+                            </Pressable>
+                          )}
+                        </View>
+                      )}
+                      {(tab === 'Home' || inside ? visible.length === 0 : listed.length === 0) && (
+                        <Text style={[s.small, ui.empty]}>
+                          {query
+                            ? inside
+                              ? 'No matching conversations.'
+                              : 'No matching agents.'
+                            : !online
+                            ? 'Reconnect to load your chats.'
+                            : inside
+                            ? 'No conversations yet.'
+                            : !agents.length
+                            ? 'Set up an agent in Kautuka to start chatting.'
+                            : 'Your conversations will appear here.'}
+                        </Text>
+                      )}
+                      {tab === 'Chats' &&
+                        !inside &&
+                        listed.map(([id, name]) => (
                           <Pressable
-                            key={name}
+                            key={id}
                             accessibilityRole="button"
-                            accessibilityLabel={name}
-                            android_ripple={{ color: '#8295B229' }}
-                            style={[s.row, ui.category]}
-                            onPress={() => setGroup(name)}
+                            accessibilityLabel={name + ' chats'}
+                            android_ripple={{ color: '#8295B228' }}
+                            onPress={() => selectAgent(id)}
+                            style={[s.row, ui.agent]}
                           >
-                            <Icon
-                              name={
-                                name === 'Agents'
-                                  ? 'agents'
-                                  : name === 'Devices'
-                                  ? 'device'
-                                  : name === 'Connectors'
-                                  ? 'plug'
-                                  : name === 'Models'
-                                  ? 'models'
-                                  : name === 'Workflows'
-                                  ? 'share'
-                                  : name === 'Channels'
-                                  ? 'Chats'
-                                  : name === 'Memory'
-                                  ? 'memory'
-                                  : name === 'Skills'
-                                  ? 'skill'
-                                  : name === 'Members'
-                                  ? 'agents'
-                                  : 'cloud'
-                              }
-                              size={22}
-                            />
-                            <Text style={[s.body, s.fill]}>{name}</Text>
+                            <AgentAvatar agent={agents.find((a) => a.id === id)} />
+                            <Text numberOfLines={1} style={[s.strong, s.fill]}>
+                              {name}
+                            </Text>
+                            <Text style={ui.hint}>{totals.get(id) ?? 0}</Text>
                             <Icon name="next" size={18} color={c.muted} />
                           </Pressable>
                         ))}
-                      </View>
-                    )}
-                    {settings
-                      .filter((item) => !item.group)
-                      .map((item) => (
-                        <Preference key={item.id} item={item} {...operations} />
+                      {(tab === 'Home' || inside) &&
+                        visible.map((item) => (
+                          <ChatRow
+                            key={item.id}
+                            grouped={inside}
+                            agent={agents.find((a) => a.id === item.agentId)}
+                            session={item}
+                            draft={drafts[item.id]}
+                            disabled={busy || !online || (browsing && (!canContinue(item) || !selectedAgent))}
+                            onPress={() => open(item)}
+                          />
+                        ))}
+                    </View>
+                  )}
+                  {tab === 'Inbox' && (
+                    <>
+                      {decisions.length === 0 && (
+                        <View style={ui.caughtUp}>
+                          <View style={ui.emptyIcon}>
+                            <Icon name="Inbox" size={32} />
+                          </View>
+                          <Text style={s.heading}>
+                            {snapshot.inboxAvailable === false || !online
+                              ? 'Inbox unavailable'
+                              : 'All caught up'}
+                          </Text>
+                          <Text style={s.small}>
+                            {snapshot.inboxAvailable === false
+                              ? 'Refresh to check requests.'
+                              : online
+                              ? 'No requests waiting for your review.'
+                              : 'Reconnect to check pending requests.'}
+                          </Text>
+                        </View>
+                      )}
+                      {decisions.map((item) => (
+                        <Review key={item.kind + ':' + item.id} item={item} {...operations} />
                       ))}
-                    <Disconnect {...operations} />
-                  </>
-                )}
-              </>
+                    </>
+                  )}
+                  {tab === 'More' && (
+                    <>
+                      <View style={[s.row, ui.account]}>
+                        <Avatar name={user || 'K'} />
+                        <View style={s.fill}>
+                          <Text style={s.heading}>{user || 'My account'}</Text>
+                          {!!installation && <Text style={s.body}>{installation}</Text>}
+                          <Text style={s.small}>{online ? 'Connected account' : 'Offline'}</Text>
+                        </View>
+                      </View>
+                      <Privacy />
+                      {settings.length > 0 && <Text style={s.heading}>Settings</Text>}
+                      {!!groups.length && (
+                        <View style={ui.settingsList}>
+                          {groups.map((name) => (
+                            <Pressable
+                              key={name}
+                              accessibilityRole="button"
+                              accessibilityLabel={name}
+                              android_ripple={{ color: '#8295B229' }}
+                              style={[s.row, ui.category]}
+                              onPress={() => setGroup(name)}
+                            >
+                              <Icon
+                                name={
+                                  name === 'Agents'
+                                    ? 'agents'
+                                    : name === 'Devices'
+                                    ? 'device'
+                                    : name === 'Connectors'
+                                    ? 'plug'
+                                    : name === 'Models'
+                                    ? 'models'
+                                    : name === 'Workflows'
+                                    ? 'share'
+                                    : name === 'Channels'
+                                    ? 'Chats'
+                                    : name === 'Memory'
+                                    ? 'memory'
+                                    : name === 'Skills'
+                                    ? 'skill'
+                                    : name === 'Members'
+                                    ? 'agents'
+                                    : 'cloud'
+                                }
+                                size={22}
+                              />
+                              <Text style={[s.body, s.fill]}>{name}</Text>
+                              <Icon name="next" size={18} color={c.muted} />
+                            </Pressable>
+                          ))}
+                        </View>
+                      )}
+                      {settings
+                        .filter((item) => !item.group)
+                        .map((item) => (
+                          <Preference key={item.id} item={item} {...operations} />
+                        ))}
+                      <Disconnect {...operations} />
+                    </>
+                  )}
+                </>
+              )}
+            </ScrollView>
+            {!editor && !creating && !keyboard && (tab === 'Home' || (inside && selectedAgent)) && (
+              <View style={ui.fab}>{newChat}</View>
             )}
-          </ScrollView>
-          {!editor && !creating && !keyboard && (tab === 'Home' || (inside && selectedAgent)) && (
-            <View style={ui.fab}>{newChat}</View>
-          )}
-        </Animated.View>
-      )}
-      {!(reading && keyboard) && (
-        <View style={ui.nav} accessibilityRole="tablist">
-          {tabs.map((name) => {
-            const selected = name === (reading ? 'Chats' : tab);
-            const color = selected ? c.blue : c.muted;
-            return (
-              <Pressable
-                android_ripple={{ color: '#8295B22B', borderless: false }}
-                accessibilityRole="tab"
-                accessibilityState={{ selected }}
-                accessibilityLabel={name}
-                onPress={() => go(name)}
-                key={name}
-                style={({ pressed }) => [ui.tab, pressed && s.pressed]}
-              >
-                <View style={[ui.pill, selected && ui.highlight]}>
-                  <Icon name={name} color={color} />
-                  {name === 'Inbox' && decisions.length > 0 && <View style={ui.badge} />}
-                </View>
-                <Text style={[ui.label, { color }]}>{name}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+          </Animated.View>
+        )}
+        {!(reading && keyboard) && (
+          <View style={ui.nav} accessibilityRole="tablist">
+            {tabs.map((name) => {
+              const selected = name === (reading ? 'Chats' : tab);
+              const color = selected ? c.blue : c.muted;
+              return (
+                <Pressable
+                  android_ripple={{ color: '#8295B22B', borderless: false }}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={name}
+                  onPress={() => go(name)}
+                  key={name}
+                  style={({ pressed }) => [ui.tab, pressed && s.pressed]}
+                >
+                  <View style={[ui.pill, selected && ui.highlight]}>
+                    <Icon name={name} color={color} />
+                    {name === 'Inbox' && decisions.length > 0 && <View style={ui.badge} />}
+                  </View>
+                  <Text style={[ui.label, { color }]}>{name}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+      </View>
+      {dialog && ask && (
+        <AskPicker
+          request={ask}
+          agents={agents}
+          sessions={sessions}
+          disabled={!online || busy}
+          choose={create}
+          browse={browseChats}
+          cancel={cancelAsk}
+        />
       )}
     </>
   );

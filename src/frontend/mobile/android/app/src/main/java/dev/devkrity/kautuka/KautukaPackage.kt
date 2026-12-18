@@ -236,9 +236,10 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
     }
 
     // Stored with the pairing, so disconnect clears the preference as well.
-    @ReactMethod fun rememberAsk(pairing: String, agent: String, session: String) {
+    @ReactMethod fun rememberAsk(pairing: String?, agent: String, session: String) {
         synchronized(state) {
-            if (state.getString("id", null) == pairing) {
+            val current = state.getString("id", null) ?: return
+            if (pairing == null || current == pairing) {
                 state.edit().putString("askAgent", agent).putString("askSession", session).apply()
             }
         }

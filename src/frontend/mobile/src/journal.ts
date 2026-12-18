@@ -12,6 +12,21 @@ import { enc, narad, native, request } from './gateway';
 setNaradClientDebugEnabled(false);
 
 export function watch(path: string, consume: (event: unknown) => void, ended: () => void) {
+  // Gateway sends a heartbeat every 15 seconds. A suspended or half-open
+  // connection can otherwise look live forever, even after a network change.
+  const silence = 45000;
+  let lastActivity = Date.now();
+  let timer = setTimeout(check, silence);
+  function check() {
+    const remaining = silence - (Date.now() - lastActivity);
+    if (!active) return;
+    if (remaining > 0) {
+      timer = setTimeout(check, Math.min(remaining, silence));
+      return;
+    }
+    stop();
+    ended();
+  }
   let active = true;
   let streamId: string | undefined;
   const subscription = DeviceEventEmitter.addListener(
@@ -19,7 +34,10 @@ export function watch(path: string, consume: (event: unknown) => void, ended: ()
     (frame: { streamId: string; data: string }) => {
       if (!active || !streamId || frame.streamId !== streamId) return;
       try {
-        consume(JSON.parse(frame.data));
+        const event = JSON.parse(frame.data);
+        lastActivity = Date.now();
+        if (event?.type === 'server.error') throw new Error('Stream interrupted');
+        if (event?.type !== 'server.heartbeat') consume(event);
       } catch {
         stop();
         ended();
@@ -28,6 +46,7 @@ export function watch(path: string, consume: (event: unknown) => void, ended: ()
   );
   function stop() {
     active = false;
+    clearTimeout(timer);
     subscription.remove();
     if (streamId) native.stop(streamId);
     streamId = undefined;
@@ -76,6 +95,9 @@ export class Journal {
 
   private apply(event: unknown) {
     const before = this.cursor;
+    // Live delivery can overtake an in-flight recovery page.
+    const sequence = (event as { sessionSequence?: number }).sessionSequence;
+    if (sequence !== undefined && sequence <= before) return;
     const result = this.reducer.apply(event);
     if (result.gap || result.resyncRequired || result.error) throw new Error('Session requires recovery');
     const frame = event as {
@@ -164,16 +186,23 @@ export class Journal {
     return rows;
   }
 
-  async catchUp() {
+  private replay?: Promise<void>;
+  catchUp() {
+    this.replay ??= this.readPages().finally(() => {
+      this.replay = undefined;
+    });
+    return this.replay;
+  }
+  private async readPages() {
     let cursor = this.cursor;
     while (true) {
       const page: { events: unknown[]; nextSessionSequence: number | null } = await request(
-        this.base + '/events?' + this.agent + '&limit=100&afterSessionSequence=' + cursor,
+        this.base + '/events?' + this.agent + '&limit=500&afterSessionSequence=' + cursor,
       );
       for (const event of page.events) this.apply(event);
       if (page.nextSessionSequence == null) return;
       if (page.nextSessionSequence <= cursor) throw new Error('Invalid history cursor');
-      cursor = page.nextSessionSequence;
+      cursor = Math.max(this.cursor, page.nextSessionSequence);
     }
   }
 
@@ -205,7 +234,11 @@ export class Journal {
           this.retries = 0;
           // Reduce every delta in order, but project at most once per screen frame.
           // Lifecycle and redaction records must take effect immediately.
-          if ((event as { type: string }).type === 'message.text.delta') {
+          const type = (event as { type: string }).type;
+          // Reasoning never appears in the UI. Keep its sequence without
+          // rebuilding every displayed message on each private token.
+          if (type === 'reasoning.delta') return;
+          if (type === 'message.text.delta') {
             if (this.paint === undefined)
               this.paint = requestAnimationFrame(() => {
                 this.paint = undefined;

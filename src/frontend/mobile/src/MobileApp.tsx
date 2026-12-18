@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { MobileClient } from './client';
-import { useDesign, themed } from './design';
+import { Brand, useDesign, themed } from './design';
 import { Pairing } from './Pairing';
 import { Workspace } from './Workspace';
 
@@ -44,7 +44,7 @@ export function MobileApp({ client }: { client: MobileClient }) {
   useEffect(() => {
     void run(() => client.refresh());
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && ['online', 'offline', 'connecting'].includes(client.getSnapshot().status)) {
+      if (state === 'active' && ['offline', 'connecting'].includes(client.getSnapshot().status)) {
         void run(() => client.refresh());
       }
     });
@@ -52,9 +52,8 @@ export function MobileApp({ client }: { client: MobileClient }) {
   }, [client, run]);
 
   const { status, notice, installation, user } = snapshot;
-  const pairing =
-    ['unpaired', 'pairing', 'revoked', 'confirm'].includes(status) ||
-    (status === 'connecting' && !installation && !user);
+  const pairing = ['unpaired', 'pairing', 'revoked', 'confirm'].includes(status);
+  const restoring = status === 'connecting' && !installation && !user;
   const operations = { client, snapshot, busy, run };
   return (
     <KeyboardAvoidingView style={s.fill} behavior="padding">
@@ -66,8 +65,18 @@ export function MobileApp({ client }: { client: MobileClient }) {
               {notice || 'Couldn’t finish that action. Check the connection and refresh before trying again.'}
             </Text>
           )}
-          {busy && <ActivityIndicator color={c.blue} style={styles.progress} accessibilityLabel="Working" />}
-          {pairing ? (
+          {busy && !restoring && (
+            <ActivityIndicator color={c.blue} style={styles.progress} accessibilityLabel="Working" />
+          )}
+          {restoring ? (
+            <View style={[s.fill, styles.reconnecting]}>
+              <Brand />
+              <ActivityIndicator color={c.blue} />
+              <Text accessibilityLiveRegion="polite" style={s.body}>
+                Reconnecting…
+              </Text>
+            </View>
+          ) : pairing ? (
             <Pairing {...operations} />
           ) : (
             <Workspace {...operations} key={JSON.stringify([installation, user])} />
@@ -80,6 +89,7 @@ export function MobileApp({ client }: { client: MobileClient }) {
 
 const useStyles = themed((c) =>
   StyleSheet.create({
+    reconnecting: { justifyContent: 'center', alignItems: 'center', gap: 18 },
     notice: {
       color: c.ink,
       backgroundColor: c.notice,

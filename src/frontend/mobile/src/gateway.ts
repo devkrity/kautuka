@@ -8,6 +8,7 @@ export type Wire = {
   notifyEvent(kind: string): void;
   request(method: string, path: string, body: string): Promise<{ status: number; body: string }>;
   restore(): Promise<boolean>;
+  rememberAsk(pairing: string | null, agent: string, session: string): void;
   pendingCode(): Promise<string | null>;
   pair(link: string): Promise<string>;
   disconnect(): Promise<void>;

@@ -32,7 +32,7 @@ const empty = (status: Snapshot['status']): Snapshot => ({
 });
 
 export function mobileClient(): MobileClient {
-  let state = empty('unpaired');
+  let state = empty('connecting');
   let account: Account | undefined;
   let journal: Journal | undefined;
   const sent = new Map<string, { session: string; time: string; text: string }>();
@@ -106,6 +106,7 @@ export function mobileClient(): MobileClient {
   };
   function pause() {
     clearTimeout(poll);
+    clearTimeout(echoTimer);
     clearTimeout(queueTimer);
     pollVersion++;
     clearTimeout(scheduled);
@@ -159,6 +160,7 @@ export function mobileClient(): MobileClient {
   }
   let poll: ReturnType<typeof setTimeout> | undefined;
   let pollVersion = 0;
+  let echoTimer: ReturnType<typeof setTimeout> | undefined;
   let queueTimer: ReturnType<typeof setTimeout> | undefined;
   async function queue(stream: Journal) {
     const version = ++pollVersion;
@@ -246,6 +248,19 @@ export function mobileClient(): MobileClient {
       },
     );
   }
+  async function repair(stream: Journal) {
+    if (stream !== journal || (!foreground && !monitoring)) return;
+    try {
+      await stream.catchUp();
+      if (stream === journal) publish(stream);
+    } catch (error) {
+      if (stream !== journal) return;
+      if (error instanceof ApiError && error.status === 401) return unavailable(error);
+      // Let the persistent endpoint backfill from the last applied event.
+      stream.stop();
+      follow(stream);
+    }
+  }
   async function sync(full: boolean) {
     if (!account) return;
     if (syncing) {
@@ -280,6 +295,7 @@ export function mobileClient(): MobileClient {
           : Promise.resolve(settings),
       ]);
       if (generation !== epoch) return;
+      const previousRoot = state.sessions.find((item) => item.id === state.activeSessionId)?.activeRootRunId;
       knownAgents = agents;
       settings = options;
       // Retain identity for unchanged approvals, so a response to an old revision cannot win.
@@ -317,6 +333,11 @@ export function mobileClient(): MobileClient {
           follow(active);
           publish(active);
         } else if (full) queueChanged(active);
+        const currentRoot = sessions.find((item) => item.id === active.session.id)?.activeRootRunId;
+        // Check only the missing tail on resume, explicit refresh or a
+        // directory transition that arrived before its terminal event.
+        if (full || (previousRoot && previousRoot !== currentRoot && !active.ended.has(previousRoot)))
+          void repair(active);
         if (full) {
           const attachments = await loadFiles(active.session.id).catch(missing('files', []));
           if (generation === epoch && active === journal) emit({ attachments });
@@ -510,7 +531,14 @@ export function mobileClient(): MobileClient {
         } else {
           monitoring = false;
           native.background?.(false);
-          schedule(1500);
+          // Resume the selected chat before loading the rest of the workspace.
+          // A stopped stream backfills on attachment. A surviving stream may
+          // have missed delivery while Android suspended JS.
+          if (state.status === 'online' && journal) {
+            if (!journal.streaming) follow(journal);
+            else void repair(journal);
+          }
+          if (state.status === 'online') schedule(0);
         }
       });
       const background = DeviceEventEmitter.addListener('KautukaBackground', () => {
@@ -532,6 +560,7 @@ export function mobileClient(): MobileClient {
       if (state.status === 'confirm' || state.status === 'pairing') return;
       try {
         if (!account) {
+          if (state.status === 'offline') emit({ status: 'connecting', notice: undefined });
           const code = await native.pendingCode();
           if (code && (await native.restore())) {
             emit({ status: 'confirm', pairingCode: code });
@@ -581,6 +610,7 @@ export function mobileClient(): MobileClient {
       retry = undefined;
     },
     async send(message) {
+      const owner = account;
       const session = current();
       const assetIds = (state.queuedFiles ?? []).map((item) => item.id);
       const id = await requestId('send', JSON.stringify([session.id, message, assetIds]));
@@ -598,8 +628,22 @@ export function mobileClient(): MobileClient {
           sent.set(turn, { session: session.id, time, text: message });
       });
       retry = undefined;
+      if (owner === account && state.activeSessionId === session.id)
+        native.rememberAsk(null, session.agentId, session.id);
       emit({ queuedFiles: [], notice: undefined, outgoing: outgoing(session.id, state.messages) });
       if (journal) void queue(journal);
+      const stream = journal;
+      if (stream && sent.has(turn)) {
+        clearTimeout(echoTimer);
+        echoTimer = setTimeout(() => {
+          if (sent.has(turn) && journal === stream && (foreground || monitoring)) {
+            // A POST reached Gateway but the live user event never did.
+            // Reattach from our cursor, without retrying the command.
+            stream.stop();
+            follow(stream);
+          }
+        }, 3000);
+      }
     },
     async removeQueued(target) {
       const session = current();

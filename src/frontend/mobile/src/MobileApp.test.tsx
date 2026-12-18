@@ -111,11 +111,9 @@ it('keeps shared text local until the user chooses an agent and sends', async ()
   await act(async () =>
     update({ status: 'online', agents: [{ id: session.agentId, name: 'Planner' }], sessions: [session] }),
   );
-  expect(visibleText()).toContain('Ask Kautuka');
+  expect(visibleText()).toContain('Choose agent and chat');
   expect(client.create).not.toHaveBeenCalled();
-  await tap('Planner');
-  expect(client.create).not.toHaveBeenCalled();
-  await tap('New chat');
+  await tap('New chat with Planner');
   expect(NativeModules.Kautuka.rememberAsk).toHaveBeenCalledWith('phone', 'a', '1');
   expect(field('Message').value).toBe('Review this draft');
   expect(client.send).not.toHaveBeenCalled();
@@ -133,10 +131,10 @@ it('offers the last Ask destination first, preserving an unsent draft and its ac
   await act(async () => {
     DeviceEventEmitter.emit('KautukaAsk', null);
   });
-  expect(visibleText()).toContain('Last used');
-  expect(visibleText().indexOf('Planner · Trip')).toBeLessThan(visibleText().indexOf('Choose an agent'));
+  expect(visibleText()).toContain('Continue with Planner');
+  expect(visibleText()).toContain('Trip · My Slack DM');
   expect(phone.rememberAsk).not.toHaveBeenCalled();
-  await tap('Planner · Trip');
+  await tap('Continue with Planner');
   expect(field('Message').value).toBe('My notes\n\nFrom Chrome');
   expect(client.open).toHaveBeenCalledTimes(1);
   expect(client.create).not.toHaveBeenCalled();
@@ -152,11 +150,12 @@ it('hides stale Ask choices and lets a user select another existing chat', async
       sessions: [session, { ...session, id: 'old', title: 'Archived', resumable: false }],
     }),
   );
-  expect(visibleText()).not.toContain('Last used');
-  await tap('Planner');
-  expect(visibleText()).not.toContain('Archived');
+  expect(visibleText()).not.toContain('Continue with Planner');
+  await tap('Choose another agent or chat');
+  await tap('Planner chats');
+  expect(field('Open Archived').disabled).toBe(true);
   await tap('Back to agents');
-  await tap('Planner');
+  await tap('Planner chats');
   await tap('Open Trip');
   expect(phone.rememberAsk).toHaveBeenCalledWith('phone', 'a', '1');
   expect(client.open).toHaveBeenCalledWith(session);
@@ -164,6 +163,26 @@ it('hides stale Ask choices and lets a user select another existing chat', async
   expect(client.send).not.toHaveBeenCalled();
 });
 
+it('routes shared text through Chats without attaching it after cancellation', async () => {
+  const phone = NativeModules.Kautuka;
+  phone.takeAsk = jest.fn().mockResolvedValueOnce({ pairing: 'phone', text: 'Private draft' });
+  await act(async () =>
+    update({ status: 'online', agents: [{ id: 'a', name: 'Planner' }], sessions: [session] }),
+  );
+  await tap('Choose another agent or chat');
+  await tap('Planner chats');
+  await tap('Cancel Ask Kautuka');
+  await tap('Open Trip');
+  expect(field('Message').value).toBe('');
+  expect(phone.rememberAsk).not.toHaveBeenCalled();
+});
+it('shows a reconnecting screen without invitation controls while restoring', () => {
+  show({ status: 'connecting' });
+  expect(visibleText()).toContain('Reconnecting…');
+  expect(tree.root.findAllByProps({ accessibilityLabel: 'Scan QR code' })).toHaveLength(0);
+  show({ status: 'unpaired' });
+  expect(field('Scan QR code')).toBeDefined();
+});
 it('follows appearance changes and stores the chosen phone theme', async () => {
   const appearance = jest.mocked(useColorScheme).mockReturnValue('light');
   const phone = NativeModules.Kautuka;

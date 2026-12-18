@@ -11,6 +11,7 @@ jest.mock('./gateway', () => {
     restore: jest.fn(),
     upload: jest.fn(),
     pendingCode: jest.fn(),
+    rememberAsk: jest.fn(),
     watch: jest.fn(),
     stop: jest.fn(),
     request: jest.fn(),
@@ -112,7 +113,7 @@ beforeEach(() => {
     '/api/settings/models': response({
       models: [{ id: 'model', providerId: 'provider', modelName: 'Model' }],
     }),
-    '/api/narad/v1/sessions/session-1/events?agentId=helper&limit=100&afterSessionSequence=0': response({
+    '/api/narad/v1/sessions/session-1/events?agentId=helper&limit=500&afterSessionSequence=0': response({
       events: [authority(1)],
       nextSessionSequence: null,
     }),
@@ -235,6 +236,8 @@ it('keeps a healthy live chat idle and resumes a dropped stream from its last ap
     );
     await client.open(client.getSnapshot().sessions[0]!);
     const streams = () => wire.watch.mock.calls.filter(([path]) => path.includes('/stream?'));
+    overrides['/api/narad/v1/sessions/session-1/events?agentId=helper&limit=500&afterSessionSequence=2'] =
+      response({ events: [], nextSessionSequence: null });
     wire.request.mockClear();
     await jest.advanceTimersByTimeAsync(20000);
     expect(wire.request).not.toHaveBeenCalled();
@@ -254,6 +257,69 @@ it('keeps a healthy live chat idle and resumes a dropped stream from its last ap
   }
 });
 
+it('reconnects a silent live socket but keeps a heartbeating one without polling history', async () => {
+  jest.useFakeTimers();
+  try {
+    await client.refresh();
+    await client.open(client.getSnapshot().sessions[0]!);
+    const streams = () => wire.watch.mock.calls.filter(([path]) => path.includes('/stream?'));
+    const first = streams()[0]!;
+    wire.request.mockClear();
+    for (let n = 0; n < 4; n++) {
+      await jest.advanceTimersByTimeAsync(15000);
+      DeviceEventEmitter.emit('KautukaEvent', {
+        streamId: first[1],
+        data: JSON.stringify({ type: 'server.heartbeat' }),
+      });
+    }
+    expect(streams()).toHaveLength(1);
+    expect(wire.request.mock.calls.some(([, path]) => path.includes('/events?'))).toBe(false);
+    await jest.advanceTimersByTimeAsync(45500);
+    expect(streams()).toHaveLength(2);
+    expect(streams()[1]![0]).toContain('afterSessionSequence=1');
+  } finally {
+    unsubscribe();
+    jest.useRealTimers();
+  }
+});
+it('checks the missing tail immediately on foreground without loading settings or waiting on the inbox', async () => {
+  unsubscribe();
+  const listener = jest.spyOn(AppState, 'addEventListener');
+  wire.privacySettings.mockResolvedValue({ alerts: true });
+  unsubscribe = client.subscribe(() => {});
+  const change = listener.mock.calls[0]![1] as (value: string) => void;
+  await client.refresh();
+  await client.open(client.getSnapshot().sessions[0]!);
+  change('background');
+  await Promise.resolve();
+  const path = '/api/narad/v1/sessions/session-1/events?agentId=helper&limit=500&afterSessionSequence=1';
+  overrides[path] = response({ events: [authority(2)], nextSessionSequence: null });
+  wire.request.mockClear();
+  change('active');
+  expect(wire.request.mock.calls[0]![1]).toBe(path);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(client.getSnapshot().messages.at(-1)?.text).toBe('Message 2');
+  expect(wire.request.mock.calls.some(([, p]) => p.startsWith('/api/settings/'))).toBe(false);
+});
+it('recovers just missing events on refresh and ignores overlapping live delivery', async () => {
+  await client.refresh();
+  await client.open(client.getSnapshot().sessions[0]!);
+  const stream = wire.watch.mock.calls.find(([path]) => path.includes('/stream?'))!;
+  const path = '/api/narad/v1/sessions/session-1/events?agentId=helper&limit=500&afterSessionSequence=1';
+  overrides[path] = response({ events: [authority(2), authority(3)], nextSessionSequence: null });
+  await client.refresh();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(client.getSnapshot().messages.map((m) => m.text)).toEqual(['Message 1', 'Message 2', 'Message 3']);
+  for (const n of [2, 3, 4])
+    DeviceEventEmitter.emit('KautukaEvent', { streamId: stream[1], data: JSON.stringify(authority(n)) });
+  expect(client.getSnapshot().messages.map((m) => m.text)).toEqual([
+    'Message 1',
+    'Message 2',
+    'Message 3',
+    'Message 4',
+  ]);
+  expect(wire.watch.mock.calls.filter(([p]) => p.includes('/stream?'))).toHaveLength(1);
+});
 it('paints ordered partial Narad text before the response finishes', async () => {
   jest.useFakeTimers();
   try {
@@ -349,6 +415,23 @@ it('clears stale directory and unfinished bubble state for the completed root on
   expect(client.getSnapshot().sessions[0]?.activeRootRunId).toBe('next');
 });
 
+it('reattaches after a missing echo without repeating the prompt', async () => {
+  jest.useFakeTimers();
+  try {
+    await client.refresh();
+    await client.open(client.getSnapshot().sessions[0]!);
+    await client.send('One request');
+    await jest.advanceTimersByTimeAsync(3100);
+    expect(wire.watch.mock.calls.filter(([path]) => path.includes('/stream?'))).toHaveLength(2);
+    expect(
+      wire.request.mock.calls.filter(([method, path]) => method === 'POST' && path.endsWith('/messages')),
+    ).toHaveLength(1);
+    expect(wire.rememberAsk).toHaveBeenCalledWith(null, record.agentId, record.id);
+  } finally {
+    unsubscribe();
+    jest.useRealTimers();
+  }
+});
 it('keeps a sent prompt until the matching journal echo even with repeated text', async () => {
   await client.refresh();
   await client.open(client.getSnapshot().sessions[0]!);
@@ -399,6 +482,18 @@ it('keeps chat usable when network requests cannot be loaded without claiming th
   expect(client.getSnapshot().inboxAvailable).toBe(false);
   expect(client.getSnapshot().status).toBe('online');
   expect(client.getSnapshot().sessions).toHaveLength(1);
+});
+
+it('waits for saved pairing restoration before offering setup', async () => {
+  expect(client.getSnapshot().status).toBe('connecting');
+  wire.restore.mockRejectedValueOnce(new Error('Network unavailable'));
+  await client.refresh();
+  expect(client.getSnapshot().status).toBe('offline');
+  wire.restore.mockResolvedValueOnce(false);
+  const retry = client.refresh();
+  expect(client.getSnapshot().status).toBe('connecting');
+  await retry;
+  expect(client.getSnapshot().status).toBe('unpaired');
 });
 
 it('requires manual disconnect before replacing a paused or revoked identity', async () => {

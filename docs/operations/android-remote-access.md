@@ -32,9 +32,9 @@ In **Skills**, tap an installed skill to review its permissions. Enable the agen
 
 Pair the phone first. Long-press the Kautuka launcher icon and choose **Ask Kautuka**. In apps that offer text selection or sharing, select some text and look for **Ask Kautuka** in the selection menu or the Android share sheet.
 
-After unlocking Kautuka, look for the agent picker and a preview of the selected text. The selection in the original app stays unchanged. You can share up to 16,000 characters at once.
+After unlocking Kautuka, **Choose agent and chat** lets you continue the named conversation, start a new chat with that agent or choose another agent or chat through **Chats**. The shortcut remembers the last destination you picked with Ask Kautuka or sent a message to on this phone. Until then it offers the first available recent chat. Browsing alone leaves the shortcut unchanged.
 
-Choose an agent, then select an existing conversation or **New chat**. After you open a destination through Ask Kautuka, the next invocation offers that agent and conversation together under **Last used**. Tap it to return directly. Browsing other conversations in **Chats** leaves this choice unchanged.
+When choosing another destination, check the shared text banner above the agent list. Tap its close icon or switch tabs to discard the pending share. The selection in the original app stays unchanged. You can share up to 16,000 characters at once.
 
 The phone saves only the agent and conversation identifiers with the pairing. Unavailable conversations are hidden. Disconnecting the phone clears the preference. Shared text is appended to any unsent draft and stays on the phone until you tap **Send**. Check where replies go before sending. The usual account, phone lock and channel mirroring rules apply.
 
@@ -42,7 +42,9 @@ On phones that offer Kautuka under **Settings → Apps → Default apps → Digi
 
 ## How chat stays current
 
-The phone replays the selected chat once and follows its live Narad stream. A dropped stream resumes after the last accepted event. Changes in the workspace trigger updates to the chat list and the open queue. The phone also checks Inbox decisions every 30 seconds while idle in the foreground. These include device and network approvals outside the chat stream. Pull down to refresh settings after editing them elsewhere.
+While the phone checks for a saved connection, it shows **Reconnecting…**. Wait for that check to finish before starting a new pairing.
+
+The phone replays the selected chat and follows its live Narad event stream. A dropped stream resumes after the last accepted event. If no events or heartbeats arrive for 45 seconds, the phone reconnects. Returning to the app checks for missed events in the open chat without resending your message. Changes in the workspace trigger updates to the chat list and the open queue. The phone also checks Inbox decisions every 30 seconds while idle in the foreground. These include device and network approvals outside the chat stream. Pull down to refresh settings after editing them elsewhere.
 
 ## Everyday settings on Android
 
