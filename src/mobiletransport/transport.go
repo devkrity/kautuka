@@ -208,6 +208,60 @@ func (t *Transport) Request(method, route, contentType string, body []byte) (*Re
 }
 func (r *Request) Cancel() { r.cancel() }
 
+// UploadSource supplies at most one 32 KiB block at a time. An empty block
+// means EOF. A provider error must abort before the closing multipart boundary.
+type UploadSource interface {
+	NextBlock() ([]byte, error)
+}
+
+type uploadReader struct {
+	ctx       context.Context
+	source    UploadSource
+	remaining int
+	block     []byte
+}
+
+func (u *uploadReader) Read(p []byte) (int, error) {
+	if err := u.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if len(u.block) == 0 {
+		block, err := u.source.NextBlock()
+		if err != nil || len(block) > 32*1024 || len(block) > u.remaining {
+			return 0, errors.New("unreadable or oversized attachment")
+		}
+		if len(block) == 0 {
+			return 0, io.EOF
+		}
+		u.remaining -= len(block)
+		u.block = bytes.Clone(block)
+	}
+	n := copy(p, u.block)
+	u.block = u.block[n:]
+	return n, nil
+}
+
+// Upload is deliberately non-replayable. A lost response must never cause
+// net/http to resubmit a partially consumed document provider stream.
+func (t *Transport) Upload(route, contentType, prefix, suffix string, source UploadSource) (*Request, error) {
+	if source == nil || len(prefix)+len(suffix) > 8192 || !strings.HasPrefix(route, "/api/sessions/") ||
+		!strings.HasSuffix(route, "/assets") || !strings.HasPrefix(contentType, "multipart/form-data; boundary=") {
+		return nil, errors.New("invalid upload")
+	}
+	r, err := t.Request("POST", route, contentType, nil)
+	if err != nil {
+		return nil, err
+	}
+	reader := &uploadReader{ctx: r.req.Context(), source: source, remaining: (32 << 20) - len(prefix) - len(suffix)}
+	r.req.Body = io.NopCloser(io.MultiReader(strings.NewReader(prefix), reader, strings.NewReader(suffix)))
+	r.req.GetBody = nil
+	r.req.ContentLength = -1
+	return r, nil
+}
+
 type Sink interface {
 	Headers(status int, contentType string)
 	Chunk(data []byte) error

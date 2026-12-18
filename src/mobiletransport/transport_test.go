@@ -19,6 +19,65 @@ import (
 
 type testSigner struct{ key *ecdsa.PrivateKey }
 
+type blocks func() ([]byte, error)
+
+func (b blocks) NextBlock() ([]byte, error) { return b() }
+
+func TestUploadStreamsAndHonoursCancellation(t *testing.T) {
+	tr := &Transport{ctx: context.Background()}
+	source := blocks(func() ([]byte, error) { return []byte("data"), nil })
+	makeRequest := func(source UploadSource) *Request {
+		r, err := tr.Upload("/api/sessions/test/assets", "multipart/form-data; boundary=x", "header", "footer", source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(r.Cancel)
+		if r.req.GetBody != nil || r.req.ContentLength != -1 {
+			t.Fatal("upload must not be buffered or retried")
+		}
+		return r
+	}
+	calls := 0
+	r := makeRequest(blocks(func() ([]byte, error) {
+		calls++
+		if calls == 3 {
+			return nil, nil
+		}
+		return source()
+	}))
+	if calls != 0 {
+		t.Fatal("eager provider read")
+	}
+	b, err := io.ReadAll(r.req.Body)
+	if err != nil || string(b) != "headerdatadatafooter" {
+		t.Fatal("incorrect multipart content")
+	}
+	r = makeRequest(source)
+	r.Cancel()
+	if _, err := io.Copy(io.Discard, r.req.Body); err == nil {
+		t.Fatal("continued cancelled upload")
+	}
+	for _, bad := range []blocks{
+		func() ([]byte, error) { return nil, io.ErrUnexpectedEOF },
+		func() ([]byte, error) { return make([]byte, 32769), nil },
+	} {
+		got, err := io.ReadAll(makeRequest(bad).req.Body)
+		if err == nil || string(got) != "header" {
+			t.Fatal("failed upload was completed")
+		}
+	}
+	u := &uploadReader{ctx: context.Background(), source: source, remaining: 4}
+	var part [2]byte
+	for _, want := range []string{"da", "ta"} {
+		if n, err := u.Read(part[:]); err != nil || n != 2 || string(part[:]) != want {
+			t.Fatal("short read lost data")
+		}
+	}
+	if _, err := u.Read(part[:]); err == nil || err == io.EOF {
+		t.Fatal("size limit was not enforced")
+	}
+}
+
 func (k testSigner) SignDigest(b []byte) ([]byte, error) {
 	return ecdsa.SignASN1(rand.Reader, k.key, b)
 }
@@ -51,6 +110,21 @@ func TestMutualTLSAndCancellation(t *testing.T) {
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if string(r.TLS.PeerCertificates[0].Raw) != string(device) || r.TLS.Version != tls.VersionTLS13 || r.Host != "kautuka.internal" {
 			t.Error("wrong identity")
+		}
+		if r.Method == "POST" {
+			doc, _, err := r.FormFile("file")
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(400)
+				return
+			}
+			defer doc.Close()
+			n, err := io.Copy(io.Discard, doc)
+			if err != nil || n != 4<<20 || r.ContentLength != -1 {
+				t.Errorf("unexpected upload size %d (declared %d), error %v", n, r.ContentLength, err)
+			}
+			w.WriteHeader(201)
+			return
 		}
 		w.Write([]byte("data: "))
 		w.(http.Flusher).Flush()
@@ -87,6 +161,25 @@ func TestMutualTLSAndCancellation(t *testing.T) {
 		}
 		if !correct && err == nil {
 			t.Fatal("accepted another installation")
+		}
+		if correct {
+			left := 128
+			data := bytes.Repeat([]byte{0x91}, 32768)
+			upload, err := client.Upload("/api/sessions/one/assets", "multipart/form-data; boundary=x",
+				"--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.bin\"\r\n\r\n", "\r\n--x--\r\n",
+				blocks(func() ([]byte, error) {
+					if left == 0 {
+						return nil, nil
+					}
+					left--
+					return data, nil
+				}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := upload.Run(&result); err != nil || result.status != 201 {
+				t.Fatal("streaming upload failed", err, result.status)
+			}
 		}
 		request, _ = client.Request("GET", "/api/auth/me", "", nil)
 		request.Cancel()

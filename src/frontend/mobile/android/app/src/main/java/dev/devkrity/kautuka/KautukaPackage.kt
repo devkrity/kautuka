@@ -13,6 +13,7 @@ import com.facebook.react.uimanager.ViewManager
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.RandomAccessFile
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
@@ -32,7 +33,7 @@ class KautukaPackage : ReactPackage {
 private const val alias = "kautuka-phone-v1"
 private const val maxBody = 32 * 1024 * 1024
 private const val picker = 4128
-private data class FileRequest(val promise: Promise, val path: String, val upload: Boolean)
+private data class FileRequest(val promise: Promise, val path: String, val upload: Boolean, val node: Transport?)
 
 private class KautukaModule(private val app: ReactApplicationContext) : ReactContextBaseJavaModule(app) {
     override fun getName() = "Kautuka"
@@ -176,13 +177,16 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
 
     private fun perform(node: Transport, method: String, path: String, body: ByteArray,
                         type: String = "application/json"): Pair<Int, ByteArray> {
+        return collect(node.request(method, path, type, body))
+    }
+
+    private fun collect(req: Request, limit: Int = maxBody): Pair<Int, ByteArray> {
         var status = 0
         val output = ByteArrayOutputStream()
-        val req = node.request(method, path, type, body)
         req.run(object : Sink {
             override fun headers(code: Long, contentType: String) { status = code.toInt() }
             override fun chunk(data: ByteArray) {
-                check(output.size() + data.size <= maxBody)
+                check(output.size() + data.size <= limit)
                 output.write(data)
             }
         })
@@ -247,8 +251,35 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
         }
     }
 
-    @ReactMethod fun upload(path: String, promise: Promise) = pick(FileRequest(promise, path, true), null)
-    @ReactMethod fun download(path: String, name: String, promise: Promise) = pick(FileRequest(promise, path, false), name)
+    @ReactMethod fun upload(path: String, promise: Promise) = pick(FileRequest(promise, path, true, client), null)
+    @ReactMethod fun download(path: String, name: String, promise: Promise) = pick(FileRequest(promise, path, false, client), name)
+
+    private fun downloadTo(node: Transport, path: String, uri: Uri) {
+        // Unlink before writing so no attachment remains in the cache after a crash.
+        // Keep the selected destination empty until the authenticated response finishes.
+        val temp = File.createTempFile("transfer-", ".part", app.cacheDir)
+        RandomAccessFile(temp, "rw").use { file ->
+            check(temp.delete())
+            var accepted = false
+            node.request("GET", path, "", ByteArray(0)).run(object : Sink {
+                override fun headers(code: Long, contentType: String) { accepted = code == 200L }
+                override fun chunk(data: ByteArray) {
+                    check(accepted && file.filePointer + data.size <= maxBody)
+                    file.write(data)
+                }
+            })
+            check(accepted && client === node)
+            file.seek(0)
+            checkNotNull(app.contentResolver.openOutputStream(uri, "wt")).use { output ->
+                val buffer = ByteArray(32768)
+                while (true) {
+                    val n = file.read(buffer)
+                    if (n < 0) break
+                    output.write(buffer, 0, n)
+                }
+            }
+        }
+    }
 
     private val listener = object : BaseActivityEventListener() {
         override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
@@ -259,34 +290,31 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
             if (resultCode != Activity.RESULT_OK || uri == null) { item.promise.resolve(null); return }
             async(item.promise) {
                 require(uri.scheme == "content")
+                val node = checkNotNull(item.node)
+                check(client === node)
                 val resolver = app.contentResolver
                 if (item.upload) {
                     val filename = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                         if (it.moveToFirst()) it.getString(0) else null
                     }?.replace(Regex("[^a-zA-Z0-9._ -]"), "_") ?: "attachment"
                     val boundary = UUID.randomUUID().toString()
-                    val output = ByteArrayOutputStream()
-                    fun write(text: String) = output.write(text.toByteArray())
-                    write("--$boundary\r\nContent-Disposition: form-data; name=\"origin\"\r\n\r\nuserUpload\r\n")
-                    write("--$boundary\r\nContent-Disposition: form-data; name=\"disposition\"\r\n\r\ndownload\r\n")
-                    write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$filename\"\r\nContent-Type: application/octet-stream\r\n\r\n")
-                    checkNotNull(resolver.openInputStream(uri)).use { input ->
+                    val prefix = "--$boundary\r\nContent-Disposition: form-data; name=\"origin\"\r\n\r\nuserUpload\r\n" +
+                        "--$boundary\r\nContent-Disposition: form-data; name=\"disposition\"\r\n\r\ndownload\r\n" +
+                        "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$filename\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+                    val (status, response) = checkNotNull(resolver.openInputStream(uri)).use { input ->
                         val buffer = ByteArray(32768)
-                        while (true) {
+                        val source = UploadSource {
                             val n = input.read(buffer)
-                            if (n < 0) break
-                            check(output.size() + n <= maxBody)
-                            output.write(buffer, 0, n)
+                            check(n != 0)
+                            if (n < 0) ByteArray(0) else buffer.copyOf(n)
                         }
+                        collect(node.upload(item.path, "multipart/form-data; boundary=$boundary",
+                            prefix, "\r\n--$boundary--\r\n", source), 1024 * 1024)
                     }
-                    write("\r\n--$boundary--\r\n")
-                    val (status, response) = perform(checkNotNull(client), "POST", item.path, output.toByteArray(), "multipart/form-data; boundary=$boundary")
                     check(status in 200..299)
                     String(response, Charsets.UTF_8)
                 } else {
-                    val (status, response) = perform(checkNotNull(client), "GET", item.path, ByteArray(0))
-                    check(status == 200)
-                    checkNotNull(resolver.openOutputStream(uri)).use { it.write(response) }
+                    downloadTo(node, item.path, uri)
                     null
                 }
             }
