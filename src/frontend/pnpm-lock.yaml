@@ -19,7 +19,7 @@ overrides:
   source-map-js@>=1.0.0 <1.2.2: 1.2.2
 
 patchedDependencies:
-  '@devkrity/narad@0.1.0': 7dd08b443a776991eb0238b6dec1f46e1a2fc8e38da14fe465be381fc4d02293
+  '@devkrity/narad@0.1.0': 4c18afb514329fb0e386abc3900bee97c91b489c5b25e7a30df255d9f7417b8d
   picomatch@4.0.7: e9a097c6b00c85b797fcc3887f2306f83d950fd01083e859841088fde3dd1843
 
 importers:
@@ -40,10 +40,10 @@ importers:
     dependencies:
       '@devkrity/narad':
         specifier: 0.1.0
-        version: 0.1.0(patch_hash=7dd08b443a776991eb0238b6dec1f46e1a2fc8e38da14fe465be381fc4d02293)
+        version: 0.1.0(patch_hash=4c18afb514329fb0e386abc3900bee97c91b489c5b25e7a30df255d9f7417b8d)
       '@devkrity/narad-react':
         specifier: 0.1.0
-        version: 0.1.0(@devkrity/narad@0.1.0(patch_hash=7dd08b443a776991eb0238b6dec1f46e1a2fc8e38da14fe465be381fc4d02293))(react@19.3.0)
+        version: 0.1.0(@devkrity/narad@0.1.0(patch_hash=4c18afb514329fb0e386abc3900bee97c91b489c5b25e7a30df255d9f7417b8d))(react@19.3.0)
       '@fontsource/ibm-plex-mono':
         specifier: ^5.3.0
         version: 5.3.0
@@ -3951,12 +3951,12 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.0': {}
 
-  '@devkrity/narad-react@0.1.0(@devkrity/narad@0.1.0(patch_hash=7dd08b443a776991eb0238b6dec1f46e1a2fc8e38da14fe465be381fc4d02293))(react@19.3.0)':
+  '@devkrity/narad-react@0.1.0(@devkrity/narad@0.1.0(patch_hash=4c18afb514329fb0e386abc3900bee97c91b489c5b25e7a30df255d9f7417b8d))(react@19.3.0)':
     dependencies:
-      '@devkrity/narad': 0.1.0(patch_hash=7dd08b443a776991eb0238b6dec1f46e1a2fc8e38da14fe465be381fc4d02293)
+      '@devkrity/narad': 0.1.0(patch_hash=4c18afb514329fb0e386abc3900bee97c91b489c5b25e7a30df255d9f7417b8d)
       react: 19.3.0
 
-  '@devkrity/narad@0.1.0(patch_hash=7dd08b443a776991eb0238b6dec1f46e1a2fc8e38da14fe465be381fc4d02293)':
+  '@devkrity/narad@0.1.0(patch_hash=4c18afb514329fb0e386abc3900bee97c91b489c5b25e7a30df255d9f7417b8d)':
     dependencies:
       fast-json-patch: 3.1.1
 

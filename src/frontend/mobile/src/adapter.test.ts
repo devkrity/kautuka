@@ -21,6 +21,11 @@ const wire = jest.mocked(native);
 const record = {
   id: 'session-1',
   name: 'First chat',
+  createdAt: '2026-08-04T00:00:00Z',
+  archived: false,
+  activeRootRunId: null,
+  resumable: true,
+  kautukaMirrors: ['Slack'],
   agentId: 'helper',
   availability: 'available',
   updatedAt: '2026-08-05T00:00:00Z',
@@ -112,6 +117,20 @@ it('resumes an authenticated device, replays Narad and applies live frames once'
   expect(client.getSnapshot().status).toBe('revoked');
   expect(client.getSnapshot().messages).toEqual([]);
   expect(client.getSnapshot().settings).toEqual([]);
+});
+
+it('preserves a session creation intent across failed acknowledgements and keeps mirror metadata', async () => {
+  await client.refresh();
+  const path = '/api/narad/v1/sessions';
+  overrides[path] = response({}, 503);
+  await expect(client.create('helper')).rejects.toThrow();
+  overrides[path] = response(record);
+  await client.create('helper');
+  const attempts = wire.request.mock.calls.filter(([, route]) => route === path);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toEqual(attempts[1]);
+  expect(JSON.parse(attempts[0]![2])).toEqual({ agentId: 'helper', requestId: expect.any(String) });
+  expect(client.getSnapshot().sessions.map((item) => item.destinations)).toEqual([['Slack']]);
 });
 
 it('keeps the same request ID when retrying after an uncertain send', async () => {

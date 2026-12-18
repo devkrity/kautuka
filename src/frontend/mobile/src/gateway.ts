@@ -1,3 +1,4 @@
+import { collectSessions, createSessionClient, type NaradSessionRecord } from '@devkrity/narad';
 import { NativeModules } from 'react-native';
 import type { Decision, Session } from './client';
 
@@ -61,20 +62,19 @@ export type Device = {
   expiresAt?: string;
   code?: string;
 };
-export type DirectoryEntry = {
-  kautukaMirrors?: string[];
-  id: string;
-  agentId: string;
-  name?: string;
-  updatedAt: string;
-  activeRootRunId?: string;
-  availability: 'available' | 'unavailable';
-};
+export const sessionClient = createSessionClient({
+  baseUrl: narad,
+  requestJson: (path, body) => request(path, body),
+});
+
+export type DirectoryEntry = NaradSessionRecord & { kautukaMirrors?: string[] };
 
 export function sessionFrom(record: DirectoryEntry, agents: Pick<Agent, 'id' | 'name'>[]): Session {
   return {
     id: record.id,
-    destinations: record.kautukaMirrors,
+    destinations: Array.isArray(record.kautukaMirrors)
+      ? record.kautukaMirrors.filter((value) => typeof value === 'string')
+      : undefined,
     title: record.name || 'Untitled chat',
     agentId: record.agentId,
     agentName: agents.find((a) => a.id === record.agentId)?.name ?? record.agentId,
@@ -90,22 +90,7 @@ export function sessionFrom(record: DirectoryEntry, agents: Pick<Agent, 'id' | '
 }
 
 export async function directory(agents: Agent[]) {
-  const seen = new Set<string>();
-  const records = new Map<string, Session>();
-  let cursor: string | null = null;
-  do {
-    const suffix = cursor ? '&cursor=' + enc(cursor) : '';
-    const page: { sessions: DirectoryEntry[]; nextCursor: string | null } = await request(
-      narad + '/sessions?limit=200' + suffix,
-    );
-    for (const record of page.sessions) {
-      if (!records.has(record.id)) records.set(record.id, sessionFrom(record, agents));
-    }
-    cursor = page.nextCursor;
-    if (cursor && seen.has(cursor)) throw new Error('Invalid cursor');
-    if (cursor) seen.add(cursor);
-  } while (cursor);
-  return Array.from(records.values());
+  return (await collectSessions(sessionClient)).map((record) => sessionFrom(record, agents));
 }
 
 type Approval = {

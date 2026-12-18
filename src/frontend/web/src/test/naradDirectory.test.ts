@@ -18,12 +18,20 @@ describe('Narad session directory', () => {
       .mockResolvedValueOnce({ data: { sessions: [item, { ...item, id: 'b' }], nextCursor: null } })
       .mockResolvedValueOnce({ data: item });
     expect((await naradSessions('agent')).map(s => s.id)).toEqual(['a', 'b']);
-    expect(get).toHaveBeenNthCalledWith(2, directory, { params: { agentId: 'agent', limit: 200, cursor: 'opaque' } });
+    expect(get).toHaveBeenNthCalledWith(2, directory + '?agentId=agent&cursor=opaque&limit=200');
     expect(await naradSession('a')).toEqual(item);
     expect(get).toHaveBeenLastCalledWith(directory + '/a');
     post.mockResolvedValueOnce({ data: item });
     expect(await newNaradSession('agent', crypto.randomUUID())).toEqual(item);
     expect(post).toHaveBeenCalledWith(directory, { agentId: 'agent', requestId: expect.any(String) });
+  });
+  it('preserves identity after an uncertain create and ignores journal-like host extensions', async () => {
+    const requestId = crypto.randomUUID();
+    post.mockRejectedValueOnce(new Error('lost acknowledgement'))
+      .mockResolvedValueOnce({ data: { ...item, messageCount: 4, messages: ['ignored'] } });
+    await expect(newNaradSession('agent', requestId)).rejects.toThrow('lost acknowledgement');
+    expect(await newNaradSession('agent', requestId)).toEqual({ ...item, messageCount: 4 });
+    expect(post.mock.calls.slice(-2)).toEqual(Array(2).fill([directory, { agentId: 'agent', requestId }]));
   });
   it('rejects a cursor loop', async () => {
     get.mockResolvedValue({ data: { sessions: [item], nextCursor: 'again' } });
@@ -40,7 +48,7 @@ describe('Narad session directory', () => {
       expect(refresh).toHaveBeenCalledTimes(1);
       expect(stream.mock.calls[1][0]).toContain('afterRevision=12');
       stop();
-      expect(stream.mock.calls[0][1].signal.aborted).toBe(true);
+      expect(stream.mock.calls[0][1]).toMatchObject({ signal: { aborted: true } });
     } finally {
       vi.useRealTimers();
     }

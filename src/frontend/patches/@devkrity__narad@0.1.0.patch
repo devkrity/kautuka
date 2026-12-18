@@ -1,7 +1,10 @@
 diff --git a/dist/index.js b/dist/index.js
-index 11103b622bf3959828564e6b26ab3b9d26229336..2c9a549e9715cd2214791d34d31cfb15a45f0908 100644
 --- a/dist/index.js
 +++ b/dist/index.js
+@@ -18,2 +18,3 @@
+   workspace: "narad.workspace/v1",
++  sessions: "narad.sessions/v1",
+   extensions: "narad.extensions/v1",
 @@ -1829,6 +1829,7 @@ function validateAuthoritySemantics(state, event) {
      case "run.error":
      case "run.cancelled": {
@@ -40,3 +43,161 @@ index 11103b622bf3959828564e6b26ab3b9d26229336..2c9a549e9715cd2214791d34d31cfb15
    state.tools = cloneMapWithEntry(state.tools, String(event.toolCallId), {
      toolCallId: String(event.toolCallId),
      runId: String(event.runId),
+@@ -4087,3 +4094,97 @@
+ }
++// @devkrity/narad e9932c3 session directory backport for 0.1.0
++// src/session/directory.ts
++function nonBlank(value) {
++  return typeof value === "string" && value.trim().length > 0;
++}
++function invalid() {
++  throw new NaradClientError("invalid_record", "Invalid session directory record.");
++}
++function record(value) {
++  if (!isRecord(value) || !nonBlank(value.id) || !nonBlank(value.agentId) || value.name !== null && typeof value.name !== "string" || typeof value.archived !== "boolean" || value.activeRootRunId !== null && !nonBlank(value.activeRootRunId) || typeof value.resumable !== "boolean" || value.availability !== "available" && value.availability !== "unavailable" || value.resumable && (value.archived || value.availability === "unavailable")) invalid();
++  requireIsoDateTime(value, "createdAt");
++  requireIsoDateTime(value, "updatedAt");
++  return value;
++}
++function createSessionClient(options) {
++  const url = options.baseUrl.replace(/\/+$/, "") + "/sessions";
++  async function request(suffix, signal, body) {
++    if ("requestJson" in options) return options.requestJson(url + suffix, body, signal);
++    const response = await options.fetch(url + suffix, {
++      credentials: "include",
++      signal,
++      ...body ? {
++        method: "POST",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify(body)
++      } : { method: "GET" }
++    });
++    if (!response.ok) {
++      throw new NaradClientError("http_" + response.status, "Session request failed.");
++    }
++    try {
++      return await response.json();
++    } catch (error) {
++      if (signal?.aborted) throw error;
++      invalid();
++    }
++  }
++  return {
++    async listSessions({ agentId, cursor, limit, includeArchived } = {}, signal) {
++      const params = new URLSearchParams();
++      if (agentId !== void 0) {
++        if (!nonBlank(agentId)) invalid();
++        params.set("agentId", agentId);
++      }
++      if (cursor !== void 0) {
++        if (!nonBlank(cursor)) invalid();
++        params.set("cursor", cursor);
++      }
++      if (limit !== void 0) {
++        if (!Number.isInteger(limit) || limit < 1 || limit > 200) invalid();
++        params.set("limit", String(limit));
++      }
++      if (includeArchived !== void 0) params.set("includeArchived", String(includeArchived));
++      const query = params.toString();
++      const page = await request(query ? "?" + query : "", signal);
++      if (!isRecord(page) || !Array.isArray(page.sessions) || page.sessions.length > (limit ?? 50) || page.nextCursor !== null && !nonBlank(page.nextCursor)) invalid();
++      const sessions = page.sessions.map(record);
++      if (sessions.some((s) => agentId && s.agentId !== agentId || !includeArchived && s.archived)) invalid();
++      return { sessions, nextCursor: page.nextCursor };
++    },
++    async getSession(sessionId, signal) {
++      if (!nonBlank(sessionId) || sessionId === "." || sessionId === "..") invalid();
++      const session = record(await request("/" + encodeURIComponent(sessionId), signal));
++      if (session.id !== sessionId) invalid();
++      return session;
++    },
++    async createSession({ agentId, requestId, source }, signal) {
++      if (!nonBlank(agentId) || !nonBlank(requestId) || requestId.length > 128 || source !== void 0 && !nonBlank(source)) invalid();
++      const session = record(await request("", signal, { agentId, requestId, source }));
++      if (session.agentId !== agentId) invalid();
++      return session;
++    }
++  };
++}
++async function collectSessions(client, { agentId, includeArchived, limit } = {}, signal) {
++  if (limit !== void 0 && (!Number.isSafeInteger(limit) || limit < 1)) invalid();
++  const sessions = /* @__PURE__ */ new Map();
++  const seen = /* @__PURE__ */ new Set();
++  let cursor;
++  do {
++    const page = await client.listSessions({ agentId, includeArchived, cursor, limit: Math.min(limit ?? 200, 200) }, signal);
++    for (const session of page.sessions) {
++      if (!sessions.has(session.id)) sessions.set(session.id, session);
++      if (sessions.size === limit) return Array.from(sessions.values());
++    }
++    cursor = page.nextCursor ?? void 0;
++    if (cursor && seen.has(cursor)) {
++      throw new NaradClientError("invalid_record", "The session directory returned a repeated cursor.");
++    }
++    if (cursor) seen.add(cursor);
++  } while (cursor);
++  return Array.from(sessions.values());
++}
++export { collectSessions, createSessionClient };
+-
++
+ // src/executor/clientExecutor.ts
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -12,2 +12,3 @@
+     readonly workspace: "narad.workspace/v1";
++    readonly sessions: "narad.sessions/v1";
+     readonly extensions: "narad.extensions/v1";
+@@ -483,3 +484,50 @@
+ }): NaradCommandClient;
++// @devkrity/narad e9932c3 session directory backport for 0.1.0
++/** Discovery metadata. Use the session journal for the authoritative execution state. */
++type NaradSessionRecord = Readonly<{
++    id: string;
++    agentId: string;
++    name: string | null;
++    archived: boolean;
++    createdAt: string;
++    updatedAt: string;
++    activeRootRunId: string | null;
++    resumable: boolean;
++    availability: 'available' | 'unavailable';
++}>;
++type NaradSessionPage = Readonly<{
++    sessions: readonly NaradSessionRecord[];
++    nextCursor: string | null;
++}>;
++type NaradListSessionsInput = Readonly<{
++    agentId?: string;
++    cursor?: string;
++    limit?: number;
++    includeArchived?: boolean;
++}>;
++type NaradCreateSessionInput = Readonly<{
++    agentId: string;
++    requestId: string;
++    source?: string;
++}>;
++interface NaradSessionClient {
++    listSessions(input?: NaradListSessionsInput, signal?: AbortSignal): Promise<NaradSessionPage>;
++    getSession(sessionId: string, signal?: AbortSignal): Promise<NaradSessionRecord>;
++    createSession(input: NaradCreateSessionInput, signal?: AbortSignal): Promise<NaradSessionRecord>;
++}
++/** Supply a host JSON transport to keep cookies, device keys and HTTP errors in the host.
++ * GET when body is absent, POST otherwise. Reject non-2xx responses. */
++type NaradSessionTransport = {
++    readonly fetch: typeof fetch;
++} | {
++    readonly requestJson: (path: string, body?: NaradCreateSessionInput, signal?: AbortSignal) => Promise<unknown>;
++};
++/** Call only after negotiating narad.sessions/v1. Transport credentials belong to the host. */
++declare function createSessionClient(options: {
++    readonly baseUrl: string;
++} & NaradSessionTransport): NaradSessionClient;
++/** Traverse opaque cursors, keeping the first (newest) occurrence when a directory changes. */
++declare function collectSessions(client: Pick<NaradSessionClient, 'listSessions'>, { agentId, includeArchived, limit }?: Omit<NaradListSessionsInput, 'cursor'>, signal?: AbortSignal): Promise<NaradSessionRecord[]>;
++export { collectSessions, createSessionClient, type NaradSessionClient, type NaradSessionPage, type NaradSessionRecord, type NaradSessionTransport, type NaradCreateSessionInput, type NaradListSessionsInput };
+-
++
+ interface ClientExecutorOptions {

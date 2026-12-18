@@ -3,7 +3,7 @@ import type { MobileClient, Snapshot, Session } from './client';
 import {
   type Account,
   type Agent,
-  type DirectoryEntry,
+  sessionClient,
   ApiError,
   directory,
   enc,
@@ -251,7 +251,7 @@ export function mobileClient(): MobileClient {
     retry = { kind, signature, requestId: await native.requestId() };
     return retry.requestId;
   }
-  async function write(work: () => Promise<unknown>) {
+  async function write<T>(work: () => Promise<T>) {
     const generation = epoch;
     try {
       const response = await work();
@@ -338,9 +338,7 @@ export function mobileClient(): MobileClient {
     async create(agentId) {
       online();
       const id = await requestId('create', agentId);
-      const entry = (await write(() =>
-        request<DirectoryEntry>(narad + '/sessions', { agentId, requestId: id }),
-      )) as DirectoryEntry;
+      const entry = await write(() => sessionClient.createSession({ agentId, requestId: id }));
       await open(sessionFrom(entry, state.agents));
       retry = undefined;
     },
