@@ -83,14 +83,19 @@ export function Turn({ item, name }: { item: Message; name: string }) {
   const mine = item.role === 'user';
   const message = (
     <View style={[ui.bubble, mine && ui.mine]}>
-      <View style={ui.line}>
-        <Text style={ui.caption}>{mine ? 'You' : item.role === 'system' ? 'Kautuka' : name}</Text>
-        <Text style={ui.meta}>{stamp(item.time)}</Text>
-      </View>
+      {!mine && (
+        <View style={ui.line}>
+          <Text style={ui.caption}>{item.role === 'system' ? 'Kautuka' : name}</Text>
+          <Text style={ui.meta}>{stamp(item.time)}</Text>
+        </View>
+      )}
       {mine ? (
-        <Text selectable style={s.body}>
-          {item.text}
-        </Text>
+        <>
+          <Text selectable style={s.body}>
+            {item.text}
+          </Text>
+          {!!item.time && <Text style={[ui.meta, ui.trailing]}>{stamp(item.time)}</Text>}
+        </>
       ) : (
         <RichText text={item.text} />
       )}
@@ -114,19 +119,20 @@ export function Turn({ item, name }: { item: Message; name: string }) {
 const useStyles = themed((c) =>
   StyleSheet.create({
     turn: { gap: 4 },
-    line: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 26 },
+    trailing: { alignSelf: 'flex-end' },
+    line: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 22 },
     bubble: { gap: 4 },
     mine: {
-      maxWidth: '94%',
+      maxWidth: '89%',
       alignSelf: 'flex-end',
       paddingHorizontal: 14,
       paddingVertical: 9,
       backgroundColor: c.pale,
-      borderRadius: 17,
+      borderRadius: 20,
       borderBottomRightRadius: 4,
     },
     activity: { borderLeftWidth: 2, borderColor: c.border, paddingLeft: 10, gap: 3, marginVertical: 4 },
-    caption: { fontSize: 13, fontWeight: '600', color: c.muted, flexShrink: 1 },
+    caption: { fontSize: 13, fontWeight: '500', color: c.muted, flexShrink: 1 },
     meta: { fontSize: 12, color: c.muted },
     grow: { flexShrink: 1 },
     mark: { width: 16, textAlign: 'center', color: c.green },

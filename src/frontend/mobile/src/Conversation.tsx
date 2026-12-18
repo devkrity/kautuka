@@ -1,9 +1,10 @@
 import React, { useRef, useState } from 'react';
 import { Alert, FlatList, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Avatar } from './ChatRow';
 import { Turn } from './Turn';
 import type { Message, Session } from './client';
 import type { Operations } from './Pairing';
-import { Button, useDesign, themed } from './design';
+import { Button, Icon, useDesign, themed } from './design';
 
 type Props = Operations & { session: Session; draft: string; setDraft(value: string): void; back(): void };
 
@@ -16,7 +17,7 @@ export function Conversation({ client, session, snapshot, run, busy, back, draft
 
   const [showJump, setShowJump] = useState(false);
 
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const waiting = snapshot.queue?.messages ?? [];
   function jump(animated: boolean) {
     list.current?.scrollToOffset({ offset: 0, animated });
@@ -51,11 +52,14 @@ export function Conversation({ client, session, snapshot, run, busy, back, draft
     <View style={s.fill}>
       <View style={[s.row, chat.header]}>
         <Button compact label="Back to chats" icon="back" onPress={back} tone="secondary" />
+        <Avatar name={session.agentName} small />
         <View style={s.fill}>
-          <Text style={s.strong} numberOfLines={2}>
+          <Text style={s.strong} numberOfLines={1}>
             {session.title || 'New chat'}
           </Text>
-          <Text style={s.small}>{[session.agentName, session.status].filter(Boolean).join(' · ')}</Text>
+          <Text numberOfLines={1} style={s.small}>
+            {[session.agentName, session.status].filter(Boolean).join(' · ')}
+          </Text>
         </View>
 
         {session.activeRootRunId && client.stopRun && (
@@ -82,13 +86,14 @@ export function Conversation({ client, session, snapshot, run, busy, back, draft
           />
         )}
       </View>
-      <Text style={[s.small, chat.destinations]}>
-        {destinations
-          ? 'Also sent to ' + destinations + '. Replies stay in their original threads.'
-          : session.destinations
-          ? 'No linked channels for this helper.'
-          : 'Linked personal channels may receive this conversation.'}
-      </Text>
+      {destinations ? (
+        <View style={[s.row, chat.destinations]}>
+          <Icon name="share" size={16} color={c.muted} />
+          <Text style={[chat.mirror, s.fill]}>Also sent to {destinations}</Text>
+        </View>
+      ) : !session.destinations ? (
+        <Text style={[chat.mirror, chat.destinations]}>Linked channels may receive this conversation.</Text>
+      ) : null}
       <View style={s.fill}>
         <FlatList
           inverted
@@ -123,11 +128,12 @@ export function Conversation({ client, session, snapshot, run, busy, back, draft
             <View style={s.fill}>
               <Button
                 tone="secondary"
-                label={waiting.length + ' queued · ' + (collapsed ? 'Show' : 'Hide')}
+                icon={collapsed ? 'next' : 'down'}
+                label={waiting.length + ' queued'}
                 onPress={() => setCollapsed(!collapsed)}
               />
             </View>
-            {client.removeQueued && (
+            {!collapsed && client.removeQueued && (
               <Button
                 label="Clear queue"
                 tone="danger"
@@ -209,7 +215,7 @@ export function Conversation({ client, session, snapshot, run, busy, back, draft
           <Button
             compact
             tone="secondary"
-            icon="add"
+            icon="file"
             label="Attach file"
             disabled={!online || busy}
             onPress={() => run(() => client.attach!())}
@@ -217,7 +223,7 @@ export function Conversation({ client, session, snapshot, run, busy, back, draft
         )}
         <TextInput
           accessibilityLabel="Message"
-          placeholder={session.activeRootRunId ? 'Queue a follow-up' : 'Write a message'}
+          placeholder={session.activeRootRunId ? 'Queue a follow-up' : 'Message ' + session.agentName}
           placeholderTextColor={c.muted}
           multiline
           style={[s.input, s.fill, chat.draft]}
@@ -244,14 +250,26 @@ const useStyles = themed((c) =>
     waiting: { maxHeight: 108 },
     sending: { color: c.blue, paddingHorizontal: 16 },
     files: { gap: 8, padding: 10 },
-    header: { marginHorizontal: 16, paddingVertical: 12 },
+    header: { paddingLeft: 4, paddingRight: 16, paddingVertical: 4, gap: 8 },
     composer: {
-      borderTopColor: c.border,
-      borderTopWidth: StyleSheet.hairlineWidth,
-      padding: 14,
+      backgroundColor: c.wash,
+      padding: 5,
+      borderRadius: 29,
+      marginHorizontal: 12,
+      marginVertical: 9,
+      gap: 2,
       alignItems: 'flex-end',
     },
-    draft: { maxHeight: 150 },
-    destinations: { paddingVertical: 8, paddingHorizontal: 20, backgroundColor: c.wash },
+    draft: {
+      maxHeight: 144,
+      backgroundColor: 'transparent',
+      borderWidth: 0,
+      paddingHorizontal: 6,
+      paddingVertical: 11,
+      minHeight: 48,
+      lineHeight: 21,
+    },
+    destinations: { paddingHorizontal: 20, paddingBottom: 7, gap: 6 },
+    mirror: { fontSize: 12, lineHeight: 17, color: c.muted },
   }),
 );

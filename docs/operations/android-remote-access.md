@@ -4,7 +4,7 @@ The feature is opt-in. Keep the local browser available during setup and recover
 
 ## Chats and agent settings
 
-**Home** shows the latest four conversations. **Chats** groups conversations under each agent. Tap an agent name to collapse or expand the group, or tap the plus button beside an agent to start a chat with that agent. Search opens matching groups temporarily. Clearing the search restores your previous choices in the current app session.
+**Home** shows your latest four conversations and highlights requests that need attention. Use **View all** to see older chats. Tap **New chat** at the bottom right to choose an agent. **Chats** groups conversations under each agent. Tap an agent name to collapse or expand the group, or tap the plus button beside an agent to start a chat with that agent. Search opens matching groups temporarily. Clearing the search restores your previous choices in the current app session. Android Back returns to the list you came from and retains your search. A draft preview beside a conversation means there is unsent text on this phone.
 
 Each turn shows the local time. While the agent works, public progress updates, tool calls and approvals appear inline. Tap **Activity** on a completed turn to review its steps. Private reasoning, raw tool arguments and outputs are excluded. The copy icon beneath a response copies the original Markdown. The icon inside a code block copies only that snippet. Token counts and elapsed time appear when Gateway reports them.
 
@@ -12,7 +12,7 @@ Each turn shows the local time. While the agent works, public progress updates, 
 
 In **More → Connectors**, expand a saved connector to inspect discovered tools, test the connection or change account enablement. If Office is enabled but missing tools after a bundle change, run **Test connection** as the owner and start a new run. Under an agent’s **Connectors**, select file access and individual tool permissions. **Can edit** includes deleting working files and requires a compatible Gateway and enabled sandbox. Use the browser to manage wildcard and whole-connector approval policies.
 
-Open the settings button beside an editable agent or go to **More → Agents**. **Main** contains the name, model and instructions. **Persona** controls style, tone, verbosity and response variety. **Runtime** includes time limits and tool concurrency. Changes stay in the form while you switch sections. Save before leaving the editor or changing connector access. Tap a setting to choose its value in the Android dialog. Review and save permission changes before leaving.
+Open the settings button beside an editable agent or go to **More → Agents**. Under **More**, each settings category opens its own screen. Tap a row to view its options. Use Back to return to the previous screen. **Main** contains the name, model and instructions. **Persona** controls style, tone, verbosity and response variety. **Runtime** includes time limits and tool concurrency. Changes stay in the form while you switch sections. Save before leaving the editor or changing connector access. Tap a setting to choose its value in the Android dialog. Review and save permission changes before leaving.
 
 **Skills** lists attachments. Use the browser to change them or configure **Channels**. Remote access still follows the account's existing permissions.
 
@@ -71,7 +71,7 @@ Under **More → This phone**, enable **App lock** and verify with Android. Retu
 
 ## Background notifications
 
-Enable **More → This phone → Notifications** to receive generic alerts for the currently followed chat finishing, failing or stopping, new Inbox requests and loss of contact with Gateway. Android can delay or stop the background process. Kautuka uses the existing Narad stream and periodically checks for changes while the process is running. It cannot deliver events over a lost connection. Reopen the app to catch up. Existing channel notifications can help for conversations already shared with those channels. Do not rely on a phone alert for time-sensitive approval requests.
+Enable **More → This phone → Notifications** to receive generic alerts for the currently followed chat finishing, failing or stopping, new Inbox requests and revoked access. **Connection alerts** are off by default. If you enable them, Kautuka checks Gateway separately when a background refresh fails. It waits for at least three failed checks over at least 90 seconds before notifying you once. A successful check clears the alert. Android can delay or stop the background process. Kautuka uses the existing Narad stream and periodically checks for changes while the process is running. It cannot deliver events over a lost connection. Reopen the app to catch up. Existing channel notifications can help for conversations already shared with those channels. Do not rely on a phone alert for time-sensitive approval requests.
 
 | Option | Delivery and operational cost |
 | --- | --- |

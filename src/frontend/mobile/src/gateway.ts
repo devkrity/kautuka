@@ -4,7 +4,7 @@ import type { Decision, Session } from './client';
 
 export type Wire = {
   background(enabled: boolean): void;
-  privacySettings(): Promise<{ alerts: boolean }>;
+  privacySettings(): Promise<{ alerts: boolean; connectionAlerts?: boolean }>;
   notifyEvent(kind: string): void;
   request(method: string, path: string, body: string): Promise<{ status: number; body: string }>;
   restore(): Promise<boolean>;

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BackHandler,
   Keyboard,
@@ -13,6 +13,7 @@ import {
 import { Disconnect, Preference, Review } from './Actions';
 import type { Session } from './client';
 import { Privacy } from './Privacy';
+import { Avatar, ChatRow } from './ChatRow';
 import { Conversation } from './Conversation';
 import { Brand, Button, Icon, Row, useDesign, themed } from './design';
 import type { Operations } from './Pairing';
@@ -27,6 +28,8 @@ export function Workspace(operations: Operations) {
   const { agents, sessions, decisions, settings, user, installation, activeSessionId, status } = snapshot;
   const online = status === 'online';
   const [tab, setTab] = useState<Tab>('Home');
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const positions = useRef<Record<string, number>>({});
   const [keyboard, setKeyboard] = useState(false);
   useEffect(() => {
     const show = Keyboard.addListener('keyboardDidShow', () => setKeyboard(true));
@@ -63,17 +66,30 @@ export function Workspace(operations: Operations) {
     }
   }
   const editor = settings.find((item) => item.agent?.id === editing && !!editing);
+  const screen = editing || (creating ? 'create' : tab === 'More' && group ? group : tab);
+  const restore = useRef('');
   function editAgent(id: string) {
+    Keyboard.dismiss();
+    restore.current = screen;
     setEditing(id);
-    setGroup('Agents');
+    if (tab === 'More') setGroup('Agents');
   }
   function go(next: Tab) {
+    Keyboard.dismiss();
+    if (next === tab && !reading && !editing && !creating) {
+      scroll.current?.scrollTo({ y: 0, animated: true });
+      positions.current[next] = 0;
+    }
+    if (reading && next === 'Chats') restore.current = 'Chats';
     setEditing('');
     setGroup('');
     setTab(next);
     setCreating(false);
     setReading(false);
-    setSearch('');
+    if (next !== 'Chats') {
+      setSearch('');
+      positions.current.Chats = 0;
+    }
   }
 
   useEffect(() => {
@@ -83,23 +99,34 @@ export function Workspace(operations: Operations) {
         return true;
       }
       if (reading || creating) {
-        go('Chats');
+        setReading(false);
+        setCreating(false);
+        return true;
+      }
+      if (group) {
+        restore.current = 'More';
+        setGroup('');
+        return true;
+      }
+      if (search) {
+        setSearch('');
         return true;
       }
       if (tab !== 'Home') {
-        go('Home');
+        setTab('Home');
         return true;
       }
       return false;
     });
     return () => listener.remove();
-  }, [reading, creating, tab, editing]);
+  }, [reading, creating, tab, editing, group, search]);
 
   function open(item: Session) {
     run(async () => {
       await client.open(item);
       setFolded((old) => ({ ...old, [item.agentId]: false }));
-      go('Chats');
+      Keyboard.dismiss();
+      restore.current = screen;
       setReading(true);
     });
   }
@@ -108,7 +135,8 @@ export function Workspace(operations: Operations) {
     run(async () => {
       await client.create(agentId);
       setFolded((old) => ({ ...old, [agentId]: false }));
-      go('Chats');
+      restore.current = tab;
+      setCreating(false);
       setReading(true);
     });
   }
@@ -116,7 +144,7 @@ export function Workspace(operations: Operations) {
   const newChat = (
     <Button
       label="New chat"
-      icon="add"
+      icon="compose"
       disabled={!online || busy || !agents.length}
       onPress={() => (agents.length === 1 ? create(agents[0]!.id) : setCreating(true))}
     />
@@ -144,54 +172,135 @@ export function Workspace(operations: Operations) {
           session={active}
           draft={drafts[active.id] ?? ''}
           setDraft={(text) => setDrafts((old) => ({ ...old, [active.id]: text }))}
-          back={() => go('Chats')}
+          back={() => {
+            Keyboard.dismiss();
+            setReading(false);
+          }}
         />
       ) : (
-        <>
+        <View style={s.fill}>
           <View style={[s.row, ui.toolbar]}>
-            <View style={s.fill}>
-              <Brand />
-            </View>
-            {online && <View style={ui.online} />}
-            <Text style={s.small}>{online ? 'Connected' : 'Offline'}</Text>
-            <Button
-              label="Refresh"
-              tone="secondary"
-              compact
-              icon="refresh"
-              disabled={busy}
-              onPress={() => run(() => client.refresh())}
-            />
+            {editor || creating || group ? (
+              <>
+                <Button
+                  compact
+                  label={
+                    creating
+                      ? 'Cancel'
+                      : !editor
+                      ? 'Back to More'
+                      : tab === 'Chats'
+                      ? 'Back to chats'
+                      : 'Back to agents'
+                  }
+                  icon="back"
+                  tone="secondary"
+                  onPress={() => {
+                    if (!editor && !creating) {
+                      restore.current = 'More';
+                      setGroup('');
+                    }
+                    setCreating(false);
+                    setEditing('');
+                  }}
+                />
+                <Text style={[s.heading, s.fill]} numberOfLines={1} accessibilityRole="header">
+                  {editor?.title ?? (group || 'New chat')}
+                </Text>
+              </>
+            ) : (
+              <>
+                <View style={s.fill}>
+                  {tab === 'Home' ? (
+                    <Brand />
+                  ) : (
+                    <Text style={s.heading} accessibilityRole="header">
+                      {tab}
+                    </Text>
+                  )}
+                </View>
+                {tab === 'Home' && (
+                  <View style={[s.row, ui.connection]}>
+                    <View style={[ui.online, !online && ui.offline]} />
+                    <Text style={ui.hint}>{online ? 'Connected' : 'Offline'}</Text>
+                  </View>
+                )}
+                <Button
+                  label="Refresh"
+                  compact
+                  tone="secondary"
+                  icon="refresh"
+                  disabled={busy}
+                  onPress={() => run(() => client.refresh())}
+                />
+              </>
+            )}
           </View>
           <ScrollView
+            ref={scroll}
+            onScroll={(event) => {
+              positions.current[screen] = event.nativeEvent.contentOffset.y;
+            }}
+            scrollEventThrottle={100}
+            onContentSizeChange={() => {
+              if (restore.current !== screen) return;
+              restore.current = '';
+              scroll.current?.scrollTo({ y: positions.current[screen] ?? 0, animated: false });
+            }}
             style={s.fill}
+            keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
-            key={editing || (creating ? 'create' : tab)}
-            contentContainerStyle={s.section}
+            key={screen}
+            contentContainerStyle={[
+              s.section,
+              ui.content,
+              (tab === 'Home' || tab === 'Chats') && !editor && !creating && ui.withFab,
+            ]}
             refreshControl={
-              <RefreshControl refreshing={false} onRefresh={() => run(() => client.refresh())} />
+              <RefreshControl
+                colors={[c.blue]}
+                progressBackgroundColor={c.surface}
+                refreshing={false}
+                onRefresh={() => run(() => client.refresh())}
+              />
             }
           >
             {editor ? (
               <>
-                <View style={s.row}>
-                  <Button
-                    compact
-                    label={tab === 'Chats' ? 'Back to chats' : 'Back to agents'}
-                    icon="back"
-                    tone="secondary"
-                    onPress={() => setEditing('')}
-                  />
-                  <Text style={[s.heading, s.fill]} accessibilityRole="header">
-                    {editor.title}
-                  </Text>
-                </View>
                 <Preference key={editor.id + '-' + editor.agent!.revision} item={editor} {...operations} />
               </>
+            ) : group ? (
+              <View style={s.gap}>
+                {settings
+                  .filter((item) => item.group === group)
+                  .map((item) =>
+                    item.agent ? (
+                      <Pressable
+                        key={item.id}
+                        android_ripple={{ color: '#8295B228' }}
+                        style={[s.row, s.item]}
+                        accessibilityRole="button"
+                        accessibilityLabel={'Settings for ' + item.title}
+                        onPress={() => editAgent(item.agent!.id)}
+                      >
+                        <Avatar name={item.title} />
+                        <View style={s.fill}>
+                          <Text style={s.strong}>{item.title}</Text>
+                          <Text numberOfLines={1} style={s.small}>
+                            {item.detail}
+                          </Text>
+                        </View>
+                        <Icon name="next" size={18} color={c.muted} />
+                      </Pressable>
+                    ) : (
+                      <Preference key={item.id} item={item} {...operations} />
+                    ),
+                  )}
+              </View>
             ) : creating ? (
               <>
                 <Text accessibilityRole="header" style={s.hero}>
-                  Choose a helper
+                  Choose an agent
                 </Text>
                 <View>
                   {agents.map((agent) => (
@@ -203,65 +312,78 @@ export function Workspace(operations: Operations) {
                     />
                   ))}
                 </View>
-                <Button label="Cancel" tone="secondary" onPress={() => setCreating(false)} />
               </>
             ) : (
               <>
-                <Text accessibilityRole="header" style={s.hero}>
-                  {tab === 'Home' ? (user ? 'Hello, ' + user : 'Home') : tab}
-                </Text>
-                {tab === 'Home' && (
-                  <>
-                    <View style={[s.card, ui.attention]}>
-                      <View style={s.row}>
-                        <Icon name="Inbox" color={c.white} />
-                        <Text style={[s.strong, ui.bright, s.fill]}>
-                          {!online
-                            ? 'Last known activity'
-                            : snapshot.inboxAvailable === false
-                            ? 'Inbox unavailable'
-                            : decisions.length === 0
-                            ? 'Nothing waiting for review'
-                            : decisions.length === 1
-                            ? '1 request needs you'
-                            : decisions.length + ' requests need you'}
-                        </Text>
-                      </View>
-                      {decisions.length > 0 ? (
-                        <>
-                          <Text style={[s.body, ui.bright]}>{decisions[0]!.title}</Text>
-                          <Button tone="secondary" label="Review requests" onPress={() => go('Inbox')} />
-                        </>
-                      ) : (
-                        <Text style={[s.body, ui.bright]}>
-                          When a helper needs your permission, you’ll see it here.
+                {tab === 'Home' && (!!decisions.length || snapshot.inboxAvailable === false) && (
+                  <Pressable
+                    style={[s.row, ui.attention]}
+                    android_ripple={{ color: '#8295B238' }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Review requests"
+                    onPress={() => go('Inbox')}
+                  >
+                    <Icon name="Inbox" />
+                    <View style={s.fill}>
+                      <Text style={s.strong}>
+                        {snapshot.inboxAvailable === false
+                          ? 'Inbox unavailable'
+                          : decisions.length === 1
+                          ? '1 request needs you'
+                          : decisions.length + ' requests need you'}
+                      </Text>
+                      {!!decisions[0] && (
+                        <Text numberOfLines={1} style={s.small}>
+                          {decisions[0].title}
                         </Text>
                       )}
                     </View>
-                    {newChat}
-                  </>
+                    <Icon name="next" size={18} />
+                  </Pressable>
                 )}
-                {tab === 'Chats' && (
-                  <>
-                    {newChat}
-                    {sessions.length > 0 && (
-                      <TextInput
-                        value={search}
-                        onChangeText={(value) => {
-                          setSearch(value);
-                          setSearchFolded({});
-                        }}
-                        placeholder="Search chats or helpers"
-                        accessibilityLabel="Search chats or helpers"
-                        placeholderTextColor={c.muted}
-                        style={s.input}
+                {tab === 'Chats' && sessions.length > 0 && (
+                  <View style={[s.row, ui.search]}>
+                    <Icon name="search" color={c.muted} />
+                    <TextInput
+                      value={search}
+                      onChangeText={(value) => {
+                        setSearch(value);
+                        setSearchFolded({});
+                        positions.current.Chats = 0;
+                      }}
+                      placeholder="Search chats or agents"
+                      accessibilityLabel="Search chats or helpers"
+                      placeholderTextColor={c.muted}
+                      style={[s.fill, s.body, ui.searchBox]}
+                    />
+                    {!!search && (
+                      <Button
+                        compact
+                        icon="close"
+                        tone="secondary"
+                        label="Clear search"
+                        onPress={() => setSearch('')}
                       />
                     )}
-                  </>
+                  </View>
                 )}
                 {(tab === 'Home' || tab === 'Chats') && (
                   <View>
-                    {tab === 'Home' && <Text style={s.heading}>Recent chats</Text>}
+                    {tab === 'Home' && (
+                      <View style={[s.row, ui.recent]}>
+                        <Text style={[s.heading, s.fill]}>Recent chats</Text>
+                        {sessions.length > visible.length && (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="All chats"
+                            hitSlop={10}
+                            onPress={() => go('Chats')}
+                          >
+                            <Text style={ui.link}>View all</Text>
+                          </Pressable>
+                        )}
+                      </View>
+                    )}
                     {visible.length === 0 && (tab === 'Home' || !!query || !agents.length) && (
                       <Text style={[s.small, ui.empty]}>
                         {query
@@ -288,9 +410,10 @@ export function Workspace(operations: Operations) {
                                 onPress={() => toggle((old) => ({ ...old, [id]: expanded }))}
                                 style={[s.row, s.fill, ui.agentHeader]}
                               >
-                                <Icon name={expanded ? 'down' : 'next'} size={18} />
+                                <Avatar name={name} small />
                                 <Text style={[s.strong, s.fill]}>{name}</Text>
-                                <Text style={s.small}>{chats.length}</Text>
+                                <Text style={ui.hint}>{chats.length}</Text>
+                                <Icon name={expanded ? 'down' : 'next'} color={c.muted} size={16} />
                               </Pressable>
                               {settings.some((item) => item.agent?.id === id) && (
                                 <Button
@@ -316,10 +439,11 @@ export function Workspace(operations: Operations) {
                               <View style={ui.children}>
                                 {!chats.length && <Text style={s.small}>No chats yet</Text>}
                                 {chats.map((item) => (
-                                  <Row
+                                  <ChatRow
+                                    grouped
                                     key={item.id}
-                                    title={item.title || 'Untitled chat'}
-                                    detail={item.status}
+                                    session={item}
+                                    draft={drafts[item.id]}
                                     disabled={busy || !online}
                                     onPress={() => open(item)}
                                   />
@@ -331,29 +455,36 @@ export function Workspace(operations: Operations) {
                       })}
                     {tab === 'Home' &&
                       visible.map((item) => (
-                        <Row
+                        <ChatRow
                           key={item.id}
-                          title={item.title || 'Untitled chat'}
-                          detail={[item.agentName, item.status].filter(Boolean).join(' · ')}
+                          session={item}
+                          draft={drafts[item.id]}
                           disabled={busy || !online}
                           onPress={() => open(item)}
                         />
                       ))}
-                    {tab === 'Home' && sessions.length > visible.length && (
-                      <Button tone="secondary" label="All chats" onPress={() => go('Chats')} />
-                    )}
                   </View>
                 )}
                 {tab === 'Inbox' && (
                   <>
                     {decisions.length === 0 && (
-                      <Text style={s.body}>
-                        {snapshot.inboxAvailable === false
-                          ? 'Refresh to check requests.'
-                          : online
-                          ? 'You’re up to date. No pending requests.'
-                          : 'Reconnect to check pending requests.'}
-                      </Text>
+                      <View style={ui.caughtUp}>
+                        <View style={ui.emptyIcon}>
+                          <Icon name="Inbox" size={32} />
+                        </View>
+                        <Text style={s.heading}>
+                          {snapshot.inboxAvailable === false || !online
+                            ? 'Inbox unavailable'
+                            : 'All caught up'}
+                        </Text>
+                        <Text style={s.small}>
+                          {snapshot.inboxAvailable === false
+                            ? 'Refresh to check requests.'
+                            : online
+                            ? 'No requests waiting for your review.'
+                            : 'Reconnect to check pending requests.'}
+                        </Text>
+                      </View>
                     )}
                     {decisions.map((item) => (
                       <Review key={item.kind + ':' + item.id} item={item} {...operations} />
@@ -362,37 +493,47 @@ export function Workspace(operations: Operations) {
                 )}
                 {tab === 'More' && (
                   <>
-                    <View style={s.card}>
-                      <Text style={s.small}>Connected account</Text>
-                      <Text style={s.heading}>{user || 'My account'}</Text>
-                      {!!installation && <Text style={s.body}>{installation}</Text>}
+                    <View style={[s.row, ui.account]}>
+                      <Avatar name={user || 'K'} />
+                      <View style={s.fill}>
+                        <Text style={s.heading}>{user || 'My account'}</Text>
+                        {!!installation && <Text style={s.body}>{installation}</Text>}
+                        <Text style={s.small}>Connected account</Text>
+                      </View>
                     </View>
                     <Privacy />
                     {settings.length > 0 && <Text style={s.heading}>Settings</Text>}
-                    {groups.map((name) => (
-                      <View key={name} style={s.gap}>
-                        <Row
-                          title={name}
-                          detail={group === name ? 'Hide' : undefined}
-                          onPress={() => setGroup(group === name ? '' : name)}
-                        />
-                        {group === name &&
-                          settings
-                            .filter((item) => item.group === name)
-                            .map((item) =>
-                              item.agent ? (
-                                <Row
-                                  key={item.id}
-                                  title={item.title}
-                                  detail={item.detail}
-                                  onPress={() => editAgent(item.agent!.id)}
-                                />
-                              ) : (
-                                <Preference key={item.id} item={item} {...operations} />
-                              ),
-                            )}
+                    {!!groups.length && (
+                      <View style={ui.settingsList}>
+                        {groups.map((name) => (
+                          <Pressable
+                            key={name}
+                            accessibilityRole="button"
+                            accessibilityLabel={name}
+                            android_ripple={{ color: '#8295B229' }}
+                            style={[s.row, ui.category]}
+                            onPress={() => setGroup(name)}
+                          >
+                            <Icon
+                              name={
+                                name === 'Agents'
+                                  ? 'agents'
+                                  : name === 'Devices'
+                                  ? 'device'
+                                  : name === 'Connectors'
+                                  ? 'plug'
+                                  : name === 'Models'
+                                  ? 'models'
+                                  : 'cloud'
+                              }
+                              size={22}
+                            />
+                            <Text style={[s.body, s.fill]}>{name}</Text>
+                            <Icon name="next" size={18} color={c.muted} />
+                          </Pressable>
+                        ))}
                       </View>
-                    ))}
+                    )}
                     {settings
                       .filter((item) => !item.group)
                       .map((item) => (
@@ -404,15 +545,19 @@ export function Workspace(operations: Operations) {
               </>
             )}
           </ScrollView>
-        </>
+          {!editor && !creating && !keyboard && (tab === 'Chats' || tab === 'Home') && (
+            <View style={ui.fab}>{newChat}</View>
+          )}
+        </View>
       )}
       {!(reading && keyboard) && (
         <View style={ui.nav} accessibilityRole="tablist">
           {tabs.map((name) => {
-            const selected = name === tab;
+            const selected = name === (reading ? 'Chats' : tab);
             const color = selected ? c.blue : c.muted;
             return (
               <Pressable
+                android_ripple={{ color: '#8295B22B', borderless: false }}
                 accessibilityRole="tab"
                 accessibilityState={{ selected }}
                 accessibilityLabel={name}
@@ -436,44 +581,61 @@ export function Workspace(operations: Operations) {
 
 const useStyles = themed((c) =>
   StyleSheet.create({
+    settingsList: { backgroundColor: c.surface, borderRadius: 16, overflow: 'hidden' },
+    category: { minHeight: 50, paddingHorizontal: 15, gap: 13 },
+    caughtUp: { paddingVertical: 80, alignItems: 'center', gap: 8 },
+    emptyIcon: { padding: 18, borderRadius: 36, backgroundColor: c.pale, marginBottom: 8 },
+    fab: {
+      position: 'absolute',
+      right: 18,
+      bottom: 18,
+      borderRadius: 28,
+      elevation: 4,
+      backgroundColor: c.surface,
+    },
+    withFab: { paddingBottom: 104 },
+    content: { paddingTop: 6, gap: 12 },
+    search: { paddingLeft: 16, paddingRight: 6, backgroundColor: c.wash, borderRadius: 28 },
+    searchBox: { minHeight: 48 },
+    connection: { gap: 6 },
+    offline: { backgroundColor: c.red },
+    hint: { color: c.muted, fontSize: 13 },
+    recent: { paddingBottom: 8, paddingTop: 6 },
+    link: { color: c.blue, fontWeight: '500', fontSize: 13 },
+    account: { gap: 14, paddingVertical: 6 },
     agent: {
-      paddingVertical: 8,
+      paddingVertical: 4,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderColor: c.border,
     },
     agentHeader: { minHeight: 48 },
     children: {
-      marginLeft: 9,
-      paddingLeft: 16,
-      borderLeftWidth: 2,
+      marginLeft: 17,
+      paddingLeft: 26,
+      borderLeftWidth: 1,
       borderColor: c.border,
       paddingVertical: 4,
     },
-    toolbar: { paddingHorizontal: 18, paddingTop: 12 },
+    toolbar: { paddingLeft: 18, paddingRight: 8, minHeight: 56 },
     online: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.green },
     banner: {
       paddingHorizontal: 16,
       paddingVertical: 8,
       backgroundColor: c.notice,
     },
-    attention: {
-      backgroundColor: c.ink,
-      borderColor: c.ink,
-      gap: 16,
-      padding: 20,
-    },
-    bright: { color: c.white },
+    attention: { backgroundColor: c.pale, padding: 16, borderRadius: 18, overflow: 'hidden' },
     empty: { paddingVertical: 12 },
     nav: {
       flexDirection: 'row',
+      backgroundColor: c.surface,
       borderTopColor: c.border,
       borderTopWidth: StyleSheet.hairlineWidth,
       paddingVertical: 8,
     },
-    tab: { flex: 1, alignItems: 'center', gap: 3, minHeight: 52 },
-    pill: { paddingVertical: 5, paddingHorizontal: 16, borderRadius: 20 },
+    tab: { flex: 1, alignItems: 'center', gap: 2, minHeight: 48 },
+    pill: { paddingVertical: 4, paddingHorizontal: 15, borderRadius: 20 },
     highlight: { backgroundColor: c.pale },
-    label: { fontSize: 13, fontWeight: '600' },
+    label: { fontSize: 12, fontWeight: '500' },
     badge: {
       backgroundColor: '#E34234',
       width: 8,

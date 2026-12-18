@@ -130,8 +130,28 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
   }
   return (
     <View style={s.card}>
-      {!agent && <Text style={s.strong}>{item.title}</Text>}
-      {!!item.detail && <Text style={s.small}>{item.detail}</Text>}
+      {!agent && item.options.length ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          accessibilityLabel={expanded ? 'Close options' : 'Show options'}
+          accessibilityHint={item.title}
+          android_ripple={{ color: '#8295B22B' }}
+          style={s.row}
+          onPress={() => (expanded ? close() : setExpanded(true))}
+        >
+          <View style={s.fill}>
+            <Text style={s.strong}>{item.title}</Text>
+            {!!item.detail && <Text style={s.small}>{item.detail}</Text>}
+          </View>
+          <Icon name={expanded ? 'down' : 'next'} size={18} color={c.muted} />
+        </Pressable>
+      ) : (
+        <>
+          {!agent && <Text style={s.strong}>{item.title}</Text>}
+          {!!item.detail && <Text style={s.small}>{item.detail}</Text>}
+        </>
+      )}
       {agent && (
         <>
           <ScrollView
@@ -195,13 +215,6 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
             </>
           )}
         </>
-      )}
-      {!agent && item.options.length > 0 && (
-        <Button
-          tone="secondary"
-          label={expanded ? 'Close options' : 'Show options'}
-          onPress={() => (expanded ? close() : setExpanded(true))}
-        />
       )}
       {editing && !!item.connectorInfo && (
         <Text selectable style={s.body}>

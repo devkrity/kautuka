@@ -47,6 +47,43 @@ export function mobileClient(): MobileClient {
   let stopWorkspace: (() => void) | undefined;
   let foreground = true;
   let monitoring = false;
+  let connectionAlerts = false;
+  let failures = 0;
+  let firstFailure = 0;
+  let notified = false;
+  let backgroundEpoch = 0;
+  function recovered() {
+    if (notified) alertEvent('online');
+    failures = 0;
+    firstFailure = 0;
+    notified = false;
+  }
+  // A failed directory or journal refresh alone says nothing about reachability.
+  // Confirm over the paired connection on separate background ticks.
+  async function checkBackgroundFailure(error: unknown, generation: number, period: number) {
+    if (error instanceof ApiError && error.status === 401) {
+      unavailable(error);
+      return;
+    }
+    if (!connectionAlerts || !monitoring) return;
+    try {
+      await request<Account>('/api/auth/me');
+      if (period === backgroundEpoch && generation === epoch) recovered();
+    } catch (probe) {
+      if (period !== backgroundEpoch || generation !== epoch || foreground || !monitoring) return;
+      if (probe instanceof ApiError) {
+        if (probe.status === 401) unavailable(probe);
+        else recovered();
+        return;
+      }
+      if (failures === 0) firstFailure = Date.now();
+      failures++;
+      if (!notified && failures >= 3 && Date.now() - firstFailure >= 90000) {
+        notified = true;
+        alertEvent('offline');
+      }
+    }
+  }
   function alertEvent(kind: string) {
     if (!foreground && monitoring) native.notifyEvent(kind);
   }
@@ -70,6 +107,8 @@ export function mobileClient(): MobileClient {
   }
   function reset(status: Snapshot['status'], notice?: string) {
     pause();
+    backgroundEpoch++;
+    recovered();
     monitoring = false;
     if (!foreground) native.background?.(false);
     epoch++;
@@ -95,7 +134,6 @@ export function mobileClient(): MobileClient {
       reset('revoked', 'This phone could not sign in. Check whether the owner paused or removed access.');
       if (notify) native.notifyEvent('revoked');
     } else {
-      if (state.status !== 'offline') alertEvent('offline');
       pause();
       emit({ status: 'offline', notice: 'Could not reach Kautuka. Check your connection and try again.' });
       schedule(10000);
@@ -165,6 +203,7 @@ export function mobileClient(): MobileClient {
     refreshPending = false;
     syncing = true;
     const generation = epoch;
+    const period = backgroundEpoch;
     try {
       const me = account;
       const sections: string[] = [];
@@ -195,7 +234,7 @@ export function mobileClient(): MobileClient {
               old.id === item.id && old.kind === item.kind && JSON.stringify(old) === JSON.stringify(item),
           ) ?? item,
       );
-      if (state.status === 'offline') alertEvent('online');
+      recovered();
       if (
         state.inboxAvailable &&
         stable.some((item) => !state.decisions.some((old) => old.id === item.id && old.kind === item.kind))
@@ -256,7 +295,10 @@ export function mobileClient(): MobileClient {
       }
       schedule(refreshPending ? 500 : 15000);
     } catch (error) {
-      if (generation === epoch) unavailable(error);
+      if (generation === epoch && period === backgroundEpoch) {
+        if (foreground) unavailable(error);
+        else await checkBackgroundFailure(error, generation, period);
+      }
     } finally {
       syncing = false;
     }
@@ -360,7 +402,11 @@ export function mobileClient(): MobileClient {
     subscribe(listener) {
       listeners.add(listener);
       const events = AppState.addEventListener('change', (status) => {
-        foreground = status === 'active';
+        const active = status === 'active';
+        if (foreground === active) return;
+        const period = ++backgroundEpoch;
+        recovered();
+        foreground = active;
         if (!foreground) {
           clearTimeout(poll);
           clearTimeout(scheduled);
@@ -369,7 +415,8 @@ export function mobileClient(): MobileClient {
           void native
             .privacySettings?.()
             .then((prefs) => {
-              if (foreground || !account || !listeners.size) return;
+              if (period !== backgroundEpoch || foreground || !account || !listeners.size) return;
+              connectionAlerts = !!prefs.connectionAlerts;
               monitoring = prefs.alerts;
               if (!monitoring) pause();
               else native.background(true);
@@ -391,6 +438,8 @@ export function mobileClient(): MobileClient {
         events.remove();
         listeners.delete(listener);
         if (!listeners.size) {
+          backgroundEpoch++;
+          monitoring = false;
           pause();
           native.background?.(false);
         }

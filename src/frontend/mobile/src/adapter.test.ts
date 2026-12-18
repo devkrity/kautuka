@@ -1,10 +1,13 @@
-import { DeviceEventEmitter } from 'react-native';
+import { AppState, DeviceEventEmitter } from 'react-native';
 import { mobileClient } from './adapter';
 import { native } from './gateway';
 
 jest.mock('./gateway', () => {
   const { NativeModules } = require('react-native');
   NativeModules.Kautuka = {
+    background: jest.fn(),
+    privacySettings: jest.fn(),
+    notifyEvent: jest.fn(),
     restore: jest.fn(),
     pendingCode: jest.fn(),
     watch: jest.fn(),
@@ -121,7 +124,65 @@ beforeEach(() => {
   client = mobileClient();
   unsubscribe = client.subscribe(() => {});
 });
-afterEach(() => unsubscribe());
+afterEach(() => {
+  unsubscribe();
+  jest.restoreAllMocks();
+});
+
+async function backgroundChecks(enabled = false) {
+  unsubscribe();
+  wire.privacySettings.mockResolvedValue({ alerts: true, connectionAlerts: enabled });
+  const listener = jest.spyOn(AppState, 'addEventListener');
+  unsubscribe = client.subscribe(() => {});
+  await client.refresh();
+  const onState = listener.mock.calls[0]![1] as (value: string) => void;
+  onState('background');
+  await Promise.resolve();
+  const clock = jest.spyOn(Date, 'now');
+  return async (...times: number[]) => {
+    for (const seconds of times) {
+      clock.mockReturnValue(100000 + seconds * 1000);
+      DeviceEventEmitter.emit('KautukaBackground', null);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  };
+}
+
+it('leaves losses silent by default and still reports revoked access', async () => {
+  const tick = await backgroundChecks();
+  const normal = wire.request.getMockImplementation()!;
+  wire.request.mockRejectedValue(new Error('timeout'));
+  await tick(0, 45, 90);
+  expect(wire.notifyEvent).not.toHaveBeenCalled();
+  wire.request.mockImplementation(normal);
+  overrides['/api/settings/agents'] = response({}, 401);
+  await tick(135);
+  expect(wire.notifyEvent).toHaveBeenCalledWith('revoked');
+  expect(client.getSnapshot().status).toBe('revoked');
+});
+
+it('confirms sustained loss, ignores section failures and cancels one alert on recovery', async () => {
+  const tick = await backgroundChecks(true);
+  const normal = wire.request.getMockImplementation()!;
+  const path = '/api/settings/agents';
+  const valid = overrides[path]!;
+  overrides[path] = response({}, 503);
+  await tick(0, 45, 90);
+  expect(wire.notifyEvent).not.toHaveBeenCalled();
+  wire.request.mockRejectedValue(new Error('timeout'));
+  await tick(135);
+  wire.request.mockImplementation(normal);
+  await tick(180);
+  wire.request.mockRejectedValue(new Error('timeout'));
+  await tick(225, 270, 300);
+  expect(wire.notifyEvent).not.toHaveBeenCalled();
+  await tick(315, 360);
+  expect(wire.notifyEvent.mock.calls).toEqual([['offline']]);
+  wire.request.mockImplementation(normal);
+  overrides[path] = valid;
+  await tick(405);
+  expect(wire.notifyEvent.mock.calls).toEqual([['offline'], ['online']]);
+});
 
 it('resumes an authenticated device, replays Narad and applies live frames once', async () => {
   await client.refresh();

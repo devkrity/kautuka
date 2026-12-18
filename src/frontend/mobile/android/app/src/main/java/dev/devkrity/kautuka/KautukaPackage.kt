@@ -66,6 +66,7 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
         promise.resolve(Arguments.createMap().apply {
             putString("theme", privacy.getString("theme", "System"))
             putBoolean("lock", privacy.getBoolean("lock", false))
+            putBoolean("connectionAlerts", privacy.getBoolean("connectionAlerts", false))
             putBoolean("alerts", privacy.getBoolean("alerts", false) && notifications.areNotificationsEnabled())
         })
     }
@@ -105,6 +106,11 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
         }
     }
 
+    @ReactMethod fun connectionAlerts(enabled: Boolean) {
+        privacy.edit().putBoolean("connectionAlerts", enabled).apply()
+        if (!enabled) notifications.cancel(3)
+    }
+
     @ReactMethod fun background(enabled: Boolean) {
         handler.removeCallbacks(tick)
         if (enabled && privacy.getBoolean("alerts", false)) handler.postDelayed(tick, 15000)
@@ -115,10 +121,13 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
         if (!privacy.getBoolean("alerts", false) || !notifications.areNotificationsEnabled()) return
         val (id, text) = when (kind) {
             "run.finished" -> 1 to "A response is ready."
-            "run.error" -> 1 to "A run failed. Open the journal for details."
+            "run.error" -> 1 to "A run failed. Open the conversation for details."
             "run.cancelled" -> 1 to "A run stopped."
             "review" -> 2 to "A request is waiting for review."
-            "offline" -> 3 to "Connection lost. Open Kautuka to reconnect."
+            "offline" -> {
+                if (!privacy.getBoolean("connectionAlerts", false)) return
+                3 to "Kautuka has been unreachable for over a minute."
+            }
             "revoked" -> 3 to "This phone no longer has access."
             "online" -> { notifications.cancel(3); return }
             else -> return

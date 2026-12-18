@@ -230,11 +230,7 @@ it('opens the selected conversation, discloses mirroring, sends and disables sta
     attachments: [{ id: 'x', name: 'receipt.pdf' }],
   });
   await tap('Chats');
-  const row = tree.root.findAll(
-    (node) =>
-      node.props.accessibilityRole === 'button' && !!node.props.onPress && !node.props.accessibilityLabel,
-  )[0]!;
-  await act(async () => row.props.onPress());
+  await tap('Open Trip');
   expect(client.open).toHaveBeenCalledWith(session);
   expect(visibleText()).toContain('My Slack DM');
   await tap('Attach file');
@@ -262,6 +258,7 @@ it('opens the selected conversation, discloses mirroring, sends and disables sta
     queue: { messages: [{ id: 'q', content: 'Waiting' }], throughOrder: 1 },
   });
   expect(visibleText()).toContain('Summary');
+  await tap('1 queued');
   expect(visibleText()).toContain('Waiting');
   await tap('Copy response');
   await tap('Copy code');
@@ -318,6 +315,36 @@ it('masks credentials, requires confirmation and forgets the value after a succe
   expect(field('API key').value).toBe('');
 });
 
+it('prioritizes recent chats and opens settings categories as separate screens', async () => {
+  const saved = { ...settings[0]!, group: 'Models' };
+  show({ status: 'online', sessions: [session], settings: [saved], decisions: [] });
+  expect(visibleText()).toContain('Recent chats');
+  expect(visibleText()).not.toContain('Nothing waiting');
+  await tap('Open Trip');
+  await tap('Back to chats');
+  expect(visibleText()).toContain('Recent chats');
+  show({ decisions: [decision] });
+  await tap('Review requests');
+  expect(visibleText()).toContain('example.org');
+  await tap('More');
+  await tap('Models');
+  expect(visibleText()).toContain('Select a model');
+  expect(visibleText()).not.toContain('Connected account');
+  await tap('Back to More');
+  expect(visibleText()).toContain('Connected account');
+});
+it('preserves the current search and draft across the conversation back action', async () => {
+  show({ status: 'online', sessions: [session], agents: [{ id: 'a', name: 'Planner' }] });
+  await tap('Chats');
+  set('Search chats or helpers', 'trip');
+  await tap('Open Trip');
+  set('Message', 'Pick up here');
+  await tap('Back to chats');
+  expect(field('Search chats or helpers').value).toBe('trip');
+  expect(visibleText()).toContain('Draft');
+  await tap('Open Trip');
+  expect(field('Message').value).toBe('Pick up here');
+});
 it('keeps groups independent and restores them after search, refresh and navigation', async () => {
   const agents = [
     { id: 'a', name: 'Planner' },

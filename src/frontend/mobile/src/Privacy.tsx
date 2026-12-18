@@ -25,7 +25,12 @@ export function Privacy() {
       working(false);
     }
   }
-  const [prefs, set] = useState<{ lock: boolean; alerts: boolean; theme?: string }>();
+  const [prefs, set] = useState<{
+    lock: boolean;
+    alerts: boolean;
+    connectionAlerts?: boolean;
+    theme?: string;
+  }>();
   async function refresh() {
     set(await phone.privacySettings());
   }
@@ -94,9 +99,7 @@ export function Privacy() {
       <View style={s.row}>
         <View style={s.fill}>
           <Text style={s.strong}>Notifications</Text>
-          <Text style={s.small}>
-            Replies, approvals and connection alerts while running in the background.
-          </Text>
+          <Text style={s.small}>Replies and approvals while running in the background.</Text>
         </View>
         <Switch
           accessibilityLabel="Notifications"
@@ -107,6 +110,27 @@ export function Privacy() {
           onValueChange={() => apply(toggle)}
         />
       </View>
+      {prefs.alerts && (
+        <View style={s.row}>
+          <View style={s.fill}>
+            <Text style={s.strong}>Connection alerts</Text>
+            <Text style={s.small}>Only after repeated failures for at least 90 seconds.</Text>
+          </View>
+          <Switch
+            accessibilityLabel="Connection alerts"
+            trackColor={{ true: c.blue }}
+            thumbColor={c.white}
+            disabled={busy}
+            value={!!prefs.connectionAlerts}
+            onValueChange={(enabled) =>
+              apply(async () => {
+                phone.connectionAlerts(enabled);
+                await refresh();
+              })
+            }
+          />
+        </View>
+      )}
     </View>
   );
 }
