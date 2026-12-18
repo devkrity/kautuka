@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+using Kautuka.Gateway.Domain.Channels;
 using Kautuka.Gateway.Domain.Sessions;
 using Kautuka.Gateway.Domain.Stores;
 
@@ -104,8 +105,10 @@ internal static class NaradSessionMappings
             .GroupBy(s => s.TargetId, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => definitions.ListActiveNaradRoots(
                 definitions.GetStorageLocatorKey(group.Key), [.. group.Select(s => s.Id)]), StringComparer.Ordinal);
+        var mirrors = pageSessions.Select(s => s.TargetId).Distinct(StringComparer.Ordinal)
+            .ToDictionary(id => id, id => OwnerMirrors(context.RequestServices.GetService<IChannelAttachmentRegistry>(), user.Id, id), StringComparer.Ordinal);
         JsonObject[] records = [.. pageSessions.Select(s => DirectoryRecord(s, enabled.Contains(s.TargetId),
-            roots.GetValueOrDefault(s.TargetId)?.GetValueOrDefault(s.Id)))];
+            roots.GetValueOrDefault(s.TargetId)?.GetValueOrDefault(s.Id), mirrors[s.TargetId]))];
         string? nextCursor = hasMore && pageSessions.Count > 0
             ? EncodeCursor(pageSessions[^1].UpdatedAt, pageSessions[^1].Id)
             : null;
@@ -124,7 +127,7 @@ internal static class NaradSessionMappings
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
         context.Response.Headers.CacheControl = "no-store";
-        return Results.Json(DirectoryRecord(session, agent.Enabled, definitions), KautukaJsonContext.Default.JsonObject);
+        return Results.Json(DirectoryRecord(session, agent.Enabled, definitions, context), KautukaJsonContext.Default.JsonObject);
     }
 
     private static async Task<IResult> CreateAsync(JsonElement body, IGatewayAuthGuard auth, HttpContext context,
@@ -145,7 +148,7 @@ internal static class NaradSessionMappings
             GatewaySession created = await lifecycle.CreateSessionAsync("agent", agent.Id, user.Id, cancellationToken,
                 "chat", requestId).ConfigureAwait(false);
             context.Response.Headers.CacheControl = "no-store";
-            return Results.Json(DirectoryRecord(created, true, definitions), KautukaJsonContext.Default.JsonObject);
+            return Results.Json(DirectoryRecord(created, true, definitions, context), KautukaJsonContext.Default.JsonObject);
         }
         catch (SessionRequestConflictException)
         {
@@ -153,7 +156,7 @@ internal static class NaradSessionMappings
         }
     }
 
-    private static JsonObject DirectoryRecord(GatewaySession session, bool enabled, IAgentDefinitionStore definitions)
+    private static JsonObject DirectoryRecord(GatewaySession session, bool enabled, IAgentDefinitionStore definitions, HttpContext context)
     {
         string? active = null;
         if (enabled)
@@ -163,12 +166,28 @@ internal static class NaradSessionMappings
                 .LastOrDefault(id => !definitions.IsNaradRootRunAdmissionClosed(storage, id));
         }
 
-        return DirectoryRecord(SessionDirectoryEntry.FromSession(session), enabled, active);
+        return DirectoryRecord(SessionDirectoryEntry.FromSession(session), enabled, active,
+            OwnerMirrors(context.RequestServices.GetService<IChannelAttachmentRegistry>(), session.OwnerUserId, session.TargetId));
     }
 
-    private static JsonObject DirectoryRecord(SessionDirectoryEntry session, bool enabled, string? active)
+    internal static string[]? OwnerMirrors(IChannelAttachmentRegistry? registry, string? owner, string agentId)
+    {
+        if (string.IsNullOrWhiteSpace(owner) || registry is null)
+            return null;
+        return [.. ChannelOutboundDestinations.OwnerMirrors(registry, owner, agentId)
+            .Select(destination => destination.Registration.ChannelType.ToUpperInvariant() switch
+            {
+                "TELEGRAM" => "Telegram",
+                "SLACK" => "Slack",
+                _ => "another linked channel",
+            }).Distinct(StringComparer.Ordinal)];
+    }
+
+    private static JsonObject DirectoryRecord(SessionDirectoryEntry session, bool enabled, string? active, string[]? mirrors)
     {
         JsonObject record = ToSessionRecord(session);
+        if (mirrors is not null)
+            record["kautukaMirrors"] = JsonSerializer.SerializeToNode(mirrors, KautukaJsonContext.Default.StringArray);
         record["activeRootRunId"] = active;
         record["resumable"] = enabled && string.IsNullOrWhiteSpace(session.ArchivedAt);
         record["availability"] = enabled ? "available" : "unavailable";

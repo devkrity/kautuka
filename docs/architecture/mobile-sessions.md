@@ -18,7 +18,7 @@ The directory can include an unavailable helper. Respect availability and resuma
 
 Workspace revisions invalidate listings and pending work. They are independent of per-session event sequences. Re-read the directory after a reconnect. For the selected session replay durable events after the last applied session sequence and resume streaming. Only journal records determine committed conversation and run state. A retry of the same prompt carries the original request ID. Queue admission keeps its digest after dequeue and rejects conflicting reuse. The guarantee covers admission and does not imply exactly-once delivery by an external provider.
 
-Channel delivery projects existing Gateway events. A source thread remains the exact reply destination and owner DM mirroring remains in force. A phone is another surface for the same user. A message may appear in a paired channel. Channel credentials and provider access stay on the installation.
+Channel delivery projects existing Gateway events. A source thread remains the exact reply destination and owner DM mirroring remains in force. A phone is another surface for the same user. The optional kautukaMirrors metadata lists the configured provider names for this helper. Android displays them above the chat. No external IDs or addresses are included. The labels describe intended routing and do not certify delivery. Channel credentials and provider access stay on the installation.
 
 ## Security and operations
 
