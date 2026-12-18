@@ -13,6 +13,7 @@ export type Wire = {
   disconnect(): Promise<void>;
   turnId(owner: string, agent: string, session: string, request: string): Promise<string>;
   requestId(): Promise<string>;
+  saveMemoryPreferences(path: string, version: string, body: string): Promise<number>;
   upload(path: string): Promise<string | null>;
   download(path: string, name: string): Promise<void>;
   watch(path: string, streamId: string): Promise<void>;
@@ -45,6 +46,7 @@ export type Account = {
   displayName?: string;
   role: string;
   canImportConnectors?: boolean;
+  canImportSkills?: boolean;
   channelDeviceId?: string;
 };
 export type Agent = {

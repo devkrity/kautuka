@@ -23,6 +23,40 @@ type blocks func() ([]byte, error)
 
 func (b blocks) NextBlock() ([]byte, error) { return b() }
 
+func TestMemoryPreferencePrecondition(t *testing.T) {
+	tr := &Transport{ctx: context.Background()}
+	path := "/api/memories/agents/helper/preferences"
+	r, err := tr.SaveMemoryPreferences(path, "100", []byte("{}"))
+	if err != nil || r.req.Header.Get("If-Match") != `"100"` || r.req.Method != "PUT" {
+		t.Fatal("missing memory precondition", err)
+	}
+	r.Cancel()
+	for _, v := range []string{"*", "01", "100\n", "002"} {
+		if _, err := tr.SaveMemoryPreferences(path, v, nil); err == nil {
+			t.Fatal("invalid version accepted")
+		}
+	}
+	if _, err := tr.SaveMemoryPreferences("/api/settings/users", "000", nil); err == nil {
+		t.Fatal("wrong route")
+	}
+}
+
+func TestSkillUploadIsExactAndNonReplayable(t *testing.T) {
+	tr := &Transport{ctx: context.Background()}
+	source := blocks(func() ([]byte, error) { return nil, nil })
+	for _, path := range []string{"/api/skills/import", "/api/skills/import?scope=system", "/api/skills/other"} {
+		r, err := tr.Upload(path, "multipart/form-data; boundary=x", "header", "footer", source)
+		if path == "/api/skills/import" {
+			if err != nil || r.req.GetBody != nil {
+				t.Fatal("expected non-replayable skill import", err)
+			}
+			r.Cancel()
+		} else if err == nil {
+			t.Fatal("unexpected upload route", path)
+		}
+	}
+}
+
 func TestUploadStreamsAndHonoursCancellation(t *testing.T) {
 	tr := &Transport{ctx: context.Background()}
 	source := blocks(func() ([]byte, error) { return []byte("data"), nil })

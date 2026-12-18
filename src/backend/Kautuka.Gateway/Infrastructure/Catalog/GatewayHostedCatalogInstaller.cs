@@ -125,6 +125,7 @@ internal sealed class GatewayHostedCatalogInstaller(
         string? ownerUserId,
         CancellationToken cancellationToken)
     {
+        using var mutation = await SkillMutationGate.EnterAsync(cancellationToken).ConfigureAwait(false);
         bool hasExisting = catalogStore.TryGetSkill(item.Id, out GatewaySkill? existing) && existing is not null;
         if (hasExisting && !GatewayOwnershipAccess.CanManageSkill(user, existing))
         {

@@ -1,3 +1,4 @@
+import { mockGroup } from './groups';
 // Offline only. Reuse the app and settings projection, without importing its live adapter.
 import React from 'react';
 import { AppRegistry, DeviceEventEmitter, NativeModules } from 'react-native';
@@ -178,6 +179,7 @@ function fixture(page, settings) {
     sessions: empty ? [] : sessions,
     decisions: empty ? [] : decisions,
     settings,
+    admin: true,
     messages,
     attachments: [{ name: 'Studio plan.pdf', id: 'pdf' }],
     queue: running
@@ -221,6 +223,7 @@ function fixture(page, settings) {
             { settingName: 'History limit', before: 5, after: 10 },
           ]
         : [{ settingName: 'Instructions', before: null, after: 'Help me plan my week.' }],
+    openGroup: mockGroup,
     configure: noop,
     pair: async () => update({ status: 'confirm' }),
     confirm: async () => update({ status: 'online' }),

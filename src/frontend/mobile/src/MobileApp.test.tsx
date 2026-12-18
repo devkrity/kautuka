@@ -539,3 +539,35 @@ it('loads history on demand and confirms a named personal copy', async () => {
   await act(async () => alert.mock.calls[0]![2]![1]!.onPress!());
   expect(client.configure).toHaveBeenCalledWith(item, 'duplicate', { copyName: 'Helper' });
 });
+
+it('loads workflows on demand and keeps scheduling separate from running now', async () => {
+  const openGroup = jest.fn().mockResolvedValue([
+    {
+      id: 'workflow:a',
+      title: 'Brief',
+      detail: 'Latest run',
+      group: 'Workflows',
+      fields: [{ id: 'time', label: 'Time', value: '09:00' }],
+      options: [
+        { id: 'run', label: 'Run now' },
+        { id: 'schedule', label: 'Add schedule' },
+      ],
+    },
+  ]);
+  client.openGroup = openGroup;
+  try {
+    show({ status: 'online', user: 'Owner' });
+    await tap('More');
+    expect(openGroup).not.toHaveBeenCalled();
+    await tap('Workflows');
+    expect(openGroup).toHaveBeenCalledWith('Workflows', '');
+    await tap('Show options');
+    expect(visibleText()).toContain('Run now');
+    expect(visibleText()).not.toContain('Add schedule');
+    await tap('Schedule');
+    expect(visibleText()).not.toContain('Run now');
+    expect(visibleText()).toContain('Add schedule');
+  } finally {
+    delete client.openGroup;
+  }
+});

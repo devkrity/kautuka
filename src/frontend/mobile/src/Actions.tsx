@@ -252,7 +252,14 @@ function ChannelOptions({
   );
 }
 
-export function Preference({ item, client, snapshot, busy, run }: Operations & { item: Setting }) {
+export function Preference({
+  item,
+  client,
+  snapshot,
+  busy,
+  run,
+  afterSave,
+}: Operations & { item: Setting; afterSave?: (action: string) => void }) {
   const { c, s } = useDesign();
   const ui = useStyles();
   const [expanded, setExpanded] = useState(false);
@@ -276,7 +283,11 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
     );
     if (typeof index === 'number' && choices[index]) {
       const value = choices[index]!.id;
-      setValues((previous) => ({ ...previous, [field.id]: value }));
+      setValues((previous) => ({
+        ...previous,
+        ...(field.id === 'auth' ? { token: '' } : {}),
+        [field.id]: value,
+      }));
     }
   }
   const dirty = fields.some(
@@ -316,11 +327,18 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
         key={option.id}
         disabled={
           invalid ||
+          (item.group === 'Channels' && option.id !== 'save' && dirty) ||
           busy ||
           snapshot.status !== 'online' ||
           (!!agent && (option.id === 'save' ? !dirty : dirty))
         }
-        tone={option.id === 'remove' ? 'danger' : 'primary'}
+        tone={
+          ['remove', 'suspend'].includes(option.id)
+            ? 'danger'
+            : ['test', 'pair'].includes(option.id)
+            ? 'secondary'
+            : 'primary'
+        }
         label={option.label}
         onPress={() =>
           confirm(
@@ -329,7 +347,7 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
             () =>
               run(async () => {
                 const current = client.getSnapshot();
-                if (current.status !== 'online' || !current.settings.includes(item)) {
+                if (current.status !== 'online' || (!afterSave && !current.settings.includes(item))) {
                   await client.refresh();
                   return;
                 }
@@ -342,6 +360,7 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
                   : undefined;
                 await client.configure(item, option.id, input);
                 close();
+                afterSave?.(option.id);
               }),
           )
         }
@@ -350,6 +369,7 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
   }
   function close() {
     setExpanded(false);
+    setPanel('');
     setValues({});
   }
   return (
@@ -366,7 +386,11 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
         >
           <View style={s.fill}>
             <Text style={s.strong}>{item.title}</Text>
-            {!!item.detail && <Text style={s.small}>{item.detail}</Text>}
+            {!!item.detail && (
+              <Text numberOfLines={expanded ? undefined : 2} style={s.small}>
+                {item.detail}
+              </Text>
+            )}
           </View>
           <Icon name={expanded ? 'down' : 'next'} size={18} color={c.muted} />
         </Pressable>
@@ -624,6 +648,11 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
       {editing &&
         fields
           .filter(
+            (f) =>
+              !(item.id === 'new-connector' && f.id === 'token' && (values.auth ?? 'none') === 'none') &&
+              !(item.group === 'Workflows' && ['frequency', 'time'].includes(f.id) && panel !== 'schedule'),
+          )
+          .filter(
             (field) =>
               !agent ||
               (!field.agentTool &&
@@ -720,7 +749,9 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
                 <TextInput
                   accessibilityLabel={field.label}
                   maxLength={field.id === 'toolDescription' ? 200 : field.id === 'icon' ? 16 : undefined}
-                  multiline={field.id === 'prompt' || field.id === 'toolDescription'}
+                  multiline={['prompt', 'toolDescription', 'content', 'task', 'instructions'].includes(
+                    field.id,
+                  )}
                   editable={!busy}
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -776,11 +807,29 @@ export function Preference({ item, client, snapshot, busy, run }: Operations & {
           <Icon name={access ? 'down' : 'next'} />
         </Pressable>
       )}
+      {editing && item.group === 'Workflows' && options.some((o) => o.id === 'schedule') && (
+        <Pressable
+          accessibilityLabel="Schedule"
+          accessibilityRole="button"
+          accessibilityState={{ expanded: panel === 'schedule' }}
+          style={[s.row, ui.disclosure]}
+          onPress={() => setPanel(panel === 'schedule' ? '' : 'schedule')}
+        >
+          <Text style={[s.strong, s.fill]}>{panel === 'schedule' ? 'Cancel scheduling' : 'Schedule'}</Text>
+          <Icon name={panel === 'schedule' ? 'down' : 'next'} />
+        </Pressable>
+      )}
+      {editing && dirty && item.group === 'Channels' && options.length > 1 && (
+        <Text style={s.small}>Save or close your edits before using other actions.</Text>
+      )}
       {editing &&
         options
+          .filter((o) =>
+            o.id === 'schedule' ? panel === 'schedule' : o.id !== 'run' || panel !== 'schedule',
+          )
           .filter((option) => !option.id.startsWith('connector:') || access)
           .map((option) =>
-            option.id.startsWith('connector:') || option.id === 'toggle' ? (
+            option.id.startsWith('connector:') || (option.id === 'toggle' && item.group === 'Connectors') ? (
               <View key={option.id} style={s.row}>
                 <Text style={[s.body, s.fill]}>
                   {agent ? option.label.replace(/^(Allow|Remove) /, '') : 'Enabled for my account'}

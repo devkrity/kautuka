@@ -321,6 +321,11 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
         }
     }
 
+    @ReactMethod fun saveMemoryPreferences(path: String, version: String, body: String, promise: Promise) = async(promise) {
+        val request = checkNotNull(client).saveMemoryPreferences(path, version, body.toByteArray())
+        collect(request).first
+    }
+
     @ReactMethod fun stop(streamId: String) { watches.remove(streamId)?.cancel() }
 
     @ReactMethod fun watch(path: String, streamId: String, promise: Promise) = async(promise) {

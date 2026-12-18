@@ -106,8 +106,13 @@ internal static class GatewaySkillEndpointMappings
             }
 
             IFormCollection form = await request.ReadFormAsync(ct).ConfigureAwait(false);
+            bool remote = context.Features.Get<Hosting.RemoteConnection>() is not null;
+            if (remote && (form.Files.Count != 1 || form.ContainsKey("sourceMetadata") || form.ContainsKey("scope")))
+                return Results.BadRequest();
             SkillPackageImportRequest importRequest = BuildImportRequest(form, archive.FileName);
             using var archiveBuffer = new MemoryStream();
+            using var mutation = await SkillMutationGate.EnterAsync(ct).ConfigureAwait(false);
+            HashSet<string> reviewed = new(StringComparer.OrdinalIgnoreCase);
             try
             {
 #pragma warning disable CA2007 // await using on Stream — no SynchronizationContext in ASP.NET Core
@@ -120,6 +125,12 @@ internal static class GatewaySkillEndpointMappings
                 SkillPackageImportOutcome preview = await packageService.ValidateImportOutcomeAsync(archiveBuffer, importRequest, ct).ConfigureAwait(false);
                 foreach (SkillPackageInspection inspection in preview.Skills)
                 {
+                    string skillId = inspection.Definition.SkillId;
+                    if (!reviewed.Add(skillId)) return Results.Conflict();
+                    if (remote && BuiltInSkillCatalog.IsSystemLockedSkill(skillId)) return Results.Conflict();
+                    if (catalog.ListSkills().Any(item => string.Equals(item.Id, skillId, StringComparison.OrdinalIgnoreCase)
+                        && (remote || !string.Equals(item.Id, skillId, StringComparison.Ordinal)))) return Results.Conflict();
+
                     if (BuiltInSkillCatalog.IsSystemLockedSkill(inspection.Definition.SkillId)
                         && !GatewayOwnershipAccess.IsAdmin(user))
                     {
@@ -136,6 +147,7 @@ internal static class GatewaySkillEndpointMappings
             }
             catch (InvalidOperationException ex)
             {
+                if (remote) return Results.BadRequest();
                 return Results.Json(new GatewayErrorResponse(ex.Message), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status400BadRequest);
             }
 
@@ -144,13 +156,16 @@ internal static class GatewaySkillEndpointMappings
             {
                 archiveBuffer.Position = 0;
                 outcome = await packageService.ImportOutcomeAsync(archiveBuffer, importRequest, ct).ConfigureAwait(false);
+                if (outcome.Skills.Count != reviewed.Count || !reviewed.SetEquals(outcome.Skills.Select(item => item.Definition.SkillId)))
+                    return Results.Conflict();
             }
             catch (InvalidOperationException ex)
             {
+                if (remote) return Results.BadRequest();
                 return Results.Json(new GatewayErrorResponse(ex.Message), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status400BadRequest);
             }
 
-            string scope = GatewayOwnershipAccess.ResolveCatalogScope(user, GetOptionalFormValue(form, "scope"));
+            string scope = remote ? GatewayOwnershipScopes.User : GatewayOwnershipAccess.ResolveCatalogScope(user, GetOptionalFormValue(form, "scope"));
             string? ownerUserId = GatewayOwnershipAccess.ResolveCatalogOwnerUserId(scope, user);
 
             var persisted = new List<SkillPackageInspection>();
@@ -182,6 +197,9 @@ internal static class GatewaySkillEndpointMappings
                 persisted.Add(inspection with { Definition = persistedDefinition });
             }
 
+            if (remote)
+                return Results.Json(new GatewayBooleanSuccessResponse(true), KautukaJsonContext.Default.GatewayBooleanSuccessResponse);
+
             SkillPackageImportOutcome persistedOutcome = persisted.Count == 1
                 ? new SkillPackageImportOutcome(false, persisted[0], persisted)
                 : new SkillPackageImportOutcome(true, null, persisted);
@@ -189,7 +207,7 @@ internal static class GatewaySkillEndpointMappings
             return Results.Json(ToImportResultPayload(persistedOutcome), KautukaJsonContext.Default.GatewaySkillImportResult);
         });
 
-        app.MapPost("/api/skills/{skillId}", (string skillId, JsonElement body, IGatewayCatalogStore catalog, IGatewayAuthGuard auth, HttpContext context) =>
+        app.MapPost("/api/skills/{skillId}", async (string skillId, JsonElement body, IGatewayCatalogStore catalog, IGatewayAuthGuard auth, HttpContext context) =>
         {
             if (!auth.TryAuthorize(context, out GatewayUser? user) || user is null)
                 return Results.Unauthorized();
@@ -199,6 +217,7 @@ internal static class GatewaySkillEndpointMappings
                 return Results.Json(new GatewayErrorResponse("Forbidden."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status403Forbidden);
             }
 
+            using var mutation = await SkillMutationGate.EnterAsync(context.RequestAborted).ConfigureAwait(false);
             if (catalog.ListSkills().Any(skill =>
                 string.Equals(skill.Id, skillId, StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(skill.Id, skillId, StringComparison.Ordinal)))
@@ -219,11 +238,12 @@ internal static class GatewaySkillEndpointMappings
             return Results.Json(ToSkillPayload(saved), KautukaJsonContext.Default.GatewaySkillListItem);
         });
 
-        app.MapDelete("/api/skills/{skillId}", (string skillId, IGatewayCatalogStore catalog, IGatewayAuthGuard auth, HttpContext context) =>
+        app.MapDelete("/api/skills/{skillId}", async (string skillId, IGatewayCatalogStore catalog, IGatewayAuthGuard auth, HttpContext context) =>
         {
             if (!auth.TryAuthorize(context, out GatewayUser? user) || user is null)
                 return Results.Unauthorized();
 
+            using var mutation = await SkillMutationGate.EnterAsync(context.RequestAborted).ConfigureAwait(false);
             if (!catalog.TryGetSkill(skillId, out GatewaySkill? skill) || skill is null)
             {
                 return Results.Json(new GatewayErrorResponse("Skill not found"), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status404NotFound);

@@ -49,7 +49,7 @@ From More → Agents, choose New agent to create a personal agent with a name, m
 * Runtime contains sandbox and conversation settings. Expand Advanced limits only when needed.
 * Channels shows account configuration. For paired Telegram accounts, you can set up a separate bot for this agent or return to the account bot. Leaving Channels discards an unsaved token. A configured Slack bot can still be blocked by network policy.
 
-The Gateway must support remote skill and channel discovery. Remote requests cannot import skill packages or change account-wide bot credentials. In the visual fixture, exercise the collapsed panels and switch sections while editing a dummy token. Use a disposable account for live bot changes.
+Use a matching Gateway and rebuild the Android transport when upgrading to preview 14. The phone can install new personal skill archives and configure its own Telegram and Slack registrations. Imports are non-replayable and exclude replacements. The transport sends a conditional update for memory permissions. A stale update must return 412. In the visual fixture, exercise the collapsed panels and switch sections while editing a dummy token. Use a disposable account for live bot changes.
 
 ## Agents as tools on Android
 

@@ -99,7 +99,15 @@ internal static class RemoteAccess
 
     internal static bool Allowed(string method, string? template) => method switch
     {
-        "GET" => template is "/api/narad/v1/agents/{agentId}/sessions/{sessionId}/queue"
+        "GET" => template is "/api/remote/members"
+            or "/api/workflows"
+            or "/api/workflows/instances"
+            or "/api/workflows/{workflowId}"
+            or "/api/autopilot/schedules"
+            or "/api/memories/personal"
+            or "/api/memories/agents/{agentId}"
+            or "/api/memories/agents/{agentId}/preferences"
+            or "/api/narad/v1/agents/{agentId}/sessions/{sessionId}/queue"
             or "/api/auth/me" or "/api/remote/devices"
             or "/api/narad/v1/capabilities" or "/api/narad/v1/sessions"
             or "/api/narad/v1/sessions/{sessionId}" or "/api/narad/v1/sessions/{sessionId}/events"
@@ -113,7 +121,15 @@ internal static class RemoteAccess
             or "/api/settings/agents/{agentId}/revisions/{revision}/diff"
             or "/api/skills" or "/api/settings/me/channels"
             or "/api/settings/provider-types" or "/api/connectors" or "/api/connectors/{serverId}",
-        "POST" => template is "/api/narad/v1/agents/{agentId}/sessions/{sessionId}/queue/remove"
+        "POST" => template is "/api/workflows"
+            or "/api/workflows/{workflowId}/instances"
+            or "/api/autopilot/schedules"
+            or "/api/memories/agents/{agentId}/facts/{factId}/personal"
+            or "/api/settings/me/channels/{providerKey}/pairing"
+            or "/api/settings/me/channels/{providerKey}/test-message"
+            or "/api/settings/me/channels/{providerKey}/lifecycle"
+            or "/api/skills/import"
+            or "/api/narad/v1/agents/{agentId}/sessions/{sessionId}/queue/remove"
             or "/api/connectors/test" or "/api/remote/claim" or "/api/remote/invitations" or "/api/remote/devices/{id}/approve"
             or "/api/narad/v1/sessions" or "/api/narad/v1/agents/{agentId}/sessions/{sessionId}/messages"
             or "/api/narad/v1/commands/resolve-interrupt"
@@ -123,9 +139,14 @@ internal static class RemoteAccess
             or "/api/settings/models/save" or "/api/settings/models/{modelId}/probe"
             or "/api/credentials/connector-drafts" or "/api/connectors/drafts/{draftId}/test"
             or "/api/connectors/drafts/{draftId}/save",
-        "PUT" => template is "/api/settings/me/channels/{channelType}"
+        "PUT" => template is "/api/memories/agents/{agentId}/preferences"
+            or "/api/sessions/{sessionId}/history-sharing"
+            or "/api/memories/personal/{factId}"
+            or "/api/settings/users/{userId}/import-permissions"
+            or "/api/settings/me/channels/{channelType}"
             or "/api/settings/agents/{agentId}" or "/api/connectors/{serverId}/enabled",
-        "DELETE" => template is "/api/remote/devices/{id}" or "/api/credentials/connector-drafts/{draftId}",
+        "DELETE" => template is "/api/memories/personal/{factId}"
+            or "/api/remote/devices/{id}" or "/api/credentials/connector-drafts/{draftId}",
         _ => false,
     };
 
@@ -134,6 +155,27 @@ internal static class RemoteAccess
         var store = app.Services.GetService<RemoteDeviceStore>();
         var setup = app.Services.GetService<MobileSetup>();
         bool guidedOnly = app.Configuration.GetValue<bool>("Kautuka:RemoteAccess:GuidedOnly");
+        app.MapGet("/api/remote/members", (HttpContext ctx, IGatewayAuthGuard auth, IGatewayUserStore users) =>
+        {
+            IResult? denied = auth.RequireAdmin(ctx, out _);
+            if (denied is not null) return denied;
+            ctx.Response.Headers.CacheControl = "no-store";
+            var members = new JsonArray();
+            foreach (var member in users.ListUsers())
+            {
+                members.Add((JsonNode)new JsonObject
+                {
+                    ["id"] = member.Id,
+                    ["name"] = member.DisplayName ?? member.Username,
+                    ["username"] = member.Username,
+                    ["role"] = member.Role,
+                    ["active"] = member.IsActive,
+                    ["canImportConnectors"] = member.CanImportConnectors,
+                    ["canImportSkills"] = member.CanImportSkills,
+                });
+            }
+            return Json(new JsonObject { ["members"] = members });
+        });
         app.MapGet("/api/remote/devices", async (HttpContext ctx, IGatewayAuthGuard auth) =>
         {
             if (!auth.TryAuthorize(ctx, out var user) || user is null) return Results.Unauthorized();

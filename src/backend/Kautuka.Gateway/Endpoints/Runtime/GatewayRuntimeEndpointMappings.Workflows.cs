@@ -12,6 +12,12 @@ namespace Kautuka.Gateway.Endpoints.Runtime;
 
 internal static partial class GatewayRuntimeEndpointMappings
 {
+    // The phone offers reviewed, structured workflows without file inputs or unattended side effects.
+    private static bool CanRunMobileWorkflow(GatewayWorkflowDefinition definition)
+        => !definition.Archived && definition.Governed && definition.Nodes.Length > 0
+            && definition.Nodes.All(static node => node.RequiresReview && !node.MemoryWrites
+                && node.SideEffects == "none" && node.OutputKind == "schema");
+
     internal static void MapGatewayRuntimeWorkflowEndpoints(WebApplication app)
     {
         app.MapGet("/api/workflows", (
@@ -73,6 +79,11 @@ internal static partial class GatewayRuntimeEndpointMappings
                 return error!;
             }
 
+            if (context.Features.Get<Hosting.RemoteConnection>() is not null
+                && (!CanRunMobileWorkflow(definition!) || definition!.Nodes.Length != 1
+                    || definition.Nodes[0].MaxRetries != 0 || definition.Nodes[0].HasSwitch))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+
             if (!WorkflowFirstStepConnectorPolicy.ValidateMailConnector(definition!, catalog, out string? connectorError))
             {
                 return Results.Json(new GatewayErrorResponse(connectorError!), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status400BadRequest);
@@ -95,7 +106,22 @@ internal static partial class GatewayRuntimeEndpointMappings
                 return Results.Unauthorized();
             }
 
-            IReadOnlyList<GatewayWorkflowInstance> instances = workflowStore.ListInstances(user.Id, workflowId: null, limit, offset);
+            bool mobile = context.Features.Get<Hosting.RemoteConnection>() is not null;
+            IReadOnlyList<GatewayWorkflowInstance> instances = workflowStore.ListInstances(user.Id, workflowId: null, mobile ? Math.Clamp(limit, 1, 50) : limit, offset);
+            if (mobile)
+            {
+                var summaries = new JsonArray();
+                foreach (var run in instances)
+                    summaries.Add((JsonNode)new JsonObject
+                    {
+                        ["workflowId"] = run.WorkflowId,
+                        ["ownerUserId"] = run.OwnerUserId,
+                        ["status"] = run.Status,
+                        ["currentNodeId"] = run.CurrentNodeId,
+                        ["createdAt"] = run.CreatedAt,
+                    });
+                return Results.Content(summaries.ToJsonString(), "application/json");
+            }
             return Results.Json(ToInstanceResponses(instances, approvalStore), KautukaJsonContext.Default.GatewayWorkflowInstanceResponseArray);
         });
 
@@ -200,6 +226,14 @@ internal static partial class GatewayRuntimeEndpointMappings
             if (definition!.Archived)
             {
                 return Results.Json(new GatewayErrorResponse("This workflow is archived. Restore it to run it."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status409Conflict);
+            }
+
+            if (context.Features.Get<Hosting.RemoteConnection>() is not null)
+            {
+                if (!CanRunMobileWorkflow(definition) || body.GetStringArrayProperty("files").Length != 0)
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                if (body.GetIntProperty("expectedRevision", -1) != definition.Revision)
+                    return Results.StatusCode(StatusCodes.Status409Conflict);
             }
 
             JsonObject input = body.GetObjectProperty("input");

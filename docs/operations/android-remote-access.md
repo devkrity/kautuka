@@ -22,9 +22,20 @@ At the bottom of **Main**, open **Revision history** to see when an agent change
 
 To reuse an agent’s setup, save any edits and choose **Duplicate agent**. Give the copy a unique name and confirm. Find it in **More → Agents**. The new personal agent keeps the model, instructions and persona. Review instructions for references to tools or files before using the copy. It starts with the defaults for a new agent, with no attached skills, connectors, delegation grants or copied conversations. Duplication requires the original model to be available.
 
-In **Skills**, tap an installed skill to review its permissions. Enable the agent sandbox before granting access. Choose **Ask first** to approve each use. Check the file access separately. If the package changes while you are editing, refresh and review it again. The remote catalogue omits package paths, environment keys and source metadata. Use the browser to import packages.
+In **Skills**, tap an installed skill to review its permissions. Enable the agent sandbox before granting access. Choose **Ask first** to approve each use. Check the file access separately. If the package changes while you are editing, refresh and review it again. The remote catalogue omits package paths, environment keys and source metadata. Use **More → Skills** to install a new package.
 
-**Channels** shows account configuration. A configured bot may still need network access. After pairing Telegram, you can set a separate bot for one agent or switch back to the account bot. Leaving this section clears an unsaved token. Gateway restricts phone edits to agent Telegram registrations and uses the paired account address. Use the browser for account-wide bot changes and Slack setup.
+**Channels** shows account configuration. A configured bot may still need network access. After pairing Telegram, you can set a separate bot for one agent or switch back to the account bot. Leaving this section clears an unsaved token. A separate bot uses the paired account address.
+
+## Everyday settings on Android
+
+Open **More** to choose a task. Pull down to refresh a list. Saving a change requires an online connection. When a save cannot be confirmed, refresh before repeating it. In particular, check recent workflow runs and schedules before trying a second time.
+
+* **Memory** starts with personal memories. Edit or delete a personal copy, or select an agent at the top to manage its permissions, copy a note or change sharing for a chat. Sharing includes past and future messages. Stopping sharing leaves previous replies and personal copies intact. If a permission changed elsewhere, refresh and review the latest choices.
+* **Workflows** lets you create a single reviewed task. Open a supported workflow to run it or choose **Schedule** for daily or weekday runs. The time uses the installation’s time zone. Scheduled runs require inbox approval. Use the browser to change an existing schedule, edit a workflow graph or start workflows requiring files or unsupported inputs.
+* **Skills** lists installed packages. If you have permission to import, choose **Install a skill** and select a trusted ZIP. Installation adds a personal package and grants no agent access. Existing package IDs cannot be replaced here. Manage access in each agent’s **Skills** section. Use the browser for package replacement or removal.
+* **Channels** manages your Telegram or Slack registration. For Telegram, create a bot with BotFather and start a private chat. For Slack, enable Socket Mode and install your Slack app before entering the tokens. Send the temporary pairing code to your bot in a private message. Saved tokens are never shown. A configured channel may still need network approval. Use **Send test message** only when you intend to send a real message.
+* **Connectors** supports HTTPS servers with no authentication, a bearer token or an API key in the x-api-key header. Choose the type before entering a credential. The app tests the draft before saving. Use the browser for custom headers or more complex authentication.
+* **Members** is available to administrators. Review account status and change who can import skills or connectors. Use the browser for invitations, account activation, role changes and installation recovery.
 
 ## Owner setup
 

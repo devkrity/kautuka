@@ -208,6 +208,22 @@ func (t *Transport) Request(method, route, contentType string, body []byte) (*Re
 }
 func (r *Request) Cancel() { r.cancel() }
 
+// SaveMemoryPreferences sends the three-bit version from the previously displayed
+// preferences. Never allow a wildcard, additional headers or a different resource.
+func (t *Transport) SaveMemoryPreferences(route, version string, body []byte) (*Request, error) {
+	if !strings.HasPrefix(route, "/api/memories/agents/") || !strings.HasSuffix(route, "/preferences") ||
+		strings.Count(route, "/") != 5 || strings.ContainsAny(route, "?#") ||
+		len(version) != 3 || strings.Trim(version, "01") != "" {
+		return nil, errors.New("invalid preference version or path")
+	}
+	r, err := t.Request("PUT", route, "application/json", body)
+	if err != nil {
+		return nil, err
+	}
+	r.req.Header.Set("If-Match", `"`+version+`"`)
+	return r, nil
+}
+
 // UploadSource supplies at most one 32 KiB block at a time. An empty block
 // means EOF. A provider error must abort before the closing multipart boundary.
 type UploadSource interface {
@@ -247,8 +263,9 @@ func (u *uploadReader) Read(p []byte) (int, error) {
 // Upload is deliberately non-replayable. A lost response must never cause
 // net/http to resubmit a partially consumed document provider stream.
 func (t *Transport) Upload(route, contentType, prefix, suffix string, source UploadSource) (*Request, error) {
-	if source == nil || len(prefix)+len(suffix) > 8192 || !strings.HasPrefix(route, "/api/sessions/") ||
-		!strings.HasSuffix(route, "/assets") || !strings.HasPrefix(contentType, "multipart/form-data; boundary=") {
+	asset := strings.HasPrefix(route, "/api/sessions/") && strings.HasSuffix(route, "/assets")
+	if source == nil || len(prefix)+len(suffix) > 8192 || (!asset && route != "/api/skills/import") ||
+		!strings.HasPrefix(contentType, "multipart/form-data; boundary=") {
 		return nil, errors.New("invalid upload")
 	}
 	r, err := t.Request("POST", route, contentType, nil)

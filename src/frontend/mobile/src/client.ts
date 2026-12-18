@@ -112,6 +112,7 @@ export type Snapshot = {
   decisions: Decision[];
   inboxAvailable?: boolean;
   settings: Setting[];
+  admin?: boolean;
 };
 
 export interface MobileClient {
@@ -127,6 +128,8 @@ export interface MobileClient {
   decide(decision: Decision, actionId: string, reason?: string): Promise<void>;
   revisions(setting: Setting): Promise<Revision[]>;
   changes(setting: Setting, revision: number): Promise<RevisionChange[]>;
+  openGroup?(name: string, selected: string): Promise<Setting[]>;
+  closeGroup?(): void;
   configure(setting: Setting, optionId: string, values?: Record<string, string>): Promise<void>;
   attach?(): Promise<void>;
   removeFile?(id: string): void;

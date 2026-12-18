@@ -23,6 +23,22 @@ internal static partial class GatewayRuntimeEndpointMappings
             }
 
             IReadOnlyList<GatewayAutopilotSchedule> schedules = autopilotStore.ListSchedulesByOwner(user.Id);
+            if (context.Features.Get<Hosting.RemoteConnection>() is not null)
+            {
+                var summaries = new JsonArray();
+                foreach (var schedule in schedules.Where(static item => item.TargetType == AutopilotTargetTypes.Workflow))
+                    summaries.Add((JsonNode)new JsonObject
+                    {
+                        ["ownerUserId"] = schedule.OwnerUserId,
+                        ["targetId"] = schedule.TargetId,
+                        ["targetType"] = schedule.TargetType,
+                        ["isPaused"] = schedule.IsPaused,
+                        ["mode"] = schedule.Mode,
+                        ["nextDueAt"] = schedule.NextDueAt,
+                        ["timeZoneId"] = schedule.TimeZoneId,
+                    });
+                return Results.Content(summaries.ToJsonString(), "application/json");
+            }
             return Results.Json([.. schedules], KautukaJsonContext.Default.GatewayAutopilotScheduleArray);
         });
 
@@ -90,6 +106,28 @@ internal static partial class GatewayRuntimeEndpointMappings
             string expiryPolicy = body.GetStringProperty("preRunApprovalExpiryPolicy", AutopilotPreRunApprovalExpiryPolicies.NextOccurrence);
             int? timeoutSeconds = GetOptionalIntProperty(body, "preRunApprovalTimeoutSeconds");
             string overlapPolicy = body.GetStringProperty("overlapPolicy", AutopilotOverlapPolicies.SkipAndNotify);
+
+            if (context.Features.Get<Hosting.RemoteConnection>() is not null)
+            {
+                // Offer one daily or weekday time, always with pre-run approval.
+                string[] parts = cron.Split(' ');
+                if (targetType != AutopilotTargetTypes.Workflow || mode != AutopilotScheduleModes.NeedsApproval
+                    || workspaceFilePaths.Length != 0 || notifyChannels || !notifyUiInbox
+                    || expiryPolicy != AutopilotPreRunApprovalExpiryPolicies.NextOccurrence || timeoutSeconds is not null
+                    || overlapPolicy != AutopilotOverlapPolicies.SkipAndNotify
+                    || parts is not [_, _, "*", "*", "*" or "1-5"]
+                    || !int.TryParse(parts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int minute)
+                    || minute is < 0 or > 59
+                    || !int.TryParse(parts[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int hour)
+                    || hour is < 0 or > 23)
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                if (!TryGetOwnedDefinition(workflowStore, targetId, user, out var definition, out var error))
+                    return error!;
+                if (!CanRunMobileWorkflow(definition!))
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                if (body.GetIntProperty("expectedRevision", -1) != definition!.Revision)
+                    return Results.StatusCode(StatusCodes.Status409Conflict);
+            }
 
             if (!ValidateWorkflowTarget(workflowStore, catalog, fileAuthorization, user, targetType, targetId, schedulePromptContext, workspaceFilePaths, out string? targetError))
             {

@@ -9,6 +9,7 @@ jest.mock('./gateway', () => {
     privacySettings: jest.fn(),
     notifyEvent: jest.fn(),
     restore: jest.fn(),
+    upload: jest.fn(),
     pendingCode: jest.fn(),
     watch: jest.fn(),
     stop: jest.fn(),
@@ -704,4 +705,69 @@ it('loads saved revisions newest first and requests only a selected comparison',
     path,
     path + '/3/diff',
   ]);
+});
+
+it('keeps user memories out of startup and invalidates the editor when leaving', async () => {
+  overrides['/api/memories/personal'] = response([
+    { id: 'n', targetType: 'user', title: 'Note', content: 'private', updatedAt: 'a' },
+  ]);
+  await client.refresh();
+  expect(wire.request.mock.calls.some(([, path]) => path.includes('/memories/'))).toBe(false);
+  const [note] = await client.openGroup!('Memory', '');
+  expect(note!.title).toBe('Note');
+  expect(JSON.stringify(client.getSnapshot())).not.toContain('private');
+  client.closeGroup!();
+  await expect(client.configure(note!, 'remove')).rejects.toThrow();
+  expect(wire.request.mock.calls.some(([m]) => m === 'DELETE')).toBe(false);
+  await expect(client.openGroup!('Members', '')).rejects.toThrow();
+});
+it('allows admins to update import flags only after rechecking a member', async () => {
+  overrides['/api/auth/me'] = response({ ...me, role: 'admin' });
+  const member = {
+    id: 'person',
+    role: 'user',
+    active: true,
+    username: 'Person',
+    canImportSkills: false,
+    canImportConnectors: false,
+  };
+  overrides['/api/remote/members'] = response({ members: [member] });
+  await client.refresh();
+  const [item] = await client.openGroup!('Members', '');
+  const values = { canImportConnectors: 'no', canImportSkills: 'yes' };
+  overrides['/api/remote/members'] = response({ members: [{ ...member, role: 'admin' }] });
+  await expect(client.configure(item!, 'save', values)).rejects.toThrow();
+  overrides['/api/remote/members'] = response({ members: [member] });
+  await client.configure(item!, 'save', values);
+  expect(wire.request).toHaveBeenCalledWith(
+    'PUT',
+    '/api/settings/users/person/import-permissions',
+    JSON.stringify({ canImportConnectors: false, canImportSkills: true }),
+  );
+});
+it('uses a dedicated file picker for authorised personal skill imports', async () => {
+  overrides['/api/skills'] = response({ skills: [] });
+  overrides['/api/auth/me'] = response({ ...me, canImportSkills: true });
+  wire.upload.mockResolvedValue('{"success":true}');
+  await client.refresh();
+  const [item] = await client.openGroup!('Skills', '');
+  await client.configure(item!, 'import');
+  expect(wire.upload).toHaveBeenCalledWith('/api/skills/import');
+});
+it('uses the browser API key header without a bearer prefix', async () => {
+  await client.refresh();
+  const item = client.getSnapshot().settings.find((row) => row.id === 'new-connector')!;
+  overrides['/api/credentials/connector-drafts'] = response({ draftId: 'draft' });
+  overrides['/api/connectors/drafts/draft/test'] = response({ success: true });
+  await client.configure(item, 'save', {
+    name: 'Test',
+    url: 'https://example.org/mcp',
+    auth: 'key',
+    token: 'demo',
+  });
+  const draft = JSON.parse(
+    wire.request.mock.calls.find(([, p]) => p === '/api/credentials/connector-drafts')![2],
+  );
+  expect(draft.candidate.httpHeaders).toEqual([{ name: 'x-api-key', credentialKey: 'token' }]);
+  expect(draft.entries).toEqual({ token: 'demo' });
 });

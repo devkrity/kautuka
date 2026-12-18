@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { Disconnect, Preference, Review } from './Actions';
 import type { Session } from './client';
+import { MoreGroup } from './MoreGroup';
 import { Privacy } from './Privacy';
 import { AgentAvatar, Avatar, ChatRow } from './ChatRow';
 import { Conversation } from './Conversation';
@@ -47,8 +48,13 @@ export function Workspace(operations: Operations) {
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [searchFolded, setSearchFolded] = useState<Record<string, boolean>>({});
   const [group, setGroup] = useState('');
+  const [refresh, renew] = useState(0);
+  const extras = client.openGroup
+    ? ['Memory', 'Workflows', 'Skills', 'Channels', ...(snapshot.admin ? ['Members'] : [])]
+    : [];
   const groups = [
     ...new Set(settings.map((entry) => entry.group).filter((value): value is string => !!value)),
+    ...extras,
   ];
   const active = sessions.find((session) => session.id === activeSessionId);
   const query = search.trim().toLowerCase();
@@ -161,7 +167,12 @@ export function Workspace(operations: Operations) {
             tone="secondary"
             disabled={busy}
             label="Retry"
-            onPress={() => run(() => client.refresh())}
+            onPress={() =>
+              run(async () => {
+                await client.refresh();
+                renew((n) => n + 1);
+              })
+            }
           />
         </View>
       )}
@@ -232,7 +243,12 @@ export function Workspace(operations: Operations) {
                   tone="secondary"
                   icon="refresh"
                   disabled={busy}
-                  onPress={() => run(() => client.refresh())}
+                  onPress={() =>
+                    run(async () => {
+                      await client.refresh();
+                      renew((n) => n + 1);
+                    })
+                  }
                 />
               </>
             )}
@@ -240,13 +256,14 @@ export function Workspace(operations: Operations) {
           <ScrollView
             ref={scroll}
             onScroll={(event) => {
-              positions.current[screen] = event.nativeEvent.contentOffset.y;
+              if (restore.current !== screen) positions.current[screen] = event.nativeEvent.contentOffset.y;
             }}
             scrollEventThrottle={100}
             onContentSizeChange={() => {
               if (restore.current !== screen) return;
               restore.current = '';
-              scroll.current?.scrollTo({ y: positions.current[screen] ?? 0, animated: false });
+              const y = positions.current[screen] ?? 0;
+              requestAnimationFrame(() => scroll.current?.scrollTo({ y, animated: false }));
             }}
             style={s.fill}
             keyboardDismissMode="on-drag"
@@ -262,7 +279,12 @@ export function Workspace(operations: Operations) {
                 colors={[c.blue]}
                 progressBackgroundColor={c.surface}
                 refreshing={false}
-                onRefresh={() => run(() => client.refresh())}
+                onRefresh={() =>
+                  run(async () => {
+                    await client.refresh();
+                    renew((n) => n + 1);
+                  })
+                }
               />
             }
           >
@@ -270,6 +292,8 @@ export function Workspace(operations: Operations) {
               <>
                 <Preference key={editor.id + '-' + editor.agent!.revision} item={editor} {...operations} />
               </>
+            ) : extras.includes(group) ? (
+              <MoreGroup key={group} name={group} refresh={refresh} {...operations} />
             ) : group ? (
               <View style={s.gap}>
                 {settings
@@ -527,6 +551,16 @@ export function Workspace(operations: Operations) {
                                   ? 'plug'
                                   : name === 'Models'
                                   ? 'models'
+                                  : name === 'Workflows'
+                                  ? 'share'
+                                  : name === 'Channels'
+                                  ? 'Chats'
+                                  : name === 'Memory'
+                                  ? 'memory'
+                                  : name === 'Skills'
+                                  ? 'skill'
+                                  : name === 'Members'
+                                  ? 'agents'
                                   : 'cloud'
                               }
                               size={22}

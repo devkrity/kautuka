@@ -19,14 +19,7 @@ internal static partial class GatewaySettingsEndpointMappings
         JsonArray channels = [];
         foreach (var channel in response.Channels.Where(c => c.ProviderKey is "telegram" or "slack"))
         {
-            channels.Add((JsonNode)new JsonObject
-            {
-                ["providerKey"] = channel.ProviderKey,
-                ["registrationId"] = channel.RegistrationId,
-                ["status"] = channel.Status,
-                ["paired"] = !string.IsNullOrWhiteSpace(channel.ExternalUserId)
-                    || !string.IsNullOrWhiteSpace(channel.Settings["channel_device_id"]?.ToString()),
-            });
+            channels.Add((JsonNode)MobileChannel(channel));
         }
 
         return Results.Json(new JsonObject
@@ -36,7 +29,57 @@ internal static partial class GatewaySettingsEndpointMappings
         }, KautukaJsonContext.Default.JsonObject);
     }
 
-    // Phones may only set or clear the Telegram bot of an owned agent.
+    internal static JsonObject MobileChannel(GatewayUserChannelPayload channel)
+        => new()
+        {
+            ["providerKey"] = channel.ProviderKey,
+            ["registrationId"] = channel.RegistrationId,
+            ["status"] = channel.Status,
+            ["defaultTargetId"] = channel.DefaultTargetType == "agent" ? channel.DefaultTargetId : null,
+            ["hitlTetherMode"] = channel.HitlTetherMode == "hitl" ? "hitl" : "mirror",
+            ["botConfigured"] = channel.ConfiguredSecretFieldKeys.Contains("bot_token", StringComparer.Ordinal),
+            ["appConfigured"] = channel.ProviderKey == "slack" && channel.ConfiguredSecretFieldKeys.Contains("app_token", StringComparer.Ordinal),
+            ["paired"] = !string.IsNullOrWhiteSpace(channel.ExternalUserId)
+                    || !string.IsNullOrWhiteSpace(channel.Settings["channel_device_id"]?.ToString()),
+        };
+
+    // No attachment selector means the authenticated account's chat registration.
+    // Never accept a Slack identity or a generic credentials/settings dictionary.
+    internal static bool IsAccountChannelUpdate(string channelType, JsonElement body)
+    {
+        if (channelType is not ("telegram" or "slack") || body.ValueKind != JsonValueKind.Object ||
+            body.EnumerateObject().Count() != 4 ||
+            !body.TryGetProperty("settings", out var settings) || settings.ValueKind != JsonValueKind.Object ||
+            !body.TryGetProperty("hitlTetherMode", out var mode) || mode.ValueKind != JsonValueKind.String ||
+            mode.GetString() is not ("mirror" or "hitl") ||
+            !body.TryGetProperty("defaultTargetType", out var target) || !body.TryGetProperty("defaultTargetId", out var id))
+            return false;
+        if (target.ValueKind != JsonValueKind.Null || id.ValueKind != JsonValueKind.Null)
+        {
+            if (target.ValueKind != JsonValueKind.String || !target.ValueEquals("agent"u8) ||
+                id.ValueKind != JsonValueKind.String || id.GetString() is not { Length: > 0 and <= 256 } agent ||
+                agent.Any(char.IsWhiteSpace) || agent.Any(char.IsControl)) return false;
+        }
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (var entry in settings.EnumerateObject())
+        {
+            if (!seen.Add(entry.Name) || entry.Value.ValueKind != JsonValueKind.String ||
+                entry.Value.GetString() is not { Length: > 0 and <= 2048 } value ||
+                value.Any(char.IsWhiteSpace) || value.Any(char.IsControl)) return false;
+            bool valid = (channelType, entry.Name) switch
+            {
+                ("telegram", "bot_token") => value.Contains(':', StringComparison.Ordinal),
+                ("telegram", "channel_device_id") => value.Length <= 16 && value[0] != '0' && value.All(char.IsAsciiDigit),
+                ("slack", "bot_token") => value.Length > 5 && value.StartsWith("xoxb-", StringComparison.Ordinal),
+                ("slack", "app_token") => value.Length > 5 && value.StartsWith("xapp-", StringComparison.Ordinal),
+                _ => false,
+            };
+            if (!valid) return false;
+        }
+        return true;
+    }
+
+    // Scoped edits may only set or clear the Telegram bot of an owned agent.
     // ChannelAttachmentRegistry verifies ownership and derives the address from the account.
     internal static bool IsAgentBotUpdate(string channelType, JsonElement body)
     {
@@ -88,7 +131,11 @@ internal static partial class GatewaySettingsEndpointMappings
                 return Results.Json(new GatewayErrorResponse("Not authenticated."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status401Unauthorized);
             }
 
+            if (context.Features.Get<Hosting.RemoteConnection>() is not null && providerKey != "slack")
+                return Results.NotFound();
             Kautuka.Protos.ManageAttachmentPairingResponse pairing = await attachments.ManageAttachmentPairingAsync(user.Id, providerKey, "start", cancellationToken).ConfigureAwait(false);
+            if (context.Features.Get<Hosting.RemoteConnection>() is not null && pairing.Accepted &&
+                (pairing.Code.Length != 6 || !pairing.Code.All(char.IsAsciiDigit))) return Results.Conflict();
             return !pairing.Accepted
                 ? Results.Json(new GatewayErrorResponse("Connect this channel successfully before pairing your account."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status409Conflict)
                 : Results.Json(new System.Text.Json.Nodes.JsonObject { ["code"] = pairing.Code }, KautukaJsonContext.Default.JsonObject);
@@ -123,6 +170,8 @@ internal static partial class GatewaySettingsEndpointMappings
                 return Results.Json(new GatewayErrorResponse("Not authenticated."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status401Unauthorized);
             }
 
+            if (context.Features.Get<Hosting.RemoteConnection>() is not null && providerKey is not ("telegram" or "slack"))
+                return Results.NotFound();
             Kautuka.Protos.ManageAttachmentPairingResponse pairing = await attachments.ManageAttachmentPairingAsync(user.Id, providerKey, "test", cancellationToken).ConfigureAwait(false);
             if (!pairing.Accepted)
             {
@@ -427,7 +476,11 @@ internal static partial class GatewaySettingsEndpointMappings
                 return Results.Json(new GatewayErrorResponse("Not authenticated."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status401Unauthorized);
             }
 
+            bool remote = context.Features.Get<Hosting.RemoteConnection>() is not null;
+            if (remote && (providerKey is not ("telegram" or "slack") || body.ValueKind != JsonValueKind.Object ||
+                body.EnumerateObject().Count() != 1)) return Results.NotFound();
             string transition = body.GetStringProperty("transition", string.Empty).Trim().ToUpperInvariant();
+            if (remote && transition is not ("SUSPEND" or "RECOVER")) return Results.NotFound();
             if (transition is "REMOVE")
             {
                 transition = "DELETE";
@@ -444,6 +497,7 @@ internal static partial class GatewaySettingsEndpointMappings
                 transition,
                 "user_requested",
                 cancellationToken).ConfigureAwait(false);
+            if (remote) return result.Accepted ? Results.NoContent() : Results.Conflict();
             return Results.Json(
                 new GatewayChannelLifecyclePayload(result.Accepted, result.Status, result.Detail),
                 KautukaJsonContext.Default.GatewayChannelLifecyclePayload,
@@ -554,7 +608,8 @@ internal static partial class GatewaySettingsEndpointMappings
                 return Results.Json(new GatewayErrorResponse("Not authenticated."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status401Unauthorized);
             }
 
-            if (context.Features.Get<Hosting.RemoteConnection>() is not null && !IsAgentBotUpdate(channelType, body))
+            if (context.Features.Get<Hosting.RemoteConnection>() is not null &&
+                !IsAgentBotUpdate(channelType, body) && !IsAccountChannelUpdate(channelType, body))
             {
                 return Results.NotFound();
             }

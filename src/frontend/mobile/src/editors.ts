@@ -81,7 +81,10 @@ async function providerSave(body: Provider) {
 
 async function addConnector(_: string, fields: Record<string, string>) {
   const httpUrl = fields.url?.trim();
-  const secret = fields.token?.trim();
+  const auth = fields.auth ?? (fields.token ? 'bearer' : 'none');
+  const secret = auth === 'none' ? undefined : fields.token?.trim();
+  if (!['none', 'bearer', 'key'].includes(auth) || (auth !== 'none' && (!secret || /[\r\n]/.test(secret))))
+    throw new InputError('Choose authentication and enter its credential.');
   if (!httpUrl || !/^https:\/\/[^/?#@\s]+(?:\/[^?#\s]*)?$/i.test(httpUrl))
     throw new InputError('Use an HTTPS address without embedded keys, user details or query parameters.');
   const connectorId = 'mobile-' + (await native.requestId());
@@ -92,8 +95,14 @@ async function addConnector(_: string, fields: Record<string, string>) {
     httpUrl,
     enabled: true,
     envKeys: [],
-    credentials: secret ? [{ key: 'token', label: 'Bearer token', required: true }] : [],
-    httpHeaders: secret ? [{ name: 'Authorization', credentialKey: 'token', prefix: 'Bearer ' }] : [],
+    credentials: secret
+      ? [{ key: 'token', label: auth === 'key' ? 'API key' : 'Bearer token', required: true }]
+      : [],
+    httpHeaders: secret
+      ? auth === 'key'
+        ? [{ name: 'x-api-key', credentialKey: 'token' }]
+        : [{ name: 'Authorization', credentialKey: 'token', prefix: 'Bearer ' }]
+      : [],
   };
   const { draftId } = await request<{ draftId: string }>('/api/credentials/connector-drafts', {
     connectorId,
@@ -752,11 +761,21 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         id: 'new-connector',
         title: 'Add an HTTPS connector',
         detail:
-          'Connect a remote MCP server to your account. Allow it for a helper under Helpers after it passes the test.',
+          'Connect a remote MCP server to your account. Allow it for an agent under Agents after it passes the test.',
         fields: [
           { id: 'name', label: 'Name', required: true },
           { id: 'url', type: 'url', label: 'HTTPS address', required: true },
-          { id: 'token', label: 'Bearer token (optional)', type: 'secret' },
+          {
+            id: 'auth',
+            label: 'Authentication',
+            value: 'none',
+            choices: [
+              { id: 'none', label: 'None' },
+              { id: 'bearer', label: 'Bearer token' },
+              { id: 'key', label: 'API key (x-api-key)' },
+            ],
+          },
+          { id: 'token', label: 'Credential', type: 'secret' },
         ],
         options: [
           {

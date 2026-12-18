@@ -14,6 +14,7 @@ import {
   request,
   sessionFrom,
 } from './gateway';
+import { groupEditors } from './groupEditors';
 import { Journal, watch } from './journal';
 import { type Editor, editors, InputError } from './editors';
 
@@ -45,6 +46,8 @@ export function mobileClient(): MobileClient {
     })).filter((item) => item.session === session);
   }
   let settings: Editor[] = [];
+  let extra: Editor[] = [];
+  let selection = 0;
   let stopWorkspace: (() => void) | undefined;
   let foreground = true;
   let monitoring = false;
@@ -118,6 +121,8 @@ export function mobileClient(): MobileClient {
     sent.clear();
     account = undefined;
     settings = [];
+    extra = [];
+    selection++;
     state = empty(status);
     emit({ notice });
   }
@@ -249,6 +254,7 @@ export function mobileClient(): MobileClient {
         decisions: stable,
         inboxAvailable: !sections.includes('Inbox'),
         settings: options.map((entry) => entry.item),
+        admin: me.role.toLowerCase() === 'admin',
         user: me.displayName || me.username,
       });
       const active = journal;
@@ -595,9 +601,27 @@ export function mobileClient(): MobileClient {
         )
       ).changes;
     },
+    closeGroup() {
+      selection++;
+      extra = [];
+    },
+    async openGroup(name, selected) {
+      online();
+      extra = [];
+      const ticket = ++selection;
+      const me = account!;
+      const agents = ['Channels', 'Workflows', 'Memory'].includes(name)
+        ? (await request<{ agents: Agent[] }>('/api/settings/agents')).agents
+        : [];
+      if (ticket !== selection || account !== me) return [];
+      const rows = await groupEditors(name, me, agents, selected);
+      if (ticket !== selection || account !== me) return [];
+      extra = rows;
+      return rows.map((row) => row.item);
+    },
     async configure(item, option, values) {
       online();
-      const editor = settings.find((entry) => entry.item === item);
+      const editor = [...settings, ...extra].find((entry) => entry.item === item);
       if (!editor || !item.options.some((o) => o.id === option)) throw new Error('Settings changed');
       await write(() => editor.save(option, values ?? {}));
       await sync(true);
