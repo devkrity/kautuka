@@ -133,6 +133,38 @@ public sealed class ApplianceServiceSupervisorTests
         }
     }
 
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public async Task StartupDrainsOnlyOwnedRelayEvenWhenNewReleaseDisablesRemoteAccess(int stopExitCode, bool expected)
+    {
+        List<string> stopped = [];
+        var podman = new PodmanCommandRunner((args, _) => Task.FromResult(args[0] switch
+        {
+            "ps" => new PodmanCommandResult(0, $$$"""
+                [
+                  {"Id":"{{{Id}}}","Names":["kautuka-appliance-remotehost"],"Labels":{"io.kautuka.appliance.service":"remotehost"}},
+                  {"Names":["kautuka-appliance-gateway"],"Labels":{"io.kautuka.appliance.service":"gateway"}},
+                  {"Names":["another-relay"],"Labels":{"io.kautuka.appliance.service":"remotehost"}},
+                  {"Names":["kautuka-appliance-remotehost"],"Labels":{"io.kautuka.appliance.service":"other"}}
+                ]
+                """, ""),
+            "stop" => Stop(args[^1]),
+            _ => throw new InvalidOperationException("Unexpected Podman call"),
+        }));
+        var release = new VerifiedApplianceRelease("v1", "1", new ApplianceDeploymentDescriptor(1, 1,
+            new Dictionary<string, string>()));
+        using var supervisor = CreateSupervisor(podman, release, Path.GetTempPath());
+        Assert.Equal(expected, await supervisor.DrainPreviousRemoteHostAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(new[] { Id }, stopped);
+
+        PodmanCommandResult Stop(string id)
+        {
+            stopped.Add(id);
+            return new PodmanCommandResult(stopExitCode, "", "");
+        }
+    }
+
     [Fact]
     public async Task GatewayAllowlistBindsAndRevokesExactContainerAndImage()
     {

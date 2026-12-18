@@ -22,4 +22,8 @@ Channel delivery projects existing Gateway events. A source thread remains the e
 
 ## Security and operations
 
+When Manager starts, it drains any relay left running by a previous Manager before it evaluates the current release. Both the managed role label and the container name must match. A failed stop is retried before startup proceeds. A release without the optional signed image, a disabled installation or a verification run leaves the relay stopped. The Linux installer checks that the optional archive agrees with the signed inventory before handing the images to Manager.
+
+Gateway checks the account and issuer when a phone claims an invitation. Removing the issuing phone also cancels its outstanding invitations. Pairing the same certificate again does not restore those invitations. When approval comes from a phone, Gateway rechecks that phone's authority at the time it saves the approval.
+
 See [Android remote access](../operations/android-remote-access.md). The Gateway socket for the relay accepts TLS 1.3 client proofs and a narrow set of application routes. Approved phones are scoped to the recipient account. The authenticated recipient confirms a claimed device. Removing the device or invalidating the account generation prevents reuse. Browser login, internal management, rollout and arbitrary local connector launch are outside the phone route set. Files and administrative operations continue to use Gateway REST.

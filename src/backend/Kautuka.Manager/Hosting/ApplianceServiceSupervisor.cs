@@ -89,6 +89,12 @@ internal sealed partial class ApplianceServiceSupervisor(
         try
         {
             await EnsureRecoveryPageAsync(stoppingToken).ConfigureAwait(false);
+            // A previous Manager may have exited without draining its children.
+            // Never adopt a live relay before checking the current opt-in, signed
+            // release, Gateway readiness and network boundary. This also handles
+            // downgrades to releases which no longer ship a relay.
+            while (!await DrainPreviousRemoteHostAsync(stoppingToken).ConfigureAwait(false))
+                await Task.Delay(reconcileDelay, stoppingToken).ConfigureAwait(false);
             var imageIds = await new ApplianceRoleImageImporter(podman)
                 .EnsureAsync(release.Deployment, versionDirectory, stoppingToken, requireVerificationFence: verificationMode).ConfigureAwait(false);
             foreach (Service service in new[] { credentials, channel, gateway, webHost, updater })
@@ -292,7 +298,15 @@ internal sealed partial class ApplianceServiceSupervisor(
         verificationPackageReady = false;
         telemetryReady = false;
         telemetryProbeFailed = false;
-        Service[] services = [remoteHost, webHost, gateway, updater, channel, credentials, observability];
+        return await StopOwnedServicesAsync([remoteHost, webHost, gateway, updater, channel, credentials, observability],
+            showRecoveryPage, token).ConfigureAwait(false);
+    }
+
+    internal Task<bool> DrainPreviousRemoteHostAsync(CancellationToken token) =>
+        StopOwnedServicesAsync([remoteHost], showRecoveryPage: false, token);
+
+    private async Task<bool> StopOwnedServicesAsync(Service[] services, bool showRecoveryPage, CancellationToken token)
+    {
         var running = new Dictionary<Service, string>();
         bool stopped = true;
         try

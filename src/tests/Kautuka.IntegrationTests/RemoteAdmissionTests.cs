@@ -118,6 +118,65 @@ public sealed partial class RemoteAdmissionTests
             Assert.Equal("revoked", row!["status"]!.GetValue<string>()));
     }
 
+    [Theory]
+    [InlineData("user-1")]
+    [InlineData("member")]
+    public void RevokedInvitationCannotReserveAPhoneCertificate(string revokedUser)
+    {
+        using var fixture = new Fixture();
+        using var devices = new RemoteDeviceStore(fixture.Database, TimeProvider.System);
+        var stale = devices.Invite("user-1", "member", true)!;
+        var tokens = new GatewayTokenStore(fixture.Database, TimeProvider.System, devices);
+        tokens.RevokeUserSessions(revokedUser);
+        Assert.Null(devices.Claim(stale["id"]!.GetValue<string>(), stale["secret"]!.GetValue<string>(), "phone", "Android"));
+        var fresh = Claim(devices, "user-1", "member", "phone");
+        Assert.True(devices.Approve(fresh.Id, "member", fresh.Code));
+    }
+
+    [Fact]
+    public void ApprovalRechecksTheConfirmingPhoneAtWriteTime()
+    {
+        using var fixture = new Fixture();
+        using var devices = new RemoteDeviceStore(fixture.Database, TimeProvider.System);
+        var old = Claim(devices, "user-1", "member", "old");
+        var current = Claim(devices, "user-1", "member", "current");
+        var admin = Claim(devices, "user-1", "user-1", "admin");
+        var pending = Claim(devices, "user-1", "member", "pending");
+        Assert.True(devices.Approve(old.Id, "member", old.Code));
+        Assert.True(devices.Approve(current.Id, "member", current.Code));
+        Assert.True(devices.Approve(admin.Id, "user-1", admin.Code));
+        Assert.Equal("member", devices.Authorize("old", out _));
+        Assert.True(devices.Remove(old.Id, "member", false));
+        Assert.False(devices.Approve(pending.Id, "member", pending.Code, "old"));
+        Assert.False(devices.Approve(pending.Id, "member", pending.Code, "admin"));
+        Assert.False(devices.Approve(pending.Id, "member", pending.Code, "pending"));
+        Assert.True(devices.Approve(pending.Id, "member", pending.Code, "current"));
+    }
+
+    [Fact]
+    public void RePairingAnIssuerCannotReviveItsPendingInvitations()
+    {
+        using var fixture = new Fixture();
+        using var devices = new RemoteDeviceStore(fixture.Database, TimeProvider.System);
+        var owner = Claim(devices, "user-1", "user-1", "owner");
+        Assert.True(devices.Approve(owner.Id, "user-1", owner.Code));
+        JsonObject Invite() => devices.Invite("user-1", "member", true, "owner")!;
+        string? Redeem(JsonObject invite, string key)
+            => devices.Claim(invite["id"]!.GetValue<string>(), invite["secret"]!.GetValue<string>(), key, "Android");
+        var active = Invite();
+        Assert.True(devices.Approve(active["id"]!.GetValue<string>(), "member", Redeem(active, "active")!));
+        var pending = Invite();
+        string code = Assert.IsType<string>(Redeem(pending, "pending"));
+        var unused = Invite();
+        Assert.True(devices.Remove(owner.Id, "user-1", false));
+        var replacement = Claim(devices, "user-1", "user-1", "owner");
+        Assert.True(devices.Approve(replacement.Id, "user-1", replacement.Code));
+        Assert.Null(Redeem(unused, "unused"));
+        Assert.False(devices.Approve(pending["id"]!.GetValue<string>(), "member", code));
+        Assert.NotNull(Redeem(Invite(), "pending"));
+        Assert.Equal("member", devices.Authorize("active", out _));
+    }
+
     private static (string Id, string Code) Claim(RemoteDeviceStore devices, string issuer, string user, string fingerprint)
     {
         JsonObject invitation = devices.Invite(issuer, user, true)!;

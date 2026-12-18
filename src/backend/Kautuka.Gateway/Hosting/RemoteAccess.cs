@@ -225,7 +225,9 @@ internal static class RemoteAccess
             // The signed-in recipient must confirm the code from an existing session.
             // Issuing a member invitation must never let an admin impersonate that member.
             if (body.ValueKind != JsonValueKind.Object) return Results.BadRequest();
-            return store.Approve(id, user.Id, body.GetStringProperty("code", "")) ? Results.NoContent() : Results.Conflict();
+            // A phone may be removed between request admission and this write.
+            return store.Approve(id, user.Id, body.GetStringProperty("code", ""), ctx.Features.Get<RemotePrincipal>()?.Fingerprint)
+                ? Results.NoContent() : Results.Conflict();
         });
         app.MapDelete("/api/remote/devices/{id}", (HttpContext ctx, string id, IGatewayAuthGuard auth) =>
         {

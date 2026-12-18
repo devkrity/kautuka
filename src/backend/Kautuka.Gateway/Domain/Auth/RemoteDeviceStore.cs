@@ -127,6 +127,19 @@ internal sealed class RemoteDeviceStore : IDisposable
         };
     }
 
+    // Check authority in the same statement that consumes or confirms the invitation.
+    // A revoked invitation must not reserve the phone's unique fingerprint.
+    private const string PendingAuthority = """
+        AND approved=0 AND expires>@now AND (SELECT paused FROM remote_access_state WHERE singleton=1)=0
+        AND generation=COALESCE((SELECT generation FROM auth_user_session_generations WHERE user_id=remote_devices.user_id),0)
+        AND issuer_generation=COALESCE((SELECT generation FROM auth_user_session_generations WHERE user_id=remote_devices.issuer),0)
+        AND EXISTS (SELECT 1 FROM runtime_users i, runtime_users u
+            WHERE i.user_id=remote_devices.issuer AND u.user_id=remote_devices.user_id AND i.is_active AND u.is_active
+            AND (i.user_id=u.user_id OR (i.role='admin' AND u.role='user')))
+        AND (issuer_device IS NULL OR EXISTS (SELECT 1 FROM remote_devices d
+            WHERE d.fingerprint=remote_devices.issuer_device AND d.user_id=remote_devices.issuer AND d.approved=1))
+        """;
+
     public string? Claim(string id, string secret, string fingerprint, string label)
     {
         using var db = Open();
@@ -135,27 +148,24 @@ internal sealed class RemoteDeviceStore : IDisposable
         return db.Execute("""
             UPDATE remote_devices SET fingerprint=@fingerprint, label=@label, secret_hash=NULL,
                 confirmation=@code, expires=MIN(expires,@now+300)
-            WHERE id=@id AND secret_hash=@hash AND fingerprint IS NULL AND expires>@now
+            WHERE id=@id AND secret_hash=@hash AND fingerprint IS NULL
               AND NOT EXISTS (SELECT 1 FROM remote_devices WHERE fingerprint=@fingerprint)
-              AND (SELECT paused FROM remote_access_state)=0
-            """, new { id, hash = Hash(secret), fingerprint, label, code, now = Now }) == 1 ? code : null;
+            """ + " " + PendingAuthority, new { id, hash = Hash(secret), fingerprint, label, code, now = Now }) == 1 ? code : null;
     }
 
-    public bool Approve(string id, string recipient, string code)
+    public bool Approve(string id, string recipient, string code, string? approvingDevice = null)
     {
         using var db = Open();
         return db.Execute("""
             UPDATE remote_devices SET approved=1,confirmation=NULL
-            WHERE id=@id AND user_id=@recipient AND confirmation=@code AND expires>@now
-                AND approved=0 AND fingerprint IS NOT NULL AND (SELECT paused FROM remote_access_state)=0
-                AND generation=COALESCE((SELECT generation FROM auth_user_session_generations WHERE user_id=remote_devices.user_id),0)
-                AND issuer_generation=COALESCE((SELECT generation FROM auth_user_session_generations WHERE user_id=remote_devices.issuer),0)
-                AND EXISTS (SELECT 1 FROM runtime_users i, runtime_users u
-                    WHERE i.user_id=remote_devices.issuer AND u.user_id=@recipient AND i.is_active AND u.is_active
-                    AND (i.user_id=u.user_id OR (i.role='admin' AND u.role='user')))
-                AND (issuer_device IS NULL OR EXISTS (SELECT 1 FROM remote_devices d
-                    WHERE d.fingerprint=remote_devices.issuer_device AND d.user_id=remote_devices.issuer AND d.approved=1))
-            """, new { id, recipient, code, now = Now }) == 1;
+            WHERE id=@id AND user_id=@recipient AND confirmation=@code AND fingerprint IS NOT NULL
+              AND (@approvingDevice IS NULL OR EXISTS (
+                  SELECT 1 FROM remote_devices a
+                  WHERE a.fingerprint=@approvingDevice AND a.user_id=@recipient AND a.approved=1
+                    AND a.generation=remote_devices.generation
+                    AND (a.user_id=a.issuer OR EXISTS (
+                        SELECT 1 FROM runtime_users u WHERE u.user_id=@recipient AND u.role='user'))))
+            """ + " " + PendingAuthority, new { id, recipient, code, approvingDevice, now = Now }) == 1;
     }
 
     public JsonObject List(string userId, bool admin)
@@ -226,11 +236,18 @@ internal sealed class RemoteDeviceStore : IDisposable
         lock (gate)
         {
             using var db = Open();
+            using var transaction = db.BeginTransaction();
             string? fingerprint = db.QuerySingleOrDefault<string>("""
                 DELETE FROM remote_devices WHERE id=@id AND (user_id=@actor OR @admin)
                 RETURNING COALESCE(fingerprint,'')
-                """, new { id, actor, admin });
+                """, new { id, actor, admin }, transaction);
             if (fingerprint is null) return false;
+            // Re-enrolling this certificate must never revive its old invitations.
+            // Independently confirmed recipients keep their own devices.
+            if (fingerprint.Length != 0)
+                db.Execute("DELETE FROM remote_devices WHERE issuer_device=@fingerprint AND approved=0",
+                    new { fingerprint }, transaction);
+            transaction.Commit();
             if (streams.Remove(fingerprint, out var stream)) source = stream.Source;
         }
         source?.Cancel();
