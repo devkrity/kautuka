@@ -16,11 +16,14 @@ interface Device {
 }
 
 interface Inventory {
+  managedEnrollment?: boolean;
   enabled: boolean;
   paused: boolean;
   devices: Device[];
 }
 interface Invitation {
+  key?: string;
+  peer?: string;
   id: string;
   secret: string;
   certificate: string;
@@ -83,14 +86,15 @@ function InvitationDisplay({ pairing, hide }: { pairing: Pairing; hide: () => vo
         />
       )}
       <p>
-        Expires {new Date(pairing.expiresAt).toLocaleString()}. Keep this invitation private. It contains a
-        Tailscale key.
+        Expires {new Date(pairing.expiresAt).toLocaleString()}. Keep this invitation private. It
+        contains a Tailscale key.
       </p>
       <p>
         {showQr
           ? 'Scan the code to request access.'
           : 'Ask the recipient to select Paste invitation in the app.'}{' '}
-        The recipient must sign in to their own account and compare the numbers under Your Profile → Devices.
+        The recipient must sign in to their own account and compare the numbers under Your Profile →
+        Devices.
       </p>
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" onClick={() => void copy()}>
@@ -135,7 +139,7 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
         !data.paused &&
         data.devices.some((device) => device.id === old.id && device.status === 'invited')
           ? old
-          : undefined,
+          : undefined
       );
     } catch {
       if (seq !== request.current) return;
@@ -161,18 +165,21 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
           setUsers(
             data.users
               .filter((user) => user.isActive && user.role === 'user')
-              .map(({ id, username }) => ({ id, username })),
+              .map(({ id, username }) => ({ id, username }))
           );
       })
       .catch(() => {
-        if (active) setError('Could not load the list of people. Reopen Remote access to try again.');
+        if (active)
+          setError('Could not load the list of people. Reopen Remote access to try again.');
       });
     return () => {
       active = false;
     };
   }, [admin, state?.enabled]);
 
-  const waiting = state?.devices.some((device) => device.status === 'pending' || device.status === 'invited');
+  const waiting = state?.devices.some(
+    (device) => device.status === 'pending' || device.status === 'invited'
+  );
   useEffect(() => {
     if (!waiting || busy || failed) return;
     const timer = setInterval(() => {
@@ -185,12 +192,12 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
     if (!pairing) return;
     const timer = setTimeout(
       () => setPairing(undefined),
-      Math.max(0, Date.parse(pairing.expiresAt) - Date.now()),
+      Math.max(0, Date.parse(pairing.expiresAt) - Date.now())
     );
     return () => clearTimeout(timer);
   }, [pairing]);
 
-  async function change(work: () => Promise<unknown>) {
+  async function change(work: () => Promise<unknown>, failure?: string) {
     if (running.current) return;
     running.current = true;
     request.current++;
@@ -200,7 +207,10 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
       await work();
       setRemoving('');
     } catch {
-      setError('Could not complete that change. Check the current device list before trying again.');
+      setError(
+        failure ??
+          'Could not complete that change. Check the current device list before trying again.'
+      );
     } finally {
       await refresh();
       running.current = false;
@@ -208,23 +218,35 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
     }
   }
 
+  const managed = admin && state?.managedEnrollment;
   const validPeer = isTailnetAddress(peer.trim());
   const validKey = /^tskey-auth-\S+$/.test(key.trim());
   function invite() {
-    if (!validPeer || !validKey) return;
-    void change(async () => {
-      setKey('');
-      const { data } = await apiClient.post<Invitation>(
-        '/remote/invitations',
-        userId ? { userId, remote } : { remote },
-      );
-      setPairing({
-        id: data.id,
-        expiresAt: data.expiresAt,
-        remote,
-        link: pairingLink(data, peer.trim(), key.trim()),
-      });
-    });
+    if (!managed && (!validPeer || !validKey)) return;
+    void change(
+      async () => {
+        setKey('');
+        const { data } = await apiClient.post<Invitation>('/remote/invitations', {
+          ...(userId ? { userId } : {}),
+          remote,
+          ...(managed ? { managed: true } : {}),
+        });
+        if (managed && (!data.key || !data.peer)) throw new Error('Missing network credentials');
+        setPairing({
+          id: data.id,
+          expiresAt: data.expiresAt,
+          remote,
+          link: pairingLink(
+            data,
+            managed ? data.peer! : peer.trim(),
+            managed ? data.key! : key.trim()
+          ),
+        });
+      },
+      managed
+        ? 'Could not create a phone key. Check Network access for api.tailscale.com and verify the owner setup.'
+        : undefined
+    );
   }
 
   if (failed)
@@ -255,7 +277,13 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
           {state.paused ? 'Remote access paused' : 'Android devices'}
         </h3>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void refresh()}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => void refresh()}
+          >
             <RefreshCw className="size-4" />
             Refresh
           </Button>
@@ -265,7 +293,9 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
               variant="outline"
               size="sm"
               disabled={busy}
-              onClick={() => void change(() => apiClient.put('/remote/pause', { paused: !state.paused }))}
+              onClick={() =>
+                void change(() => apiClient.put('/remote/pause', { paused: !state.paused }))
+              }
             >
               {state.paused ? 'Resume remote access' : 'Pause for everyone'}
             </Button>
@@ -284,7 +314,8 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
       ) : null}
       {state.devices.map((device) => {
         const path = '/remote/devices/' + encodeURIComponent(device.id);
-        const owner = users.find((person) => person.id === device.userId)?.username ?? device.userId;
+        const owner =
+          users.find((person) => person.id === device.userId)?.username ?? device.userId;
         return (
           <section key={device.id} className="space-y-3 rounded-xl border bg-card p-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -297,10 +328,10 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
                   {device.status === 'invited'
                     ? 'Waiting for the phone'
                     : device.status === 'pending'
-                    ? 'Waiting for account holder confirmation'
-                    : device.status === 'revoked'
-                    ? 'Access removed'
-                    : 'Paired'}
+                      ? 'Waiting for account holder confirmation'
+                      : device.status === 'revoked'
+                        ? 'Access removed'
+                        : 'Paired'}
                   {device.expiresAt && ' · Expires ' + new Date(device.expiresAt).toLocaleString()}
                 </p>
               </div>
@@ -321,8 +352,8 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
             {removing === device.id ? (
               <>
                 <p>
-                  This removes Kautuka access. Remove the phone or revoke the unused key in Tailscale
-                  separately.
+                  This removes Kautuka access. Remove the phone or revoke the unused key in
+                  Tailscale separately.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -361,16 +392,23 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
           </section>
         );
       })}
-      {!state.paused && !pairing && (
+      {!state.paused && !pairing && state.managedEnrollment && !admin && (
+        <p>Ask the owner for a QR code or private invitation. Return here to confirm your phone.</p>
+      )}
+      {!state.paused && !pairing && (!state.managedEnrollment || admin) && (
         <section className="space-y-4 rounded-xl border bg-card p-4">
           <h3 className="font-semibold">Connect a phone</h3>
-          <p className="text-muted-foreground">
-            {admin
-              ? 'In Tailscale, create a single-use key tagged '
-              : 'Ask the owner for the RemoteHost address and a single-use Tailscale key tagged '}
-            <code>tag:kautuka-mobile</code>. Only allow this tag to reach RemoteHost on port 443. Never use a
-            reusable or owner key.
-          </p>
+          {managed ? (
+            <p>Choose who will use this phone. Kautuka will create a single-use connection key.</p>
+          ) : (
+            <p className="text-muted-foreground">
+              {admin
+                ? 'In Tailscale, create a single-use key tagged '
+                : 'Ask the owner for the RemoteHost address and a single-use Tailscale key tagged '}
+              <code>tag:kautuka-mobile</code>. Only allow this tag to reach RemoteHost on port 443.
+              Never use a reusable or owner key.
+            </p>
+          )}
           {admin && (
             <label className="block space-y-1">
               Account for this phone
@@ -389,32 +427,36 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
               </select>
             </label>
           )}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1">
-              RemoteHost Tailscale IPv4 address
-              <Input
-                disabled={busy}
-                value={peer}
-                autoComplete="off"
-                placeholder="100.x.x.x"
-                onChange={(e) => setPeer(e.target.value)}
-              />
-              {!!peer && !validPeer && (
-                <span className="text-destructive">Enter the 100.x address from Tailscale.</span>
-              )}
-            </label>
-            <label className="space-y-1">
-              Single-use Tailscale key
-              <Input
-                type="password"
-                disabled={busy}
-                autoComplete="new-password"
-                value={key}
-                onChange={(e) => setKey(e.target.value)}
-              />
-              {!!key && !validKey && <span className="text-destructive">Enter a Tailscale auth key.</span>}
-            </label>
-          </div>
+          {!managed && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1">
+                RemoteHost Tailscale IPv4 address
+                <Input
+                  disabled={busy}
+                  value={peer}
+                  autoComplete="off"
+                  placeholder="100.x.x.x"
+                  onChange={(e) => setPeer(e.target.value)}
+                />
+                {!!peer && !validPeer && (
+                  <span className="text-destructive">Enter the 100.x address from Tailscale.</span>
+                )}
+              </label>
+              <label className="space-y-1">
+                Single-use Tailscale key
+                <Input
+                  type="password"
+                  disabled={busy}
+                  autoComplete="new-password"
+                  value={key}
+                  onChange={(e) => setKey(e.target.value)}
+                />
+                {!!key && !validKey && (
+                  <span className="text-destructive">Enter a Tailscale auth key.</span>
+                )}
+              </label>
+            </div>
+          )}
           {admin && (
             <label className="flex items-center gap-2">
               <input
@@ -426,11 +468,17 @@ export function RemoteAccess({ admin = false }: { admin?: boolean }) {
               Send a private invitation instead of scanning here (24 hours)
             </label>
           )}
-          <p className="text-muted-foreground">
-            The key stays in this browser until you share the invitation. The Tailscale key has its own
-            expiry.
-          </p>
-          <Button type="button" disabled={busy || !validKey || !validPeer} onClick={invite}>
+          {!managed && (
+            <p className="text-muted-foreground">
+              The key stays in this browser until you share the invitation. The Tailscale key has
+              its own expiry.
+            </p>
+          )}
+          <Button
+            type="button"
+            disabled={busy || (!managed && (!validKey || !validPeer))}
+            onClick={invite}
+          >
             {remote ? 'Create invitation' : 'Show QR code for 5 minutes'}
           </Button>
         </section>

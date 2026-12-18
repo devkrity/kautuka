@@ -124,8 +124,10 @@ internal static class RemoteAccess
         {
             if (!auth.TryAuthorize(ctx, out var user) || user is null) return Results.Unauthorized();
             ctx.Response.Headers.CacheControl = "no-store";
-            return Json(store?.List(user.Id, GatewayOwnershipAccess.IsAdmin(user)) ??
-                new JsonObject { ["enabled"] = false, ["paused"] = false, ["devices"] = new JsonArray() });
+            var inventory = store?.List(user.Id, GatewayOwnershipAccess.IsAdmin(user)) ??
+                new JsonObject { ["enabled"] = false, ["paused"] = false, ["devices"] = new JsonArray() };
+            inventory["managedEnrollment"] = store is not null && MobileEnrollment.Available;
+            return Json(inventory);
         });
         if (store is null) return;
         app.GrantSocketGroupAccessWhenStarted(app.Services.GetRequiredService<RemoteListener>().Endpoint);
@@ -192,10 +194,13 @@ internal static class RemoteAccess
             return code is null ? Results.Conflict() : Json(new JsonObject { ["code"] = code });
         }).AllowAnonymous();
 
-        app.MapPost("/api/remote/invitations", (HttpContext ctx, JsonElement body, IGatewayAuthGuard auth, IGatewayUserStore users) =>
+        app.MapPost("/api/remote/invitations", async (HttpContext ctx, JsonElement body, IGatewayAuthGuard auth, IGatewayUserStore users) =>
         {
             if (!auth.TryAuthorize(ctx, out var user) || user is null) return Results.Unauthorized();
             if (body.ValueKind != JsonValueKind.Object) return Results.BadRequest();
+            bool managed = body.TryGetProperty("managed", out var automatic) && automatic.ValueKind == JsonValueKind.True;
+            if (managed && (!GatewayOwnershipAccess.IsAdmin(user) || ctx.Features.Get<RemoteConnection>() is not null))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             bool remote = body.TryGetProperty("remote", out var mode) && mode.ValueKind == JsonValueKind.True;
             string target = body.GetStringProperty("userId", user.Id);
             if ((remote || target != user.Id || ctx.Features.Get<RemoteConnection>() is not null)
@@ -205,7 +210,13 @@ internal static class RemoteAccess
             if (target != user.Id && GatewayOwnershipAccess.IsAdmin(recipient)) return Results.StatusCode(StatusCodes.Status403Forbidden);
             ctx.Response.Headers.CacheControl = "no-store";
             var invitation = store.Invite(user.Id, target, remote, ctx.Features.Get<RemotePrincipal>()?.Fingerprint);
-            return invitation is null ? Results.Conflict() : Json(invitation);
+            if (invitation is null) return Results.Conflict();
+            if (managed && !await MobileEnrollment.AddKeyAsync(ctx, user.Id, remote, invitation).ConfigureAwait(false))
+            {
+                store.Remove(invitation["id"]!.GetValue<string>(), user.Id, true);
+                return Results.StatusCode(StatusCodes.Status502BadGateway);
+            }
+            return Json(invitation);
         });
 
         app.MapPost("/api/remote/devices/{id}/approve", (HttpContext ctx, string id, JsonElement body, IGatewayAuthGuard auth) =>

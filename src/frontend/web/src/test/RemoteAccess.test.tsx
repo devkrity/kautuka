@@ -26,7 +26,9 @@ beforeEach(() => {
   api.listUsers.mockResolvedValue({
     data: { users: [{ id: 'u2', username: 'Taylor', role: 'user', isActive: true }] },
   });
-  api.post.mockResolvedValue({ data: { id: device.id, secret: 'once', certificate: 'stub', expiresAt } });
+  api.post.mockResolvedValue({
+    data: { id: device.id, secret: 'once', certificate: 'stub', expiresAt },
+  });
 });
 
 describe('Remote access', () => {
@@ -99,4 +101,44 @@ describe('Remote access', () => {
     await user.click(screen.getByText('Pause for everyone'));
     expect(api.put).toHaveBeenCalledWith('/remote/pause', { paused: true });
   });
+});
+
+it('creates a recipient QR with no network fields after one-time owner setup', async () => {
+  const user = userEvent.setup();
+  api.get.mockResolvedValue({ data: { ...data, managedEnrollment: true } });
+  api.post.mockResolvedValue({
+    data: { id: device.id, secret: 'once', certificate: 'stub', expiresAt, key, peer },
+  });
+  render(<RemoteAccess admin />);
+  const selector = await screen.findByRole('combobox');
+  await user.selectOptions(selector, await screen.findByRole('option', { name: 'Taylor' }));
+  expect(screen.queryByLabelText(/Tailscale key/)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/RemoteHost Tailscale/)).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Show QR code for 5 minutes' }));
+  expect(api.post).toHaveBeenCalledWith('/remote/invitations', {
+    userId: 'u2',
+    remote: false,
+    managed: true,
+  });
+  expect(await screen.findByTitle('Private phone invitation')).toBeInTheDocument();
+  expect(document.body.textContent).not.toContain(key);
+});
+
+it('directs members to the owner without asking for any network setup', async () => {
+  api.get.mockResolvedValue({ data: { ...data, managedEnrollment: true } });
+  render(<RemoteAccess />);
+  expect(await screen.findByText(/Ask the owner for a QR code/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Show QR/ })).not.toBeInTheDocument();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+it('keeps a failed managed invitation private and points the owner to network access', async () => {
+  const user = userEvent.setup();
+  api.get.mockResolvedValue({ data: { ...data, managedEnrollment: true } });
+  api.post.mockRejectedValue(new Error('private upstream diagnostic'));
+  render(<RemoteAccess admin />);
+  await user.click(await screen.findByRole('button', { name: /Show QR/ }));
+  expect(await screen.findByText(/Check Network access for api.tailscale.com/)).toBeInTheDocument();
+  expect(document.body.textContent).not.toContain('private upstream diagnostic');
+  expect(screen.queryByTitle('Private phone invitation')).not.toBeInTheDocument();
 });

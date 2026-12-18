@@ -181,6 +181,9 @@ public sealed class RemoteAdmissionTests
         string id = invitation["id"]!.GetValue<string>();
         Assert.True(devices.Approve(id, "user-1", code));
         Assert.Equal("user-1", await client.GetStringAsync(who, ct));
+        using var autoRequest = new StringContent("""{"managed":true}""", Encoding.UTF8, "application/json");
+        using var automatic = await client.PostAsync(new Uri(socket.BaseUri, "/api/remote/invitations"), autoRequest, ct);
+        Assert.Equal(HttpStatusCode.Forbidden, automatic.StatusCode);
         using var denied = await client.GetAsync(new Uri(socket.BaseUri, "/api/internal/example"), ct);
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
         for (int attempt = 2; attempt <= 11; attempt++)

@@ -713,6 +713,9 @@ internal sealed partial class ApplianceServiceSupervisor(
     {
         if (RemoteEnabled && OperatingSystem.IsLinux())
         {
+            string issuer = Path.Combine(stateRoot, "security", "mobile-enrollment.json");
+            if (File.Exists(issuer) && (File.GetUnixFileMode(issuer) & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite)) == 0)
+                args.AddRange(["--volume", $"{RequireMountSource(issuer, directory: false)}:/run/kautuka/mobile-enrollment.json:ro,Z"]);
             string remote = Directory.CreateDirectory(Path.Combine(socketRoot, "gateway-remote"),
                 UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute).FullName;
             args.AddRange([

@@ -21,12 +21,27 @@ The executable refuses to start with unrestricted tsnet features. The release bu
 - For initial enrolment, provision a short-lived, single-use, server-tagged auth key in `<stateRoot>/security/remotehost/auth-key` with mode 0600 and the Manager service account as owner. Remove it after successful enrolment. The relay persists its identity in `<stateRoot>/remotehost/tsnet`. Do not copy that directory between installations. Never pass account-level credentials or OAuth secrets to RemoteHost.
 - The relay checks the server tag before opening its listener and verifies the mobile tag for each new connection. Tailnet access alone grants no Kautuka identity. Removing a phone from Kautuka must invalidate Gateway access immediately. Remove the device from the tailnet separately.
 
-## Connect a phone
+## One-time owner setup for automatic phone keys
 
-1. Check that the `kautuka` node appeared in the owner's Tailscale console with only `tag:kautuka-remotehost`. Note its private IPv4 address. Confirm that network rules restrict the mobile tag to this service.
-2. Create a separate short-lived, single-use Tailscale auth key with only `tag:kautuka-mobile` for this phone. Never share a reusable or personal account key. This manual provisioning step is currently required for each new phone.
-3. Open Remote access in the local Kautuka settings. Enter the private address and phone key. Display the QR code and scan it from the intended phone. Treat the QR code and any invitation text as credentials.
-4. Independently compare the confirmation code on both screens. Approve only when the phone, user and code match. An invitation that expires in Kautuka does not invalidate its separate network key. Cancel an unexpected claim and remove the key or enrolled device in Tailscale too.
+Check that the server node appeared in the owner's Tailscale console with only `tag:kautuka-remotehost`. Note its private IPv4 address. Confirm that the mobile tag can reach only TCP 443 on this server. Each key can enrol one persistent node without a second network approval. Kautuka independently requires confirmation by the recipient.
+
+1. In the owner's Tailscale console create a [dedicated OAuth client](https://tailscale.com/docs/features/oauth-clients) with **only** auth_keys write and **only** the tag `tag:kautuka-mobile`. Protect this credential like an installation secret. It can admit devices with that network tag.
+2. Using the Manager account in a private Linux terminal, run the helper in this source directory. Substitute the installation's existing Manager state directory. The helper requires Python 3.10 or later and prompts for the server address, OAuth client ID and masked secret. Keep secrets out of command arguments and shell history.
+
+   ```sh
+   python3 setup-mobile.py /absolute/path/to/state
+   ```
+
+3. Restart Manager. Open Settings → Remote access in a local admin browser. Select the account and choose **Show QR code for 5 minutes** or create a private away invitation. If prompted by the network policy, review public HTTPS access to `api.tailscale.com` on port 443 for this owner, then retry. No network fields should appear in managed mode.
+4. The recipient scans or pastes the invitation and independently compares the number on a trusted signed-in session. Only the recipient can approve it. Cancel any unexpected claim and remove the key or enrolled device from Tailscale too.
+
+The helper writes `<stateRoot>/security/mobile-enrollment.json` with owner-only permissions. It refuses to overwrite existing files. The secret is stored locally in plaintext in that protected file. Manager mounts just this file read-only into Gateway when the signed role is enabled. Exclude it from support bundles. For rotation, revoke the old client in Tailscale, stop Manager, secure the old file outside the mount path, repeat setup and restart. Remove the file and restart to return to manual pairing.
+
+Gateway requests a narrowly scoped OAuth token through the appliance's public-only Envoy transport and then a single-use auth key. The key request is limited to five minutes nearby or 24 hours away. Gateway rejects broader or longer-lived responses. The browser receives the single-use key in the invitation. Cancelling in Kautuka does not revoke a network key or remove a Tailscale node. If the service rejects the requested lifetime or network policy blocks the API, no usable invitation is returned.
+
+## Manual alternative
+
+Without the optional file, create a fresh short-lived Tailscale auth key for the phone with only `tag:kautuka-mobile`. Never use a reusable or personal account key. In the owner's local Remote access settings enter the private server address and key, choose the recipient and share the QR code or private invitation. The manual key goes from browser to phone. Account confirmation is the same in both modes.
 
 If the phone cannot connect, check the node's tags, key expiry, membership approval and grants, then check Manager's workload verification and NAC decisions. When the network is unavailable, access Kautuka locally. The Gateway device list reports pairing status and cannot establish external reachability.
 

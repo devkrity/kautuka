@@ -264,6 +264,28 @@ public sealed class ApplianceServiceSupervisorTests
             var rotated = Assert.IsType<List<string>>(build.Invoke(supervisor, [service, release.Deployment.Images["gateway"], "sha256:" + Id]));
             string rotatedFingerprint = Assert.Single(rotated, item => item.StartsWith("io.kautuka.appliance.peer-credentials=", StringComparison.Ordinal));
             Assert.NotEqual(firstFingerprint, rotatedFingerprint);
+            if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+            string issuer = Path.Combine(state, "security", "mobile-enrollment.json");
+            File.WriteAllText(issuer, "owner-secret-fixture");
+            File.SetUnixFileMode(issuer, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var images = new Dictionary<string, string>(release.Deployment.Images)
+            {
+                ["remotehost"] = "registry.example/remotehost@sha256:" + Id,
+            };
+            var signedRelease = new VerifiedApplianceRelease("v1", "1", new ApplianceDeploymentDescriptor(1, 1, images));
+            using var enabled = new ApplianceServiceSupervisor(podman, signedRelease, version, state, sockets,
+                NullLogger<ApplianceServiceSupervisor>.Instance, gatewayConnectDirectory: connect, enableRemoteHost: true);
+            List<string> Profile(object role, string image) =>
+                Assert.IsType<List<string>>(build.Invoke(enabled, [role, image, "sha256:" + Id]));
+            var gatewayArgs = Profile(service, images["gateway"]);
+            Assert.Contains(issuer + ":/run/kautuka/mobile-enrollment.json:ro,Z", gatewayArgs);
+            Assert.DoesNotContain(gatewayArgs, item => item.Contains("owner-secret-fixture", StringComparison.Ordinal));
+            object relay = typeof(ApplianceServiceSupervisor).GetField("remoteHost", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(enabled)!;
+            var relayArgs = Profile(relay, images["remotehost"]);
+            Assert.DoesNotContain(relayArgs, item => item.Contains("mobile-enrollment", StringComparison.Ordinal));
+            Assert.Contains(relayArgs, item => item.EndsWith(":/run/kautuka/gateway-remote:ro,z", StringComparison.Ordinal));
+            File.SetUnixFileMode(issuer, UnixFileMode.UserRead | UnixFileMode.OtherRead);
+            Assert.DoesNotContain(Profile(service, images["gateway"]), item => item.Contains("mobile-enrollment", StringComparison.Ordinal));
         }
         finally { Directory.Delete(root, true); }
     }
