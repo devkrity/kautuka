@@ -115,3 +115,7 @@ Runtime platform configuration is stored in SQLite normalized tables. Host boots
 ## Schema policy
 
 Fresh empty stores receive the current embedded baseline. Non-empty stores must match the current schema exactly and fail otherwise. Removed fields/tables are not maintained for backward compatibility unless an explicit future decision says otherwise.
+
+## Checking model capabilities
+
+In the browser model editor, **Check Capabilities** tests the provider and model currently shown without saving the draft. It sends synthetic streaming, tool calling and structured response requests to that provider. These requests can incur provider charges. Switching providers refreshes the discovery list. Editing the model name keeps the list available without rediscovering the provider on each change. A late result from an earlier draft is ignored. Saving still checks the selected model and stores its capabilities. The check on the saved model card continues to update that entry directly.

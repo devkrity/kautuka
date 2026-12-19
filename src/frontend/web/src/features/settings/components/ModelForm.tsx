@@ -254,7 +254,7 @@ export const ModelForm: React.FC<{
           </Alert>
         )}
 
-        {editingId && formCapabilities && variant === 'settings' && (
+        {formCapabilities && variant === 'settings' && (
           <div className="settings-subpanel-compact text-sm">
             <div className="mb-1 font-medium">Capability advisory</div>
             <CapabilityAdvisory capabilities={formCapabilities} />
@@ -282,17 +282,17 @@ export const ModelForm: React.FC<{
           <Button variant="secondary" onClick={onCancel}>
             {cancelLabel}
           </Button>
-          {editingId && (
+          {variant === 'settings' && (
             <Button
               variant="secondary"
               onClick={() => onProbe(editingId)}
-              disabled={probingId === editingId}
-              title="Run a quick capability check on this model"
+              disabled={saving || probingId !== null || !form.providerId || !form.modelName.trim()}
+              title="Send test prompts to the selected model without saving changes"
             >
               {probingId === editingId ? 'Checking...' : 'Check Capabilities'}
             </Button>
           )}
-          <Button onClick={onSave} disabled={saving}>
+          <Button onClick={onSave} disabled={saving || probingId !== null}>
             {saving ? (
               <span className="inline-flex items-center gap-2">
                 <LoaderCircle className="h-4 w-4 animate-spin" />

@@ -65,7 +65,17 @@ internal sealed partial class ModelProbeService : IModelProbeService
             : await ProbeCapabilitiesAsync(client).ConfigureAwait(false);
     }
 
-    internal async Task<GatewayModelCapabilities> ProbeCapabilitiesAsync(IChatClient client)
+    // The factory gives each check a fresh client. Keep it alive until the final
+    // streaming, tool and JSON attempts have all joined, including failures.
+    internal async Task<GatewayModelCapabilities> ProbeCapabilitiesAsync(IChatClient ownedClient)
+    {
+        using (ownedClient)
+        {
+            return await ProbeRoundsAsync(ownedClient).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<GatewayModelCapabilities> ProbeRoundsAsync(IChatClient client)
     {
         int toolSuccesses = 0;
         int toolFailures = 0;

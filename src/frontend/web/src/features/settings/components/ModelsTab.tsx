@@ -32,6 +32,7 @@ export function ModelsTab() {
     cancelEdit,
     save,
     remove,
+    probeDraft,
     probeModel,
     discoverModelNames,
     providerLabel,
@@ -111,8 +112,8 @@ export function ModelsTab() {
                 onSave={() => {
                   runAsync(save);
                 }}
-                onProbe={(id) => {
-                  runAsync(() => probeModel(id));
+                onProbe={() => {
+                  runAsync(probeDraft);
                 }}
                 onDiscover={(providerId, currentModelName) => {
                   runAsync(() => discoverModelNames(providerId, currentModelName));
