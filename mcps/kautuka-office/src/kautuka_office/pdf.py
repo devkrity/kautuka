@@ -1,6 +1,8 @@
 """Page composition and native edits to PDF objects. Page numbers are one-based."""
 
 from io import BytesIO
+
+from .operations import unique_target
 import json
 import re
 from hashlib import sha256
@@ -509,7 +511,8 @@ def render(source, operations, theme):
             _check_page_text(op, i)
             _page(writer, op, theme)
         elif kind in ("replace_text","replace_image"):
-            number = op["page"]
+            number = (unique_target(((i, p.extract_text() or "") for i, p in enumerate(writer.pages, 1)),
+                                    op["page_text"], "page") if "page_text" in op else op["page"])
             if type(number) is not int or not 1 <= number <= len(writer.pages):
                 raise ValueError("Unknown page")
             page = writer.pages[number-1]

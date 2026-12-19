@@ -107,7 +107,7 @@ def source(doc, op):
 def inline(doc, op):
     index, tag = op["index"], _tag(op["tag"])
     if not 0 <= index < len(doc.paragraphs):
-        raise ValueError("Unknown paragraph index")
+        raise ValueError(f"Unknown paragraph index {index}. Document has {len(doc.paragraphs)} paragraphs. Use a zero-based index or unique paragraph_text.")
     p = doc.paragraphs[index]
     if op["op"] == "bookmark":
         _bookmark(doc, p, tag)

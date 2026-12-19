@@ -8,6 +8,8 @@ Administrators install and bind one MCP bundle. They can leave the design open, 
 
 ## Editing support
 
+Set source to the exact attachment name and supply only the changes. In Word, after_heading selects an exact heading for an insertion, and paragraph_text identifies a paragraph by a unique excerpt for a citation, bookmark, cross-reference or removal. PowerPoint accepts slide_text and PDF replacements accept page_text. Text selectors are case sensitive and fail on missing or ambiguous targets. For a named Excel table, use update_record with a unique key. Inspect the source before changing it.
+
 | Format | Native content and revisions | Boundaries |
 | --- | --- | --- |
 | Word | Flowing paragraphs, headings, tables, pictures, a highlighted paragraph, headers and footers. Insert or remove paragraphs, append or remove table rows and add section breaks. Change one unique body or table phrase, or replace every occurrence across the body, tables and defined headers and footers. | Replacement requires plain paragraphs. A match in a field, link, drawing or other complex paragraph stops the edit. Linked sections keep sharing their original headers and footers. Word applies pagination when it opens or prints the file. |

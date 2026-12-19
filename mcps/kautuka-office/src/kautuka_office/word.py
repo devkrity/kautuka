@@ -3,6 +3,8 @@
 from copy import deepcopy
 from io import BytesIO
 
+from .operations import unique_target
+
 from docx import Document
 from docx.enum.section import WD_SECTION_START
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -205,6 +207,15 @@ def render(source, operations, theme):
     for op in operations:
         kind = op["op"]
         anchor = None
+        if "after_heading" in op:
+            heading = unique_target(((i, p.text) for i, p in enumerate(doc.paragraphs)
+                                     if p.style.name.startswith("Heading ")),
+                                    op["after_heading"], "heading", exact=True)
+            op = dict(op, after=heading)
+        if "paragraph_text" in op:
+            target = unique_target(((i, p.text) for i, p in enumerate(doc.paragraphs)),
+                                   op["paragraph_text"], "paragraph")
+            op = dict(op, index=target)
         if "after" in op:
             idx = op["after"]
             if type(idx) is not int or not 0 <= idx < len(doc.paragraphs):
@@ -253,7 +264,7 @@ def render(source, operations, theme):
                 rows = [headers, *rows]
             if not rows or not rows[0] or any(len(r) != len(rows[0]) for r in rows):
                 raise ValueError("A table requires rectangular rows and a header")
-            preceding = doc.paragraphs[-1] if doc.paragraphs else None
+            preceding = doc.paragraphs[-1] if anchor is None and doc.paragraphs else None
             if preceding is not None and preceding._p.getnext() is doc._element.body.sectPr:
                 if preceding.style.name.startswith("Heading") or len(preceding.text) <= 100 and preceding.text.endswith(":"):
                     preceding.paragraph_format.keep_with_next = True

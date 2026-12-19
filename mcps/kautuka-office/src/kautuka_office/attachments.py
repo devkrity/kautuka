@@ -60,7 +60,7 @@ class Attachments:
                 if len(data) != info.st_size or info.st_mtime_ns != after.st_mtime_ns:
                     raise ValueError("The attachment changed during reading. Inspect it again.")
         except OSError as exc:
-            raise ValueError("Attachment unavailable. Check its exact name and the helper's Agent Files access.") from exc
+            raise ValueError(f"Attachment unavailable ({type(exc).__name__}, errno {exc.errno}). Check its exact name and the helper's Agent Files access. No revision was made.") from exc
         self.remaining -= len(data)
         if ext in MAIN_PARTS:
             validate_package(data, ext)

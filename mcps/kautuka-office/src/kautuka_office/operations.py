@@ -27,6 +27,22 @@ WORD = {
     "section_break": (set(), {"start", "columns"}),
     "restyle": (set(), set()),
 }
+# Optional selectors resolve at the point of execution, after preceding edits.
+def unique_target(items, phrase, label, *, exact=False):
+    if not isinstance(phrase, str) or not phrase.strip():
+        raise ValueError(f"Supply non-empty {label} text.")
+    found = None
+    for index, text in items:
+        matches = text == phrase if exact else phrase in text
+        if matches:
+            if found is not None:
+                raise ValueError(f"Multiple matching {label}s. Inspect the file and specify an index instead.")
+            found = index
+    if found is None:
+        raise ValueError(f"No matching {label}. Inspect the file for the current text.")
+    return found
+
+
 SLIDE_LAYOUTS = ("cover", "brief", "image", "chart")
 
 SLIDES = {
@@ -72,6 +88,16 @@ SHEET_FIELDS = {
     "remove_record": {"sheet", "table", "key", "equals"},
     "restyle": set(),
 }
+
+
+for _, options in WORD.values():
+    if "after" in options:
+        options.add("after_heading")
+for rules, numeric, selector in ((WORD, "index", "paragraph_text"), (SLIDES, "slide", "slide_text"),
+                                  (PDF, "page", "page_text")):
+    for operation, (required, optional) in rules.items():
+        if numeric in required and operation != "remove_row":
+            optional.add(selector)
 
 
 # The Ollama client closes object schemas that omit additionalProperties. Describe
@@ -222,6 +248,15 @@ def validate(ext, operations):
             raise ValueError(f"Unknown {ext} operation. Check the tool description.")
         required, optional = fields[kind]
         missing = required - op.keys()
+        for selector, numeric in (("after_heading", "after"), ("paragraph_text", "index"),
+                                  ("slide_text", "slide"), ("page_text", "page")):
+            if selector not in optional or selector not in op:
+                continue
+            if numeric in op:
+                raise ValueError(f"Choose either {numeric} or {selector}.")
+            if not isinstance(op[selector], str) or not op[selector].strip():
+                raise ValueError(f"{selector} needs non-empty text.")
+            missing.discard(numeric)
         unknown = op.keys() - required - optional - {"op"}
         if kind in ("title", "heading") and len({"text", "title"} & op.keys()) != 1:
             raise ValueError(f"Supply exactly one {kind} text field: text or title.")

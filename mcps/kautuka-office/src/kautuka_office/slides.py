@@ -2,6 +2,8 @@
 
 from hashlib import sha256
 from io import BytesIO
+
+from .operations import unique_target
 from math import isfinite
 import re
 from textwrap import wrap
@@ -423,7 +425,9 @@ def render(source, operations, theme):
         if kind == "slide":
             _add(deck, op, theme, external=source is not None and not theme.get("remember"))
             continue
-        index = op["slide"]
+        index = (unique_target(((i, "\n".join(s.text for s in slide.shapes if s.has_text_frame))
+                                for i, slide in enumerate(deck.slides)), op["slide_text"], "slide")
+                 if "slide_text" in op else op["slide"])
         if type(index) is not int or not 0 <= index < len(deck.slides):
             raise ValueError("Unknown slide")
         slide = deck.slides[index]
