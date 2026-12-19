@@ -37,7 +37,23 @@ class VisualActivity : MainActivity() {
     window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
   }
 
+  private var streamPage = false
+  private var playback: StreamPlayback? = null
+
+  override fun onDestroy() {
+    playback?.stop()
+    super.onDestroy()
+  }
+
   override fun onNewIntent(intent: Intent) {
+    intent.getStringExtra("playback")?.let {
+      if (!streamPage || playback != null) return
+      playback = StreamPlayback(this).also { probe -> probe.start(it) }
+      return
+    }
+    playback?.stop()
+    playback = null
+    streamPage = intent.getStringExtra("page") == "stream"
     val ask = intent.getStringExtra("page") == "ask"
     super.onNewIntent(fixture(if (ask) Intent(Intent.ACTION_SEND) else intent))
     if (ask) return

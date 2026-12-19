@@ -1,3 +1,4 @@
+import { Journal } from '../src/journal';
 import { mockGroup } from './groups';
 // Offline only. Reuse the app and settings projection, without importing its live adapter.
 import React from 'react';
@@ -194,11 +195,25 @@ function fixture(page, settings) {
     state = { ...state, ...patch };
     listeners.forEach((f) => f());
   }
+  let journal;
+  if (page === 'stream') {
+    // Synthetic frames arrive from the visual activity on a native worker.
+    native.requestId = async () => 'visual-stream';
+    native.watch = () => new Promise(() => {});
+    native.stop = noop;
+    journal = new Journal(sessions[0]);
+    state.activeSessionId = sessions[0].id;
+    state.attachments = [];
+  }
   return {
     getSnapshot: () => state,
     subscribe: (f) => {
       listeners.add(f);
-      return () => listeners.delete(f);
+      journal?.follow(() => update({ messages: [...messages, ...journal.messages()] }), noop);
+      return () => {
+        journal?.stop();
+        listeners.delete(f);
+      };
     },
     refresh: noop,
     open: async (s) => update({ activeSessionId: s.id }),

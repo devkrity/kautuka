@@ -72,6 +72,18 @@ adb -e shell am start -W -n $component
 adb -e shell am start -n $component --es page running
 ```
 
+To measure streaming, load a fresh stream scene, open the first conversation in the fixture and then start playback. These commands use the same component as above.
+
+```powershell
+adb -e shell am start -W -n $component --es page stream
+# Open the first conversation before starting playback.
+$gaps = (@('20') * 300) -join '_'
+adb -e shell am start -W -n $component --es playback $gaps
+adb -e logcat -s VisualStream:I
+```
+
+Each number specifies the delay in milliseconds before the next synthetic fragment. The probe caps input at 900 fragments and 3 seconds per gap. Reload the stream scene for each run. Compare each `send` time to the first `draw` with an equal or higher number. Verify that the final draw matches the requested count. Several fragments can share a draw. These are Android view tree observations, not proof of pixel presentation. The probe exercises the native event bridge, Narad reducer and chat UI. It bypasses history, networking, SSE parsing and the provider. Use only synthetic input, never conversation text or invitations.
+
 The visual Gradle property disables all other variants. Omit it to build the protected preview. Inspect the merged permissions with Android's aapt and confirm the visual package has no INTERNET permission.
 
 For **Ask Kautuka**, put the visual app in the background. In Android Settings search, type `simple`, select that word and choose **Ask Test** from the Android selection toolbar. Verify **Choose agent and chat** opens. Choose another agent or chat and check that `simple` appears in the banner in **Chats**. Pick an existing conversation and check that the text appears in the composer without sending. Repeat from a cold start and check that the dialog offers to continue with the same agent and chat. Use the system toolbar for this check because targeting the launcher activity directly skips the caller's request for a result. The visual build substitutes a sample sentence for all inputs except the test words `simple` and `Sample`.
