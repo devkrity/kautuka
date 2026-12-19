@@ -193,11 +193,15 @@ internal static class SqliteGatewaySchemaBootstrapper
         }
     }
 
+    // Only the embedded reference is immutable. Always compare with the live database.
+    private static readonly Lazy<IReadOnlyDictionary<SchemaObjectKey, string>> canonicalSchema =
+        new(static () => CreateExpectedSchema());
+
     public static void ValidateExisting(SqliteConnection connection)
     {
         ArgumentNullException.ThrowIfNull(connection);
 
-        IReadOnlyDictionary<SchemaObjectKey, string> expected = CreateExpectedSchema();
+        IReadOnlyDictionary<SchemaObjectKey, string> expected = canonicalSchema.Value;
         IReadOnlyDictionary<SchemaObjectKey, string> actual = ReadSchema(connection);
         List<string> differences = [];
 

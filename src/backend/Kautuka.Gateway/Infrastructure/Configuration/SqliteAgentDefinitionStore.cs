@@ -247,7 +247,11 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
             return null;
         }
 
-        using var connection = OpenConnection(storageLocatorKey);
+        // A topology read visits every agent. Activate the schema on first access only.
+        // Always read the current revision from SQLite, never cache grants or definitions.
+        using var connection = SqliteAgentStoreSchema.IsValidated(databasePath)
+            ? OpenDefinitionReader(databasePath)
+            : OpenConnection(storageLocatorKey);
 
         long? currentVersion = GetCurrentVersion(connection);
         if (!currentVersion.HasValue)
@@ -389,6 +393,8 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
 
         try
         {
+            using var reader = CreateDefinitionReader(GetDatabasePath(storageLocatorKey));
+            SqliteConnection.ClearPool(reader);
             Directory.Delete(directoryPath, recursive: true);
             SqliteAgentStoreSchema.Forget(GetDatabasePath(storageLocatorKey));
             return true;
@@ -400,6 +406,29 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
         catch (UnauthorizedAccessException)
         {
             return false;
+        }
+    }
+
+    private static SqliteConnection CreateDefinitionReader(string path)
+        => new(new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = true,
+        }.ToString());
+
+    private static SqliteConnection OpenDefinitionReader(string path)
+    {
+        SqliteConnection connection = CreateDefinitionReader(path);
+        try
+        {
+            connection.Open();
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
         }
     }
 

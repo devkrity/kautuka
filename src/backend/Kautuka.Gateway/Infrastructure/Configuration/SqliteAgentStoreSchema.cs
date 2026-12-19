@@ -12,6 +12,9 @@ internal static class SqliteAgentStoreSchema
     private static readonly ConcurrentDictionary<string, object> schemaLocks = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, byte> validatedDatabasePaths = new(StringComparer.OrdinalIgnoreCase);
 
+    public static bool IsValidated(string databasePath)
+        => validatedDatabasePaths.ContainsKey(Path.GetFullPath(databasePath));
+
     public static void EnsureCurrent(SqliteConnection connection)
     {
         string databasePath = Path.GetFullPath(connection.DataSource);
