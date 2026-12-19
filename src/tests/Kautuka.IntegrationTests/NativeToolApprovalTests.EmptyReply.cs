@@ -19,6 +19,7 @@ public sealed partial class NativeToolApprovalTests
     [InlineData("empty", "empty_response")]
     [InlineData("whitespace", "empty_response")]
     [InlineData("reasoning", "model_length_limit")]
+    [InlineData("missing", "tool_execution_failed")]
     [InlineData("tool", "empty_response")]
     [InlineData("empty-view", "empty_response")]
     [InlineData("provider-timeout", "timed_out")]
@@ -93,6 +94,11 @@ public sealed partial class NativeToolApprovalTests
                 && item.EventJson.Contains("internal-only", StringComparison.Ordinal));
             if (scenario == "file-timeout")
                 Assert.Contains("A file was delivered before this error", NaradPersistedEventReader.String(terminal, "message"), StringComparison.Ordinal);
+            if (scenario == "missing")
+            {
+                var finished = Assert.Single(stream, item => item.EventType == NaradEventTypes.ToolCallFinished);
+                Assert.Equal("error", NaradPersistedEventReader.String(finished, "outcome"));
+            }
             if (scenario == "tool") Assert.Contains(stream, item => item.EventType == NaradEventTypes.ToolCallFinished);
         }
         if (scenario == "view")
@@ -134,7 +140,9 @@ public sealed partial class NativeToolApprovalTests
         {
             await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
-            if (++calls == 1 && scenario is "file" or "file-timeout" or "file-view" or "view" or "empty-view" or "tool")
+            if (++calls == 1 && scenario == "missing")
+                yield return new ChatResponseUpdate { Contents = [new FunctionCallContent("call", "write_ppx", new Dictionary<string, object?>())] };
+            else if (calls == 1 && scenario is "file" or "file-timeout" or "file-view" or "view" or "empty-view" or "tool")
                 yield return new ChatResponseUpdate { Contents = [new FunctionCallContent("call", "create_report", new Dictionary<string, object?>())] };
             else if (scenario is "provider-timeout" or "file-timeout")
                 throw new TaskCanceledException("HTTP deadline.", new TimeoutException());

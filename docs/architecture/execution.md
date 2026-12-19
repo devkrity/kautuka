@@ -106,6 +106,10 @@ Cancellation and stop are not failures and are not projected as successful resul
 
 Before a delivery terminal is committed, Gateway reduces attempts by logical tool name and causal attempt order. If any tool failure is unresolved, the root terminal is `run.failed` with code `tool_execution_failed`; assistant apology or fallback text cannot turn that run into success. Only a successful attempt that started after the failure terminalized is explicit recovery. Completion of a same-name call that was already running concurrently cannot mask the failure. Causal ordinals are reducer state and are not part of session or Narad transport; persisted continuation falls back to recorded start/completion times and requires a strictly later start, failing closed on missing or tied times.
 
+A failed tool does not imply that the provider has stopped working. Continue streaming provider-supplied reasoning progress on its existing Narad channel while the next model turn is running. Keep the existing terminal and answer checks for unresolved failures. Never inject a retry, choose a replacement tool or convert an explanation into proof of delivery.
+
+MEAI can return a missing-function diagnostic as a string. Classify it as a failed call only when the exact diagnostic names the attempted function and that function is absent from the current request. Do not infer failure from arbitrary text or change what the provider receives.
+
 ## HITL pause boundary
 
 Channel workflow review cards are built by Gateway from the saved workflow step and its changed output fields. ChannelHost renders the title, bounded fields, and the review actions for each provider. The card omits the user's run message and raw workflow arguments; open Kautuka's Approvals page for full details. Approving continues to the next step, requesting changes reruns the step, and stopping ends the workflow.

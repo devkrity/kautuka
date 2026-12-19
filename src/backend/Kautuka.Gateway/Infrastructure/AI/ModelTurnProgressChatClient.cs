@@ -24,7 +24,7 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
             return await base.GetResponseAsync(chatMessages, options, cancellationToken).ConfigureAwait(false);
         }
 
-        await ModelTurnProgressContext.RecordTurnStartedAsync(cancellationToken).ConfigureAwait(false);
+        await ModelTurnProgressContext.RecordTurnStartedAsync(options?.Tools, cancellationToken).ConfigureAwait(false);
         string status = "failed";
         var stats = new ToolCallStats();
         try
@@ -71,7 +71,7 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
             yield break;
         }
 
-        await ModelTurnProgressContext.RecordTurnStartedAsync(cancellationToken).ConfigureAwait(false);
+        await ModelTurnProgressContext.RecordTurnStartedAsync(options?.Tools, cancellationToken).ConfigureAwait(false);
         string status = "failed";
         var stats = new ToolCallStats();
         try

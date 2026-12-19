@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text.Json;
 using System.Threading.Channels;
 
+using Microsoft.Extensions.AI;
+
 using Narad.Contracts;
 
 namespace Kautuka.Gateway.Domain.Execution;
@@ -33,7 +35,15 @@ internal static class ModelTurnProgressContext
 
     public static bool IsActive => current.Value is not null;
 
-    public static async Task RecordTurnStartedAsync(CancellationToken cancellationToken)
+    // MEAI represents an unknown function as an ordinary string result. Require both
+    // the framework diagnostic and absence from this request's catalog. A registered
+    // tool returning the same text is still an ordinary result.
+    public static bool IsMissingFunction(string name, object? result)
+        => result is string text && text == $"Error: Requested function \"{name}\" not found."
+            && current.Value is { } scope && scope.Tools?.Any(tool =>
+                string.Equals(tool.Name, name, StringComparison.OrdinalIgnoreCase)) != true;
+
+    public static async Task RecordTurnStartedAsync(IList<AITool>? tools, CancellationToken cancellationToken)
     {
         Scope? scope = current.Value;
         if (scope is null)
@@ -41,6 +51,7 @@ internal static class ModelTurnProgressContext
             return;
         }
 
+        scope.Tools = tools;
         await scope.PublishAsync(
             BuildProgressId(scope.Context.RunId, ++scope.Ordinal),
             BuildLabel(scope.Context.ParentRunId, scope.Ordinal),
@@ -125,6 +136,7 @@ internal static class ModelTurnProgressContext
         public Func<ValueTask>? CompleteDeltas { get; } = completeDeltas;
 
         public Action<ModelTurnTiming>? Observe { get; } = observe;
+        public IList<AITool>? Tools { get; set; }
         public int Ordinal;
 
         public string? ActiveProgressId { get; set; }

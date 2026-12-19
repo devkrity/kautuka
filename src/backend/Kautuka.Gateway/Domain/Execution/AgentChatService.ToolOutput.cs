@@ -32,7 +32,8 @@ internal sealed partial class AgentChatService
         using IDisposable decision = await RunStopCommandService.EnterDecisionAsync(
             io.RuntimeEventContext.RootRunId, io.CancellationToken).ConfigureAwait(false);
         io.CancellationToken.ThrowIfCancellationRequested();
-        bool failed = ToolResultInspection.IsReportedFailure(rawResult);
+        bool missingFunction = ModelTurnProgressContext.IsMissingFunction(toolName, rawResult);
+        bool failed = missingFunction || ToolResultInspection.IsReportedFailure(rawResult);
         ChatToolResultProcessor.ProcessedToolResult result = failed
             ? new(ChatToolResultProcessor.SerializeToolResult(rawResult, toolName), [])
             : ChatToolResultProcessor.ProcessToolResult(rawResult, toolName, workspaceRoot);
@@ -89,7 +90,9 @@ internal sealed partial class AgentChatService
         }
         else if (failed)
         {
-            GatewayChatToolFailure failure = GatewayChatToolFailure.ExecutionFailed(callId, toolName);
+            GatewayChatToolFailure failure = missingFunction
+                ? new GatewayChatToolFailure(callId, toolName, "tool_not_found", "The requested tool was not available for this turn.")
+                : GatewayChatToolFailure.ExecutionFailed(callId, toolName);
             ChatExecutionHelpers.RecordToolCallFailure(io.CompletedToolCalls, callId, result.ResultJson ?? failure.Message);
             terminal = failure;
         }

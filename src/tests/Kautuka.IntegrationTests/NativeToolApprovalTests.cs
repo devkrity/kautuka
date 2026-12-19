@@ -143,6 +143,8 @@ public sealed partial class NativeToolApprovalTests
                 owner, cancellationToken: TestContext.Current.CancellationToken)) events.Add(item);
         }
         Assert.Equal(5, invocations);
+        Assert.Contains(events, item => item.EventType == Narad.Contracts.NaradEventTypes.ReasoningDelta
+            && item.EventJson.Contains("progress-after-failure", StringComparison.Ordinal));
         Assert.True(provider.SawResult);
         Assert.Empty(approvals.ListPending(owner, false));
         var terminal = Assert.Single(events, item => Narad.Contracts.NaradEventTypes.IsRootRunTerminalEventType(item.EventType));
@@ -448,6 +450,9 @@ public sealed partial class NativeToolApprovalTests
                 SawResult = text.Contains(expectedResult, StringComparison.Ordinal);
                 return new(new ChatMessage(ChatRole.Assistant, SawResult ? $"The tool returned {expectedResult}." : "The action was declined."));
             }
+            if (repeat && results.Length > 0)
+                return new(new ChatMessage(ChatRole.Assistant, [new TextReasoningContent("progress-after-failure"),
+                    new FunctionCallContent(Guid.NewGuid().ToString("N"), "count", new Dictionary<string, object?>())]));
             return new(new ChatMessage(ChatRole.Assistant, [new FunctionCallContent(Guid.NewGuid().ToString("N"), "count", new Dictionary<string, object?>())]));
         }
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)

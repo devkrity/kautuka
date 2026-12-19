@@ -913,11 +913,8 @@ internal sealed partial class AgentChatService
 
                     if (content is TextReasoningContent reasoning && !string.IsNullOrEmpty(reasoning.Text))
                     {
-                        if (suppressToolFailureAssistantOutput)
-                        {
-                            continue;
-                        }
-
+                        // A failed action does not stop the provider from working.
+                        // Keep its progress visible while the outcome is unresolved.
                         hasNativeThinking = true;
                         contentProgressSinceCheckpoint = true;
                         fullThinking.Append(reasoning.Text);
@@ -925,13 +922,8 @@ internal sealed partial class AgentChatService
                     }
                     else if (content is TextContent textContent && !string.IsNullOrEmpty(textContent.Text))
                     {
-                        if (suppressToolFailureAssistantOutput)
-                        {
-                            continue;
-                        }
-
                         if (hasNativeThinking
-                            && ChatReasoningEcho.IsNativeReasoningEcho(textContent.Text, fullThinking.ToString()))
+                            && (suppressToolFailureAssistantOutput || ChatReasoningEcho.IsNativeReasoningEcho(textContent.Text, fullThinking.ToString())))
                         {
                             continue;
                         }
@@ -953,7 +945,7 @@ internal sealed partial class AgentChatService
                                 fullThinking.Append(thinkPart);
                                 await deltas.WriteAsync(thinkPart, true).ConfigureAwait(false);
                             }
-                            if (!string.IsNullOrEmpty(textPart))
+                            if (!suppressToolFailureAssistantOutput && !string.IsNullOrEmpty(textPart))
                             {
                                 contentProgressSinceCheckpoint = true;
                                 fullText.Append(textPart);
