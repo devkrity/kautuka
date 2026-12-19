@@ -11,6 +11,7 @@ from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
 
+from . import word_fields
 from .text_runs import replace_in_text_nodes
 
 
@@ -48,6 +49,7 @@ def inspect(source):
             margins[kind].append({"section": section, "type": variant, "text": text[:1500]})
     return {
         **margins,
+        **word_fields.describe(doc),
         "paragraphs": [{"index": i, "style": p.style.name, "text": p.text[:1500]}
                        for i, p in enumerate(doc.paragraphs[:150])],
         "tables": [{"index": i, "rows": len(t.rows),
@@ -199,6 +201,7 @@ def render(source, operations, theme):
         section = doc.sections[0]
         section.left_margin = section.right_margin = Inches(.95)
     styles = {"title": "Title", "subtitle": "Subtitle", "paragraph": "Normal", "bullet": "List Bullet"}
+    pending_fields = []
     for op in operations:
         kind = op["op"]
         anchor = None
@@ -363,6 +366,14 @@ def render(source, operations, theme):
                 settings.set(qn("w:equalWidth"), "1")
                 settings.set(qn("w:num"), str(columns))
                 settings.set(qn("w:space"), "400")
+        elif kind in ("table_of_contents", "bibliography"):
+            paragraph = doc.add_paragraph()
+            pending_fields.append((paragraph, kind))
+            element = paragraph._p
+        elif kind == "register_source":
+            word_fields.source(doc, op)
+        elif kind in ("bookmark", "citation", "cross_reference"):
+            word_fields.inline(doc, op)
         elif kind == "page_break":
             element = doc.add_page_break()._p
         elif kind == "restyle":
@@ -373,6 +384,8 @@ def render(source, operations, theme):
             if element is None:
                 raise ValueError("Only new blocks can have an anchor")
             anchor.addnext(element)
+    for paragraph, kind in pending_fields:
+        word_fields.finish(doc, paragraph, kind)
     out = BytesIO()
     doc.save(out)
     return out.getvalue()

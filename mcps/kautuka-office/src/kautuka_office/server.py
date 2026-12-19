@@ -281,7 +281,7 @@ def _input_error(error):
 
 
 def build_server(workspace, admin, enforced):
-    server = Server("kautuka-office", version="2.0.0")
+    server = Server("kautuka-office", version="2.1.0")
 
     advertised = {tool.name: tool for tool in tools(admin, enforced)}
 

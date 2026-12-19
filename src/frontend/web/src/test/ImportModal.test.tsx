@@ -27,8 +27,8 @@ describe('ImportModal JSON preview', () => {
 
   it.each([true, false])('requires explicit Office import with admin=%s', (admin) => {
     vi.stubGlobal('__OFFICE_UPGRADE__', {
-      name: 'kautuka-office-2.0.0.mcpb',
-      version: '2.0.0',
+      name: 'kautuka-office-2.1.0.mcpb',
+      version: '2.1.0',
       digest: 'test',
       data: 'UEs=',
     });
@@ -43,11 +43,11 @@ describe('ImportModal JSON preview', () => {
         />
       );
       fireEvent.click(screen.getByRole('button', { name: /MCPB bundle \(/ }));
-      const select = screen.queryByRole('button', { name: 'Select Kautuka Office 2.0.0' });
+      const select = screen.queryByRole('button', { name: 'Select Kautuka Office 2.1.0' });
       if (admin) {
         expect(select).toBeInTheDocument();
         fireEvent.click(select!);
-        expect(screen.getByText('kautuka-office-2.0.0.mcpb')).toBeInTheDocument();
+        expect(screen.getByText('kautuka-office-2.1.0.mcpb')).toBeInTheDocument();
       } else {
         expect(select).toBeNull();
       }

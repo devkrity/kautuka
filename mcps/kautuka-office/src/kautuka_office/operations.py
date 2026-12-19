@@ -4,6 +4,12 @@ from .frames import validate_frames
 
 # Required and optional fields for each operation. XLSX has its own validator in sheets.py.
 WORD = {
+    "table_of_contents": (set(), {"after"}),
+    "bibliography": (set(), {"after"}),
+    "bookmark": ({"index", "tag"}, set()),
+    "cross_reference": ({"index", "tag", "text"}, set()),
+    "citation": ({"index", "tag", "text"}, set()),
+    "register_source": ({"tag", "title", "year", "author"}, set()),
     **{name: ({"text"}, {"after", "format"}) for name in ("subtitle", "paragraph", "bullet")},
     "title": (set(), {"text", "title", "after", "format"}),
     "callout": ({"text"}, {"after"}),
@@ -223,7 +229,7 @@ def validate(ext, operations):
             raise ValueError(f"{kind} requires " + ", ".join(sorted(missing)))
         if unknown:
             raise ValueError(f"{kind} does not support " + ", ".join(sorted(unknown)))
-        for key in ("title", "text", "notes", "old", "new", "field", "value"):
+        for key in ("title", "text", "notes", "old", "new", "field", "value", "author", "year", "tag"):
             if key in op and not isinstance(op[key], str):
                 raise ValueError(f"{kind} expects text in {key}.")
         if "body" in op and not isinstance(op["body"], (str, list)):
@@ -256,4 +262,3 @@ def validate(ext, operations):
             or not all(isinstance(s, dict) and s.keys() == {"name", "values"} for s in op["series"])
         ):
             raise ValueError("Each series requires a name and a list of values.")
-

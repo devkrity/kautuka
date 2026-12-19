@@ -32,3 +32,14 @@ The server reads named attachments through the helper’s standard Agent Files p
 ## Verification
 
 In a source checkout, run `uv sync --locked` and `uv run --locked pytest` from this directory. Build the local MCP bundle using `uv run --locked python build_mcpb.py`. The conversational acceptance protocol defines the ordinary prompts, required readers, reference files, access checks and quality criteria separately from unit tests. [Acceptance protocol](tests/acceptance/README.md)
+
+### Native Word fields
+
+For an edit, supply the exact attachment name as `source` and choose a new output `filename`. Inspect the file for paragraph indexes, bookmark names and citation tags. Indexes start at zero and follow changes made by earlier operations.
+
+- `table_of_contents` uses Heading 1 through Heading 3 and includes cached clickable entries. Use `after` to position it.
+- `bookmark` marks a paragraph by `index` and `tag`. A `cross_reference` appends a linked REF field to a paragraph using the tag and visible `text`.
+- `register_source` adds a Word source with a tag, author display string, title and year. It stores a literal author and a miscellaneous source type. It does not look up or verify references.
+- `citation` appends a CITATION field using a registered tag, paragraph index and display text. `bibliography` inserts a BIBLIOGRAPHY field with cached entries. Existing plain text references are left in place unless explicitly edited.
+
+New fields are marked dirty. In desktop Word select the document and press F9 to refresh page numbers and citation formatting. The connector does not enable a document-wide automatic update of unrelated fields.
