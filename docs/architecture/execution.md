@@ -12,6 +12,8 @@ The harness preserves the link between each call and its result, including acros
 
 When a model struggles, verify the request, authorised definitions, actual tool results, original errors, conversation state and effective provider settings before changing execution. Measure repeated calls without adding corrective prompts, behavioural retry rules, prompt-based tool selection or automatic reasoning changes. Keep diagnostics free of message contents and secrets.
 
+Auto-Pilot startup preserves a pending pre-run decision when its request, run and owner match and the deadline is still valid or absent. A pending decision has no interrupted execution to recover. A stale run cannot be launched by approving its old request.
+
 ### Checking a model turn
 
 Each sampled Gateway run span can include a `model.turn` event per provider request. It records elapsed milliseconds, input and output token counts when reported, whether the provider reported a length limit, and time to the first reasoning, text and tool content when observed. Offsets start after turn-start publication. They can overlap and include client-side stream consumption. They do not measure private reasoning or split provider queue time from network time. No text, tool arguments or file contents are attached to these events.

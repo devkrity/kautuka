@@ -546,6 +546,7 @@ internal sealed class AutopilotSchedulerService(
     private async Task ReconcileNonTerminalRunsAsync(CancellationToken cancellationToken)
     {
         DateTimeOffset nowUtc = (clock ?? TimeProvider.System).GetUtcNow();
+        int staleCount = 0;
         IReadOnlyList<GatewayScheduledRun> runs = autopilotStore.ListNonTerminalRuns(limit: 500);
         foreach (GatewayScheduledRun run in runs)
         {
@@ -564,6 +565,18 @@ internal sealed class AutopilotSchedulerService(
                     continue;
                 }
 
+                // A pre-run decision is durable. There is no interrupted execution to recover yet.
+                if (run.Status == AutopilotRunStatuses.AwaitingPreRunApproval
+                    && !string.IsNullOrWhiteSpace(run.PreRunApprovalRequestId)
+                    && approvalStore.GetById(run.PreRunApprovalRequestId) is
+                    { ToolType: "autopilot_prerun", Decision: null } pending
+                    && pending.RunId == run.Id && pending.UserId == run.OwnerUserId
+                    && (pending.ExpiresAt is null
+                        || (DateTimeOffset.TryParse(pending.ExpiresAt, out DateTimeOffset deadline) && deadline > nowUtc)))
+                {
+                    continue;
+                }
+
                 bool transitioned = autopilotStore.TransitionRunState(
                     run.Id,
                     run.Status,
@@ -577,6 +590,7 @@ internal sealed class AutopilotSchedulerService(
                     markStarted: false,
                     markEnded: true);
 
+                if (transitioned) staleCount++;
                 if (transitioned
                     && string.Equals(run.Status, AutopilotRunStatuses.AwaitingPreRunApproval, StringComparison.Ordinal)
                     && !string.IsNullOrWhiteSpace(run.PreRunApprovalRequestId))
@@ -635,9 +649,9 @@ internal sealed class AutopilotSchedulerService(
             }
         }
 
-        if (runs.Count > 0)
+        if (staleCount > 0)
         {
-            AutopilotSchedulerLog.ReconciledZombieRuns(logger, runs.Count);
+            AutopilotSchedulerLog.ReconciledZombieRuns(logger, staleCount);
         }
 
     }
