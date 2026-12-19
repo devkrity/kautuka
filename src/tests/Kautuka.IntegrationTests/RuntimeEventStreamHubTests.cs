@@ -7,6 +7,86 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class RuntimeEventStreamHubTests
 {
+    [Theory]
+    [InlineData(NaradEventTypes.RunFinished)]
+    [InlineData(NaradEventTypes.RunCancelled)]
+    [InlineData(NaradEventTypes.RunError)]
+    public void ChildProjectionCannotAnnounceRootTermination(string type)
+    {
+        var projection = new NaradPersistedEvent("aaatproj:event", "narad/v1", type, "parent", 3,
+            "authority", """{"runId":"child","rootRunId":"root","sourceEventId":"event"}""", "now");
+        Assert.False(RuntimeEventStreamHub.IsThreadChangeSnapshotBoundary(projection));
+        Assert.False(RuntimeEventStreamHub.IsSessionWatchInvalidationBoundary(projection));
+        var terminal = projection with { EventId = "end", RootRunId = "root", RunId = "root", EventJson = "{}" };
+        Assert.True(RuntimeEventStreamHub.IsThreadChangeSnapshotBoundary(terminal));
+        Assert.True(RuntimeEventStreamHub.IsSessionWatchInvalidationBoundary(terminal));
+    }
+
+    [Fact]
+    public async Task ConcurrentCompletionsStayWithinTheConfiguredRetentionLimit()
+    {
+        const int limit = 32;
+        var hub = new RuntimeEventStreamHub(subscriberCapacity: 8, completedRootRetentionLimit: limit);
+        var options = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = 8,
+            CancellationToken = TestContext.Current.CancellationToken,
+        };
+        await Parallel.ForAsync(0, 12000, options, (index, _) =>
+        {
+            string id = $"root-{index}";
+            hub.Publish(new NaradPersistedEvent(id, "narad/v1", NaradEventTypes.RunFinished, "session",
+                index + 1, "authority", "{}", "now", id, id, 1));
+            return ValueTask.CompletedTask;
+        });
+        Assert.Equal(limit, hub.TrackedRootCount);
+    }
+
+    [Fact(Explicit = true)]
+    public async Task ConcurrentSessionSoakKeepsLiveReadersOrderedAndDisconnectsOnlyStalledReaders()
+    {
+        const int sessions = 8;
+        const int runs = 3000;
+        const int batch = 32;
+        var hub = new RuntimeEventStreamHub();
+        var ct = TestContext.Current.CancellationToken;
+        async Task DriveAsync(int index)
+        {
+            string session = $"soak-{index}";
+            using var live = hub.SubscribeForSession(session);
+            using var stalled = hub.SubscribeForSession(session);
+            for (int run = 1; run <= runs; run++)
+            {
+                string root = $"{session}-{run}";
+                using var watch = hub.SubscribeForRoot(root);
+                for (int i = 1; i <= batch; i++)
+                {
+                    long cursor = ((run - 1) * batch) + i;
+                    string kind = i == batch ? NaradEventTypes.RunFinished : NaradEventTypes.MessageTextDelta;
+                    var item = new NaradPersistedEvent($"{root}-{i}", "narad/v1", kind, session,
+                        cursor, "authority", "{}", "now", root, root, i);
+                    hub.Publish(item);
+                    hub.Publish(item);
+                    Assert.True(watch.Reader.TryRead(out var rootEvent));
+                    Assert.Equal(item.EventId, rootEvent.EventId);
+                    Assert.True(live.Reader.TryRead(out var sessionEvent));
+                    Assert.Equal(cursor, sessionEvent.SessionSequence);
+                    Assert.Equal(session, sessionEvent.SessionId);
+                }
+                Assert.False(watch.Reader.TryPeek(out _));
+                Assert.False(live.Reader.TryPeek(out _));
+                await Task.Delay(40, ct);
+            }
+        }
+
+        await Task.WhenAll(Enumerable.Range(0, sessions).Select(DriveAsync));
+        Assert.Equal(sessions, hub.SlowSubscriberDisconnectCount);
+        Assert.Equal(0, hub.SubscriberCount);
+        Assert.Equal(0, hub.SessionSubscriberCount);
+        Assert.InRange(hub.TrackedRootCount, 1, 1024);
+        Assert.InRange(hub.RecentEventCount, 1, 32768);
+    }
+
     [Fact]
     public void LongAndUnrootedStreamsKeepBoundedDuplicateState()
     {

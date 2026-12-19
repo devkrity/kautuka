@@ -112,3 +112,9 @@ Use a non-root Linux account for the synthetic Podman fixtures. They intercept t
 ## Workflow shutdown
 
 Gateway tracks scheduled workflow executions. Host shutdown cancels their work and drains those tasks before disposing shared services. A host cancellation leaves the durable checkpoint available for recovery. A user stop still records a stop. Test hosts should call StopAsync before disposal so they exercise this path.
+
+## Nested runs and concurrent completion
+
+An agent-as-a-tool session writes its original events to the root agent store. Selected records also appear in the parent session as projections. The projection envelope carries child lineage, but both database run IDs are empty. Only a nonempty run ID equal to the root ID can close the root or announce its terminal transition to a watcher. The live hub records first completion order under the same lock as duplicate detection. A queue bounds retention without sorting a changing collection.
+
+Two explicit integration tests cover these paths. NativeToolApprovalTests.LocalProviderDelegatesToExposedAgent uses a disposable Helper and Roller on loopback Gemma and checks both original and projected records. RuntimeEventStreamHubTests.ConcurrentSessionSoakKeepsLiveReadersOrderedAndDisconnectsOnlyStalledReaders runs eight independent sessions with duplicate publications, per-run subscribers, live session subscribers and deliberately stalled readers.

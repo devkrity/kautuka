@@ -29,7 +29,8 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
     private readonly Dictionary<string, HashSet<string>> publishedEventIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> unrooted = new(StringComparer.Ordinal);
     private readonly Queue<(string? Root, string Id, HashSet<string> Bucket)> recent = new();
-    private readonly ConcurrentDictionary<string, DateTimeOffset> completedRoots = new(StringComparer.Ordinal);
+    private readonly HashSet<string> completedRoots = new(StringComparer.Ordinal);
+    private readonly Queue<(string Root, long CompletedAt)> completionOrder = new();
     private readonly ILogger<RuntimeEventStreamHub> logger;
     private readonly int subscriberCapacity;
     private readonly int completedRootRetentionLimit;
@@ -67,7 +68,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
 
     // This is a bounded duplicate filter. Durable identity and replay ordering
     // are enforced by the journal and the subscriber's session cursor.
-    private bool Remember(string? root, string id)
+    private bool Remember(string? root, string id, bool terminal)
     {
         lock (publicationGate)
         {
@@ -88,6 +89,10 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
                     && publishedEventIds.TryGetValue(oldest.Root, out var current) && current == oldest.Bucket)
                     publishedEventIds.Remove(oldest.Root);
             }
+            if (terminal && root is not null)
+            {
+                RememberCompletion(root);
+            }
             return true;
         }
     }
@@ -102,7 +107,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
     {
         ArgumentNullException.ThrowIfNull(persistedEvent);
         string rootRunId = persistedEvent.RootRunId ?? persistedEvent.RunId ?? persistedEvent.EventId;
-        if (!Remember(persistedEvent.RootRunId ?? persistedEvent.RunId, persistedEvent.EventId))
+        if (!Remember(persistedEvent.RootRunId ?? persistedEvent.RunId, persistedEvent.EventId, IsTerminal(persistedEvent)))
         {
             return;
         }
@@ -127,12 +132,6 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
             }
 
             PublishToApprovalSubscribers(ping, AdminApprovalsSubscriptionKey);
-        }
-
-        if (IsTerminal(persistedEvent))
-        {
-            completedRoots[rootRunId] = DateTimeOffset.UtcNow;
-            EvictCompletedRootState();
         }
     }
 
@@ -216,45 +215,38 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
         }
     }
 
-    private void EvictCompletedRootState()
+    // Called under publicationGate. Preserve first completion order and never sort a
+    // dictionary while other publishers can resize it or remove the oldest entry.
+    private void RememberCompletion(string root)
     {
-        DateTimeOffset expiryThreshold = DateTimeOffset.UtcNow.Subtract(completedRootRetention);
-        foreach (KeyValuePair<string, DateTimeOffset> completedRoot in completedRoots)
+        long now = Environment.TickCount64;
+        if (completedRoots.Add(root))
         {
-            if (completedRoot.Value <= expiryThreshold)
-            {
-                RemoveCompletedRoot(completedRoot.Key, completedRoot.Value);
-            }
+            completionOrder.Enqueue((root, now));
         }
 
-        int overflow = completedRoots.Count - completedRootRetentionLimit;
-        if (overflow <= 0)
+        while (completionOrder.TryPeek(out var oldest)
+            && (completionOrder.Count > completedRootRetentionLimit
+                || now - oldest.CompletedAt >= completedRootRetention.TotalMilliseconds))
         {
-            return;
-        }
-
-        foreach (KeyValuePair<string, DateTimeOffset> completedRoot in completedRoots
-            .OrderBy(static entry => entry.Value)
-            .Take(overflow))
-        {
-            RemoveCompletedRoot(completedRoot.Key, completedRoot.Value);
+            completionOrder.Dequeue();
+            completedRoots.Remove(oldest.Root);
+            publishedEventIds.Remove(oldest.Root);
         }
     }
 
-    private void RemoveCompletedRoot(string rootRunId, DateTimeOffset completedAt)
-    {
-        if (completedRoots.TryRemove(new KeyValuePair<string, DateTimeOffset>(rootRunId, completedAt)))
-        {
-            lock (publicationGate) publishedEventIds.Remove(rootRunId);
-        }
-    }
+    // Child projections carry lineage in the envelope only. Two null ordering
+    // columns do not make a projected terminal authoritative for the parent.
+    private static bool IsRootEvent(NaradPersistedEvent persistedEvent)
+        => !string.IsNullOrWhiteSpace(persistedEvent.RootRunId)
+            && string.Equals(persistedEvent.RunId, persistedEvent.RootRunId, StringComparison.Ordinal);
 
     private static bool IsTerminal(NaradPersistedEvent persistedEvent)
-        => string.Equals(persistedEvent.RunId, persistedEvent.RootRunId, StringComparison.Ordinal)
+        => IsRootEvent(persistedEvent)
             && NaradEventTypes.IsRootRunTerminalEventType(persistedEvent.EventType);
 
     internal static bool IsThreadChangeSnapshotBoundary(NaradPersistedEvent persistedEvent)
-        => string.Equals(persistedEvent.RunId, persistedEvent.RootRunId, StringComparison.Ordinal)
+        => IsRootEvent(persistedEvent)
             && persistedEvent.EventType is NaradEventTypes.RunPaused
                 or NaradEventTypes.RunFinished
                 or NaradEventTypes.RunError
@@ -263,10 +255,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
     private static bool IsLiveThreadChangeBoundary(NaradPersistedEvent persistedEvent)
         => persistedEvent.EventType is NaradEventTypes.InterruptRequested or NaradEventTypes.InterruptResolved
             || persistedEvent.EventType == NaradEventTypes.RunPaused
-            || string.Equals(persistedEvent.RunId, persistedEvent.RootRunId, StringComparison.Ordinal)
-                && persistedEvent.EventType is NaradEventTypes.RunFinished
-                    or NaradEventTypes.RunError
-                    or NaradEventTypes.RunCancelled;
+            || IsTerminal(persistedEvent);
 
     private static bool IsApprovalInvalidationBoundary(NaradPersistedEvent persistedEvent)
         => persistedEvent.EventType is NaradEventTypes.InterruptRequested
