@@ -63,6 +63,9 @@ internal sealed class ToolMetadataCache
             {
                 lock (gate) items.Remove(key);
                 entry.Ready.SetException(error);
+                // The owner propagates the original failure even if there are no waiters.
+                _ = entry.Ready.Task.Exception;
+                throw;
             }
         }
 

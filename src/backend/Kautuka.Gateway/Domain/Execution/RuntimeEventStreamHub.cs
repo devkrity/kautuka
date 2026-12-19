@@ -24,7 +24,11 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, SubscriberState>> subscribers = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, SubscriberState>> sessionSubscribers = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, ApprovalSubscriberState>> approvalSubscribers = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> publishedEventIds = new(StringComparer.Ordinal);
+    private const int recentEventLimit = 32768;
+    private readonly Lock publicationGate = new();
+    private readonly Dictionary<string, HashSet<string>> publishedEventIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> unrooted = new(StringComparer.Ordinal);
+    private readonly Queue<(string? Root, string Id, HashSet<string> Bucket)> recent = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> completedRoots = new(StringComparer.Ordinal);
     private readonly ILogger<RuntimeEventStreamHub> logger;
     private readonly int subscriberCapacity;
@@ -58,7 +62,35 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
         this.completedRootRetentionLimit = completedRootRetentionLimit;
     }
 
-    internal int TrackedRootCount => publishedEventIds.Count;
+    internal int TrackedRootCount { get { lock (publicationGate) return publishedEventIds.Count; } }
+    internal int RecentEventCount { get { lock (publicationGate) return recent.Count; } }
+
+    // This is a bounded duplicate filter. Durable identity and replay ordering
+    // are enforced by the journal and the subscriber's session cursor.
+    private bool Remember(string? root, string id)
+    {
+        lock (publicationGate)
+        {
+            HashSet<string> bucket = unrooted;
+            if (root is not null)
+            {
+                if (!publishedEventIds.TryGetValue(root, out var existing))
+                    publishedEventIds.Add(root, existing = new(StringComparer.Ordinal));
+                bucket = existing;
+            }
+            if (!bucket.Add(id)) return false;
+            recent.Enqueue((root, id, bucket));
+            if (recent.Count > recentEventLimit)
+            {
+                var oldest = recent.Dequeue();
+                oldest.Bucket.Remove(oldest.Id);
+                if (oldest.Root is not null && oldest.Bucket.Count == 0
+                    && publishedEventIds.TryGetValue(oldest.Root, out var current) && current == oldest.Bucket)
+                    publishedEventIds.Remove(oldest.Root);
+            }
+            return true;
+        }
+    }
 
     internal int SubscriberCount => subscribers.Values.Sum(static root => root.Count);
 
@@ -70,10 +102,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
     {
         ArgumentNullException.ThrowIfNull(persistedEvent);
         string rootRunId = persistedEvent.RootRunId ?? persistedEvent.RunId ?? persistedEvent.EventId;
-        ConcurrentDictionary<string, byte> rootPublishedEventIds = publishedEventIds.GetOrAdd(
-            rootRunId,
-            static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal));
-        if (!rootPublishedEventIds.TryAdd(persistedEvent.EventId, 0))
+        if (!Remember(persistedEvent.RootRunId ?? persistedEvent.RunId, persistedEvent.EventId))
         {
             return;
         }
@@ -216,7 +245,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
     {
         if (completedRoots.TryRemove(new KeyValuePair<string, DateTimeOffset>(rootRunId, completedAt)))
         {
-            publishedEventIds.TryRemove(rootRunId, out _);
+            lock (publicationGate) publishedEventIds.Remove(rootRunId);
         }
     }
 

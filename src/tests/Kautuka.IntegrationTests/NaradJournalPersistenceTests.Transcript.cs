@@ -77,6 +77,18 @@ public sealed partial class NaradJournalPersistenceTests
         Assert.Contains("activeProfiles", Assert.Single(frames).Data, StringComparison.Ordinal);
         TestContext.Current.TestOutputHelper!.WriteLine(
             $"7440 events: {full.Length} bytes, first {initialMs} ms, four messages {pageMs} ms, unchanged {cachedMs} ms, attach {attachMs} ms");
+        // Synthetic fixture only. The expanded answers exceed the SDK response limit.
+        temp.ExecuteAgentStoreSql("agent-1", """
+            UPDATE narad_runtime_journal SET event_json = json_set(event_json, '$.delta', printf('%0200d', 1))
+            WHERE event_type = 'message.text.delta' AND session_id = 'session-1';
+            """);
+        var smaller = await client.GetFromJsonAsync<JsonElement>(TranscriptPath, ct);
+        var rows = smaller.GetProperty("snapshot").GetProperty("messages");
+        Assert.InRange(rows.GetArrayLength(), 1, 31);
+        Assert.Equal("answer-15", rows[rows.GetArrayLength() - 1].GetProperty("messageId").GetString());
+        Assert.Equal(460 * 200, rows[rows.GetArrayLength() - 1].GetProperty("content").GetString()!.Length);
+        Assert.Equal(rows[0].GetProperty("sessionSequence").GetInt64(), smaller.GetProperty("nextBeforeSessionSequence").GetInt64());
+
     }
 
     [Fact]

@@ -26,6 +26,19 @@ internal static class NaradTranscriptEndpoint
 
         string locator = definitionStore.GetStorageLocatorKey(agent.Id);
         int count = limit ?? 40;
+        while (true)
+        {
+            IResult result = ReadPage(sessionId, locator, count, beforeSessionSequence, revision, ifRevision, definitionStore);
+            if (count == 1 || result is not IStatusCodeHttpResult { StatusCode: StatusCodes.Status413PayloadTooLarge })
+                return result;
+            // Rebuild the entire smaller page, including lookahead, redactions and cursor.
+            count = Math.Max(1, count / 4);
+        }
+    }
+
+    private static IResult ReadPage(string sessionId, string locator, int count, long? beforeSessionSequence,
+        long? revision, long? ifRevision, IAgentDefinitionStore definitionStore)
+    {
         try
         {
             var window = definitionStore.ReadNaradTranscriptWindow(locator, sessionId, count, beforeSessionSequence, ifRevision);

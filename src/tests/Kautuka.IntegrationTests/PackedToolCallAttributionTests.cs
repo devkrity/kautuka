@@ -23,7 +23,7 @@ public sealed class PackedToolCallAttributionTests
         "These are independent. Call every required tool in this single response. " +
         "Do not wait for any tool result before emitting the other calls.";
 
-    [Fact]
+    [Fact(Explicit = true)]
     public async Task NativeOllamaChatPacksIndependentToolCalls()
     {
         if (!await OllamaIsReachableAsync().ConfigureAwait(true))
@@ -394,7 +394,7 @@ public sealed class PackedToolCallAttributionTests
                 && string.Equals(call.Name, "invoke_agent_roller", StringComparison.Ordinal));
     }
 
-    [Fact]
+    [Fact(Explicit = true)]
     public async Task LiveOllamaSharpUniqueToolCallsMatchNativeResponse()
     {
         if (!await OllamaIsReachableAsync().ConfigureAwait(true))

@@ -100,3 +100,11 @@ CredentialsHost reads the vault schema on every health check. A successful integ
 Each remote connector discovery opens its own authorized client. Only a successful tool listing can be shared for up to 15 seconds across matching connector configuration, effective endpoint, agent, caller and credential revision. Each consumer gets its own copies. The cache holds at most 64 keys. Empty, oversized and failed lists are not retained. A cache hit still requires fresh initialization. Tool invocation rechecks current permissions, credentials and network access.
 
 Container tools use previously tested local metadata. Each call retains its own MCP protocol session and grant. The durable approval queue permits two consumers and excludes every session with an unexpired lease in the claim transaction. Each consumer owns a distinct lease identity. Other queue implementations default to one consumer.
+
+## Long sessions and local acceptance
+
+Gateway retries an oversized compact snapshot with successively smaller complete pages. Each attempt checks the revision and preserves the older-message cursor. A single oversized message still falls back to durable replay. The session stream uses the ordered session cursor for deduplication and disconnects on a gap. A process-wide window of 32,768 event IDs bounds the live duplicate filter, including notifications without a root. The journal remains authoritative beyond that window.
+
+The integration test method `NativeToolApprovalTests.LocalProviderPersistsStreamAndTerminal` is explicit. Run it with the xUnit executable and `-explicit only` on a host with local Gemma and MedGemma. It uses a disposable Gateway and a loopback-only network checker. Gemma must return the result of one read-only marker call. MedGemma must answer a simple arithmetic question. Both must save a successful terminal. The two packed-call tests that generate live Qwen responses are also explicit to avoid displacing local models during a normal suite run.
+
+Use a non-root Linux account for the synthetic Podman fixtures. They intercept the rootless Podman commands. Running as root selects direct namespace checks against synthetic process IDs.

@@ -8,6 +8,21 @@ namespace Kautuka.IntegrationTests;
 public sealed class RuntimeEventStreamHubTests
 {
     [Fact]
+    public void LongAndUnrootedStreamsKeepBoundedDuplicateState()
+    {
+        var hub = new RuntimeEventStreamHub();
+        for (int i = 1; i <= 40000; i++)
+        {
+            hub.Publish(new NaradPersistedEvent($"s-{i}", "narad/v1", "session.revision",
+                "s", i * 2, "authority", "{}", "now"));
+            hub.Publish(new NaradPersistedEvent($"r-{i}", "narad/v1", "message.text.delta",
+                "s", i * 2 + 1, "authority", "{}", "now", "root", "root", i));
+        }
+        Assert.Equal(1, hub.TrackedRootCount);
+        Assert.InRange(hub.RecentEventCount, 1, 32768);
+    }
+
+    [Fact]
     public async Task ReplacingLastSessionSubscriberCannotDetachTheNewReader()
     {
         var hub = new RuntimeEventStreamHub();

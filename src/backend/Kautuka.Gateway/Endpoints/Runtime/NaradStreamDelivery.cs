@@ -69,14 +69,9 @@ internal static class NaradStreamDelivery
                     await WriteHydrateAttachAsync(writer, session.Id, projectionHistory, projection, cancellationToken).ConfigureAwait(false);
                 }
 
-                var deliveredEventIds = new HashSet<string>(StringComparer.Ordinal);
+
                 foreach (NaradPersistedEvent persistedEvent in authorityBackfill)
                 {
-                    if (!deliveredEventIds.Add(persistedEvent.EventId))
-                    {
-                        continue;
-                    }
-
                     await WriteAuthorityEventAsync(writer, persistedEvent, cancellationToken).ConfigureAwait(false);
                 }
 
@@ -108,11 +103,6 @@ internal static class NaradStreamDelivery
                         || (includeHydrate && NaradChildProjectionOrder.IsRecoveredParentProjection(liveEvent)))
                     {
                         break;
-                    }
-
-                    if (!deliveredEventIds.Add(liveEvent.EventId))
-                    {
-                        continue;
                     }
 
                     lastDeliveredSequence = Math.Max(lastDeliveredSequence, liveEvent.SessionSequence);

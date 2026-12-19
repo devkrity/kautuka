@@ -465,12 +465,12 @@ public sealed partial class NativeToolApprovalTests
         public string ProviderType => providerType;
         public IChatClient TryCreate(JsonObject settings, string modelName, string? apiKey) => client;
     }
-    private sealed class FixedConfiguration : IPlatformConfigurationProvider
+    private sealed class FixedConfiguration(string modelName = "test") : IPlatformConfigurationProvider
     {
         public PlatformConfiguration GetCurrent() => new()
         {
             Agents = [new AgentDefinition { Id = "helper", Name = "Helper", ModelId = "model" }],
-            Models = [new ModelDefinition { Id = "model", ProviderId = "provider", ModelName = "test" }],
+            Models = [new ModelDefinition { Id = "model", ProviderId = "provider", ModelName = modelName }],
             Providers = [new ProviderDefinition { Id = "provider", Type = "ollama", Settings = new() { ["base_url"] = "http://localhost:11434/" } }],
         };
     }
