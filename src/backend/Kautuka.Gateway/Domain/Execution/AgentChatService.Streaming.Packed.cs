@@ -249,6 +249,21 @@ internal sealed partial class AgentChatService
         return current with { ToolLifecycleAlreadyJournaled = true };
     }
 
+    private void CheckRepeatedFailure(PackedStreamIo io, FunctionCallContent call,
+        ref IReadOnlyList<NaradPersistedEvent>? priorAttempts)
+    {
+        if (io.CompletedToolCalls.FindLast(attempt => attempt.ToolName == call.Name && attempt.Status != "calling")?.Status != "failed")
+            return;
+
+        var context = io.RuntimeEventContext;
+        priorAttempts ??= GetRuntimeEventHistoryReader().ReadToolHistory(context.RootRunId, context.RunId);
+        JsonElement args = JsonSerializer.SerializeToElement(call.Arguments ?? new Dictionary<string, object?>(),
+            KautukaJsonContext.Default.Object);
+        if (AgentToolCallReplayGuard.RepeatedFailure(priorAttempts, context.RunId, call.Name, args))
+            throw new ModelToolCallException("repeated_tool_failure",
+                "The same tool call failed three times with unchanged inputs. Review the inputs before trying again.");
+    }
+
     private async Task<PackedApprovalFinalizeOutcome> FinalizePackedApprovalRequestsAsync(
         PackedStreamIo io,
         List<ToolApprovalRequestContent> packedRequests,
@@ -277,6 +292,14 @@ internal sealed partial class AgentChatService
         {
             throw new ModelToolCallException("malformed_tool_call_retry_limit",
                 "The model sent unreadable tool arguments and has no retries left. Retry the message.");
+        }
+
+        // Check the entire batch before creating any approvals or executing policy-approved siblings.
+        IReadOnlyList<NaradPersistedEvent>? priorAttempts = null;
+        foreach (var request in packedRequests)
+        {
+            if (request.ToolCall is FunctionCallContent { Exception: null } call)
+                CheckRepeatedFailure(io, call, ref priorAttempts);
         }
 
         int retriesUsed = malformedRetries + (hasMalformedCall ? 1 : 0);

@@ -977,11 +977,9 @@ internal sealed partial class AgentChatService
                             argsJson);
                         if (!deferToolCallStartForHitl)
                         {
+                            IReadOnlyList<NaradPersistedEvent>? priorAttempts = null;
+                            CheckRepeatedFailure(packedIo, fnCall, ref priorAttempts);
                             ChatExecutionHelpers.RecordToolCallStart(completedToolCalls, callId, toolName, agentId, argsJson);
-                        }
-
-                        if (!deferToolCallStartForHitl)
-                        {
                             await EmitToolCallStartAsync(callId, toolName, argsJson, ct).ConfigureAwait(false);
                         }
 

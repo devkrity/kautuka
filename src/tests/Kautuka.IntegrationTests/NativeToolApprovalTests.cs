@@ -99,6 +99,55 @@ public sealed partial class NativeToolApprovalTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IdenticalFailuresStopBeforeAnotherRequest(bool approval)
+    {
+        using var workspace = new ObservationDirectory();
+        int invocations = 0;
+        var provider = new ChatEntryClient(true, "", repeat: true);
+        AIFunction tool = AIFunctionFactory.Create(() =>
+        {
+            invocations++;
+            return new JsonObject { ["isError"] = true, ["content"] = new JsonArray() };
+        }, "count");
+        if (approval) tool = new ApprovalRequiredAIFunction(tool);
+        await using var fixture = await PersonaSettingsEndpointsTests.PersonaApiFixture.CreateAsync(services =>
+        {
+            services.AddSingleton<IPlatformConfigurationProvider>(new FixedConfiguration());
+            services.AddSingleton(new KautukaAiClientFactory([new FakeProvider(provider)], null!));
+            services.AddSingleton<IAgentToolCatalog>(new Catalogue(tool));
+            services.AddSingleton<IWorkspaceRuntimeTool>(new Workspace(workspace.Root));
+            services.AddSingleton<IModelCapabilityService>(new Capabilities());
+            services.AddSingleton<IAgentExecutionReadinessService>(new Ready());
+        });
+        string token = await fixture.LoginAsBootstrapAdminAsync();
+        using JsonDocument helper = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/agents/helper", new { name = "Helper", modelId = "model" }, token);
+        string owner = fixture.Services.GetRequiredService<GatewayState>().Users["admin"].Id;
+        var sessions = fixture.Services.GetRequiredService<IGatewaySessionStore>();
+        GatewaySession session = sessions.CreateSession("agent", "helper", owner);
+        var chat = fixture.Services.GetRequiredService<IChatGatewayService>();
+        using JsonDocument request = JsonDocument.Parse(new JsonObject { ["target_id"] = "helper", ["session_id"] = session.Id, ["user_id"] = owner, ["message"] = "Please count", ["source"] = "chat" }.ToJsonString());
+        var events = new List<Narad.Contracts.NaradPersistedEvent>();
+        await foreach (var item in chat.StreamChatAsync(request.RootElement, cancellationToken: TestContext.Current.CancellationToken)) events.Add(item);
+        var approvals = fixture.Services.GetRequiredService<IGatewayApprovalStore>();
+        for (int attempt = 0; approval && attempt < 3; attempt++)
+        {
+            GatewayToolApprovalRequest pending = Assert.Single(approvals.ListPending(owner, false));
+            Assert.True(approvals.Resolve(pending.Id, true, null, owner, "browser"));
+            var response = new ToolApprovalResponseInfo(pending.Id, pending.ToolCallId, pending.ToolName,
+                pending.ArgumentsJson, true, null, RunId: pending.RunId);
+            await foreach (var item in chat.StreamChatWithApprovalAsync("agent", "helper", session.Id, response,
+                owner, cancellationToken: TestContext.Current.CancellationToken)) events.Add(item);
+        }
+        Assert.Equal(3, invocations);
+        Assert.Empty(approvals.ListPending(owner, false));
+        var terminal = Assert.Single(events, item => Narad.Contracts.NaradEventTypes.IsRootRunTerminalEventType(item.EventType));
+        Assert.Equal(Narad.Contracts.NaradEventTypes.RunError, terminal.EventType);
+        Assert.Contains("repeated_tool_failure", terminal.EventJson, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(false, false, "chat", false)]
     [InlineData(false, true, "chat", false)]
     [InlineData(true, false, "chat", false)]
@@ -382,7 +431,7 @@ public sealed partial class NativeToolApprovalTests
         public Task<AgentExecutionReadiness> CheckAsync(CancellationToken cancellationToken) => Task.FromResult(new AgentExecutionReadiness(true, "READY", "ready", []));
     }
 
-    private sealed class ChatEntryClient(bool streaming, string expectedResult) : IChatClient
+    private sealed class ChatEntryClient(bool streaming, string expectedResult, bool repeat = false) : IChatClient
     {
         public string Setup { get; private set; } = "";
         public bool SawResult { get; private set; }
@@ -391,7 +440,7 @@ public sealed partial class NativeToolApprovalTests
             Setup = options?.Instructions + "\n" + string.Join("\n", messages.Where(message => message.Role == ChatRole.System).Select(message => message.Text));
             Assert.NotEmpty(options?.Tools ?? []);
             var result = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().LastOrDefault();
-            if (result is not null)
+            if (result is not null && (!repeat || messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Count() >= 5))
             {
                 string text = result.Result?.ToString() ?? "";
                 SawResult = text.Contains(expectedResult, StringComparison.Ordinal);
