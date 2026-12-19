@@ -439,8 +439,8 @@ public sealed partial class NativeToolApprovalTests
         {
             Setup = options?.Instructions + "\n" + string.Join("\n", messages.Where(message => message.Role == ChatRole.System).Select(message => message.Text));
             Assert.NotEmpty(options?.Tools ?? []);
-            var result = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().LastOrDefault();
-            if (result is not null && (!repeat || messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Count() >= 5))
+            var results = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToArray();
+            if (results.LastOrDefault() is { } result && (!repeat || results.Length >= 5))
             {
                 string text = result.Result?.ToString() ?? "";
                 SawResult = text.Contains(expectedResult, StringComparison.Ordinal);

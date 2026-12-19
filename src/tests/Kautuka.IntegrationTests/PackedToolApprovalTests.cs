@@ -5,8 +5,6 @@ using Kautuka.Gateway.Domain.Hitl;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Stores;
 
-using Narad.Contracts;
-
 namespace Kautuka.IntegrationTests;
 
 public sealed class PackedToolApprovalTests
