@@ -40,7 +40,8 @@ internal class StreamPlayback(private val activity: VisualActivity) : ViewTreeOb
     }
 
     fun start(spec: String) {
-        val gaps = spec.take(5000).split('_').take(900).map { it.toLongOrNull()?.coerceIn(0, 3000) ?: 50L }
+        val essay = spec.startsWith("essay:")
+        val gaps = spec.removePrefix("essay:").take(5000).split('_').take(900).map { it.toLongOrNull()?.coerceIn(0, 3000) ?: 50L }
         val context = (activity.application as MainApplication).reactHost.currentReactContext ?: return
         root.viewTreeObserver.addOnDrawListener(this)
         worker = kotlin.concurrent.thread {
@@ -62,14 +63,22 @@ internal class StreamPlayback(private val activity: VisualActivity) : ViewTreeOb
                 emit("message.text.started",JSONObject().put("role", "assistant").put("messageScope", "run"))
                 val text = StringBuilder()
                 var due = 300L
+                val reasoning = JSONObject().put("messageId", "streaming-reply").put("reasoningId", "thought")
+                if (essay) emit("reasoning.started", JSONObject(reasoning.toString()))
                 gaps.forEachIndexed { i, gap ->
                     due += gap
                     Thread.sleep(maxOf(0L, due - now()))
+                    if (essay && i < 507) {
+                        emit("reasoning.delta", JSONObject(reasoning.toString()).put("delta", "Thinking. "))
+                        if (i == 506) emit("reasoning.completed", JSONObject(reasoning.toString()))
+                        return@forEachIndexed
+                    }
                     val n = i + 1
                     val delta = (if (i % 24 == 0) "\n\n**Update**\n\n" else "") + "w${n.toString().padStart(3, '0')} "
-                    text.append(delta)
+                    val fragment = if (essay) "Example $delta" else delta
+                    text.append(fragment)
                     Log.i("VisualStream", "send $n ${now()}")
-                    emit("message.text.delta",JSONObject().put("delta", delta))
+                    emit("message.text.delta",JSONObject().put("delta", fragment))
                 }
                 emit("message.text.completed",JSONObject().put("text", text.toString()))
                 emit("run.finished")

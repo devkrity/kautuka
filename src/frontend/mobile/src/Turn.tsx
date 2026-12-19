@@ -66,6 +66,16 @@ function Activity({ item }: { item: Message }) {
   );
 }
 
+// Keep layout work bounded even when a model spends hundreds of deltas
+// thinking. Prefer a whole-word boundary and never split a surrogate pair.
+function reasoningPreview(text: string) {
+  const tail = text.slice(-120).replace(/\s+/g, ' ');
+  if (text.length <= 120) return tail;
+  const space = tail.indexOf(' ');
+  const start = space >= 0 && space < 24 ? space + 1 : /^[\udc00-\udfff]/.test(tail) ? 1 : 0;
+  return '… ' + tail.slice(start);
+}
+
 function LiveReasoning({ text }: { text: string }) {
   return <>{useStreamText(text)}</>;
 }
@@ -73,8 +83,7 @@ function LiveReasoning({ text }: { text: string }) {
 function Reasoning({ text, live }: { text: string; live: boolean }) {
   const { s, c } = useDesign();
   const ui = useStyles();
-  const [expanded, setExpanded] = useState<boolean>();
-  const open = expanded ?? live;
+  const [open, setExpanded] = useState(false);
   return (
     <View style={ui.reasoning}>
       <Pressable
@@ -87,8 +96,8 @@ function Reasoning({ text, live }: { text: string; live: boolean }) {
         <Text style={[ui.caption, s.fill]}>Reasoning</Text>
         <Icon name={open ? 'down' : 'next'} color={c.muted} size={16} />
       </Pressable>
-      <Text style={s.small} selectable={open} numberOfLines={open ? undefined : 2}>
-        {live ? <LiveReasoning text={text} /> : text}
+      <Text style={s.small} selectable={open} numberOfLines={open || live ? undefined : 2}>
+        {live && !open ? reasoningPreview(text) : live ? <LiveReasoning text={text} /> : text}
       </Text>
     </View>
   );

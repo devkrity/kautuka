@@ -321,6 +321,52 @@ it('recovers just missing events on refresh and ignores overlapping live deliver
   ]);
   expect(wire.watch.mock.calls.filter(([p]) => p.includes('/stream?'))).toHaveLength(1);
 });
+it('recovers a long reasoning and essay stream across pages and ignores a repeated terminal event', async () => {
+  await client.refresh();
+  await client.open(client.getSnapshot().sessions[0]!);
+  const stream = wire.watch.mock.calls.find(([path]) => path.includes('/stream?'))!;
+  const events: object[] = [];
+  const append = (type: string, body: object) => {
+    const seq = events.length + 2;
+    events.push({
+      type,
+      sessionId: record.id,
+      protocolVersion: 'narad/v1',
+      eventId: 'essay-' + seq,
+      timestamp: record.createdAt,
+      sessionSequence: seq,
+      sequence: seq - 1,
+      runId: 'essay',
+      rootRunId: 'essay',
+      ...body,
+    });
+  };
+  const messageId = 'long-reply';
+  const part = { reasoningId: 'why', messageId };
+  append('run.started', { trigger: 'user' });
+  append('message.text.started', { messageId, role: 'assistant', messageScope: 'run' });
+  append('reasoning.started', part);
+  for (let i = 0; i < 507; i++) append('reasoning.delta', { ...part, delta: 'Checking. ' });
+  append('reasoning.completed', part);
+  const words = Array.from({ length: 3000 }, (_, i) => 'word' + i + ' ');
+  for (const delta of words) append('message.text.delta', { messageId, delta });
+  append('message.text.completed', { messageId });
+  append('run.finished', { response: words.join('') });
+  const path = '/api/narad/v1/sessions/session-1/events?agentId=helper&limit=500&afterSessionSequence=';
+  for (let i = 0; i < events.length; i += 500) {
+    overrides[path + (i + 1)] = response({
+      events: events.slice(i, i + 500),
+      nextSessionSequence: i + 500 < events.length ? i + 501 : null,
+    });
+  }
+  await client.refresh();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  DeviceEventEmitter.emit('KautukaEvent', { streamId: stream[1], data: JSON.stringify(events.at(-1)) });
+  expect(client.getSnapshot().messages.filter((m) => m.id === messageId)).toMatchObject([
+    { text: words.join(''), reasoning: 'Checking. '.repeat(507), pending: false, reasoningLive: false },
+  ]);
+});
+
 it('paints ordered partial Narad text before the response finishes', async () => {
   jest.useFakeTimers();
   try {

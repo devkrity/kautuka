@@ -90,6 +90,18 @@ it('immediately replaces both streams and cancels stale frames on redaction and 
   expect(read()).not.toContain('Hidden');
 });
 
+it('keeps live reasoning bounded with the newest words and expands the full text on demand', () => {
+  const reasoning = 'First line. ' + 'Middle line.\n'.repeat(507) + 'Last line.';
+  act(() => tree.update(<Turn name="Atlas" item={{
+    id: 'answer', role: 'assistant', pending: true, text: '', reasoning, reasoningLive: true,
+  }} />));
+  expect(read()).toContain('Last line.');
+  expect(read()).not.toContain('First line.');
+  act(() => tree.root.findByProps({ accessibilityLabel: 'Reasoning' }).props.onPress());
+  tick(100);
+  expect(read()).toContain(reasoning);
+});
+
 it('lexes stable paragraphs once and leaves the changing tail and incomplete fences inert', () => {
   const lexer = jest.spyOn(marked, 'lexer');
   const prefix = '**First**\n\n';
