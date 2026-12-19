@@ -1225,10 +1225,11 @@ function page22(n: number, older: number | null = null) {
   };
 }
 
-it('restores a public error separately from saved text when opening the conversation', async () => {
+it.each(['assistant', 'user'])('restores a public error when the last saved message is from the %s', async role => {
   const page = page22(7);
   overrides[transcript] = response({
     ...page,
+    snapshot: { ...page.snapshot, messages: [{ ...page.snapshot.messages[0], role }] },
     details: [{ ...page.details[0], stage: 'Run failed', failure: 'Tool arguments could not be read.' }],
   });
   await client.refresh();
