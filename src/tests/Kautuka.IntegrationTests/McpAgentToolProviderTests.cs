@@ -1,6 +1,7 @@
 using Kautuka.Gateway.Domain.Execution;
 
 using System.Text;
+using System.Text.Json;
 
 using Grpc.Core;
 using Grpc.Net.Client;
@@ -25,6 +26,25 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class McpAgentToolProviderTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RemoteToolErrorKeepsOriginalTextAndFailureFlag(bool includeDetails)
+    {
+        const string message = "TypeError: expected str, got list\noperations[2].body";
+        using var details = JsonDocument.Parse("""{"code":42}""");
+        object? result = Kautuka.Gateway.Infrastructure.Agents.McpToolInvocationCodec.ToInvokeResult(
+            includeDetails ? details.RootElement : null, true, [message, "second block"]);
+        var error = Assert.IsType<System.Text.Json.Nodes.JsonObject>(result);
+        Assert.True(ToolResultInspection.IsReportedFailure(error));
+        Assert.Equal(message, error["content"]![0]!["text"]!.GetValue<string>());
+        Assert.Equal("second block", error["content"]![1]!["text"]!.GetValue<string>());
+        if (includeDetails)
+        {
+            Assert.Equal(42, error["structured_content"]!["code"]!.GetValue<int>());
+        }
+    }
+
     [Fact]
     public void ConnectorExecutionHashIgnoresMetadataTimestampButTracksExecutionSettings()
     {

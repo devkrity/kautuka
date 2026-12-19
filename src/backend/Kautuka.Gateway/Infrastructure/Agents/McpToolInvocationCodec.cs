@@ -75,6 +75,24 @@ internal static class McpToolInvocationCodec
 
     public static object? ToInvokeResult(JsonElement? structuredContent, bool? isError, IReadOnlyList<string> textBlocks)
     {
+        if (isError == true)
+        {
+            // Match the container result so approval replay and direct calls retain both diagnostics.
+            var content = new JsonArray();
+            foreach (string block in textBlocks)
+            {
+                content.Add(new JsonObject { ["type"] = "text", ["text"] = block });
+            }
+
+            var failure = new JsonObject { ["is_error"] = true, ["content"] = content };
+            if (structuredContent is JsonElement detail && detail.ValueKind is not JsonValueKind.Undefined and not JsonValueKind.Null)
+            {
+                failure["structured_content"] = JsonNode.Parse(detail.GetRawText());
+            }
+
+            return failure;
+        }
+
         if (structuredContent is JsonElement structured
             && structured.ValueKind is not JsonValueKind.Undefined and not JsonValueKind.Null)
         {
@@ -82,12 +100,6 @@ internal static class McpToolInvocationCodec
         }
 
         string text = string.Join('\n', textBlocks.Where(static block => !string.IsNullOrWhiteSpace(block)));
-        if (isError == true)
-        {
-            throw new InvalidOperationException(
-                string.IsNullOrWhiteSpace(text) ? "MCP tool returned an error." : text);
-        }
-
         if (string.IsNullOrWhiteSpace(text))
         {
             return new JsonObject();

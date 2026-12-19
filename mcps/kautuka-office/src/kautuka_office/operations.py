@@ -158,7 +158,9 @@ def operation_schema(ext):
         if ext == "docx":
             # Word displays supplied table values as text, including numeric values.
             typed = {
-                "headers": _array({}) | {"description": "Optional separate header row."},
+                "headers": _array({"anyOf": [_TEXT, {"type": "number"}, _BOOL]}) | {
+                    "description": "Optional flat list of column headings, one per column."
+                },
                 "rows": _array(_array({})), "values": _array({}) | {"description": "Cells to append in table column order."},
                 "start": _choice("next_page", "continuous"),
                 "format": _object({"size": {"type": "integer", "minimum": 8, "maximum": 72},

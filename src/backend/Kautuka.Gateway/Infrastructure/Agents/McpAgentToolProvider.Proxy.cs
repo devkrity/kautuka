@@ -261,8 +261,21 @@ internal sealed partial class McpAgentToolProvider
         {
             Dictionary<string, object?> toolInput = McpToolInvocationCodec.ParseInput(
                 McpToolInvocationCodec.SerializeToolArguments(arguments));
-            CallToolResult result = await client.CallToolAsync(toolName, toolInput, cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
+            CallToolResult result;
+            try
+            {
+                result = await client.CallToolAsync(toolName, toolInput, cancellationToken: cancellationToken)
+                                .ConfigureAwait(false);
+            }
+            catch (ModelContextProtocol.McpProtocolException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A tools/call JSON-RPC error belongs to this invocation, not connector health.
+                result = new CallToolResult
+                {
+                    IsError = true,
+                    Content = [new TextContentBlock { Text = ex.Message }],
+                };
+            }
             IReadOnlyList<string> textBlocks = [.. result.Content.OfType<TextContentBlock>().Select(static block => block.Text)];
             if (result.IsError == true)
             {

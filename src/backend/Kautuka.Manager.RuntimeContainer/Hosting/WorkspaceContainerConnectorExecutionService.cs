@@ -626,7 +626,20 @@ public sealed class WorkspaceContainerConnectorExecutionService(
                 await ReleaseLaunchLeaseAsync(transportLaunch).ConfigureAwait(false);
                 var toolInput = McpToolContractCodec.ParseInput(toolInputJson);
                 long callStarted = Stopwatch.GetTimestamp();
-                CallToolResult result = await client.CallToolAsync(toolName, toolInput, cancellationToken: toolCancellation).ConfigureAwait(false);
+                CallToolResult result;
+                try
+                {
+                    result = await client.CallToolAsync(toolName, toolInput, cancellationToken: toolCancellation).ConfigureAwait(false);
+                }
+                catch (ModelContextProtocol.McpProtocolException ex) when (!toolCancellation.IsCancellationRequested)
+                {
+                    // A tools/call JSON-RPC error belongs to this invocation, not connector health.
+                    result = new CallToolResult
+                    {
+                        IsError = true,
+                        Content = [new TextContentBlock { Text = ex.Message }],
+                    };
+                }
                 if (logger.IsEnabled(LogLevel.Debug))
                 {
                     logger.LogDebug(

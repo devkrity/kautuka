@@ -12,6 +12,23 @@ namespace Kautuka.IntegrationTests;
 public sealed class MicrosoftMailConnectorTests
 {
     [Fact]
+    public async Task ToolFailurePreservesExceptionDetailWithoutAccessToken()
+    {
+        var handler = new ScriptedHandler
+        {
+            Respond = static _ => throw new HttpRequestException("Connection failed for synthetic-credential"),
+        };
+        using JsonDocument arguments = JsonDocument.Parse("{}");
+        MailToolResult result = await MailToolExecutor.CallAsync(
+            MailToolNames.List, arguments.RootElement,
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["KAUTUKA_M365_ACCESS_TOKEN"] = "synthetic-credential" },
+            handler, TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+        Assert.True(result.IsError);
+        Assert.Equal("HttpRequestException: Connection failed for [redacted]", result.Text);
+    }
+
+    [Fact]
     public async Task BeginDoesNotCallMicrosoftWhenClientIdIsUnconfigured()
     {
         var handler = new ScriptedHandler

@@ -22,6 +22,8 @@ def test_field_paths_and_repair_over_stdio(tmp_path):
             }
             private = "PRIVATE" * 4000
             invalid = [
+                ("docx", {"op": "table", "headers": [[1, 2]], "rows": [[1, 2]]},
+                 "operations[0].headers[0]", "Remove the extra brackets"),
                 ("pptx", {"op": "slide", "series": [{"name": "Values", "values": [1, private]}]},
                  "operations[0].series[0].values[1]", "number"),
                 ("pptx", {"op": "slide", "frames": [{"part": "title", "box": [1, 2, 3]}]},
@@ -230,3 +232,25 @@ def test_actionable_errors_cover_related_fields_without_echoing_document_data(tm
 
     asyncio.run(exercise(False))
     asyncio.run(exercise(True))
+
+
+def test_python_exception_survives_mcp_without_workspace_path(monkeypatch, tmp_path):
+    from mcp.shared.memory import create_connected_server_and_client_session
+    from kautuka_office import server
+
+    detail = "expected str, got list " + "x" * 350 + " at operations[4]"
+
+    def fail(*_):
+        raise TypeError(f"{tmp_path}: {detail}")
+
+    monkeypatch.setattr(server, "execute", fail)
+
+    async def scenario():
+        async with create_connected_server_and_client_session(server.build_server(tmp_path, {}, False)) as client:
+            result = await client.call_tool("write_docx", {
+                "filename": "test.docx", "operations": [{"op": "paragraph", "text": "Hello"}],
+            })
+            assert result.isError
+            assert result.content[0].text == f"TypeError: [workspace]: {detail}"
+
+    asyncio.run(scenario())

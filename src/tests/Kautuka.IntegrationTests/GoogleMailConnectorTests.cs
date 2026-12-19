@@ -15,6 +15,23 @@ public sealed class GoogleMailConnectorTests
     private const string googleClientSecret = "google-client-secret-value";
 
     [Fact]
+    public async Task ToolFailurePreservesExceptionDetailWithoutAccessToken()
+    {
+        var handler = new ScriptedHandler
+        {
+            Respond = static _ => throw new HttpRequestException("Connection failed for synthetic-credential"),
+        };
+        using JsonDocument arguments = JsonDocument.Parse("{}");
+        MailToolResult result = await GmailToolExecutor.CallAsync(
+            MailToolNames.List, arguments.RootElement,
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["KAUTUKA_GOOGLE_MAIL_ACCESS_TOKEN"] = "synthetic-credential" },
+            handler, TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+        Assert.True(result.IsError);
+        Assert.Equal("HttpRequestException: Connection failed for [redacted]", result.Text);
+    }
+
+    [Fact]
     public async Task MissingAccessTokenDoesNotCallGoogle()
     {
         var handler = new ScriptedHandler

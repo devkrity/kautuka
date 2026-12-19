@@ -252,6 +252,8 @@ def _input_error(error):
                 return "object with " + ", ".join(option["required"])
             return option.get("type", "value")
         hint = "Expected " + " or ".join(map(shape, expected)) + "."
+        if len(path) >= 2 and path[-2] == "headers" and isinstance(error.instance, list):
+            hint += ' Remove the extra brackets. Use a flat list such as "headers": ["Name", "Role"].'
     elif rule == "type":
         hint = f"Expected {expected}."
     elif rule in ("minItems", "maxItems"):
@@ -298,8 +300,8 @@ def build_server(workspace, admin, enforced):
         except jsonschema.ValidationError as exc:
             message = _input_error(exc)
         except Exception as exc:
-            detail = str(exc) if isinstance(exc, ValueError) else "Check the file and operation arguments."
-            message = "No document returned. " + detail
+            detail = str(exc).replace(str(workspace), "[workspace]")
+            message = f"{type(exc).__name__}: {detail}"
         return types.CallToolResult(
             isError=True, content=[types.TextContent(
                 type="text", text=repair_message(name, arguments, message, enforced)

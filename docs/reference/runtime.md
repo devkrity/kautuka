@@ -42,6 +42,8 @@ Built-in mail connectors are available systemwide and use the invoking user's ne
 
 Mail sign-in checks access to the configured sign-in service and asks the user before allowing it for that connector. After sign-in, it asks separately about the mail provider's API when needed. Declining the second request leaves the mailbox signed in but the provider connection blocked.
 
+For a failed MCP tool call, Gateway passes the connector’s error text and any structured error details back to the model with `is_error` set to true. A JSON-RPC error returned by `tools/call` also counts as a failed invocation. Connection setup failures and cancellation keep their separate handling. Connector authors should keep secrets out of exception messages because the model can receive them.
+
 After an approved tool call runs, its journal records an error when the returned result reports a tool failure, including MCP's `is_error` result; approval itself does not imply that execution succeeded.
 
 Packed approvals produce one journal record after every member has a decision. The record carries each member’s decision. Gateway waits for delivery of that record before it releases the pack’s continuation. A publication outage leaves the continuation paused while Gateway retries.

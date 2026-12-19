@@ -123,3 +123,17 @@ async def test_prompt_template_returns_compact_first_guidance() -> None:
 async def test_prompt_template_requires_url_argument() -> None:
     with pytest.raises(ValueError, match="Prompt argument 'url' is required"):
         await handle_get_prompt(PROMPT_NAME, {"question": "What happened?"})
+
+
+@pytest.mark.asyncio
+async def test_unexpected_failure_keeps_exception_type_and_message(monkeypatch):
+    from kautuka_web_tools import server
+
+    async def fail(*_):
+        raise TypeError("expected str, got list")
+
+    monkeypatch.setattr(server, "fetch_and_prepare", fail)
+    result = await server.handle_call_tool(server.TOOL_NAME, {"url": "https://example.com"})
+    assert result.isError
+    assert result.content[0].text == "TypeError: expected str, got list"
+    assert result.structuredContent["error"]["message"] == result.content[0].text

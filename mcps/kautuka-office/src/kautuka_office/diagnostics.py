@@ -29,10 +29,10 @@ def _slide_hints(operations):
 def repair_message(name, arguments, message, enforced):
     """Supplement the primary diagnostic without relaxing validation or generating a file."""
     if not isinstance(arguments, dict) or not isinstance(arguments.get("operations"), list):
-        return message[:LIMIT]
+        return message
     ops = arguments["operations"][:250]
     if any(not isinstance(op, dict) for op in ops):
-        return message[:LIMIT]
+        return message
 
     hints = []
     if any("theme" in op for op in ops) or (enforced and "theme" in arguments):
@@ -57,4 +57,4 @@ def repair_message(name, arguments, message, enforced):
     for tip in hints:
         if len(message) + 1 + len(tip) <= LIMIT:
             message += " " + tip
-    return message[:LIMIT]
+    return message
