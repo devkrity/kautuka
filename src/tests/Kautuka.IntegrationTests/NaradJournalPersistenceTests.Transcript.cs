@@ -171,6 +171,36 @@ public sealed partial class NaradJournalPersistenceTests
     }
 
     [Fact]
+    public async Task TranscriptKeepsPublicFailureOnPromptWhenNoAnswerWasProduced()
+    {
+        using var temp = NaradJournalTestDatabase.Create();
+        temp.EnsureReady();
+        temp.InsertAgent("agent-1", "agent-1");
+        var store = CreateStore(temp);
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = await NaradTestSupport.BuildAppAsync(configureHost: builder =>
+        {
+            builder.WebHost.UseTestServer();
+            builder.Services.AddSingleton<IAgentDefinitionStore>(store);
+        });
+        using var client = app.GetTestClient();
+        void Add(string type, string body)
+        {
+            using var data = JsonDocument.Parse(body);
+            store.AppendNaradAuthorityEvent("agent-1", "agent-1", Draft(
+                "event-" + type, "session-1", rootRunId: "root", runId: "root", eventType: type, body: data.RootElement));
+        }
+        Add("run.started", "{}");
+        Add("message.user.recorded", """{"messageId":"question","content":"Hello","messageScope":"run"}""");
+        Add("run.error", """{"message":"Run failed.","code":"invalid_tool_arguments","private":"secret payload"}""");
+        var current = await client.GetFromJsonAsync<JsonElement>(TranscriptPath, ct);
+        var detail = Assert.Single(current.GetProperty("details").EnumerateArray());
+        Assert.Equal("question", detail.GetProperty("messageId").GetString());
+        Assert.Contains("tool arguments", detail.GetProperty("failure").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("secret payload", current.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task TranscriptChecksAccessAndBoundsBeforeCacheValidation()
     {
         var ct = TestContext.Current.CancellationToken;
