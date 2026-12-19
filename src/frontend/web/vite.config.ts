@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
+import { createHash } from 'node:crypto';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import pino from 'pino';
@@ -156,7 +157,23 @@ const staticChunkBudget = (maxBytes: number): Plugin => ({
   },
 });
 
+// Optional public first-party package for managed preview builds. Never scan user bundles.
+function officeUpgrade() {
+  const digest = process.env.KAUTUKA_OFFICE_SHA256;
+  if (!digest) return null;
+  const root = resolve(__dirname, '../../../mcps/kautuka-office');
+  const { version } = JSON.parse(fs.readFileSync(resolve(root, 'manifest.json'), 'utf8'));
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid Office version');
+  const name = `kautuka-office-${version}.mcpb`;
+  const archive = fs.readFileSync(resolve(root, 'artifacts', name));
+  if (createHash('sha256').update(archive).digest('hex') !== digest.toLowerCase()) {
+    throw new Error('Office package digest mismatch');
+  }
+  return { name, version, digest, data: archive.toString('base64') };
+}
+
 export default defineConfig({
+  define: { __OFFICE_UPGRADE__: JSON.stringify(officeUpgrade()) },
   plugins: [react(), uiLogMiddleware(), staticChunkBudget(400_000)],
   build: {
     // Vite's warning includes intentionally lazy Shiki grammars and Mermaid/WASM

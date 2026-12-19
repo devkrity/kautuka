@@ -16,8 +16,16 @@ import {
   type McpImportEntry,
 } from '../types/mcpImport';
 
+declare const __OFFICE_UPGRADE__: null | {
+  name: string;
+  version: string;
+  digest: string;
+  data: string;
+};
+
 interface ImportModalProps {
   existingIds: Set<string>;
+  legacyOffice?: boolean;
   canManageConnector?: (connector: Connector) => boolean;
   canManageSystemCredentials?: boolean;
   onImported: (saved: Connector) => void;
@@ -26,11 +34,13 @@ interface ImportModalProps {
 
 export const ImportModal: React.FC<ImportModalProps> = ({
   existingIds,
+  legacyOffice = false,
   canManageConnector,
   canManageSystemCredentials = false,
   onImported,
   onClose,
 }) => {
+  const upgrade = typeof __OFFICE_UPGRADE__ === 'undefined' ? null : __OFFICE_UPGRADE__;
   const [mode, setMode] = useState<'json' | 'mcpb'>('json');
   const [raw, setRaw] = useState('');
   const [phase, setPhase] = useState<ImportPhase>('paste');
@@ -428,6 +438,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   <label className="block rounded-lg border border-dashed border-border bg-muted/20 p-4">
                     <span className="mb-2 block text-xs font-medium">Choose MCPB file</span>
                     <input
+                      disabled={phase === 'importing'}
                       type="file"
                       accept=".mcpb,application/zip"
                       onChange={(e) => {
@@ -438,6 +449,25 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                       className="block w-full text-xs"
                     />
                   </label>
+
+                  {upgrade && canManageSystemCredentials && legacyOffice && (
+                    <div className="space-y-2 text-xs">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={phase === 'importing'}
+                        onClick={() => {
+                          const bytes = Uint8Array.from(atob(upgrade.data), (c) => c.charCodeAt(0));
+                          setMcpbFile(new File([bytes], upgrade.name, { type: 'application/zip' }));
+                          setMcpbError(null);
+                        }}
+                      >
+                        Select Kautuka Office {upgrade.version}
+                      </Button>
+                      <p>Replaces OfficeCLI. Review tool approvals before importing.</p>
+                      <code className="break-all">SHA-256 {upgrade.digest}</code>
+                    </div>
+                  )}
 
                   {mcpbFile && (
                     <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs">
