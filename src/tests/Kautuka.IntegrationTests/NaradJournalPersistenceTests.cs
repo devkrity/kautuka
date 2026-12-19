@@ -986,6 +986,29 @@ public sealed partial class NaradJournalPersistenceTests
         Assert.Equal("agent-1", store.FindNaradRootStorageLocatorKey("run-semantic"));
     }
 
+    [Theory]
+    [InlineData("agent-a", "agent-z")]
+    [InlineData("agent-z", "agent-a")]
+    public void MirroredChildCannotOwnOrReopenParent(string parent, string child)
+    {
+        using var temp = NaradJournalTestDatabase.Create();
+        temp.EnsureReady();
+        temp.InsertAgent(parent, parent);
+        temp.InsertAgent(child, child);
+        var store = CreateStore(temp);
+        store.AppendNaradAuthorityEvent(parent, parent, Draft("start", "chat", rootRunId: "root", runId: "root"));
+        var nested = store.AppendNaradAuthorityEvent(parent, child,
+            Draft("nested", "sub", rootRunId: "root", runId: "child"));
+        store.MirrorNaradAuthorityEvent(child, nested);
+        string cutoff = DateTimeOffset.UtcNow.AddMinutes(1).ToString("O", CultureInfo.InvariantCulture);
+        Assert.Equal(["root"], store.ListInterruptedNaradRootRuns(cutoff));
+        store.AppendNaradAuthorityEvent(parent, parent, Draft("finish", "chat",
+            rootRunId: "root", runId: "root", eventType: NaradEventTypes.RunFinished));
+        var restarted = CreateStore(temp);
+        Assert.Equal(parent, restarted.FindNaradRootStorageLocatorKey("root"));
+        Assert.Empty(restarted.ListInterruptedNaradRootRuns(cutoff));
+    }
+
     private static SqliteAgentDefinitionStore CreateStore(NaradJournalTestDatabase temp)
         => new(temp.Configuration, new KautukaDatabase(temp.Configuration));
 

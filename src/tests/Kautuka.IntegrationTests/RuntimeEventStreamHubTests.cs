@@ -8,6 +8,23 @@ namespace Kautuka.IntegrationTests;
 public sealed class RuntimeEventStreamHubTests
 {
     [Fact]
+    public async Task ReplacingLastSessionSubscriberCannotDetachTheNewReader()
+    {
+        var hub = new RuntimeEventStreamHub();
+        RuntimeEventStreamSubscription current = hub.SubscribeForSession("s");
+        for (int i = 1; i <= 2000; i++)
+        {
+            Task retire = Task.Run(current.Dispose, TestContext.Current.CancellationToken);
+            current = hub.SubscribeForSession("s");
+            await retire;
+            hub.Publish(new NaradPersistedEvent($"e-{i}", "narad/v1", "message.text.delta",
+                "s", i, "authority", "{}", "now", "run", "run", i));
+            Assert.True(current.Reader.TryRead(out _));
+        }
+        current.Dispose();
+    }
+
+    [Fact]
     public async Task SessionSubscriberReceivesEarlyLifecycleEventsOnPublish()
     {
         var hub = new RuntimeEventStreamHub();

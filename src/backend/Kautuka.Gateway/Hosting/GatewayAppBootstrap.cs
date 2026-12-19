@@ -186,7 +186,7 @@ internal static partial class GatewayAppBootstrap
                         {
                             new MethodConfig
                             {
-                                Names = { MethodName.Default },
+                                Names = { new MethodName { Service = "kautuka.manager.v1.ManagerService", Method = "GetHostStatus" } },
                                 RetryPolicy = new RetryPolicy
                                 {
                                     MaxAttempts = 4,
@@ -365,7 +365,7 @@ internal static partial class GatewayAppBootstrap
                     {
                         new MethodConfig
                         {
-                            Names = { MethodName.Default },
+                            Names = { new MethodName { Service = "kautuka.credentials.v1.CredentialsService", Method = "GetHealth" } },
                             RetryPolicy = new RetryPolicy
                             {
                                 MaxAttempts = 4,

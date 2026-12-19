@@ -428,6 +428,7 @@ internal sealed partial class AgentChatService
             }
 
             AgentRuntime runtime = runtimeResult.Runtime;
+            using IDisposable ownedClient = runtime.ChatClient;
             if (!isContinuationResume && requestContext?.CompactionNotice is { } compactionNotice)
             {
                 await foreach (NaradPersistedEvent delta in EmitDomainAsync(earlyEventWriter,
@@ -467,6 +468,7 @@ internal sealed partial class AgentChatService
                     ContinuationRunId: continuationRunId)
                 : continuationRequest with { ContinuationRunId = continuationRunId };
 
+            using var producerLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
             Task<AgentRunExecutionSummary> producer = ProduceAgentStreamAsync(
                 channel.Writer,
                 runtime,
@@ -481,7 +483,7 @@ internal sealed partial class AgentChatService
                 runStartTicks,
                 runStartedAt,
                 stopSignal,
-                ct,
+                producerLifetime.Token,
                 userId,
                 runtimeEventContext,
                 assistantMessageLifecycle,
@@ -490,20 +492,30 @@ internal sealed partial class AgentChatService
                 malformedRetries: continuationRequest.MalformedRetriesUsed);
 
             RestoreRunActivity();
-            await foreach (NaradPersistedEvent evt in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            AgentRunExecutionSummary summary;
+            bool drained = false;
+            try
             {
-                if (evt.EventType == NaradEventTypes.RunPaused)
-                    paused = true;
-                else if (NaradStreamObservation.IsRootTerminal(evt.EventType))
-                    paused = false;
-                yield return evt;
-                RestoreRunActivity();
+                await foreach (NaradPersistedEvent evt in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+                {
+                    if (evt.EventType == NaradEventTypes.RunPaused)
+                        paused = true;
+                    else if (NaradStreamObservation.IsRootTerminal(evt.EventType))
+                        paused = false;
+                    yield return evt;
+                    RestoreRunActivity();
+                }
+
+                drained = true;
             }
-
-            RestoreRunActivity();
-
-            AgentRunExecutionSummary summary = await producer.ConfigureAwait(false);
-            paused = summary.Result is "pending_approval" or "waiting_on_child";
+            finally
+            {
+                // The producer still owns the run resources when a reader leaves early.
+                RestoreRunActivity();
+                if (!drained) await producerLifetime.CancelAsync().ConfigureAwait(false);
+                summary = await producer.ConfigureAwait(false);
+                paused = summary.Result is "pending_approval" or "waiting_on_child";
+            }
 
             GetAgentRunMetrics().RecordRunCompleted(
                 new AgentRunMetricContext(

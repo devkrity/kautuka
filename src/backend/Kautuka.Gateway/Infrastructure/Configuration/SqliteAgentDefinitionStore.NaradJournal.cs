@@ -480,7 +480,7 @@ internal sealed partial class SqliteAgentDefinitionStore
             command.CommandText = """
                 SELECT 1
                 FROM narad_runtime_journal
-                WHERE root_run_id = $rootRunId
+                WHERE root_run_id = $rootRunId AND run_id = root_run_id
                 LIMIT 1;
                 """;
             command.Parameters.AddWithValue("$rootRunId", rootRunId);
@@ -541,7 +541,7 @@ internal sealed partial class SqliteAgentDefinitionStore
                 SELECT DISTINCT started.root_run_id
                 FROM narad_runtime_journal started
                 WHERE started.event_type = $runStarted
-                  AND started.root_run_id IS NOT NULL
+                  AND started.run_id = started.root_run_id
                   AND started.occurred_at < $startedBefore
                   AND NOT EXISTS (
                     SELECT 1

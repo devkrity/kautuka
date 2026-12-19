@@ -112,42 +112,43 @@ internal sealed class AgentRuntimeFactory(
             return AgentRuntimeResult.Failure(AgentRuntimeError.ClientCreationFailed,
                 $"Could not create chat client for provider '{providerDef.Id}'. Check API key and provider settings.");
 
-#pragma warning disable CA2000 // The chat client pipeline owns the provider.
-        rawChatClient = new ModelFailureChatClient(rawChatClient, logger, modelDef.ModelName, captureMessageContent).AsBuilder()
-#pragma warning restore CA2000
-            .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Extensions.AI",
-                configure: telemetry => telemetry.EnableSensitiveData = captureMessageContent)
-            .Build();
-
-        if (logger.IsEnabled(LogLevel.Information))
-        {
-            logOtelWrappersConfigured(logger, agentId, providerDef.Id, modelDef.ModelName, null);
-        }
-
-        var capKey = new ModelCapabilityKey(
-            ProviderId: providerDef.Id,
-            BaseUrl: KautukaAiClientFactory.GetBaseUrl(providerDef),
-            ModelId: modelDef.ModelName,
-            ModelDigest: null,
-            ProbeSchemaVersion: probeSchemaVersion);
-
-        ModelCapabilityProfile capabilityProfile =
-            await capabilityService.GetOrProbeAsync(capKey, rawChatClient, ct).ConfigureAwait(false);
-        // ── End capability pipeline ──────────────────────────────────────────
-
-        // ── Compatibility telemetry middleware ───────────────────────────────
-        var pathKey = new ProviderPathKey(
-            ProviderType: providerDef.Type.ToUpperInvariant(),
-            EndpointKey: KautukaAiClientFactory.GetBaseUrl(providerDef).AbsoluteUri,
-            ClientType: providerPathClientType,
-            ModelKey: modelDef.ModelName);
-
-        GatewayUser? actingPerson = state?.Users.Values.FirstOrDefault(user => user.Id == userId);
-        bool canChangeModel = state is null || (state.Agents.TryGetValue(agentId, out GatewayAgent? storedAgent)
-            && GatewayOwnershipAccess.CanManageAgent(actingPerson, storedAgent));
-        IChatClient chatClient = providerPathTelemetryChatClientDecorator.Decorate(rawChatClient, pathKey, canChangeModel);
+        IChatClient chatClient = rawChatClient;
         try
         {
+#pragma warning disable CA2000 // The chat client pipeline owns the provider.
+            chatClient = rawChatClient = new ModelFailureChatClient(rawChatClient, logger, modelDef.ModelName, captureMessageContent).AsBuilder()
+#pragma warning restore CA2000
+                .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Extensions.AI",
+                    configure: telemetry => telemetry.EnableSensitiveData = captureMessageContent)
+                .Build();
+
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                logOtelWrappersConfigured(logger, agentId, providerDef.Id, modelDef.ModelName, null);
+            }
+
+            var capKey = new ModelCapabilityKey(
+                ProviderId: providerDef.Id,
+                BaseUrl: KautukaAiClientFactory.GetBaseUrl(providerDef),
+                ModelId: modelDef.ModelName,
+                ModelDigest: null,
+                ProbeSchemaVersion: probeSchemaVersion);
+
+            ModelCapabilityProfile capabilityProfile =
+                await capabilityService.GetOrProbeAsync(capKey, rawChatClient, ct).ConfigureAwait(false);
+            // ── End capability pipeline ──────────────────────────────────────────
+
+            // ── Compatibility telemetry middleware ───────────────────────────────
+            var pathKey = new ProviderPathKey(
+                ProviderType: providerDef.Type.ToUpperInvariant(),
+                EndpointKey: KautukaAiClientFactory.GetBaseUrl(providerDef).AbsoluteUri,
+                ClientType: providerPathClientType,
+                ModelKey: modelDef.ModelName);
+
+            GatewayUser? actingPerson = state?.Users.Values.FirstOrDefault(user => user.Id == userId);
+            bool canChangeModel = state is null || (state.Agents.TryGetValue(agentId, out GatewayAgent? storedAgent)
+                && GatewayOwnershipAccess.CanManageAgent(actingPerson, storedAgent));
+            chatClient = providerPathTelemetryChatClientDecorator.Decorate(rawChatClient, pathKey, canChangeModel);
             // ── End compatibility middleware ──────────────────────────────────────
             IReadOnlyList<EffectiveSkillManifestEntry> effectiveSkillManifest = effectiveSkillManifestResolver.Resolve(config, agentDef, userId);
             JsonObject personaProfile = personaSettingsReader.ResolveProfile(agentId);

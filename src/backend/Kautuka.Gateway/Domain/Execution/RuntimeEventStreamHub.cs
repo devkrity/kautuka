@@ -110,32 +110,33 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
     public RuntimeEventStreamSubscription SubscribeForRoot(string rootRunId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootRunId);
-        var channel = Channel.CreateBounded<NaradPersistedEvent>(new BoundedChannelOptions(subscriberCapacity)
-        {
-            SingleReader = true,
-            SingleWriter = false,
-            FullMode = BoundedChannelFullMode.Wait,
-            AllowSynchronousContinuations = false,
-        });
-        Guid subscriptionId = Guid.NewGuid();
-        var state = new SubscriberState(channel);
-        ConcurrentDictionary<Guid, SubscriberState> rootSubscribers = subscribers.GetOrAdd(
-            rootRunId,
-            static _ => new ConcurrentDictionary<Guid, SubscriberState>());
-        rootSubscribers.TryAdd(subscriptionId, state);
+        return Subscribe(rootRunId, subscribers);
+    }
 
-        return new RuntimeEventStreamSubscription(channel.Reader, () =>
-        {
-            if (rootSubscribers.TryRemove(subscriptionId, out SubscriberState? removed))
-            {
-                removed.Channel.Writer.TryComplete();
-            }
+    // A bucket returned by GetOrAdd can be detached by the last disconnect
+    // before registration. Serialize bucket creation and retirement only.
+    private readonly Lock membership = new();
 
-            if (rootSubscribers.IsEmpty)
-            {
-                subscribers.TryRemove(new KeyValuePair<string, ConcurrentDictionary<Guid, SubscriberState>>(rootRunId, rootSubscribers));
-            }
-        });
+    private ConcurrentDictionary<Guid, T> Register<T>(
+        ConcurrentDictionary<string, ConcurrentDictionary<Guid, T>> registry, string key, Guid id, T state)
+    {
+        lock (membership)
+        {
+            var bucket = registry.GetOrAdd(key, static _ => new ConcurrentDictionary<Guid, T>());
+            bucket.TryAdd(id, state);
+            return bucket;
+        }
+    }
+
+    private void RetireIfEmpty<T>(ConcurrentDictionary<string, ConcurrentDictionary<Guid, T>> registry,
+        string key, ConcurrentDictionary<Guid, T> bucket)
+    {
+        if (!bucket.IsEmpty) return;
+        lock (membership)
+        {
+            if (bucket.IsEmpty)
+                registry.TryRemove(new KeyValuePair<string, ConcurrentDictionary<Guid, T>>(key, bucket));
+        }
     }
 
     public RuntimeEventStreamSubscription SubscribeForSession(string sessionId)
@@ -287,11 +288,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
             }
         }
 
-        if (keyedSubscribers.IsEmpty)
-        {
-            approvalSubscribers.TryRemove(
-                new KeyValuePair<string, ConcurrentDictionary<Guid, ApprovalSubscriberState>>(subscriptionKey, keyedSubscribers));
-        }
+        RetireIfEmpty(approvalSubscribers, subscriptionKey, keyedSubscribers);
     }
 
     private ApprovalInvalidationSubscription SubscribeApprovals(string key)
@@ -305,10 +302,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
         });
         Guid subscriptionId = Guid.NewGuid();
         var state = new ApprovalSubscriberState(channel);
-        ConcurrentDictionary<Guid, ApprovalSubscriberState> keyedSubscribers = approvalSubscribers.GetOrAdd(
-            key,
-            static _ => new ConcurrentDictionary<Guid, ApprovalSubscriberState>());
-        keyedSubscribers.TryAdd(subscriptionId, state);
+        var keyedSubscribers = Register(approvalSubscribers, key, subscriptionId, state);
 
         return new ApprovalInvalidationSubscription(channel.Reader, () =>
         {
@@ -317,11 +311,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
                 removed.Channel.Writer.TryComplete();
             }
 
-            if (keyedSubscribers.IsEmpty)
-            {
-                approvalSubscribers.TryRemove(
-                    new KeyValuePair<string, ConcurrentDictionary<Guid, ApprovalSubscriberState>>(key, keyedSubscribers));
-            }
+            RetireIfEmpty(approvalSubscribers, key, keyedSubscribers);
         });
     }
 
@@ -341,10 +331,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
         });
         Guid subscriptionId = Guid.NewGuid();
         var state = new SubscriberState(channel);
-        ConcurrentDictionary<Guid, SubscriberState> keyedSubscribers = registry.GetOrAdd(
-            key,
-            static _ => new ConcurrentDictionary<Guid, SubscriberState>());
-        keyedSubscribers.TryAdd(subscriptionId, state);
+        var keyedSubscribers = Register(registry, key, subscriptionId, state);
 
         return new RuntimeEventStreamSubscription(channel.Reader, () =>
         {
@@ -353,10 +340,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
                 removed.Channel.Writer.TryComplete();
             }
 
-            if (keyedSubscribers.IsEmpty)
-            {
-                registry.TryRemove(new KeyValuePair<string, ConcurrentDictionary<Guid, SubscriberState>>(key, keyedSubscribers));
-            }
+            RetireIfEmpty(registry, key, keyedSubscribers);
         });
     }
 
@@ -387,10 +371,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
             }
         }
 
-        if (keyedSubscribers.IsEmpty)
-        {
-            registry.TryRemove(new KeyValuePair<string, ConcurrentDictionary<Guid, SubscriberState>>(subscriptionKey, keyedSubscribers));
-        }
+        RetireIfEmpty(registry, subscriptionKey, keyedSubscribers);
     }
 
     private sealed record SubscriberState(Channel<NaradPersistedEvent> Channel);

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 
 using Kautuka.Gateway.Domain.Execution;
@@ -26,10 +25,6 @@ internal static class NaradSessionWatchDelivery
         try
         {
             long boundaryRevision = definitionStore.ReadNaradSessionProjectionRevision(storageLocatorKey, sessionId);
-            var liveBuffer = new ConcurrentDictionary<string, NaradPersistedEvent>(StringComparer.Ordinal);
-            using CancellationTokenSource liveReaderCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            Task liveReader = PumpLiveEventsAsync(subscription, liveBuffer, liveReaderCancellation.Token);
-
             IReadOnlyList<NaradPersistedEvent> backfill = NaradStreamDelivery.LoadBackfillThroughBoundary(
                 definitionStore,
                 storageLocatorKey,
@@ -43,43 +38,15 @@ internal static class NaradSessionWatchDelivery
             {
                 await writer.StartAsync(cancellationToken).ConfigureAwait(false);
 
-                var deliveredEventIds = new HashSet<string>(StringComparer.Ordinal);
-                long lastDeliveredSequence = afterSessionSequence;
                 foreach (NaradPersistedEvent persistedEvent in backfill)
                 {
-                    if (!deliveredEventIds.Add(persistedEvent.EventId))
-                    {
-                        continue;
-                    }
-
-                    lastDeliveredSequence = Math.Max(lastDeliveredSequence, persistedEvent.SessionSequence);
-                    await WriteWatchRevisionAsync(writer, sessionId, persistedEvent, cancellationToken).ConfigureAwait(false);
+                    if (RuntimeEventStreamHub.IsSessionWatchInvalidationBoundary(persistedEvent))
+                        await WriteWatchRevisionAsync(writer, sessionId, persistedEvent, cancellationToken).ConfigureAwait(false);
                 }
 
-                await liveReaderCancellation.CancelAsync().ConfigureAwait(false);
-                try
-                {
-                    await liveReader.ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                }
-
-                foreach (NaradPersistedEvent buffered in liveBuffer.Values
-                             .Where(item => item.SessionSequence > afterSessionSequence && item.SessionSequence <= boundaryRevision)
-                             .OrderBy(item => item.SessionSequence))
-                {
-                    if (!deliveredEventIds.Add(buffered.EventId))
-                    {
-                        continue;
-                    }
-
-                    lastDeliveredSequence = Math.Max(lastDeliveredSequence, buffered.SessionSequence);
-                    await WriteWatchRevisionAsync(writer, sessionId, buffered, cancellationToken).ConfigureAwait(false);
-                }
-
-                using RuntimeEventStreamSubscription liveSubscription = streamHub.SubscribeForSession(sessionId);
-                await foreach (NaradPersistedEvent liveEvent in liveSubscription.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+                // Keep the same bounded subscriber across the history/live boundary.
+                long lastDeliveredSequence = Math.Max(afterSessionSequence, boundaryRevision);
+                await foreach (NaradPersistedEvent liveEvent in subscription.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
                 {
                     if (!RuntimeEventStreamHub.IsSessionWatchInvalidationBoundary(liveEvent))
                     {
@@ -91,15 +58,7 @@ internal static class NaradSessionWatchDelivery
                         continue;
                     }
 
-                    if (liveEvent.SessionSequence <= lastDeliveredSequence && !deliveredEventIds.Add(liveEvent.EventId))
-                    {
-                        continue;
-                    }
-
-                    if (!deliveredEventIds.Add(liveEvent.EventId))
-                    {
-                        continue;
-                    }
+                    if (liveEvent.SessionSequence <= lastDeliveredSequence) continue;
 
                     lastDeliveredSequence = Math.Max(lastDeliveredSequence, liveEvent.SessionSequence);
                     try
@@ -134,25 +93,5 @@ internal static class NaradSessionWatchDelivery
         string watchEventId = NaradSessionProjection.BuildSessionWatchEventId(sessionId, persistedEvent.SessionSequence);
         JsonObject payload = NaradSessionProjection.BuildSessionRevisionWatch(sessionId, persistedEvent);
         await writer.WriteWatchAsync(payload, watchEventId, cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task PumpLiveEventsAsync(
-        RuntimeEventStreamSubscription subscription,
-        ConcurrentDictionary<string, NaradPersistedEvent> liveBuffer,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            await foreach (NaradPersistedEvent liveEvent in subscription.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
-            {
-                liveBuffer[liveEvent.EventId] = liveEvent;
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (InvalidOperationException)
-        {
-        }
     }
 }
