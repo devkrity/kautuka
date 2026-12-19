@@ -110,6 +110,10 @@ A failed tool does not imply that the provider has stopped working. Continue str
 
 MEAI can return a missing-function diagnostic as a string. Classify it as a failed call only when the exact diagnostic names the attempted function and that function is absent from the current request. Do not infer failure from arbitrary text or change what the provider receives.
 
+### Connector launch and reconciliation
+
+A persistent connector can appear in Podman before its initial probe has completed and before an import has entered desired state. Manager reserves its container name before launch. Orphan cleanup respects that reservation while startup and verification run. A verified container becomes tracked under its runtime key before the reservation is released. Failure releases the temporary reservation without granting network access or discarding quarantine.
+
 ## HITL pause boundary
 
 Channel workflow review cards are built by Gateway from the saved workflow step and its changed output fields. ChannelHost renders the title, bounded fields, and the review actions for each provider. The card omits the user's run message and raw workflow arguments; open Kautuka's Approvals page for full details. Approving continues to the next step, requesting changes reruns the step, and stopping ends the workflow.

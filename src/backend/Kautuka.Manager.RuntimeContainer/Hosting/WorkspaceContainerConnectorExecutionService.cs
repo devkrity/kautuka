@@ -55,6 +55,25 @@ public sealed class WorkspaceContainerConnectorExecutionService(
     private readonly NetworkAccess.WorkloadLaunchGate? workloadLaunchGate = workloadLaunchGate;
     private readonly Action<string>? clearProbeAuthorization = CreateProbeClearAction(probePolicyStore);
 
+    // Podman lists a container before "run" returns. Orphan reconciliation must
+    // retain it during verification even when an import is not in desired state yet.
+    // This reservation grants no network access and never replaces the runtime key.
+    private sealed class LaunchReservation : IDisposable
+    {
+        private readonly ConcurrentDictionary<string, string> tracked;
+        private readonly string key;
+
+        public LaunchReservation(ConcurrentDictionary<string, string> tracked, string name)
+        {
+            this.tracked = tracked;
+            key = "starting:" + name;
+            if (!tracked.TryAdd(key, name))
+                throw new InvalidOperationException("A connector with this container name is already starting.");
+        }
+
+        public void Dispose() => tracked.TryRemove(key, out _);
+    }
+
     public IReadOnlyCollection<string> TrackedContainerNames
         => [.. trackedConnectorContainers.Values.Distinct(StringComparer.OrdinalIgnoreCase)];
 
@@ -1359,6 +1378,7 @@ public sealed class WorkspaceContainerConnectorExecutionService(
             throw new InvalidOperationException($"Connector '{connector.ConnectorId}' cannot be authorized because post-start verification is unavailable.");
         }
 
+        using var reservation = new LaunchReservation(trackedConnectorContainers, containerName);
         if (inspection.Exists)
         {
             RequireCurrentConnectorSnapshot(launchSnapshot);

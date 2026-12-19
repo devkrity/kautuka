@@ -247,6 +247,7 @@ public sealed class WorkloadPostStartVerifierCleanupTests
             var commands = new List<string[]>();
             string? failureDetail = null;
             bool started = false;
+            Func<string, bool>? retained = null;
             var runner = new PodmanCommandRunner((args, _) =>
             {
                 commands.Add([.. args]);
@@ -263,6 +264,7 @@ public sealed class WorkloadPostStartVerifierCleanupTests
             });
             PodmanCommandResult StartContainer()
             {
+                Assert.True(retained!(ContainerId), "Reconciliation could remove a connector before verification.");
                 started = true;
                 return new PodmanCommandResult(0, CanonicalContainerId, string.Empty, ProcessTerminationReason.Completed);
             }
@@ -279,6 +281,7 @@ public sealed class WorkloadPostStartVerifierCleanupTests
                 workloadLaunchGate: new WorkloadLaunchGate(
                     new OpenStartupState(),
                     new NetworkAccessPolicyStore(Path.Combine(stateDirectory, "policy.json"))));
+            retained = service.IsTrackedContainerName;
             await using (service.ConfigureAwait(false))
             {
                 var connector = new WorkspaceMcpContainerConnectorDefinition(
@@ -301,6 +304,7 @@ public sealed class WorkloadPostStartVerifierCleanupTests
                     null,
                 ])!);
                 failureDetail = failure.ToString();
+                Assert.False(service.IsTrackedContainerName(ContainerId));
             }
 
             Assert.True(commands.Any(static args => args[0] == "rm"), "No rm call; exception: " + failureDetail + Environment.NewLine + string.Join(Environment.NewLine, commands.Select(static args => string.Join(' ', args))));
