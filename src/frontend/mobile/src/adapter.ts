@@ -256,6 +256,9 @@ export function mobileClient(): MobileClient {
         queueChanged(stream);
         schedule(250);
       },
+      () => {
+        void repair(stream);
+      },
     );
   }
   async function repair(stream: Journal) {
@@ -347,7 +350,12 @@ export function mobileClient(): MobileClient {
         const currentRoot = sessions.find((item) => item.id === active.session.id)?.activeRootRunId;
         // Check only the missing tail on resume, explicit refresh or a
         // directory transition that arrived before its terminal event.
-        if (full || (previousRoot && previousRoot !== currentRoot && !active.ended.has(previousRoot)))
+        // The directory can miss the entire run if its updates coalesce.
+        if (
+          full ||
+          (!currentRoot && active.stalledReply) ||
+          (previousRoot && previousRoot !== currentRoot && !active.ended.has(previousRoot))
+        )
           void repair(active);
         if (full) {
           const attachments = await loadFiles(active.session.id).catch(missing('files', []));

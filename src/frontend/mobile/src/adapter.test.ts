@@ -321,6 +321,63 @@ it('recovers just missing events on refresh and ignores overlapping live deliver
   ]);
   expect(wire.watch.mock.calls.filter(([p]) => p.includes('/stream?'))).toHaveLength(1);
 });
+it('repairs a partial answer despite heartbeats without resending or replacing the stream', async () => {
+  jest.useFakeTimers();
+  try {
+    await client.refresh();
+    await client.open(client.getSnapshot().sessions[0]!);
+    const stream = wire.watch.mock.calls.find(([path]) => path.includes('/stream?'))!;
+    const send = (event: object) =>
+      DeviceEventEmitter.emit('KautukaEvent', { streamId: stream[1], data: JSON.stringify(event) });
+    const event = (seq: number, type: string, body: object = {}) => ({
+      type,
+      protocolVersion: 'narad/v1',
+      sessionId: record.id,
+      eventId: 'event-' + seq,
+      sessionSequence: seq,
+      timestamp: record.createdAt,
+      runId: 'root',
+      rootRunId: 'root',
+      sequence: seq - 1,
+      ...body,
+    });
+    const messageId = 'essay';
+    send(event(2, 'run.started', { trigger: 'user' }));
+    send(event(3, 'message.text.started', { messageId, role: 'assistant', messageScope: 'run' }));
+    wire.request.mockClear();
+    for (let i = 4; i <= 6; i++) {
+      send(event(i, 'message.text.delta', { messageId, delta: 'word ' }));
+      await jest.advanceTimersByTimeAsync(2000);
+    }
+    const reads = () => wire.request.mock.calls.filter(([, path]) => path.includes('/events?'));
+    expect(reads()).toHaveLength(0);
+    expect(client.getSnapshot().messages.at(-1)).toMatchObject({ pending: true, text: 'word word word ' });
+    const path = '/api/narad/v1/sessions/session-1/events?agentId=helper&limit=500&afterSessionSequence=6';
+    overrides[path] = response({ events: [], nextSessionSequence: null });
+    send({ type: 'server.heartbeat' });
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(reads()).toHaveLength(1);
+    const tail = [
+      event(7, 'message.text.delta', { messageId, delta: 'end' }),
+      event(8, 'message.text.completed', { messageId }),
+      event(9, 'run.finished', { response: 'word word word end' }),
+    ];
+    overrides[path] = response({ events: tail, nextSessionSequence: null });
+    send({ type: 'server.heartbeat' });
+    await jest.advanceTimersByTimeAsync(16000);
+    expect(client.getSnapshot().messages.at(-1)).toMatchObject({ pending: false, text: 'word word word end' });
+    tail.forEach(send);
+    await jest.advanceTimersByTimeAsync(20000);
+    expect(client.getSnapshot().messages.at(-1)?.text).toBe('word word word end');
+    expect(reads().map(([, url]) => url)).toEqual([path, path]);
+    expect(wire.watch.mock.calls.filter(([url]) => url.includes('/stream?'))).toHaveLength(1);
+    expect(wire.request.mock.calls.some(([method]) => method === 'POST')).toBe(false);
+  } finally {
+    unsubscribe();
+    jest.useRealTimers();
+  }
+});
+
 it('recovers a long reasoning and essay stream across pages and ignores a repeated terminal event', async () => {
   await client.refresh();
   await client.open(client.getSnapshot().sessions[0]!);

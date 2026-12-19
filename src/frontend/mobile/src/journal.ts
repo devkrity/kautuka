@@ -105,6 +105,45 @@ export class Journal {
   private stopStream?: () => void;
   private reconnect?: ReturnType<typeof setTimeout>;
   private retries = 0;
+  private replyRoot?: string;
+  private lastDeltaAt = 0;
+  private stallTimer?: ReturnType<typeof setTimeout>;
+  private repairTail?: () => void;
+  private waitingForRetry = false;
+
+  get stalledReply() {
+    return !!this.replyRoot && Date.now() - this.lastDeltaAt >= 4000;
+  }
+
+  // A heartbeat proves transport liveness only. Check an unfinished reply
+  // after a quiet period, then once more if the provider was merely slow.
+  // Keep one timer per stream, not one timer per token.
+  private armStallCheck() {
+    if (!this.repairTail || !this.replyRoot || this.stallTimer !== undefined) return;
+    const check = () => {
+      this.stallTimer = undefined;
+      if (!this.repairTail || !this.replyRoot) return;
+      const remaining = 4000 - Math.max(0, Date.now() - this.lastDeltaAt);
+      if (remaining > 0) {
+        this.stallTimer = setTimeout(check, remaining);
+        return;
+      }
+      this.waitingForRetry = true;
+      this.stallTimer = setTimeout(() => {
+        this.clearStallCheck();
+        this.repairTail?.();
+      }, 12000);
+      this.repairTail();
+    };
+    this.stallTimer = setTimeout(check, 4000);
+  }
+
+  private clearStallCheck() {
+    this.waitingForRetry = false;
+    clearTimeout(this.stallTimer);
+    this.stallTimer = undefined;
+  }
+
   private paint?: ReturnType<typeof setTimeout>;
   private paintedAt = -Infinity;
   private before?: number;
@@ -193,6 +232,20 @@ export class Journal {
     this.cursor = frame.sessionSequence;
     if (native.streamDiagnostics) native.streamTiming(this.cursor, Date.now());
     const { type, runId, rootRunId, messageId } = frame;
+    if (runId && (!rootRunId || rootRunId === runId)) {
+      if (type === 'message.text.delta' || type === 'reasoning.delta') {
+        if (this.waitingForRetry) this.clearStallCheck();
+        this.replyRoot = runId;
+        this.lastDeltaAt = Date.now();
+        this.armStallCheck();
+      } else if (
+        runId === this.replyRoot &&
+        ['run.finished', 'run.error', 'run.cancelled', 'interrupt.requested'].includes(type)
+      ) {
+        this.replyRoot = undefined;
+        this.clearStallCheck();
+      }
+    }
     if (messageId && type === 'message.redacted') {
       this.details.delete(messageId);
       const row = this.older.find((item) => item.id === messageId);
@@ -333,8 +386,10 @@ export class Journal {
     }
   }
 
-  follow(publish: () => void, recover: () => void) {
+  follow(publish: () => void, recover: () => void, repairTail?: () => void) {
     if (this.streaming) return;
+    this.repairTail = repairTail;
+    this.armStallCheck();
     const paintNow = () => {
       if (this.paint !== undefined) clearTimeout(this.paint);
       this.paint = undefined;
@@ -384,7 +439,7 @@ export class Journal {
         // dependency on a successful directory, file or settings request.
         this.reconnect = setTimeout(() => {
           this.reconnect = undefined;
-          this.follow(publish, recover);
+          this.follow(publish, recover, repairTail);
         }, Math.min(8000, 150 * 2 ** Math.min(this.retries++, 6)));
         if (this.retries > 2) recover();
       },
@@ -392,6 +447,8 @@ export class Journal {
   }
 
   stop() {
+    this.clearStallCheck();
+    this.repairTail = undefined;
     clearTimeout(this.reconnect);
     this.reconnect = undefined;
     if (this.paint !== undefined) clearTimeout(this.paint);

@@ -57,6 +57,10 @@ In More → Agents, open the agent that will do the work. Under Main, turn on Ex
 
 The Android settings editor uses the existing Gateway settings API. It reads both agentToolIds and approvalRequiredAgentToolIds, rechecks the caller and target before a grant, and preserves unrelated permissions. In the offline fixture check My Assistant → Connectors → Roller in both themes, inspect the confirmation when changing Ask first to Trusted, and check the delegation restriction in Roller’s own settings.
 
+## Preview 0.0.25
+
+An unfinished reply that stops advancing checks for missing events after four quiet seconds and once more twelve seconds later. Heartbeats do not postpone recovery. New text restarts the quiet period. Healthy replies and idle chats do not poll history.
+
 ## Preview 0.0.24
 
 A live reasoning preview shows the latest words without taking over the conversation. Tap Reasoning to read the full text. In the offline stream fixture, prefix the playback gaps with essay: to simulate 507 reasoning fragments followed by answer fragments.
