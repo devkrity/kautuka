@@ -321,26 +321,92 @@ it('recovers just missing events on refresh and ignores overlapping live deliver
   ]);
   expect(wire.watch.mock.calls.filter(([p]) => p.includes('/stream?'))).toHaveLength(1);
 });
+function replyFrames() {
+  const stream = wire.watch.mock.calls.find(([path]) => path.includes('/stream?'))!;
+  const send = (event: object) =>
+    DeviceEventEmitter.emit('KautukaEvent', { streamId: stream[1], data: JSON.stringify(event) });
+  const event = (seq: number, type: string, body: object = {}) => ({
+    type,
+    protocolVersion: 'narad/v1',
+    sessionId: record.id,
+    eventId: 'event-' + seq,
+    sessionSequence: seq,
+    timestamp: record.createdAt,
+    runId: 'root',
+    rootRunId: 'root',
+    sequence: seq - 1,
+    ...body,
+  });
+  return { send, event };
+}
+
+it.each([
+  ['run.finished', undefined, true],
+  ['run.error', 'Run failed', false],
+  ['run.cancelled', 'Stopped', true],
+] as const)('recovers a missing %s after text completion without assuming success', async (type, stage, text) => {
+  jest.useFakeTimers();
+  try {
+    await client.refresh();
+    await client.open({ ...client.getSnapshot().sessions[0]!, activeRootRunId: 'root' });
+    const { send, event } = replyFrames();
+    const messageId = 'answer';
+    send(event(2, 'run.started', { trigger: 'user' }));
+    send(event(3, 'message.text.started', { messageId, role: 'assistant', messageScope: 'run' }));
+    if (text) send(event(4, 'message.text.delta', { messageId, delta: 'All done.' }));
+    const cursor = text ? 5 : 4;
+    send(event(cursor, 'message.text.completed', { messageId }));
+    expect(client.getSnapshot().messages.at(-1)?.stage).toBe('Finishing…');
+    expect(client.getSnapshot().sessions[0].activeRootRunId).toBe('root');
+    wire.request.mockClear();
+    const path = '/api/narad/v1/sessions/session-1/events?agentId=helper&limit=500&afterSessionSequence=' + cursor;
+    const terminal = event(cursor + 1, type, { code: 'test', message: 'test', usage: { totalTokens: 42 } });
+    overrides[path] = response({ events: [terminal], nextSessionSequence: null });
+    send({ type: 'server.heartbeat' });
+    await jest.advanceTimersByTimeAsync(1500);
+    const row = client.getSnapshot().messages.at(-1)!;
+    expect(row.stage).toBe(stage);
+    expect(row.pending).toBe(false);
+    if (text) expect(row.text).toBe('All done.');
+    expect(client.getSnapshot().sessions[0].activeRootRunId).toBeUndefined();
+    send(terminal);
+    await jest.advanceTimersByTimeAsync(18000);
+    expect(wire.request.mock.calls.filter(([, url]) => url.includes('/events?'))).toHaveLength(1);
+  } finally {
+    unsubscribe();
+    jest.useRealTimers();
+  }
+});
+
+it('does not fetch history when a live terminal follows the completed message', async () => {
+  jest.useFakeTimers();
+  try {
+    await client.refresh();
+    await client.open(client.getSnapshot().sessions[0]!);
+    const { send, event } = replyFrames();
+    const messageId = 'answer';
+    wire.request.mockClear();
+    send(event(2, 'run.started', { trigger: 'user' }));
+    send(event(3, 'message.text.started', { messageId, role: 'assistant', messageScope: 'run' }));
+    send(event(4, 'message.text.delta', { messageId, delta: 'Hello' }));
+    send(event(5, 'message.text.completed', { messageId }));
+    await jest.advanceTimersByTimeAsync(300);
+    send(event(6, 'run.finished', { response: 'Hello' }));
+    await jest.advanceTimersByTimeAsync(18000);
+    expect(client.getSnapshot().messages.at(-1)?.stage).toBeUndefined();
+    expect(wire.request.mock.calls.some(([, url]) => url.includes('/events?'))).toBe(false);
+  } finally {
+    unsubscribe();
+    jest.useRealTimers();
+  }
+});
+
 it('repairs a partial answer despite heartbeats without resending or replacing the stream', async () => {
   jest.useFakeTimers();
   try {
     await client.refresh();
     await client.open(client.getSnapshot().sessions[0]!);
-    const stream = wire.watch.mock.calls.find(([path]) => path.includes('/stream?'))!;
-    const send = (event: object) =>
-      DeviceEventEmitter.emit('KautukaEvent', { streamId: stream[1], data: JSON.stringify(event) });
-    const event = (seq: number, type: string, body: object = {}) => ({
-      type,
-      protocolVersion: 'narad/v1',
-      sessionId: record.id,
-      eventId: 'event-' + seq,
-      sessionSequence: seq,
-      timestamp: record.createdAt,
-      runId: 'root',
-      rootRunId: 'root',
-      sequence: seq - 1,
-      ...body,
-    });
+    const { send, event } = replyFrames();
     const messageId = 'essay';
     send(event(2, 'run.started', { trigger: 'user' }));
     send(event(3, 'message.text.started', { messageId, role: 'assistant', messageScope: 'run' }));

@@ -106,13 +106,20 @@ export class Journal {
   private reconnect?: ReturnType<typeof setTimeout>;
   private retries = 0;
   private replyRoot?: string;
-  private lastDeltaAt = 0;
+  private awaitingTerminal = false;
+  private lastProgressAt = 0;
   private stallTimer?: ReturnType<typeof setTimeout>;
   private repairTail?: () => void;
   private waitingForRetry = false;
 
+  // Text completion precedes the root outcome. Give the live stream a
+  // short grace period before reading just the missing terminal event.
+  private get quietPeriod() {
+    return this.awaitingTerminal ? 1200 : 4000;
+  }
+
   get stalledReply() {
-    return !!this.replyRoot && Date.now() - this.lastDeltaAt >= 4000;
+    return !!this.replyRoot && Date.now() - this.lastProgressAt >= this.quietPeriod;
   }
 
   // A heartbeat proves transport liveness only. Check an unfinished reply
@@ -123,7 +130,7 @@ export class Journal {
     const check = () => {
       this.stallTimer = undefined;
       if (!this.repairTail || !this.replyRoot) return;
-      const remaining = 4000 - Math.max(0, Date.now() - this.lastDeltaAt);
+      const remaining = this.quietPeriod - Math.max(0, Date.now() - this.lastProgressAt);
       if (remaining > 0) {
         this.stallTimer = setTimeout(check, remaining);
         return;
@@ -132,10 +139,10 @@ export class Journal {
       this.stallTimer = setTimeout(() => {
         this.clearStallCheck();
         this.repairTail?.();
-      }, 12000);
+      }, this.awaitingTerminal ? 4000 : 12000);
       this.repairTail();
     };
-    this.stallTimer = setTimeout(check, 4000);
+    this.stallTimer = setTimeout(check, this.quietPeriod);
   }
 
   private clearStallCheck() {
@@ -233,16 +240,19 @@ export class Journal {
     if (native.streamDiagnostics) native.streamTiming(this.cursor, Date.now());
     const { type, runId, rootRunId, messageId } = frame;
     if (runId && (!rootRunId || rootRunId === runId)) {
-      if (type === 'message.text.delta' || type === 'reasoning.delta') {
-        if (this.waitingForRetry) this.clearStallCheck();
+      const completed = type === 'message.text.completed';
+      if (completed || type === 'message.text.delta' || type === 'reasoning.delta') {
+        if (this.waitingForRetry || completed !== this.awaitingTerminal) this.clearStallCheck();
         this.replyRoot = runId;
-        this.lastDeltaAt = Date.now();
+        this.awaitingTerminal = completed;
+        this.lastProgressAt = Date.now();
         this.armStallCheck();
       } else if (
         runId === this.replyRoot &&
-        ['run.finished', 'run.error', 'run.cancelled', 'interrupt.requested'].includes(type)
+        ['run.finished', 'run.error', 'run.cancelled', 'run.paused', 'interrupt.requested'].includes(type)
       ) {
         this.replyRoot = undefined;
+        this.awaitingTerminal = false;
         this.clearStallCheck();
       }
     }
@@ -347,7 +357,9 @@ export class Journal {
         run?.state === 'paused'
           ? 'Waiting for input'
           : run?.state === 'running'
-          ? 'Working…'
+          ? this.awaitingTerminal && root === this.replyRoot
+            ? 'Finishing…'
+            : 'Working…'
           : run?.state === 'error'
           ? 'Run failed'
           : run?.state === 'cancelled'

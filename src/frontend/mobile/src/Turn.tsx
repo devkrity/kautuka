@@ -22,7 +22,8 @@ function Activity({ item }: { item: Message }) {
   const ui = useStyles();
   const [expanded, setExpanded] = useState<boolean>();
   const actions = item.actions ?? [];
-  const live = item.stage === 'Working…' || item.stage === 'Waiting for input' || item.pending;
+  const live =
+    item.stage === 'Working…' || item.stage === 'Finishing…' || item.stage === 'Waiting for input' || item.pending;
   const open = expanded ?? !!live;
   if (!actions.length && !item.stage && !item.pending) return null;
   return (

@@ -57,6 +57,10 @@ In More → Agents, open the agent that will do the work. Under Main, turn on Ex
 
 The Android settings editor uses the existing Gateway settings API. It reads both agentToolIds and approvalRequiredAgentToolIds, rechecks the caller and target before a grant, and preserves unrelated permissions. In the offline fixture check My Assistant → Connectors → Roller in both themes, inspect the confirmation when changing Ask first to Trusted, and check the delegation restriction in Roller’s own settings.
 
+## Preview 0.0.26
+
+When the root message closes, Android shows Finishing until Narad confirms success, failure or cancellation. If the outcome is missing after 1.2 seconds, Android checks for later events and retries once four seconds later. This also covers runs that produced no text fragments.
+
 ## Preview 0.0.25
 
 An unfinished reply that stops advancing checks for missing events after four quiet seconds and once more twelve seconds later. Heartbeats do not postpone recovery. New text restarts the quiet period. Healthy replies and idle chats do not poll history.
