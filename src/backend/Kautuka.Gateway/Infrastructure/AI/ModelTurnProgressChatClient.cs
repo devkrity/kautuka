@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 using Kautuka.Gateway.Domain.Execution;
@@ -30,6 +31,7 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
         {
             ChatResponse response = await base.GetResponseAsync(chatMessages, options, cancellationToken)
                 .ConfigureAwait(false);
+            stats.FinishReason = response.FinishReason;
             stats.Observe(response.Messages.SelectMany(static message => message.Contents));
             stats.ObserveUsage(response.Usage);
             status = "completed";
@@ -42,6 +44,7 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
         }
         finally
         {
+            ModelTurnProgressContext.Observe(stats.Timing());
             await ModelTurnProgressContext.RecordTurnFinishedAsync(
                     status,
                     stats.ToSnapshot(),
@@ -76,6 +79,7 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
             await foreach (ChatResponseUpdate update in base.GetStreamingResponseAsync(
                 chatMessages, options, cancellationToken).ConfigureAwait(false))
             {
+                stats.FinishReason = update.FinishReason ?? stats.FinishReason;
                 stats.Observe(update.Contents);
                 yield return update;
             }
@@ -89,6 +93,7 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
                 status = cancellationToken.IsCancellationRequested ? "cancelled" : "failed";
             }
 
+            ModelTurnProgressContext.Observe(stats.Timing());
             await ModelTurnProgressContext.RecordTurnFinishedAsync(
                     status,
                     stats.ToSnapshot(),
@@ -101,6 +106,13 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
 
     private sealed class ToolCallStats
     {
+        private readonly long started = Stopwatch.GetTimestamp();
+        private long? firstReasoning, firstText, firstTool;
+        public ChatFinishReason? FinishReason { get; set; }
+        private long ElapsedMs => (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        public ModelTurnTiming Timing() => new(ElapsedMs, firstReasoning, firstText, firstTool,
+            FinishReason == ChatFinishReason.Length, TokenIn, TokenOut);
+
         private readonly List<string> uniqueSummaries = [];
         private readonly HashSet<string> uniqueKeys = new(StringComparer.Ordinal);
 
@@ -114,6 +126,8 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
         {
             foreach (AIContent content in contents)
             {
+                if (content is TextReasoningContent { Text.Length: > 0 }) firstReasoning ??= ElapsedMs;
+                if (content is TextContent { Text.Length: > 0 }) firstText ??= ElapsedMs;
                 if (content is UsageContent usage)
                 {
                     ObserveUsage(usage.Details);
@@ -125,6 +139,7 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
                     continue;
                 }
 
+                firstTool ??= ElapsedMs;
                 StreamedCount++;
                 string key = string.IsNullOrWhiteSpace(functionCall.CallId)
                     ? "name:" + functionCall.Name

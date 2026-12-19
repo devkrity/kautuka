@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Hitl;
 using Kautuka.Gateway.Domain.Runtime;
@@ -9,34 +7,6 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class PackedToolApprovalTests
 {
-    [Fact]
-    public void RepeatedApprovalFailuresRequireTheSameRunAndUnchangedArguments()
-    {
-        var history = new List<NaradPersistedEvent>();
-        using var request = JsonDocument.Parse("""{"value":1,"column":"a"}""");
-        using var correction = JsonDocument.Parse("""{"column":"a","value":2}""");
-        void Append(string type, JsonElement body) =>
-            history.Add(new NaradPersistedEvent(Guid.NewGuid().ToString("N"), "narad/v1", type, "session",
-                history.Count + 1, "authority", body.GetRawText(), "now", "root", "run", history.Count + 1));
-        void Attempt(string id, string outcome)
-        {
-            Append(NaradEventTypes.ToolCallStarted, AgentExecutionNaradToolBodies.ToolCallStarted(
-                new GatewayChatToolCall(id, "edit", """{"column":"a","value":1}""", "connector")));
-            Append(NaradEventTypes.ToolCallFinished, AgentExecutionNaradToolBodies.ToolCallFinished(id, outcome));
-        }
-
-        Attempt("a", "error");
-        Attempt("b", "error");
-        Assert.False(AgentToolCallReplayGuard.RepeatedFailure(history, "run", "edit", request.RootElement));
-        Attempt("c", "error");
-        Assert.True(AgentToolCallReplayGuard.RepeatedFailure(history, "run", "edit", request.RootElement));
-        Assert.False(AgentToolCallReplayGuard.RepeatedFailure(history, "other", "edit", request.RootElement));
-        Assert.False(AgentToolCallReplayGuard.RepeatedFailure(history, "run", "read", request.RootElement));
-        Assert.False(AgentToolCallReplayGuard.RepeatedFailure(history, "run", "edit", correction.RootElement));
-        Attempt("d", "success");
-        Assert.False(AgentToolCallReplayGuard.RepeatedFailure(history, "run", "edit", request.RootElement));
-    }
-
     [Theory]
     [InlineData("{}", true)]
     [InlineData("""{"kautukaPackedApprovalRequestIds":["head","sibling"]}""", true)]

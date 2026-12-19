@@ -119,6 +119,6 @@ An agent-as-a-tool session writes its original events to the root agent store. S
 
 Two explicit integration tests cover these paths. NativeToolApprovalTests.LocalProviderDelegatesToExposedAgent uses a disposable Helper and Roller on loopback Gemma and checks both original and projected records. RuntimeEventStreamHubTests.ConcurrentSessionSoakKeepsLiveReadersOrderedAndDisconnectsOnlyStalledReaders runs eight independent sessions with duplicate publications, per-run subscribers, live session subscribers and deliberately stalled readers.
 
-## Repeated approval failures
+## Retries and replay
 
-Before starting another tool call or requesting approval after a tool error, Gateway checks the journal for this run. Three consecutive failed calls with the same tool name and equivalent JSON arguments end the run with `repeated_tool_failure`. Gateway checks the entire proposed batch before registering a request or automatically approving a sibling. A changed input, another run, an intervening success or an ambiguous sequence of parallel calls does not meet this condition. The check leaves prior decisions and the connector policy intact.
+The model may issue a fresh call with the same arguments after a failure. Gateway applies the same authorisation and approval policy to each new call. Replay protection uses the call identity to avoid publishing duplicate starts or reusing a completed call. See the [execution principle](execution.md) for ownership of decisions.

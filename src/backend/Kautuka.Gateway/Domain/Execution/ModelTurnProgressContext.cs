@@ -19,14 +19,17 @@ internal static class ModelTurnProgressContext
         IRuntimeEventPublisher publisher,
         NaradEventContext context,
         ChannelWriter<NaradPersistedEvent>? streamWriter = null,
-        Func<ValueTask>? completeDeltas = null)
+        Func<ValueTask>? completeDeltas = null,
+        Action<ModelTurnTiming>? observe = null)
     {
         ArgumentNullException.ThrowIfNull(publisher);
         ArgumentNullException.ThrowIfNull(context);
         Scope? prior = current.Value;
-        current.Value = new Scope(publisher, context, streamWriter, completeDeltas);
+        current.Value = new Scope(publisher, context, streamWriter, completeDeltas, observe);
         return new Restore(prior);
     }
+
+    public static void Observe(ModelTurnTiming timing) => current.Value?.Observe?.Invoke(timing);
 
     public static bool IsActive => current.Value is not null;
 
@@ -115,11 +118,13 @@ internal static class ModelTurnProgressContext
         IRuntimeEventPublisher publisher,
         NaradEventContext context,
         ChannelWriter<NaradPersistedEvent>? streamWriter,
-        Func<ValueTask>? completeDeltas)
+        Func<ValueTask>? completeDeltas,
+        Action<ModelTurnTiming>? observe)
     {
         public NaradEventContext Context { get; } = context;
         public Func<ValueTask>? CompleteDeltas { get; } = completeDeltas;
 
+        public Action<ModelTurnTiming>? Observe { get; } = observe;
         public int Ordinal;
 
         public string? ActiveProgressId { get; set; }
@@ -193,3 +198,23 @@ internal static class ModelTurnProgressContext
 internal readonly record struct ModelTurnToolCallSnapshot(
     int StreamedCount,
     IReadOnlyList<string> UniqueToolSummaries);
+
+internal readonly record struct ModelTurnTiming(long ElapsedMs, long? FirstReasoningMs, long? FirstTextMs,
+    long? FirstToolMs, bool ReachedLength, int InputTokens, int OutputTokens)
+{
+    public void Record(System.Diagnostics.Activity? run)
+    {
+        if (run?.IsAllDataRequested != true) return;
+        var tags = new System.Diagnostics.ActivityTagsCollection
+        {
+            ["duration_ms"] = ElapsedMs,
+            ["length_limit"] = ReachedLength,
+            ["input_tokens"] = InputTokens,
+            ["output_tokens"] = OutputTokens,
+        };
+        if (FirstReasoningMs.HasValue) tags["first_reasoning_ms"] = FirstReasoningMs.Value;
+        if (FirstTextMs.HasValue) tags["first_text_ms"] = FirstTextMs.Value;
+        if (FirstToolMs.HasValue) tags["first_tool_ms"] = FirstToolMs.Value;
+        run.AddEvent(new System.Diagnostics.ActivityEvent("model.turn", tags: tags));
+    }
+}

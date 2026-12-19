@@ -325,6 +325,7 @@ internal sealed class AgentRuntimeFactory(
                 agentSession = await agent.CreateSessionAsync(ct).ConfigureAwait(false);
             }
 
+            HelperSessionHistory.RemoveReplayedMessages(historyProvider, agentSession);
             if (state?.Sessions.TryGetValue(sessionId, out GatewaySession? storedSession) == true)
                 HelperSessionHistory.SeedSummary(historyProvider, agentSession, storedSession);
 
@@ -391,6 +392,8 @@ internal sealed class AgentRuntimeFactory(
         if (string.IsNullOrEmpty(runtime.SessionId)) return;
         IReadOnlyList<ChatMessage> history = runtime.HistoryProvider.GetMessages(runtime.Session);
         MafSessionJson.StripAgentRequestMessageAttributions(history);
+        HelperSessionHistory.RemoveReplayedMessages(runtime.HistoryProvider, runtime.Session);
+        history = runtime.HistoryProvider.GetMessages(runtime.Session);
         JsonElement serial = await runtime.Agent.SerializeSessionAsync(runtime.Session, cancellationToken: ct).ConfigureAwait(false);
         var size = SessionContextEstimator.Measure(history);
         await mafSessionStore.SaveAsync(runtime.SessionId, runtime.AgentId, "agent", serial, ct, size).ConfigureAwait(false);

@@ -101,15 +101,17 @@ public sealed partial class NativeToolApprovalTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task IdenticalFailuresStopBeforeAnotherRequest(bool approval)
+    public async Task ModelCanRetryMatchingInputsWithDistinctCallsAndFreshApprovals(bool approval)
     {
         using var workspace = new ObservationDirectory();
         int invocations = 0;
-        var provider = new ChatEntryClient(true, "", repeat: true);
+        var provider = new ChatEntryClient(true, "recovered", repeat: true);
         AIFunction tool = AIFunctionFactory.Create(() =>
         {
             invocations++;
-            return new JsonObject { ["isError"] = true, ["content"] = new JsonArray() };
+            return invocations == 5
+                ? new JsonObject { ["result"] = "recovered" }
+                : new JsonObject { ["isError"] = true, ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "Temporary failure" }) };
         }, "count");
         if (approval) tool = new ApprovalRequiredAIFunction(tool);
         await using var fixture = await PersonaSettingsEndpointsTests.PersonaApiFixture.CreateAsync(services =>
@@ -131,7 +133,7 @@ public sealed partial class NativeToolApprovalTests
         var events = new List<Narad.Contracts.NaradPersistedEvent>();
         await foreach (var item in chat.StreamChatAsync(request.RootElement, cancellationToken: TestContext.Current.CancellationToken)) events.Add(item);
         var approvals = fixture.Services.GetRequiredService<IGatewayApprovalStore>();
-        for (int attempt = 0; approval && attempt < 3; attempt++)
+        for (int attempt = 0; approval && attempt < 5; attempt++)
         {
             GatewayToolApprovalRequest pending = Assert.Single(approvals.ListPending(owner, false));
             Assert.True(approvals.Resolve(pending.Id, true, null, owner, "browser"));
@@ -140,11 +142,11 @@ public sealed partial class NativeToolApprovalTests
             await foreach (var item in chat.StreamChatWithApprovalAsync("agent", "helper", session.Id, response,
                 owner, cancellationToken: TestContext.Current.CancellationToken)) events.Add(item);
         }
-        Assert.Equal(3, invocations);
+        Assert.Equal(5, invocations);
+        Assert.True(provider.SawResult);
         Assert.Empty(approvals.ListPending(owner, false));
         var terminal = Assert.Single(events, item => Narad.Contracts.NaradEventTypes.IsRootRunTerminalEventType(item.EventType));
-        Assert.Equal(Narad.Contracts.NaradEventTypes.RunError, terminal.EventType);
-        Assert.Contains("repeated_tool_failure", terminal.EventJson, StringComparison.Ordinal);
+        Assert.Equal(Narad.Contracts.NaradEventTypes.RunFinished, terminal.EventType);
     }
 
     [Theory]

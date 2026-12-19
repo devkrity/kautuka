@@ -6,7 +6,7 @@ Build from this folder using CPython 3.14 and uv. Run `uv sync --locked`, `uv ru
 2. Keep the imported uv command and argument lines. Adjust the theme if needed. Save and wait for installation and tool discovery. Kautuka installs dependencies through its package proxy. No runtime network destination or account credential is required.
 3. On the helper, bind **Kautuka Office**. Choose **Isolated with access to Agent Files** for edits, attached themes and images. **Isolated** allows creation with inline content only. The connector never needs write access to the helper workspace.
 4. Set the helper's usual approvals for `inspect_document` and the four write tools. A write tool returns a new file. The helper's read access covers that user's attachments across conversations with the same helper. Choose a different helper for a separate set of files.
-5. Attach an existing file in chat or ask for a new one. Download the result from chat and refer to its exact filename to revise it. Each result has a unique suffix. The previous version is left in place.
+5. Attach an existing file in chat or ask for a new one. Download the result from chat and refer to its exact filename to revise it. The requested name is retained when available. Duplicate names receive a number such as `Plan (1).docx`. The previous version is left in place.
 
 ## Theme policy
 

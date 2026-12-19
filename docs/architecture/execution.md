@@ -2,6 +2,22 @@
 
 Kautuka treats a run as a durable event-producing state machine. Browser streams, in-memory hubs, and UI state are delivery/projection mechanisms; they are not the run authority.
 
+## Engineering principle — who decides what
+
+**The model owns reasoning and decisions. Kautuka owns capability delivery, execution integrity, security, state and observability. Connectors own their domain operations and return accurate results and errors.**
+
+The model interprets intent, discovers capabilities, chooses tools and arguments, interprets results, decides whether to retry or ask for help, and determines when the task is complete. Connectors validate their inputs and report what actually happened, including specific error details.
+
+The harness preserves the link between each call and its result, including across approval, checkpoint and resume. It preserves provider-required conversation state, enforces permissions and configured resource limits, and records progress without steering decisions. Cancellation, authorisation, idempotent delivery and safe handling of secrets remain runtime responsibilities.
+
+When a model struggles, verify the request, authorised definitions, actual tool results, original errors, conversation state and effective provider settings before changing execution. Measure repeated calls without adding corrective prompts, behavioural retry rules, prompt-based tool selection or automatic reasoning changes. Keep diagnostics free of message contents and secrets.
+
+### Checking a model turn
+
+Each sampled Gateway run span can include a `model.turn` event per provider request. It records elapsed milliseconds, input and output token counts when reported, whether the provider reported a length limit, and time to the first reasoning, text and tool content when observed. Offsets start after turn-start publication. They can overlap and include client-side stream consumption. They do not measure private reasoning or split provider queue time from network time. No text, tool arguments or file contents are attached to these events.
+
+Narad still records active and terminal progress for each turn. A provider length stop with no usable answer or file produces `model_length_limit` instead of a generic empty response or tool failure. A length stop alone does not establish whether the provider reached the output cap or its context window.
+
 ## Canonical identity
 
 `GatewayRuntimeEvent` carries the run, root run, agent, session, sequence, parent run/tool/session, continuation, checkpoint, resume phase, and optional channel identities needed to reconstruct lineage. Root runtime sequence is positive and strictly increasing.

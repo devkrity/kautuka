@@ -731,6 +731,7 @@ internal sealed partial class AgentChatService
         var completedToolCalls = continuationRequest?.PriorToolCalls is { Count: > 0 } priorToolCalls
             ? [.. priorToolCalls]
             : new List<GatewayToolCall>();
+        bool providerLengthLimit = false;
         bool suppressToolFailureAssistantOutput = !ChatExecutionHelpers.CanEmitAssistantOutput(completedToolCalls);
         var generatedAssets = new List<GatewayConversationAsset>();
         long tokenIn = 0, tokenOut = 0;
@@ -890,7 +891,12 @@ internal sealed partial class AgentChatService
                     GetRuntimeEventPublisher(),
                     turnContext,
                     writer,
-                    deltas.CompleteSegmentAsync)
+                    deltas.CompleteSegmentAsync,
+                    timing =>
+                    {
+                        providerLengthLimit = timing.ReachedLength;
+                        timing.Record(runActivity);
+                    })
                 : null;
             AgentRunHostCallTracer.RestoreCurrent(runActivity);
             await foreach (AgentResponseUpdate update in NativeApprovalBoundaryStreamDrainer.DrainAfterBoundaryAsync(
@@ -977,8 +983,6 @@ internal sealed partial class AgentChatService
                             argsJson);
                         if (!deferToolCallStartForHitl)
                         {
-                            IReadOnlyList<NaradPersistedEvent>? priorAttempts = null;
-                            CheckRepeatedFailure(packedIo, fnCall, ref priorAttempts);
                             ChatExecutionHelpers.RecordToolCallStart(completedToolCalls, callId, toolName, agentId, argsJson);
                             await EmitToolCallStartAsync(callId, toolName, argsJson, ct).ConfigureAwait(false);
                         }
@@ -1414,7 +1418,10 @@ internal sealed partial class AgentChatService
                         }
                         else
                         {
-                            runState = emptyReply
+                            runState = providerLengthLimit && (emptyReply || (unresolvedToolFailure && !reportMixedOutcome))
+                                ? new GatewayRunState(GatewayRunPhases.Failed, ErrorCode: "model_length_limit",
+                                    ErrorMessage: "The model reached its token limit before returning an answer.")
+                                : emptyReply
                                 ? new GatewayRunState(GatewayRunPhases.Failed, ErrorCode: "empty_response",
                                     ErrorMessage: "The model ended its reply without returning an answer or delivering any output.")
                                 : unresolvedToolFailure && !reportMixedOutcome

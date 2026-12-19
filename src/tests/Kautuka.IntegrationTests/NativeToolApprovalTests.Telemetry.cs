@@ -89,6 +89,11 @@ public sealed partial class NativeToolApprovalTests
 
                 Activity[] modelSpans = exported.Where(span => span.Source.Name == "Experimental.Microsoft.Extensions.AI").ToArray();
                 Activity[] agentSpans = exported.Where(span => span.Source.Name == "Experimental.Microsoft.Agents.AI").ToArray();
+                var timings = exported.SelectMany(span => span.Events).Where(item => item.Name == "model.turn").ToArray();
+                Assert.Equal(2, timings.Length);
+                Assert.Contains(timings, item => item.Tags.Any(tag => tag.Key == "first_tool_ms"));
+                Assert.Contains(timings, item => item.Tags.Any(tag => tag.Key == "first_text_ms"));
+                Assert.All(timings, item => Assert.All(item.Tags, tag => Assert.True(tag.Value is int or long or bool)));
                 Assert.NotEmpty(modelSpans);
                 Assert.NotEmpty(agentSpans);
                 foreach (Activity[] spans in new[] { modelSpans, agentSpans })

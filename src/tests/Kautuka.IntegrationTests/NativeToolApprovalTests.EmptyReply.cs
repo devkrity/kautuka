@@ -18,7 +18,7 @@ public sealed partial class NativeToolApprovalTests
     [Theory]
     [InlineData("empty", "empty_response")]
     [InlineData("whitespace", "empty_response")]
-    [InlineData("reasoning", "empty_response")]
+    [InlineData("reasoning", "model_length_limit")]
     [InlineData("tool", "empty_response")]
     [InlineData("empty-view", "empty_response")]
     [InlineData("provider-timeout", "timed_out")]

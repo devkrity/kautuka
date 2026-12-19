@@ -92,6 +92,7 @@ internal sealed partial class AgentChatService
         CancellationToken cancellationToken)
     {
         MafSessionJson.StripAgentRequestMessageAttributions(runtime.HistoryProvider.GetMessages(runtime.Session));
+        HelperSessionHistory.RemoveReplayedMessages(runtime.HistoryProvider, runtime.Session);
         JsonElement state = await runtime.Agent.SerializeSessionAsync(
             runtime.Session,
             cancellationToken: cancellationToken).ConfigureAwait(false);
