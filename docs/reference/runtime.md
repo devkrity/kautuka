@@ -102,6 +102,12 @@ For a paired Slack owner's direct message, ChannelHost acknowledges delivery aft
 
 Ollama runs through OllamaSharp against the native `/api/chat` endpoint (not the OpenAI `/v1` shim) so thinking maps to MEAI `TextReasoningContent` and tool results serialize under OllamaSharp’s AOT JSON context. Gemini uses `Google.GenAI` against the Gemini Developer API (not `/v1beta/openai/`) so thought signatures stay on MEAI `IChatClient` for tool follow-up turns. Saved OpenAI-compat Gemini base URLs are ignored. Google.GenAI has no parallel-tool FunctionCallingConfig flag (only AUTO/ANY/NONE); when `AllowMultipleToolCalls` is on, Gateway appends one system-context sentence so Gemini will emit independent calls in one turn. The Developer API rejects blob `displayName`; Gateway strips MEAI `DataContent.Name` / `HostedFileContent.Name` on the Gemini chat client so image parts keep bytes and mime type. Before MAF session serialize, Gateway clears ephemeral `AgentRequestMessageSourceAttribution` tags that are missing from MAF’s source-gen context under Native AOT.
 
+## Conversation filenames
+
+The built-in `list_conversation_files` tool returns up to 20 filenames from the current conversation, newest first. If the response contains `nextOffset`, pass it as `offset` for the next page. The Gateway reads filenames on demand and excludes unsent uploads. New attachments supplied with the current message still appear in that message. Listing files grants no additional file access.
+
+Office 2.0 requests a download using the supplied filename. The Gateway keeps existing files and numbers duplicates, for example `Plan.docx` and `Plan (1).docx`. Use the saved filename for subsequent edits. The file card and the model’s `savedFiles` result use the same name. Internal storage paths and identifiers stay out of the receipt.
+
 ## Office file delivery
 
 Office package upgrades keep the connector ID `kautuka-office`. Version 2.0.0 supersedes both the legacy OfficeCLI releases numbered 1.x and the Python preview numbered 0.1.0. Check the installed archive digest against the intended build and run **Test connection**. Expect `inspect_document`, `write_docx`, `write_xlsx`, `write_pptx` and `write_pdf`. Seeing `officecli` means the old bundle is still active. Back up the original package and configuration before replacing it. Review function-specific approvals before activation because the tool names changed. Legacy editable file bindings fall back to isolation. Grant read access only when the owner wants the helper to revise existing files.

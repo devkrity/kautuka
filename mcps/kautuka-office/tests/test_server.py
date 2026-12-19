@@ -33,6 +33,8 @@ def run(root, ext="docx", operations=None, admin=None, enforced=False, **kwargs)
     block, = payload["view"]["blocks"]
     item, = payload["files"]
     assert item["fileId"] == block["fileId"]
+    assert payload["fileReceipt"] is True
+    assert item["name"] == block["name"] == payload["view"]["title"] == "Plan." + ext
     assert item["name"] in result.content[0].text
     assert "base64" not in block
     return item["name"], b64decode(item["base64"], validate=True)
@@ -74,7 +76,7 @@ def test_admin_default_override_and_enforcement(tmp_path):
         run(tmp_path, admin=ADMIN, enforced=True, theme="brand.json")
 
 
-def test_parallel_revisions_do_not_share_workspaces_or_names(tmp_path):
+def test_parallel_revisions_keep_requested_name_but_isolate_workspaces_and_file_ids(tmp_path):
     roots = [tmp_path / "helper" / user for user in ("a", "b")]
     for root in roots:
         (root / "attachments").mkdir(parents=True)
@@ -82,11 +84,17 @@ def test_parallel_revisions_do_not_share_workspaces_or_names(tmp_path):
         (root / "attachments" / "Shared.docx").write_bytes(original)
 
     def revise(root):
-        name, revision = run(root, source="Shared.docx", operations=[{"op": "paragraph", "text": "Summary"}])
+        result = execute("write_docx", {
+            "filename": "Plan.docx", "source": "Shared.docx",
+            "operations": [{"op": "paragraph", "text": "Summary"}],
+        }, root, {}, False)
+        item, = result.structuredContent["files"]
+        assert item["name"] == "Plan.docx"
+        revision = b64decode(item["base64"], validate=True)
         with ZipFile(BytesIO(revision)) as archive:
             text = archive.read("word/document.xml").decode()
             assert "Private " + root.name in text and text.count("Private ") == 1
-        return name
+        return item["fileId"]
 
     with ThreadPoolExecutor(4) as pool:
         assert len(set(pool.map(revise, roots * 3))) == 6

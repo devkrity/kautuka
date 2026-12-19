@@ -54,7 +54,7 @@ internal static class AgentToolingFingerprint
 
         Dictionary<string, SkillDefinition> skills = SkillIdentity.Index(config.Skills, static skill => skill.SkillId);
         var builder = new StringBuilder();
-        Append(builder, "v2");
+        Append(builder, "v3");
         Append(builder, agent.Session.HistoryEnabled ? "history" : "no-history");
         Append(builder, agent.SuperExecMode);
         Append(builder, (agent.Sandbox?.Enabled ?? false) ? "1" : "0");

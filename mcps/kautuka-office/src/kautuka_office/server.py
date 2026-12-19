@@ -95,17 +95,18 @@ def downloads(filename, ext, documents):
         elif not data.startswith(b"%PDF-") or b"%%EOF" not in data[-1024:]:
             raise ValueError("The PDF could not be finalized.")
         number = f"-{index}" if len(documents) > 1 else ""
-        name = leaf(f"{stem}{number}-{version}.{ext}")
+        name = leaf(f"{stem}{number}.{ext}") if number else filename
         shared = {"fileId": secrets.token_hex(16), "name": name, "mediaType": FORMATS[ext][1]}
         blocks.append({"type": "file", "role": "primary", **shared})
         files.append({**shared, "base64": b64encode(data).decode("ascii")})
     names = ", ".join(block["name"] for block in blocks)
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=(
-            f"Prepared {names}. Chat provides a file card. Refer to files by exact name only, without URLs or paths. "
+            f"Prepared files:\n{names}\nChat provides a file card. Refer to files by exact name only, without URLs or paths. "
             "This write is complete. Only write again for a distinct remaining request. If a file is marked unavailable, report the failed delivery."
         ))],
         structuredContent={
+            "fileReceipt": True,
             "view": {"catalogVersion": 1, "viewId": version, "title": filename, "blocks": blocks},
             "files": files,
         },

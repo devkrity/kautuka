@@ -27,6 +27,41 @@ namespace Kautuka.IntegrationTests;
 public sealed class ConversationAssetFlowTests
 {
     [Fact]
+    public async Task ConversationFileNamesAreScopedAndConcurrentDownloadsKeepTheirBytes()
+    {
+        await using var fixture = await AssetApiFixture.CreateAsync();
+        await fixture.LoginAsBootstrapAdminAsync();
+        GatewaySession session = fixture.CreateSession();
+        ConversationAssetStore store = fixture.GetRequiredService<ConversationAssetStore>();
+        string owner = session.OwnerUserId;
+        async Task<GatewayConversationAsset> Save(int index, string origin = "agentOutput")
+        {
+            using var data = new MemoryStream([(byte)index]);
+            return await store.CreateUploadAsync(session.Id, owner,
+                new AssetUploadCommand("Plan.txt", "text/plain", 1, origin, "download", data), CancellationToken.None);
+        }
+
+        GatewayConversationAsset first = await Save(0);
+        Assert.Equal("Plan.txt", first.FileName);
+        var writes = await Task.WhenAll(Enumerable.Range(1, 5).Select(index => Task.Run(() => Save(index))));
+        foreach (var (index, file) in writes.Index())
+        {
+            Assert.True(store.TryOpenAsset(session.Id, file.Id, owner, out var download));
+            using Stream content = download!.Content;
+            Assert.Equal(index + 1, content.ReadByte());
+        }
+
+        await Save(6, "userUpload");
+        var names = store.ListConversationFiles(session.Id, session.TargetId, owner, 0, 20);
+        Assert.Equal(6, names.Distinct().Count());
+        Assert.Contains("Plan (1).txt", names);
+        Assert.Equal(names.Skip(2).Take(2), store.ListConversationFiles(session.Id, session.TargetId, owner, 2, 2));
+        Assert.Empty(store.ListConversationFiles(session.Id, session.TargetId, "other", 0, 20));
+        Assert.Empty(store.ListConversationFiles(session.Id, "other", owner, 0, 20));
+        Assert.Empty(store.ListConversationFiles(fixture.CreateSession().Id, session.TargetId, owner, 0, 20));
+    }
+
+    [Fact]
     public void ProcessToolResultExtractsGeneratedArtifactsAndScrubsInlineContent()
     {
         var rawResult = new JsonObject

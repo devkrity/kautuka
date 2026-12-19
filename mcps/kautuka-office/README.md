@@ -1,6 +1,6 @@
 # Kautuka Office
 
-Ask a helper for a Word document, Excel workbook, PowerPoint presentation or PDF. To revise a file, attach it and describe the change. A successful write produces a new download with a unique name. The supplied document stays intact.
+Ask a helper for a Word document, Excel workbook, PowerPoint presentation or PDF. To revise a file, attach it and describe the change. A successful write produces a new download using the requested filename. If that name is taken, Kautuka adds a number such as `Plan (1).docx`. The supplied document stays intact.
 
 Examples of ordinary requests include “Turn these notes into a committee briefing”, “Add the new figures to the attached workbook and update its chart”, and “Move the appendix to the end of this PDF”. Include any facts or figures the helper needs. Attach the previous download to continue in a fresh conversation.
 

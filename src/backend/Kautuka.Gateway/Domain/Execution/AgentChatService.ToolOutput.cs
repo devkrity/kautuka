@@ -37,7 +37,7 @@ internal sealed partial class AgentChatService
             ? new(ChatToolResultProcessor.SerializeToolResult(rawResult, toolName), [])
             : ChatToolResultProcessor.ProcessToolResult(rawResult, toolName, workspaceRoot);
         List<string> unavailable = [];
-        Dictionary<string, string> viewAssets = new(StringComparer.Ordinal);
+        Dictionary<string, GatewayConversationAsset> viewAssets = new(StringComparer.Ordinal);
         if (result.Assets.Count > 0)
         {
             IReadOnlyList<GatewayConversationAsset> assets = await CreateAssistantAssetsAsync(
@@ -67,14 +67,18 @@ internal sealed partial class AgentChatService
                     block["unavailable"] = true;
                     unavailable.Add(name);
                 }
-                else if (block["path"]?.ToString() is { } sourcePath && viewAssets.TryGetValue(sourcePath, out string? persistedId))
+                else if (block["path"]?.ToString() is { } sourcePath && viewAssets.TryGetValue(sourcePath, out GatewayConversationAsset? persisted))
                 {
-                    block["assetId"] = persistedId;
+                    block["assetId"] = persisted.Id;
+                    block["name"] = persisted.FileName;
+                    if (blocks.Count == 1 && result.View["title"]?.ToString() == name)
+                        result.View["title"] = persisted.FileName;
                 }
             }
         }
 
         string? deliveryError = null;
+        string? receipt = null;
         GatewayChatStreamEvent terminal;
         if (unavailable.Count > 0)
         {
@@ -91,8 +95,9 @@ internal sealed partial class AgentChatService
         }
         else
         {
-            ChatExecutionHelpers.RecordToolCallResult(io.CompletedToolCalls, callId, result.ResultJson);
-            terminal = new GatewayChatToolResult(callId, result.ResultJson, FileDelivered: result.Assets.Count > 0);
+            receipt = CreateFileReceipt(rawResult, result.View, viewAssets);
+            ChatExecutionHelpers.RecordToolCallResult(io.CompletedToolCalls, callId, receipt ?? result.ResultJson);
+            terminal = new GatewayChatToolResult(callId, receipt ?? result.ResultJson, FileDelivered: result.Assets.Count > 0);
         }
 
         io.SuppressToolFailureAssistantOutput = !ChatExecutionHelpers.CanEmitAssistantOutput(io.CompletedToolCalls);
@@ -116,7 +121,24 @@ internal sealed partial class AgentChatService
         {
             io.HasDeliveredToolFile = true;
         }
-        return deliveryError;
+        return deliveryError ?? receipt;
+    }
+
+    private static string? CreateFileReceipt(object? rawResult, JsonObject? view,
+        Dictionary<string, GatewayConversationAsset> viewAssets)
+    {
+        // Keep file IDs, view paths and download metadata in the UI. File-only
+        // connectors can request a model receipt using the committed names.
+        if (rawResult is not JsonObject payload || payload["structured_content"] is not JsonObject structured
+            || structured["fileReceipt"]?.GetValueKind() != JsonValueKind.True
+            || view?["blocks"] is not JsonArray { Count: > 0 } files || files.Count != viewAssets.Count)
+            return null;
+
+        JsonArray names = [];
+        foreach (GatewayConversationAsset file in viewAssets.Values) names.Add(file.FileName);
+        payload.Clear();
+        payload["savedFiles"] = names;
+        return payload.ToJsonString();
     }
 
     private bool HasPublishedFileReceipt(string rootRunId, string runId)
@@ -140,7 +162,7 @@ internal sealed partial class AgentChatService
         IReadOnlyList<ChatToolResultProcessor.PendingConversationAsset> pendingAssets,
         string? approvalId,
         List<string> unavailable,
-        Dictionary<string, string> viewAssets,
+        Dictionary<string, GatewayConversationAsset> viewAssets,
         CancellationToken cancellationToken)
     {
         var createdAssets = new List<GatewayConversationAsset>(pendingAssets.Count);
@@ -156,7 +178,7 @@ internal sealed partial class AgentChatService
             {
                 createdAssets.Add(existing);
                 if (pendingAsset.SourcePath is { } existingPath)
-                    viewAssets.TryAdd(existingPath, existing.Id);
+                    viewAssets.TryAdd(existingPath, existing);
                 continue;
             }
             try
@@ -176,7 +198,7 @@ internal sealed partial class AgentChatService
                     cancellationToken).ConfigureAwait(false);
                 createdAssets.Add(createdAsset);
                 if (pendingAsset.SourcePath is { } createdPath)
-                    viewAssets.TryAdd(createdPath, createdAsset.Id);
+                    viewAssets.TryAdd(createdPath, createdAsset);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException)
             {

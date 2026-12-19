@@ -82,66 +82,79 @@ internal sealed class ConversationAssetStore(
             command.ContentType,
             safeFileName,
             enforceBlockedUploadPolicy: !string.Equals(normalizedOrigin, "agentOutput", StringComparison.Ordinal));
-        AssetStorageLocation storageLocation = ResolveStorageLocation(sessionId, safeFileName);
-        Directory.CreateDirectory(Path.GetDirectoryName(storageLocation.FullPath)!);
-        string createdAt = DateTimeOffset.UtcNow.ToString("O");
-        GatewayConversationAsset publicAsset = ToPublicAsset(new ConversationAssetRecord(
-            assetId,
-            sessionId,
-            storageLocation.FileName,
-            normalizedContentType,
-            command.SizeBytes,
-            normalizedOrigin,
-            normalizedDisposition,
-            createdAt));
-
-        await StageUploadAsync(assetId, sessionId, storageLocation.StoragePath, createdAt, cancellationToken).ConfigureAwait(false);
-        try
+        while (true)
         {
-            using (FileStream fileStream = new(
-                storageLocation.FullPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: 81920,
-                FileOptions.Asynchronous | FileOptions.WriteThrough))
-            {
-                await command.Content.CopyToAsync(fileStream, cancellationToken).ConfigureAwait(false);
-                await fileStream.FlushAsync(cancellationToken).ConfigureAwait(false);
-#pragma warning disable CA1849 // Flush(true) is the only FileStream API that requests an OS flush to stable storage.
-                fileStream.Flush(flushToDisk: true);
-#pragma warning restore CA1849
-            }
-
-            WorkspaceAttachmentUploadPolicy.SetSafeHostFilePermissions(storageLocation.FullPath);
-            await CommitUploadAsync(
+            cancellationToken.ThrowIfCancellationRequested();
+            AssetStorageLocation storageLocation = ResolveStorageLocation(sessionId, safeFileName);
+            Directory.CreateDirectory(Path.GetDirectoryName(storageLocation.FullPath)!);
+            string createdAt = DateTimeOffset.UtcNow.ToString("O");
+            GatewayConversationAsset publicAsset = ToPublicAsset(new ConversationAssetRecord(
                 assetId,
                 sessionId,
-                userId,
-                storageLocation,
+                storageLocation.FileName,
                 normalizedContentType,
                 command.SizeBytes,
                 normalizedOrigin,
                 normalizedDisposition,
-                createdAt,
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            bool? metadataCommitted = await TryAssetMetadataExistsAsync(assetId).ConfigureAwait(false);
-            if (metadataCommitted == true)
+                createdAt));
+
+            bool created = false;
+            await StageUploadAsync(assetId, sessionId, storageLocation.StoragePath, createdAt, cancellationToken).ConfigureAwait(false);
+            try
             {
-                return publicAsset;
+                using (FileStream fileStream = new(
+                    storageLocation.FullPath,
+                    FileMode.CreateNew,
+                    FileAccess.Write,
+                    FileShare.None,
+                    bufferSize: 81920,
+                    FileOptions.Asynchronous | FileOptions.WriteThrough))
+                {
+                    created = true;
+                    await command.Content.CopyToAsync(fileStream, cancellationToken).ConfigureAwait(false);
+                    await fileStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+#pragma warning disable CA1849 // Flush(true) is the only FileStream API that requests an OS flush to stable storage.
+                    fileStream.Flush(flushToDisk: true);
+#pragma warning restore CA1849
+                }
+
+                WorkspaceAttachmentUploadPolicy.SetSafeHostFilePermissions(storageLocation.FullPath);
+                await CommitUploadAsync(
+                    assetId,
+                    sessionId,
+                    userId,
+                    storageLocation,
+                    normalizedContentType,
+                    command.SizeBytes,
+                    normalizedOrigin,
+                    normalizedDisposition,
+                    createdAt,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                bool? metadataCommitted = await TryAssetMetadataExistsAsync(assetId).ConfigureAwait(false);
+                if (metadataCommitted == true)
+                {
+                    return publicAsset;
+                }
+
+                // Another writer can win between name selection and CreateNew. Never unlink its file.
+                if (!created)
+                {
+                    await TryDeleteStagingRecordAsync(assetId).ConfigureAwait(false);
+                    if (error is IOException && File.Exists(storageLocation.FullPath))
+                        continue;
+                }
+                else if (metadataCommitted == false && TryDeleteAssetFile(storageLocation.FullPath))
+                {
+                    await TryDeleteStagingRecordAsync(assetId).ConfigureAwait(false);
+                }
+                throw;
             }
 
-            if (metadataCommitted == false && TryDeleteAssetFile(storageLocation.FullPath))
-            {
-                await TryDeleteStagingRecordAsync(assetId).ConfigureAwait(false);
-            }
-            throw;
+            return publicAsset;
         }
-
-        return publicAsset;
     }
 
     internal async Task ReconcileStagedUploadsAsync(CancellationToken cancellationToken)
@@ -383,6 +396,33 @@ internal sealed class ConversationAssetStore(
         }
 
         return result.ToDictionary(static pair => pair.Key, static pair => (IReadOnlyList<GatewayConversationAsset>)pair.Value, StringComparer.Ordinal);
+    }
+
+    // An upload still in the composer is not part of the conversation.
+    internal IReadOnlyList<string> ListConversationFiles(string sessionId, string agentId, string userId, int offset, int limit)
+    {
+        if (!state.Sessions.TryGetValue(sessionId, out GatewaySession? session)
+            || session.TargetType != "agent" || session.TargetId != agentId || session.OwnerUserId != userId)
+            return [];
+
+        using var connection = new SqliteConnection(database.ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT a.file_name FROM conversation_assets a
+            WHERE a.session_id = $sessionId AND (a.owner_user_id IS NULL OR a.owner_user_id = $userId)
+              AND (a.origin = 'agentOutput' OR EXISTS (
+                  SELECT 1 FROM message_asset_refs r WHERE r.session_id = a.session_id AND r.asset_id = a.id))
+            ORDER BY a.created_at DESC, a.id DESC LIMIT $limit OFFSET $offset;
+            """;
+        command.Parameters.AddWithValue(sessionIdParameter, sessionId);
+        command.Parameters.AddWithValue("$userId", userId);
+        command.Parameters.AddWithValue("$limit", limit);
+        command.Parameters.AddWithValue("$offset", offset);
+        using var reader = command.ExecuteReader();
+        List<string> names = [];
+        while (reader.Read()) names.Add(reader.GetString(0));
+        return names;
     }
 
     public IReadOnlyList<GatewayConversationAsset> ListSessionAssets(string sessionId, string? userId, IReadOnlyList<string>? assetIds = null)
