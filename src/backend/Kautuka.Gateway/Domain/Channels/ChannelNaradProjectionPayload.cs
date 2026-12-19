@@ -84,7 +84,8 @@ internal static class ChannelNaradProjectionPayload
             NaradEventTypes.MessageTextDelta => SanitizeTextDelta(root),
             NaradEventTypes.MessageTextCompleted => SanitizeMessageCompleted(root),
             NaradEventTypes.RunFinished => SanitizeRunFinished(root),
-            NaradEventTypes.RunError => SanitizeNetworkAccessError(root),
+            NaradEventTypes.RunError when persistedEvent.RunId == persistedEvent.RootRunId =>
+                SanitizeNetworkAccessError(root) ?? new JsonObject { ["response"] = RunFailureNotice.For(ReadString(root, "code")) },
             NaradEventTypes.ToolCallFinished => SanitizeNetworkAccessError(root),
             NaradEventTypes.InterruptRequested => SanitizeApprovalRequested(root),
             NaradEventTypes.InterruptResolved => SanitizeApprovalResolved(root),

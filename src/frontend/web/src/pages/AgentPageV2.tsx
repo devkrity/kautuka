@@ -288,12 +288,13 @@ const TurnCard: React.FC<{
     if (root !== 'view-files' || !/^[a-f0-9]{12}$/.test(folder) || file !== name || extra !== undefined) return;
     return () => void openViewFile(agentId, path, 'download');
   };
+  const { failures } = useKautukaNaradContext();
   const assistantContent =
     turn.assistant?.content?.trim() ||
     (isLatestActive ? liveText : '');
   const reasoning = turn.assistant?.thinking?.trim() || null;
   const hasActivity = turn.activityEntries.length > 0;
-  const showAssistant = Boolean(assistantContent) || Boolean(reasoning) || isLatestActive || hasActivity;
+  const showAssistant = turn.failed || Boolean(assistantContent) || Boolean(reasoning) || isLatestActive || hasActivity;
   const rootRunLive = isLatestActive && Boolean(runStatusLabel);
   const traceRunId = turn.rootRunId?.trim() || null;
   const usageLabel = turn.usage
@@ -380,6 +381,11 @@ const TurnCard: React.FC<{
               The assistant is working...
             </div>
           ) : null}
+          {turn.failed && (
+            <p role="alert" className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+              {failures?.get(turn.rootRunId ?? '') || 'The helper could not complete this request.'}
+            </p>
+          )}
           {turn.views.map((view) => (
             <OpenViewCard key={view.viewId} agentId={agentId} view={view} />
           ))}

@@ -366,6 +366,7 @@ it.each([
     await jest.advanceTimersByTimeAsync(1500);
     const row = client.getSnapshot().messages.at(-1)!;
     expect(row.stage).toBe(stage);
+    expect(row.failure).toBe(type === 'run.error' ? 'test' : undefined);
     expect(row.pending).toBe(false);
     if (text) expect(row.text).toBe('All done.');
     expect(client.getSnapshot().sessions[0].activeRootRunId).toBeUndefined();
@@ -1223,6 +1224,17 @@ function page22(n: number, older: number | null = null) {
     },
   };
 }
+
+it('restores a public error separately from saved text when opening the conversation', async () => {
+  const page = page22(7);
+  overrides[transcript] = response({
+    ...page,
+    details: [{ ...page.details[0], stage: 'Run failed', failure: 'Tool arguments could not be read.' }],
+  });
+  await client.refresh();
+  await client.open(client.getSnapshot().sessions[0]!);
+  expect(client.getSnapshot().messages[0].failure).toBe('Tool arguments could not be read.');
+});
 
 it('ranks saved turns by ordinal per run without renaming tools or changing action IDs', async () => {
   const page = page22(7);

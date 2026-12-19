@@ -47,6 +47,7 @@ export type KautukaOpenView = Readonly<{
 }>;
 
 export type KautukaTranscriptTurn = Readonly<{
+  failed?: boolean;
   id: string;
   sequence: number;
   user: Readonly<{
@@ -909,7 +910,9 @@ export function selectTranscriptTurns(
   }
 
   flushTurn();
-  return attributeMissingTurnRootRuns(snapshot, turns, sessionApprovals);
+  return attributeMissingTurnRootRuns(snapshot, turns, sessionApprovals).map(turn =>
+    turn.rootRunId && snapshot.runs.get(turn.rootRunId)?.state === 'error' ? { ...turn, failed: true } : turn,
+  );
 }
 
 /**

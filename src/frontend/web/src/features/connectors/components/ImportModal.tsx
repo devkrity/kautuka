@@ -25,7 +25,7 @@ declare const __OFFICE_UPGRADE__: null | {
 
 interface ImportModalProps {
   existingIds: Set<string>;
-  legacyOffice?: boolean;
+  hasSystemOffice?: boolean;
   canManageConnector?: (connector: Connector) => boolean;
   canManageSystemCredentials?: boolean;
   onImported: (saved: Connector) => void;
@@ -34,7 +34,7 @@ interface ImportModalProps {
 
 export const ImportModal: React.FC<ImportModalProps> = ({
   existingIds,
-  legacyOffice = false,
+  hasSystemOffice = false,
   canManageConnector,
   canManageSystemCredentials = false,
   onImported,
@@ -450,7 +450,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                     />
                   </label>
 
-                  {upgrade && canManageSystemCredentials && legacyOffice && (
+                  {upgrade && canManageSystemCredentials && hasSystemOffice && (
                     <div className="space-y-2 text-xs">
                       <Button
                         type="button"
@@ -464,7 +464,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                       >
                         Select Kautuka Office {upgrade.version}
                       </Button>
-                      <p>Replaces OfficeCLI. Review tool approvals before importing.</p>
+                      <p>Updates the shared Office connector. Review tool approvals before importing.</p>
                       <code className="break-all">SHA-256 {upgrade.digest}</code>
                     </div>
                   )}

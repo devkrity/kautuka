@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Stores;
 using Kautuka.Gateway.RuntimePlane.Projection;
 
@@ -101,6 +102,7 @@ internal static class NaradTranscriptEndpoint
         var thoughts = new Dictionary<string, (string Message, System.Text.StringBuilder Text)>(StringComparer.Ordinal);
         var actions = new Dictionary<string, Dictionary<string, JsonObject>>(StringComparer.Ordinal);
         var usage = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var failures = new Dictionary<string, string>(StringComparer.Ordinal);
         var stages = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var item in events)
         {
@@ -121,7 +123,12 @@ internal static class NaradTranscriptEndpoint
             if (root is null || !last.ContainsKey(root)) continue;
             if (item.RunId == root && NaradEventTypes.IsRootRunTerminalEventType(item.EventType))
             {
-                if (item.EventType == NaradEventTypes.RunError) stages[root] = "Run failed";
+                if (item.EventType == NaradEventTypes.RunError)
+                {
+                    stages[root] = "Run failed";
+                    failures[root] = Field("message") is { Length: > 0 } message && message != "Run failed."
+                        ? message : RunFailureNotice.For(Field("code"));
+                }
                 if (item.EventType == NaradEventTypes.RunCancelled) stages[root] = "Stopped";
                 if (payload["usage"] is JsonObject raw)
                 {
@@ -177,6 +184,7 @@ internal static class NaradTranscriptEndpoint
                 if (actions.TryGetValue(root, out var steps) && steps.Count > 0)
                     detail["actions"] = new JsonArray([.. steps.Values]);
                 if (usage.TryGetValue(root, out var totals)) detail["usage"] = totals;
+                if (failures.TryGetValue(root, out var failure)) detail["failure"] = failure;
                 if (stages.TryGetValue(root, out var stage)) detail["stage"] = stage;
             }
             if (detail.Count > 1) result.Add((JsonNode)detail);

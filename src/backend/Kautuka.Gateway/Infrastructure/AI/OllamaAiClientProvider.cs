@@ -87,10 +87,10 @@ internal sealed class OllamaAiClientProvider(
             if (message.Contains("invalid arguments in call to tool", StringComparison.OrdinalIgnoreCase)
                 || message.Contains("failed to parse tool call", StringComparison.OrdinalIgnoreCase))
                 throw new ModelToolCallException("invalid_tool_arguments",
-                    "Ollama could not read the model's tool arguments. That tool call was not executed.");
+                    RunFailureNotice.For("invalid_tool_arguments"));
 
             throw new ModelToolCallException("provider_stream_error",
-                "Ollama reported an error while generating the response.");
+                RunFailureNotice.For("provider_stream_error"));
         };
         contract.Properties.Add(error);
     }

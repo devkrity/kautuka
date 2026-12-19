@@ -27,6 +27,7 @@ export type Message = {
   root?: string;
   actions?: Action[];
   stage?: string;
+  failure?: string;
   usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number; elapsedMs?: number };
   id: string;
   role: 'user' | 'assistant' | 'system';

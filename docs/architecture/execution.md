@@ -20,6 +20,8 @@ Run usage sums the provider requests in the run. A tool result triggers another 
 
 A provider can return HTTP 200 and then fail within its response stream. Treat an Ollama chat error frame as a failure even after reasoning or other progress has arrived. Report malformed tool arguments separately from connector failures. Never echo raw provider diagnostics containing prompts or documents to clients. Never reconstruct a rejected tool call.
 
+Display the public run failure next to the affected turn, including on replay and after partial text. A failure notice is separate from the assistant answer. Channel projections use a fixed description selected by error code to avoid forwarding diagnostic content or nested run failures.
+
 Each sampled Gateway run span can include a `model.turn` event per provider request. It records elapsed milliseconds, input and output token counts when reported, whether the provider reported a length limit, and time to the first reasoning, text and tool content when observed. Offsets start after turn-start publication. They can overlap and include client-side stream consumption. They do not measure private reasoning or split provider queue time from network time. No text, tool arguments or file contents are attached to these events.
 
 Narad still records active and terminal progress for each turn. A provider length stop with no usable answer or file produces `model_length_limit` instead of a generic empty response or tool failure. A length stop alone does not establish whether the provider reached the output cap or its context window.

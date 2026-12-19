@@ -36,7 +36,7 @@ describe('ImportModal JSON preview', () => {
       render(
         <ImportModal
           existingIds={new Set(['kautuka-office'])}
-          legacyOffice
+          hasSystemOffice
           canManageSystemCredentials={admin}
           onImported={vi.fn()}
           onClose={vi.fn()}

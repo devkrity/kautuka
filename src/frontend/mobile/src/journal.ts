@@ -159,6 +159,7 @@ export class Journal {
     return this.invalid;
   }
   private older: Message[] = [];
+  private readonly failures = new Map<string, string>();
   private readonly details = new Map<string, TranscriptPage['details'][number]>();
   private get transcriptPath() {
     return this.base + '/snapshot?' + this.agent + '&limit=40';
@@ -240,6 +241,10 @@ export class Journal {
     if (native.streamDiagnostics) native.streamTiming(this.cursor, Date.now());
     const { type, runId, rootRunId, messageId } = frame;
     if (runId && (!rootRunId || rootRunId === runId)) {
+      if (type === 'run.error') {
+        const message = (event as { message?: string }).message;
+        this.failures.set(runId, message?.trim() || 'The helper could not complete this request.');
+      }
       const completed = type === 'message.text.completed';
       if (completed || type === 'message.text.delta' || type === 'reasoning.delta') {
         if (this.waitingForRetry || completed !== this.awaitingTerminal) this.clearStallCheck();
@@ -353,6 +358,7 @@ export class Journal {
       const activity = actions.get(root);
       if (activity) row.actions = replyActions(activity.sort((a, b) => (a.time ?? '').localeCompare(b.time ?? '')));
       row.usage = run?.usage;
+      if (run?.state === 'error') row.failure = this.failures.get(root);
       row.stage =
         run?.state === 'paused'
           ? 'Waiting for input'
@@ -373,6 +379,7 @@ export class Journal {
         row.actions = detail.actions;
         row.usage = detail.usage;
         row.stage = detail.stage;
+        row.failure = detail.failure ?? (detail.stage === 'Run failed' ? 'The helper could not complete this request.' : undefined);
       }
     }
     return [...this.older, ...rows];

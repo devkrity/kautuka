@@ -119,7 +119,7 @@ function Usage({ usage }: { usage: NonNullable<Message['usage']> }) {
 
 export const Turn = React.memo(
   function TurnContent({ item, name, agent }: { item: Message; name: string; agent?: AgentIdentity }) {
-    const { s } = useDesign();
+    const { c, s } = useDesign();
     const ui = useStyles();
     const mine = item.role === 'user';
     const streaming = item.role === 'assistant' && !!item.pending;
@@ -159,6 +159,11 @@ export const Turn = React.memo(
         {mine && message}
         <Activity item={item} />
         {!mine && (!!item.text || !!item.reasoning) && message}
+        {!!item.failure && (
+          <Text accessibilityRole="alert" selectable style={[ui.bubble, s.body, { color: c.red, backgroundColor: c.danger }]}>
+            {item.failure}
+          </Text>
+        )}
         {((!mine && !streaming && !!item.text) || item.usage) && (
           <View style={ui.line}>
             {!mine && !streaming && !!item.text && <Copy text={item.text} label="Copy response" />}
@@ -179,6 +184,7 @@ export const Turn = React.memo(
     a.item.time === b.item.time &&
     a.item.role === b.item.role &&
     a.item.stage === b.item.stage &&
+    a.item.failure === b.item.failure &&
     a.item.usage === b.item.usage &&
     JSON.stringify(a.item.actions) === JSON.stringify(b.item.actions),
 );

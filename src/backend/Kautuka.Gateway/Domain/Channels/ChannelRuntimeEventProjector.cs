@@ -526,7 +526,9 @@ internal sealed partial class ChannelRuntimeEventProjector(
         string? interactionId,
         string? agentIdOverride = null)
     {
-        if ((persistedEvent.EventType == NaradEventTypes.RunError && wireEventType == ChannelNaradProjectionPayload.WireEventTypes.RunFinished)
+        if ((persistedEvent.EventType == NaradEventTypes.RunError
+                && wireEventType == ChannelNaradProjectionPayload.WireEventTypes.RunFinished
+                && NaradPersistedEventReader.String(persistedEvent, "code") == "network_access_required")
             || wireEventType == ChannelNaradProjectionPayload.WireEventTypes.NetworkAccessRequired)
             payloadJson = new JsonObject { ["response"] = ChannelPublicAddress.NetworkRequestMessage(ChannelPublicAddress.Read(settings)) }.ToJsonString();
         // Always accumulate delta text in Gateway so completed / run.finished can stamp content.

@@ -368,6 +368,10 @@ def render(source, operations, theme):
                 settings.set(qn("w:space"), "400")
         elif kind in ("table_of_contents", "bibliography"):
             paragraph = doc.add_paragraph()
+            if op.get("title"):
+                label = paragraph.add_run(op["title"])
+                label.bold = True
+                label.add_break()
             pending_fields.append((paragraph, kind))
             element = paragraph._p
         elif kind == "register_source":

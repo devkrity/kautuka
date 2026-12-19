@@ -720,6 +720,20 @@ public sealed partial class ChannelRuntimeEventProjectorTests
             JsonSerializer.SerializeToElement(envelope, KautukaJsonContext.Default.JsonObject));
     }
 
+    [Theory]
+    [InlineData("invalid_tool_arguments", "not executed")]
+    [InlineData("empty_response", "without returning")]
+    [InlineData("run_failed", "run failed")]
+    public void FailedRunPublishesSafeReasonWithoutProviderPayload(string code, string expected)
+    {
+        var error = CreateEvent("evt-error", NaradEventTypes.RunError, "session-1", "run-1",
+            NaradEventBodies.RunError(code, "private arguments"));
+        Assert.True(ChannelNaradProjectionPayload.TryBuild(error, out string wireType, out string payload));
+        Assert.Equal(ChannelNaradProjectionPayload.WireEventTypes.RunFinished, wireType);
+        Assert.Contains(expected, payload, StringComparison.Ordinal);
+        Assert.DoesNotContain("private arguments", payload, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ChannelProjectionExplainsNetworkApprovalWithoutARelativeLink()
     {

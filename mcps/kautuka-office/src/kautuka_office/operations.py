@@ -4,8 +4,8 @@ from .frames import validate_frames
 
 # Required and optional fields for each operation. XLSX has its own validator in sheets.py.
 WORD = {
-    "table_of_contents": (set(), {"after"}),
-    "bibliography": (set(), {"after"}),
+    "table_of_contents": (set(), {"after", "title"}),
+    "bibliography": (set(), {"after", "title"}),
     "bookmark": ({"index", "tag"}, set()),
     "cross_reference": ({"index", "tag", "text"}, set()),
     "citation": ({"index", "tag", "text"}, set()),

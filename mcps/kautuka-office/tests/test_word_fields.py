@@ -30,7 +30,7 @@ def test_fields_round_trip(has_store):
         SOURCE, {"op": "citation", "tag": "Demo2025", "index": 3, "text": "(Example, 2025)"},
         {"op": "bookmark", "tag": "Results", "index": 1},
         {"op": "cross_reference", "tag": "Results", "index": 3, "text": "Findings"},
-        {"op": "table_of_contents", "after": 0}, {"op": "bibliography"},
+        {"op": "table_of_contents", "after": 0, "title": "Contents"}, {"op": "bibliography"},
     ], DEFAULT)
     result = word.render(result, [{"op": "paragraph", "text": "End"}], DEFAULT)
     assert word.inspect(result)["citation_tags"] == ["Demo2025"]
@@ -38,7 +38,7 @@ def test_fields_round_trip(has_store):
     assert not word.inspect(before)["fields"]
     revised = Document(BytesIO(result))
     assert revised.paragraphs[3].runs[0].bold and revised.paragraphs[3].text == "Untouched"
-    assert revised.paragraphs[1].text == "Findings"
+    assert revised.paragraphs[1].text == "Contents\nFindings"
     assert revised.paragraphs[-2].text == "Example & Co (2025). Fixture <A>"
     links = {x.get(qn("w:anchor")) for x in revised.element.iter(qn("w:hyperlink"))}
     assert links == set(word.inspect(result)["bookmarks"]) and len(links) == 2

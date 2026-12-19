@@ -2,7 +2,7 @@ import { readChatCache, writeChatCache } from './chatCache';
 import type { Message, Session } from './client';
 import { ApiError, request } from './gateway';
 
-type Detail = Pick<Message, 'reasoning' | 'actions' | 'usage' | 'stage'> & { messageId: string };
+type Detail = Pick<Message, 'reasoning' | 'actions' | 'usage' | 'stage' | 'failure'> & { messageId: string };
 export type TranscriptPage = {
   revision: number;
   nextBeforeSessionSequence: number | null;
