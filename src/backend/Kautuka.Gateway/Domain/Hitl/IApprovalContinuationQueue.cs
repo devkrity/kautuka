@@ -33,6 +33,9 @@ internal enum ApprovalContinuationFailureDisposition
 
 internal interface IApprovalContinuationQueue
 {
+    // Only queues with atomic per-session exclusion may opt into concurrent consumers.
+    int ConsumerCount => 1;
+
     ValueTask<ApprovalContinuationEnqueueResult> EnqueueAsync(ApprovalContinuationWork work, CancellationToken cancellationToken);
 
     IAsyncEnumerable<ApprovalContinuationLease> LeaseAllAsync(string leaseOwner, CancellationToken cancellationToken);

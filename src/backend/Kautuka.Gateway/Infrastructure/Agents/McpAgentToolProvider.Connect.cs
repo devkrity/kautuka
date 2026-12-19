@@ -15,6 +15,7 @@ namespace Kautuka.Gateway.Infrastructure.Agents;
 
 internal sealed partial class McpAgentToolProvider
 {
+    private readonly ToolMetadataCache metadata = new();
     private static readonly TimeSpan remoteDiscoveryTimeout = TimeSpan.FromSeconds(10);
 
     private async Task<(string Id, IReadOnlyList<AgentToolSurfaceEntry>? Entries)> ConnectSafeAsync(
@@ -103,26 +104,40 @@ internal sealed partial class McpAgentToolProvider
         if (serverDef.Transport == McpTransport.Http)
         {
             string? endpointHash = null;
+            string user = context.UserId ?? string.Empty;
+            string revision = credentialRevisions.Get(serverDef.Id, user, includeSystem: true);
+            string executionHash = AgentToolingFingerprint.ConnectorExecutionHash(serverDef);
             McpClient client = await CreateHttpClientAsync(
                 serverDef,
                 context.UserId,
                 context,
                 ct,
+                expectedExecutionHash: executionHash,
                 captureEndpoint: endpoint => endpointHash = AgentToolingFingerprint.EndpointHash(endpoint)).ConfigureAwait(false);
             await using (client.ConfigureAwait(false))
             {
-                IList<McpClientTool> listed = await client.ListToolsAsync(cancellationToken: ct).ConfigureAwait(false);
-                return [.. listed.Select(tool =>
+                // Each caller still establishes an authorized connection. Share only
+                // schema data, never the MCP session or a callable tool.
+                var key = new ToolMetadataKey(serverDef.Id, executionHash, endpointHash, context.AgentId, context.UserId, revision);
+                var entries = await metadata.GetAsync(key, async () =>
                 {
-                    AgentToolSurfaceEntry entry = AgentToolSurfaceEntry.Describe(
-                        AgentToolSurfaceSources.Mcp,
-                        serverDef.Id,
-                        tool.Name,
-                        tool.Description ?? string.Empty,
-                        tool.JsonSchema);
-                    entry.EffectiveEndpointHash = endpointHash;
-                    return entry;
-                })];
+                    IList<McpClientTool> listed = await client.ListToolsAsync(cancellationToken: ct).ConfigureAwait(false);
+                    return [.. listed.Select(tool =>
+                    {
+                        AgentToolSurfaceEntry entry = AgentToolSurfaceEntry.Describe(
+                            AgentToolSurfaceSources.Mcp,
+                            serverDef.Id,
+                            tool.Name,
+                            tool.Description ?? string.Empty,
+                            tool.JsonSchema);
+                        entry.EffectiveEndpointHash = endpointHash;
+                        return entry;
+                    })];
+                }, ct).ConfigureAwait(false);
+                if (credentialRevisions.Get(serverDef.Id, user, includeSystem: true) != revision
+                    || !IsConnectorEnabled(serverDef, context.UserId))
+                    throw new HttpRequestException("Connector access changed during discovery.");
+                return entries;
             }
         }
 

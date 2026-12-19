@@ -39,6 +39,8 @@ internal sealed class AgentToolSurfaceEntry
 
     public string? EffectiveEndpointHash { get; set; }
 
+    internal AgentToolSurfaceEntry Copy() => (AgentToolSurfaceEntry)MemberwiseClone();
+
     internal static AgentToolSurfaceEntry From(string source, string sourceId, AIFunction tool)
     {
         ArgumentNullException.ThrowIfNull(tool);

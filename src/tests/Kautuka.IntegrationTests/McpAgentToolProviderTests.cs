@@ -968,6 +968,30 @@ public sealed class McpAgentToolProviderTests
     }
 
     [Fact]
+    public async Task ConcurrentMetadataReadsAreIsolatedAndCredentialChangesMiss()
+    {
+        var cache = new ToolMetadataCache();
+        var key = new ToolMetadataKey("server", "config", "endpoint", "agent", "user", "one");
+        var ready = new TaskCompletionSource<AgentToolSurfaceEntry[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int loads = 0;
+        Task<AgentToolSurfaceEntry[]> Load()
+        {
+            loads++;
+            return ready.Task;
+        }
+        var ct = TestContext.Current.CancellationToken;
+        var first = cache.GetAsync(key, Load, ct);
+        var second = cache.GetAsync(key, Load, ct);
+        ready.SetResult([new AgentToolSurfaceEntry { Name = "clock" }]);
+        (await first)[0].Name = "changed";
+        Assert.Equal("clock", (await second)[0].Name);
+        Assert.Equal(1, loads);
+        await cache.GetAsync(key with { CredentialRevision = "two" }, Load, ct);
+        await cache.GetAsync(key with { UserId = "another" }, Load, ct);
+        Assert.Equal(3, loads);
+    }
+
+    [Fact]
     public async Task CatalogHitSkipsHttpFactoryAndContainerListTools()
     {
         using ToolSurfaceTestStore testStore = ToolSurfaceTestStore.Create();

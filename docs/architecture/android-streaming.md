@@ -94,3 +94,9 @@ The queue sends a coalesced wake-up after the pending row commits and after comp
 A validated agent database uses the pooled journal reader for transcript snapshots. Tool replay verifies continuity against the unique canonical sequence index and loads just the selected run’s tool boundaries. Usage timing comes from matching progress IDs on the same run and the first observed text or reasoning delta. Older completion-only records retain their previous timing fallback.
 
 CredentialsHost reads the vault schema on every health check. A successful integrity scan is shared for 30 seconds per database instance. An I/O failure still fails the request. Corruption outside pages touched by readiness may take until the next scan to detect.
+
+## Tool discovery and approval resumption
+
+Each remote connector discovery opens its own authorized client. Only a successful tool listing can be shared for up to 15 seconds across matching connector configuration, effective endpoint, agent, caller and credential revision. Each consumer gets its own copies. The cache holds at most 64 keys. Empty, oversized and failed lists are not retained. A cache hit still requires fresh initialization. Tool invocation rechecks current permissions, credentials and network access.
+
+Container tools use previously tested local metadata. Each call retains its own MCP protocol session and grant. The durable approval queue permits two consumers and excludes every session with an unexpired lease in the claim transaction. Each consumer owns a distinct lease identity. Other queue implementations default to one consumer.
