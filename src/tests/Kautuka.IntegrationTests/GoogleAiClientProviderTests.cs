@@ -7,6 +7,30 @@ namespace Kautuka.IntegrationTests;
 public sealed class GoogleAiClientProviderTests
 {
     [Fact]
+    public void SwitchKeepsAnswersToolPairsSignaturesAndActiveReasoningWithoutChangingHistory()
+    {
+        var prior = new ChatMessage(ChatRole.Assistant, [new TextReasoningContent("internal"), new TextContent("answer")]);
+        var empty = new ChatMessage(ChatRole.Assistant, [new TextReasoningContent("no answer")]);
+        var call = new FunctionCallContent("c", "write_docx");
+        var signature = new TextReasoningContent("signed") { ProtectedData = "signature" };
+        var tool = new ChatMessage(ChatRole.Tool, [new FunctionResultContent("c", "saved")]);
+        var active = new ChatMessage(ChatRole.Assistant, [new TextReasoningContent("current")]);
+        var prepared = GeminiDeveloperApiChatClient.Prepare([
+            new(ChatRole.User, "first"), prior, empty,
+            new(ChatRole.Assistant, [new TextReasoningContent("prior"), signature, call]),
+            tool, new(ChatRole.User, "next"), active,
+        ]);
+
+        Assert.Equal(6, prepared.Count);
+        Assert.Equal("answer", Assert.IsType<TextContent>(Assert.Single(prepared[1].Contents)).Text);
+        Assert.Same(signature, prepared[2].Contents[0]);
+        Assert.Same(call, prepared[2].Contents[1]);
+        Assert.Same(tool, prepared[3]);
+        Assert.Same(active, prepared[5]);
+        Assert.Equal(2, prior.Contents.Count);
+    }
+
+    [Fact]
     public void TryCreateReturnsNativeGenAiChatClientWithoutBaseUrl()
     {
         var provider = new GoogleAiClientProvider();

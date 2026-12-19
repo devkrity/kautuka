@@ -4,7 +4,9 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
+using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.NetworkAccess.Client;
 
@@ -55,7 +57,9 @@ internal sealed class OllamaAiClientProvider(
         var http = CreateHttpClient(ResolveHttpTimeout(settings), address, bodyCancellation);
         try
         {
-            return new StreamingClient(new OllamaApiClient(http, modelName, ollamaJsonContext), bodyCancellation, http);
+            var native = new OllamaApiClient(http, modelName, ollamaJsonContext);
+            native.IncomingJsonSerializerOptions.TypeInfoResolver = ollamaJsonContext.WithAddedModifier(ObserveChatErrors);
+            return new StreamingClient(native, bodyCancellation, http);
         }
         catch
         {
@@ -63,6 +67,32 @@ internal sealed class OllamaAiClientProvider(
             throw;
         }
 #pragma warning restore CA2000
+    }
+
+    // Ollama can finish a successful HTTP response with an NDJSON error frame.
+    // OllamaSharp 5.5.6 reads chat frames directly, without its generic error check.
+    // Extend just the SDK contract to avoid buffering or double-parsing the stream.
+    private static void ObserveChatErrors(JsonTypeInfo contract)
+    {
+        if (contract.Type != typeof(OllamaSharp.Models.Chat.ChatResponseStream)
+            || contract.Properties.Any(static property => property.Name == "error"))
+            return;
+
+        var error = contract.CreateJsonPropertyInfo(typeof(string), "error");
+        error.Set = static (_, value) =>
+        {
+            if (value is not string message || string.IsNullOrWhiteSpace(message)) return;
+
+            // A provider diagnostic can echo document text or private tool arguments.
+            if (message.Contains("invalid arguments in call to tool", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("failed to parse tool call", StringComparison.OrdinalIgnoreCase))
+                throw new ModelToolCallException("invalid_tool_arguments",
+                    "Ollama could not read the model's tool arguments. That tool call was not executed.");
+
+            throw new ModelToolCallException("provider_stream_error",
+                "Ollama reported an error while generating the response.");
+        };
+        contract.Properties.Add(error);
     }
 
     public IEmbeddingGenerator<string, Embedding<float>>? TryCreateEmbeddingGenerator(

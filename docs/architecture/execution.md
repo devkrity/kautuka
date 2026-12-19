@@ -16,6 +16,10 @@ Auto-Pilot startup preserves a pending pre-run decision when its request, run an
 
 ### Checking a model turn
 
+Run usage sums the provider requests in the run. A tool result triggers another request that can include the same historical context, so cumulative input is not a context-window measurement. Compare each agent turn separately. When sending a conversation to Gemini, keep tool pairs, signatures and the current exchange intact. Omit prior unsigned reasoning from this outbound copy. The saved journal is unchanged.
+
+A provider can return HTTP 200 and then fail within its response stream. Treat an Ollama chat error frame as a failure even after reasoning or other progress has arrived. Report malformed tool arguments separately from connector failures. Never echo raw provider diagnostics containing prompts or documents to clients. Never reconstruct a rejected tool call.
+
 Each sampled Gateway run span can include a `model.turn` event per provider request. It records elapsed milliseconds, input and output token counts when reported, whether the provider reported a length limit, and time to the first reasoning, text and tool content when observed. Offsets start after turn-start publication. They can overlap and include client-side stream consumption. They do not measure private reasoning or split provider queue time from network time. No text, tool arguments or file contents are attached to these events.
 
 Narad still records active and terminal progress for each turn. A provider length stop with no usable answer or file produces `model_length_limit` instead of a generic empty response or tool failure. A length stop alone does not establish whether the provider reached the output cap or its context window.

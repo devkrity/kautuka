@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
+using Kautuka.Gateway.Domain.Execution;
 using Kautuka.NetworkAccess.Client;
 
 using Microsoft.AspNetCore.Builder;
@@ -18,6 +19,27 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class OllamaAiClientProviderTests
 {
+    [Theory]
+    [InlineData("invalid arguments in call to tool private-value", "invalid_tool_arguments")]
+    [InlineData("unexpected failure private-value", "provider_stream_error")]
+    public async Task TerminalErrorFrameSurvivesStreamingWithoutLeakingPayload(string diagnostic, string code)
+    {
+        var address = new Uri("http://localhost:11434");
+        var checker = new FixtureChecker(address);
+        var frames = """
+            {"model":"test","message":{"role":"assistant","thinking":"working"},"done":false}
+            """ + "\n" + new JsonObject { ["error"] = diagnostic }.ToJsonString() + "\n";
+        var provider = new OllamaAiClientProvider(defaultBaseUrl: address.AbsoluteUri, checker: checker,
+            transportFactory: _ => new NetworkAccessCheckHandler(checker, new CapturingHandler(frames)));
+        using var client = provider.TryCreate(new JsonObject(), "test", null)!;
+        var error = await Assert.ThrowsAsync<ModelToolCallException>(async () =>
+        {
+            await foreach (var _ in client.GetStreamingResponseAsync("hello", cancellationToken: TestContext.Current.CancellationToken)) { }
+        });
+        Assert.Equal(code, error.Code);
+        Assert.DoesNotContain("private-value", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task StopInterruptsSilentResponseBodyWithoutClosingConcurrentChat()
     {
