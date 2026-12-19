@@ -1,0 +1,66 @@
+# Android streaming acceptance
+
+The goal is a responsive first view of a long conversation, continuous display during a run and correct replay when the phone returns. Narad remains authoritative for run and session events. Browser and Android use SSE for the live feed and HTTP for commands.
+
+## Fast open and recovery
+
+Android requests `GET /api/narad/v1/sessions/{sessionId}/snapshot?agentId=…&limit=40`. The route is an optional Kautuka extension carrying the existing Narad `messages.snapshot` record. The response includes public display details, a revision, a continuation cursor for older messages and the active root. The revision identifies the journal head. The snapshot covers only completed history through the boundary before the oldest open root. Android applies any newer events in sequence and attaches with `hydrate=false` after the last applied event. An unsupported or oversized projection falls back to authority replay. The browser retains its full graph hydrate path.
+
+A transcript page may include up to 100 rows. Gateway bounds work to 20,000 selected events, 8 Mi characters of event JSON and 1 MiB of response JSON. To read earlier turns, send the exclusive `beforeSessionSequence` from the previous page and the matching `revision`. Gateway rejects a changed revision with HTTP 409. Redactions apply to cached rows and live messages. A reducer lifecycle failure discards the invalid view and reconstructs it from authority. A sequence gap reconnects before the out-of-order record can mutate the reducer.
+
+The Android cache holds at most eight encrypted public snapshots, each at most 512 KiB. It uses an Android Keystore key, app-private storage excluded from backups and authenticated scope including the paired installation, account, agent and session. The app requires a fresh authorized `ifRevision` response before displaying a cache hit. This intentionally requires network access. The cache cannot authorize an action or provide offline access.
+
+During live delivery, Gateway sends the first fragment immediately and groups adjacent fragments at 40 ms intervals, flushing at segment boundaries. Android applies every event and limits presentation updates to approximately one per frame. A burst can reveal words over 64 ms. Terminal events and replacements bypass the animation. Completed Markdown paragraphs can be reused during streaming. Links and copy actions become available when a reply finishes.
+
+## Diagnostics
+
+The .NET meter `Kautuka.Narad.Delivery` reports fragment counts, provider gaps, journal append duration, outbox dispatch duration and SSE flush duration. Measurements have no prompt, user, session or event tags. Dispatch includes observer and outbox work. These timings can overlap and should not be added to estimate latency. Only the isolated emulator package logs numeric Narad receipt, reducer and view measurements. Browser mutation and Android draw observations approximate presentation. They do not establish the precise time a pixel becomes visible.
+
+## Reproduce a simultaneous provider comparison
+
+Use the [isolated emulator exercise](../../src/frontend/mobile/README.md#private-emulator-exercise) with a fresh fixture directory on Linux. Never point this harness at an installation. Use an installed Chromium from the web workspace's Playwright dependency and a locally available Ollama model. The comparison uses the production delta writer, Gateway stream delivery, browser transport and Markdown renderer, and Android client. It feeds the model output into the explicit test's in-memory store. It omits agent tools, real channel delivery, the full web application shell and production SQLite write contention.
+
+Before starting the explicit Gateway fixture, in the same Linux shell prepare a second disposable TLS identity and an input pipe.
+
+```sh
+export KAUTUKA_COMPARE_STREAM=1
+# Optional additional 7,440 authority records
+export KAUTUKA_LONG_HISTORY=1
+d="$KAUTUKA_EMULATOR_FIXTURE"
+umask 077
+mkfifo "$d/provider"
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -x509 -days 1 -nodes -keyout "$d/key" -out "$d/cert" -subj /CN=browser-test
+cat "$d/key" "$d/cert" > "$d/browser.pem"
+openssl x509 -in "$d/cert" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d : > "$d/fingerprint"
+```
+
+Launch the emulator's `dev.devkrity.kautuka.fixture/dev.devkrity.kautuka.ProbeActivity`, complete the fixture confirmation and open Thread. Wait for the fixture's `ready` file. From the web workspace run `node scripts/stream-comparison/compare.mjs /tmp/kautuka-emulator.XXXXXXXX` with the actual fixture path. On Windows set `KAUTUKA_TEST_DISTRO` if the Linux distribution is not Ubuntu-26.04. Wait for browser event 7 or 7447 and confirm that Android attached after that boundary in the fixture log.
+
+```sh
+touch "$d/start"
+curl -fsSN -H 'Content-Type: application/json' --data-binary '{"model":"phi4-mini:latest","prompt":"Write one single paragraph of 250 words explaining how orbits work for a young science reader. Start with the exact word Orbit. Use plain English. No headings or formatting.","stream":true,"options":{"temperature":0,"num_predict":380}}' http://127.0.0.1:11434/api/generate > "$d/provider"
+```
+
+On WSL with Ollama on the host use the Windows curl executable with the same options. Compare the `timings` sequence numbers against Chromium and `adb -e logcat -s NaradProbe:I`. Use differences within each device clock. Do not subtract wall clocks across the emulator, Linux and Windows. Check the actual screen when a model changes format. After completion create `compared`, then follow the revoke, finish and cleanup steps in the emulator exercise.
+
+## Evidence from the local preview
+
+The 2026-12-19 comparison used Ollama phi4-mini, Chromium, an API 35 x86-64 Android emulator, isolated Tailscale control and DERP, Envoy, RemoteHost and a private Gateway socket. The browser harness used a separate fixture TLS identity. Both observers received each response from a single model invocation. The mobile branch previously used 80 ms grouping. The Windows development preview previously wrote each fragment directly, so the 80 ms setting cannot explain earlier observations on that installation.
+
+| Scenario | Authority events observed on each client | Chromium text updates | Android text updates | Largest observed Android text gap |
+| --- | ---: | ---: | ---: | ---: |
+| Short history | 61 | 57 | 54 | 114 ms |
+| Long history after repeated opens | 52 | 42 | 20 | 1,050 ms |
+| Long history, separate repeat | 57 | 53 | 53 | 84 ms |
+
+All three comparisons ended with the same 1,755-character visible length on both clients. That is a length check, not a byte equality assertion. The short run had median and p95 Android receive-to-reducer times of 1 and 3 ms. The first text draw followed local receipt by 19 ms on Android and 46 ms on Chromium. In the slow long-history run, Android continued receiving events while reduction fell behind for up to about a second. A second long run did not reproduce the stall. Other tests were running concurrently. No causal attribution to load has been established.
+
+With the seven seed events plus 7,440 synthetic events, the first Android snapshot was 44,533 bytes. A fresh check of the cached revision returned 57 bytes. Three warm opens took 232, 287 and 274 ms from starting the ADB tap command to Gateway observing the stream request. No authority history pages were fetched. This is a different measurement from the original 6.44 seconds between the first history request and the stream request on the sequential 15-page fixture. In a separate SQLite-backed TestServer benchmark, 7,440 events produced a 43,790-byte snapshot. The first HTTP request including startup took 674 ms, an unchanged check 56 ms and a non-hydrating attach to the first capability frame 92 ms.
+
+During a separate background test Android suspended delivery after sequence 7476. The model completed while the app was away. Android resumed from 7476 and applied every sequence from 7448 through 7504 once, including the terminal event. Both clients reached a displayed length of 1,755. Revoking the disposable phone and opening the conversation again showed Access unavailable.
+
+The first probe counted only selectable TextViews and missed intermediate updates that were visible in screenshots. The final emulator fixture uses a native view marker for streaming prefix length. Exclude earlier incomplete probe counts from comparisons.
+
+### Remaining acceptance checks
+
+Measure p95 receive-to-visible latency on physical hardware, including sustained long replies, mobile network changes and recovery after process death. The warm-open target below 200 ms remains unverified. Investigate occasional JavaScript scheduling stalls after repeated navigation. No changes to the public transport or browser graph hydration are required for the Android projection.

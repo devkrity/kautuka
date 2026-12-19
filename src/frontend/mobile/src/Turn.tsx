@@ -3,7 +3,8 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { AgentAvatar } from './ChatRow';
 import type { AgentIdentity, Message } from './client';
 import { Icon, useDesign, themed } from './design';
-import { Copy, RichText } from './RichText';
+import { Copy, RichText, StreamingRichText } from './RichText';
+import { useStreamText } from './streamText';
 
 function stamp(time?: string) {
   if (!time) return '';
@@ -65,6 +66,10 @@ function Activity({ item }: { item: Message }) {
   );
 }
 
+function LiveReasoning({ text }: { text: string }) {
+  return <>{useStreamText(text)}</>;
+}
+
 function Reasoning({ text, live }: { text: string; live: boolean }) {
   const { s, c } = useDesign();
   const ui = useStyles();
@@ -83,7 +88,7 @@ function Reasoning({ text, live }: { text: string; live: boolean }) {
         <Icon name={open ? 'down' : 'next'} color={c.muted} size={16} />
       </Pressable>
       <Text style={s.small} selectable={open} numberOfLines={open ? undefined : 2}>
-        {text}
+        {live ? <LiveReasoning text={text} /> : text}
       </Text>
     </View>
   );
@@ -107,6 +112,7 @@ export const Turn = React.memo(
     const { s } = useDesign();
     const ui = useStyles();
     const mine = item.role === 'user';
+    const streaming = item.role === 'assistant' && !!item.pending;
     const message = (
       <View style={[ui.bubble, mine && ui.mine]}>
         {!mine && (
@@ -126,9 +132,14 @@ export const Turn = React.memo(
         ) : (
           <>
             {item.role === 'assistant' && !!item.reasoning && (
-              <Reasoning text={item.reasoning} live={!!item.reasoningLive} />
+              <Reasoning key={'reasoning:' + item.id} text={item.reasoning} live={!!item.reasoningLive} />
             )}
-            {!!item.text && <RichText text={item.text} />}
+            {!!item.text &&
+              (streaming ? (
+                <StreamingRichText key={item.id} text={item.text} />
+              ) : (
+                <RichText text={item.text} />
+              ))}
           </>
         )}
       </View>
@@ -138,9 +149,9 @@ export const Turn = React.memo(
         {mine && message}
         <Activity item={item} />
         {!mine && (!!item.text || !!item.reasoning) && message}
-        {((!mine && !!item.text) || item.usage) && (
+        {((!mine && !streaming && !!item.text) || item.usage) && (
           <View style={ui.line}>
-            {!mine && !!item.text && <Copy text={item.text} label="Copy response" />}
+            {!mine && !streaming && !!item.text && <Copy text={item.text} label="Copy response" />}
             {item.usage && <Usage usage={item.usage} />}
           </View>
         )}

@@ -107,6 +107,7 @@ export type Snapshot = {
   sessions: Session[];
   activeSessionId?: string;
   messages: Message[];
+  hasOlder?: boolean;
   outgoing?: Message[];
   queue?: Queue;
   queueError?: boolean;
@@ -126,6 +127,7 @@ export interface MobileClient {
   confirm(): Promise<void>;
   disconnect(): Promise<void>;
   open(session: Session): Promise<void>;
+  loadOlder?(): Promise<void>;
   create(agentId: string): Promise<void>;
   send(text: string): Promise<void>;
   decide(decision: Decision, actionId: string, reason?: string): Promise<void>;

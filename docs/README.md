@@ -5,6 +5,7 @@ This directory explains the system that the current code implements. Code, schem
 ## Start here
 
 - [Mobile sessions](architecture/mobile-sessions.md) — the Narad session directory, replay and channel delivery.
+- [Android streaming](architecture/android-streaming.md) — transcript snapshots, protected caching and same-run browser comparisons.
 
 - [Android remote access readiness](plans/mobile-remote-readiness.md) — engineering and live acceptance checks.
 - [Android remote access preview](operations/android-remote-access.md) — private networking, pairing and recovery.

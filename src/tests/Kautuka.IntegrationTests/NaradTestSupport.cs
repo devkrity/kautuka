@@ -348,6 +348,21 @@ internal static class NaradTestSupport
 
         public string GetStorageLocatorKey(string agentId) => agentId;
 
+        // The disposable two-client test seeds a completed run. Exercise the
+        // actual snapshot endpoint without claiming that this fake is SQLite.
+        public NaradTranscriptWindow ReadNaradTranscriptWindow(string storageLocatorKey, string sessionId,
+            int limit, long? before, long? ifRevision)
+        {
+            lock (gate)
+            {
+                var records = events.Where(item => item.SessionId == sessionId).ToArray();
+                long revision = records.LastOrDefault()?.SessionSequence ?? 0;
+                if (records.Length > 0 && records[^1].EventType != NaradEventTypes.RunFinished)
+                    throw new NotSupportedException();
+                return new(revision, revision, null, records);
+            }
+        }
+
         public long ReadNaradSessionProjectionRevision(string storageLocatorKey, string sessionId)
         {
             long revision;

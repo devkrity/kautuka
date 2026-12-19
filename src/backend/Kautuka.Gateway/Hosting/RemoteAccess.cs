@@ -111,6 +111,7 @@ internal static class RemoteAccess
             or "/api/auth/me" or "/api/remote/devices"
             or "/api/narad/v1/capabilities" or "/api/narad/v1/sessions"
             or "/api/narad/v1/sessions/{sessionId}" or "/api/narad/v1/sessions/{sessionId}/events"
+            or "/api/narad/v1/sessions/{sessionId}/snapshot"
             or "/api/narad/v1/sessions/{sessionId}/stream" or "/api/narad/v1/sessions/{sessionId}/watch"
             or "/api/narad/v1/workspace/watch" or "/api/approvals/pending" or "/api/approvals/history"
             or "/api/approvals/{requestId}" or "/api/approvals/session/{sessionId}"

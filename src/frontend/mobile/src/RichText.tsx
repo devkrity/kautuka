@@ -2,6 +2,7 @@ import React, { memo } from 'react';
 import { Alert, Linking, NativeModules, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { marked, type Token } from 'marked';
 import { Icon, useDesign, themed } from './design';
+import { useStreamText } from './streamText';
 
 export function Copy({ text, label }: { text: string; label: string }) {
   const { c } = useDesign();
@@ -27,7 +28,46 @@ export function Copy({ text, label }: { text: string; label: string }) {
   );
 }
 
-export const RichText = memo(function FormattedMessage({ text }: { text: string }) {
+// Marked can change an earlier token when a later line closes a fence, list
+// or reference. Commit only independent paragraphs during a live reply.
+// An ambiguous block and everything after it stay literal until completion.
+export const StreamingRichText = memo(function PartialMessage({ text }: { text: string }) {
+  const shown = useStreamText(text);
+  const md = useStyles();
+  const { s } = useDesign();
+  const end = shown.lastIndexOf('\n\n');
+  const prefix = end < 0 ? '' : shown.slice(0, end + 2);
+  const { blocks, offset } = React.useMemo(() => {
+    const completed: React.ReactNode[] = [];
+    let start = 0;
+    while (start < prefix.length) {
+      const boundary = prefix.indexOf('\n\n', start);
+      if (boundary < 0) break;
+      const paragraph = prefix.slice(start, boundary);
+      if (/^(?:[ \t]|[-+>~]|\*\s|\d+[.)]\s)|[`[<|\r]/m.test(paragraph)) break;
+      if (paragraph.trim()) completed.push(<RichText key={start} text={paragraph} inert />);
+      start = boundary + 2;
+    }
+    return { blocks: completed, offset: start };
+  }, [prefix]);
+  return (
+    <View
+      style={md.body}
+      testID={NativeModules.Kautuka?.streamDiagnostics ? 'stream-prefix-' + shown.length : undefined}
+    >
+      {blocks}
+      {offset < shown.length && <Text style={s.body}>{shown.slice(offset)}</Text>}
+    </View>
+  );
+});
+
+export const RichText = memo(function FormattedMessage({
+  text,
+  inert = false,
+}: {
+  text: string;
+  inert?: boolean;
+}) {
   const md = useStyles();
   const { s } = useDesign();
   function inline(tokens: Token[]): React.ReactNode {
@@ -61,7 +101,7 @@ export const RichText = memo(function FormattedMessage({ text }: { text: string 
             </Text>
           );
         case 'link':
-          if (/^https?:\/\/[^\s]+$/i.test(t.href))
+          if (!inert && /^https?:\/\/[^\s]+$/i.test(t.href))
             return (
               <Text
                 key={i}
@@ -97,7 +137,7 @@ export const RichText = memo(function FormattedMessage({ text }: { text: string 
         case 'code':
           return (
             <View key={i} style={md.box}>
-              <Copy label="Copy code" text={t.text} />
+              {!inert && <Copy label="Copy code" text={t.text} />}
               <ScrollView horizontal>
                 <Text selectable style={[s.body, md.mono]}>
                   {t.text}

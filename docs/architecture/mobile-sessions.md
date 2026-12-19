@@ -1,6 +1,6 @@
 # Mobile sessions and Gateway authority
 
-Narad owns the portable conversation contract. Gateway owns session storage, authorization, execution, approvals and the runtime journal. Android and the browser consume the same session directory. A phone has no additional local conversation database.
+Narad owns the portable conversation contract. Gateway owns session storage, authorization, execution, approvals and the runtime journal. Android and the browser consume the same session directory. Android can reuse a small encrypted public transcript cache after Gateway reauthorizes the session and confirms the revision.
 
 ## Session directory
 
@@ -42,3 +42,7 @@ Keep the Android preview usable against the local installation as changes land. 
 | Android distribution | Locally signed preview and separate emulator fixture. | Test upgrades on physical hardware. Choose notification behaviour after measuring battery and delay. Incorporate consolidated user feedback before redesign. Release signing and publication are separate actions. |
 
 For local updates, build the candidate beside the running preview. Run the integration suites, check active sessions and retain a rollback build. After startup check WebHost, private socket admission, relay health and existing device registrations. Report server checks and physical phone observations separately.
+
+## Android streaming
+
+The [streaming acceptance report](android-streaming.md) describes revision-checked transcripts, the protected Android cache, recovery and same-run browser and emulator measurements.

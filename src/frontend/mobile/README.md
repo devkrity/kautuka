@@ -57,6 +57,10 @@ In More → Agents, open the agent that will do the work. Under Main, turn on Ex
 
 The Android settings editor uses the existing Gateway settings API. It reads both agentToolIds and approvalRequiredAgentToolIds, rechecks the caller and target before a grant, and preserves unrelated permissions. In the offline fixture check My Assistant → Connectors → Roller in both themes, inspect the confirmation when changing Ask first to Trusted, and check the delegation restriction in Roller’s own settings.
 
+## Preview 0.0.21
+
+Open a long chat twice and try **Load older messages** at the top. Check that the reply grows live and completes after a background transition. The [streaming report](../../../docs/architecture/android-streaming.md) describes the same-run browser and Android fixture and remaining performance checks.
+
 ## Offline visual review
 
 Use a disposable x86_64 Android emulator and the dependencies above. This package has a separate app ID, synthetic accounts and an in-memory client. Its manifest removes internet access and the pairing handler. Only its own activity and choice dialog allow screenshots. Never enter private data or distribute this APK.

@@ -81,6 +81,10 @@ internal interface IAgentDefinitionStore
 
     long ReadNaradSessionProjectionRevision(string storageLocatorKey, string sessionId);
 
+    NaradTranscriptWindow ReadNaradTranscriptWindow(string storageLocatorKey, string sessionId,
+        int limit, long? before, long? ifRevision)
+        => throw new NotSupportedException("Use authority history for this store.");
+
     bool IsNaradRootRunAdmissionClosed(string storageLocatorKey, string rootRunId);
 
     IReadOnlyList<string> ListNaradRootRunIdsForSession(string storageLocatorKey, string sessionId);

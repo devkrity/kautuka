@@ -64,7 +64,7 @@ public sealed partial class WorkflowEndpointTests
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         using var accepted = await mobile.PostAsJsonAsync(path, new { input = new { }, expectedRevision = 1, files = Array.Empty<string>() }, ct);
         Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
-        using var runs = JsonDocument.Parse(await mobile.GetStringAsync("/api/workflows/instances?limit=50", ct));
+        using var runs = JsonDocument.Parse(await mobile.GetStringAsync(new Uri("/api/workflows/instances?limit=50", UriKind.Relative), ct));
         var run = Assert.Single(runs.RootElement.EnumerateArray());
         Assert.Equal(id, run.GetProperty("workflowId").GetString());
         Assert.True(run.TryGetProperty("status", out _));
@@ -154,7 +154,7 @@ public sealed partial class WorkflowEndpointTests
         missingRevision["schedulePromptContext"] = "Browser instructions";
         using var browser = await fixture.SendJsonAsync(HttpMethod.Post, ScheduleRoute, missingRevision, token);
         Assert.False(browser.RootElement.GetProperty("requiresPreRunApproval").GetBoolean());
-        using var plans = JsonDocument.Parse(await mobile.GetStringAsync(ScheduleRoute, ct));
+        using var plans = JsonDocument.Parse(await mobile.GetStringAsync(new Uri(ScheduleRoute, UriKind.Relative), ct));
         var plan = Assert.Single(plans.RootElement.EnumerateArray());
         Assert.Equal(id, plan.GetProperty("targetId").GetString());
         Assert.False(plan.TryGetProperty("schedulePromptContext", out _));

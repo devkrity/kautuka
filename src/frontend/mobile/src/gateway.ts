@@ -3,11 +3,25 @@ import { NativeModules } from 'react-native';
 import type { Decision, Session } from './client';
 
 export type Wire = {
+  streamDiagnostics?: boolean;
+  streamTiming(sequence: number, timestamp: number): void;
   background(enabled: boolean): void;
   privacySettings(): Promise<{ alerts: boolean; connectionAlerts?: boolean }>;
   notifyEvent(kind: string): void;
   request(method: string, path: string, body: string): Promise<{ status: number; body: string }>;
   restore(): Promise<boolean>;
+  readChatCache(
+    owner: string,
+    agent: string,
+    session: string,
+  ): Promise<{ revision: string; payload: string } | null>;
+  writeChatCache(
+    owner: string,
+    agent: string,
+    session: string,
+    revision: string,
+    payload: string,
+  ): Promise<void>;
   rememberAsk(pairing: string | null, agent: string, session: string): void;
   pendingCode(): Promise<string | null>;
   pair(link: string): Promise<string>;

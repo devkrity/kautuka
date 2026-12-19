@@ -16,6 +16,7 @@ internal static class NaradEndpointMappings
     public static WebApplication MapNaradEndpoints(this WebApplication app)
     {
         NaradSessionMappings.MapDirectory(app);
+        app.MapGet("/api/narad/v1/sessions/{sessionId}/snapshot", NaradTranscriptEndpoint.Read);
         app.MapGet("/api/narad/v1/capabilities", (
             string? sessionId,
             string? agentId,
@@ -51,9 +52,7 @@ internal static class NaradEndpointMappings
 
             string storageLocatorKey = definitionStore.GetStorageLocatorKey(agent.Id);
             long currentSessionSequence = definitionStore.ReadNaradSessionProjectionRevision(storageLocatorKey, sessionId);
-            IReadOnlyList<string> rootRunIds = definitionStore.ListNaradRootRunIdsForSession(storageLocatorKey, sessionId);
-            string? activeRootRunId = rootRunIds.LastOrDefault(rootRunId =>
-                !definitionStore.IsNaradRootRunAdmissionClosed(storageLocatorKey, rootRunId));
+            string? activeRootRunId = definitionStore.ListActiveNaradRoots(storageLocatorKey, [sessionId]).GetValueOrDefault(sessionId);
 
             return Results.Json(
                 NaradProfileDiscovery.BuildCapabilities(currentSessionSequence, activeRootRunId),

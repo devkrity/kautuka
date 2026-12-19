@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, useColorScheme, DeviceEventEmitter, NativeModules, StyleSheet } from 'react-native';
+import { Alert, FlatList, useColorScheme, DeviceEventEmitter, NativeModules, StyleSheet } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { MobileClient, Snapshot } from './client';
@@ -49,6 +49,7 @@ const client: MobileClient = {
     return () => {};
   },
   refresh: jest.fn(),
+  loadOlder: jest.fn(),
   pair: jest.fn(),
   confirm: jest.fn(),
   disconnect: jest.fn(),
@@ -304,6 +305,45 @@ it('accepts a scan and never logs a scanner exception in the screen', async () =
   expect(visibleText()).not.toContain('secret-key');
   await tap('Scan QR code');
   expect(client.pair).toHaveBeenCalledWith('qr-code');
+});
+
+it('pages older messages at the inverted list footer without scrolling away from the current turn', async () => {
+  const latest = { id: 'latest', role: 'assistant' as const, text: 'Recent reply' };
+  const older = { id: 'older', role: 'user' as const, text: 'Earlier question' };
+  show({ status: 'online', sessions: [session], messages: [latest] });
+  await tap('Chats');
+  await tap('Planner chats');
+  await tap('Open Trip');
+  expect(visibleText()).not.toContain('Load older messages');
+  show({ hasOlder: true });
+  const list = tree.root.findByType(FlatList);
+  expect(list.props.inverted).toBe(true);
+  expect(list.props.ListFooterComponent).toBeTruthy();
+  expect(list.props.maintainVisibleContentPosition.minIndexForVisible).toBe(0);
+  const scroll = jest.spyOn(list.instance, 'scrollToOffset');
+  const savedPress = field('Load older messages').onPress;
+  show({ status: 'offline' });
+  expect(field('Load older messages').disabled).toBe(true);
+  await act(async () => savedPress());
+  expect(client.loadOlder).not.toHaveBeenCalled();
+  show({ status: 'online' });
+  let finish!: () => void;
+  jest.mocked(client.loadOlder!).mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = () => {
+          update({ messages: [older, latest], hasOlder: false });
+          resolve();
+        };
+      }),
+  );
+  await tap('Load older messages');
+  expect(field('Loading older messages…').disabled).toBe(true);
+  await act(async () => finish());
+  expect(client.loadOlder).toHaveBeenCalledTimes(1);
+  expect(list.props.data).toEqual([latest, older]);
+  expect(visibleText()).not.toContain('Load older messages');
+  expect(scroll).not.toHaveBeenCalled();
 });
 
 it('opens the selected conversation, discloses mirroring, sends and disables stale writes', async () => {

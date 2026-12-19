@@ -22,6 +22,8 @@ import java.security.spec.ECGenParameterSpec
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import mobiletransport.*
 import org.json.JSONObject
 
@@ -31,23 +33,85 @@ class KautukaPackage : ReactPackage {
 }
 
 private const val alias = "kautuka-phone-v1"
+private const val cacheAlias = "kautuka-public-chat-v1"
 private const val maxBody = 32 * 1024 * 1024
 private const val picker = 4128
 private data class FileRequest(val promise: Promise, val path: String, val upload: Boolean, val node: Transport?)
 
 private class KautukaModule(private val app: ReactApplicationContext) : ReactContextBaseJavaModule(app) {
+    override fun getConstants(): MutableMap<String, Any> =
+        mutableMapOf("streamDiagnostics" to (BuildConfig.BUILD_TYPE == "emulatorTest"))
+
+    @ReactMethod fun streamTiming(sequence: Double, timestamp: Double) {
+        if (BuildConfig.BUILD_TYPE == "emulatorTest")
+            android.util.Log.i("NaradProbe", "apply ${sequence.toLong()} ${timestamp.toLong()}")
+    }
+
     override fun getName() = "Kautuka"
     private val executor = Executors.newFixedThreadPool(8)
     private val state = app.getSharedPreferences("installation", 0)
     private val vault get() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     private val watches = ConcurrentHashMap<String, Request>()
     @Volatile private var client: Transport? = null
+    @Volatile private var chatCache: ChatCache? = null
+    private val chatDirectory get() = File(app.noBackupFilesDir, "public-chat-v1")
     private var pending: FileRequest? = null
 
     private fun async(promise: Promise, operation: () -> Any?) {
         executor.execute {
             try { promise.resolve(operation()) }
             catch (_: Exception) { promise.reject("KAUTUKA", "Unable to complete this operation.") }
+        }
+    }
+
+    private fun chatKey(create: Boolean): SecretKey? {
+        val existing = vault.getKey(cacheAlias, null) as? SecretKey
+        if (existing != null || !create) return existing
+        val parameters = KeyGenParameterSpec.Builder(cacheAlias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setRandomizedEncryptionRequired(true)
+            .build()
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(parameters)
+            generateKey()
+        }
+    }
+
+    // Invoked with the installation lock held. Invalidate queued reads and writes
+    // before deleting the key, even when device storage is temporarily unavailable.
+    private fun clearChatCache() {
+        chatCache = null
+        runCatching { vault.deleteEntry(cacheAlias) }
+        runCatching { chatDirectory.listFiles()?.forEach { it.delete() } }
+    }
+
+    @ReactMethod fun readChatCache(owner: String, agent: String, session: String, promise: Promise) {
+        val access = chatCache
+        async(promise) {
+            synchronized(state) {
+                if (access == null || access !== chatCache || access.owner != owner || client == null)
+                    return@synchronized null
+                val entry = access.read(agent, session) ?: return@synchronized null
+                Arguments.createMap().apply {
+                    putString("revision", entry.revision)
+                    putString("payload", entry.payload)
+                }
+            }
+        }
+    }
+
+    @ReactMethod fun writeChatCache(owner: String, agent: String, session: String,
+                                    revision: String, payload: String, promise: Promise) {
+        val access = chatCache
+        async(promise) {
+            synchronized(state) {
+                if (access != null && access === chatCache && access.owner == owner && client != null)
+                    access.write(agent, session, revision, payload)
+                null
+            }
         }
     }
 
@@ -254,6 +318,7 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
     @ReactMethod fun pair(link: String, promise: Promise) = async(promise) {
         synchronized(state) {
             require(client == null && !state.contains("id"))
+            clearChatCache()
             val invitation = InvitationReview.consume(link)
             val id = invitation.id
             val peer = invitation.peer
@@ -303,6 +368,7 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
     @ReactMethod fun disconnect(promise: Promise) = async(promise) {
         alerts(false)
         synchronized(state) {
+            clearChatCache()
             val id = state.getString("id", null)
             watches.values.forEach { it.cancel() }
             client?.close()
@@ -335,9 +401,19 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
     }
 
     @ReactMethod fun request(method: String, path: String, body: String, promise: Promise) = async(promise) {
-        val (status, response) = perform(checkNotNull(client), method, path, body.toByteArray())
-        if (path == "/api/auth/me" && status == 200 && state.contains("pendingCode")) {
-            state.edit().remove("pendingCode").remove("claimExpires").apply()
+        val node = checkNotNull(client)
+        val (status, response) = perform(node, method, path, body.toByteArray())
+        if (status == 401 || (method == "GET" && path == "/api/auth/me")) synchronized(state) {
+            check(client === node)
+            val owner = if (status == 200)
+                (JSONObject(String(response, Charsets.UTF_8)).opt("id") as? String)?.takeIf { it.isNotBlank() }
+                else null
+            if (owner == null || (chatCache != null && chatCache?.owner != owner)) clearChatCache()
+            if (owner != null) {
+                if (state.contains("pendingCode")) state.edit().remove("pendingCode").remove("claimExpires").apply()
+                if (chatCache == null) chatCache = ChatCache(chatDirectory,
+                    checkNotNull(state.getString("certificate", null)), checkNotNull(state.getString("id", null)), owner, ::chatKey)
+            }
         }
         Arguments.createMap().apply {
             putInt("status", status)
@@ -373,6 +449,11 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
                         if (text.isEmpty() && event.isNotEmpty()) {
                             val payload = Arguments.createMap()
                             payload.putString("streamId", streamId)
+                            if (BuildConfig.BUILD_TYPE == "emulatorTest") {
+                                val sequence = runCatching { JSONObject(event.toString()).optLong("sessionSequence") }.getOrNull()
+                                if (sequence != null && sequence > 0)
+                                    android.util.Log.i("NaradProbe", "recv $sequence ${System.currentTimeMillis()}")
+                            }
                             payload.putString("data", event.toString().trimEnd('\n'))
                             app.emitDeviceEvent("KautukaEvent", payload)
                             event.clear()
@@ -470,10 +551,14 @@ private class KautukaModule(private val app: ReactApplicationContext) : ReactCon
     init { app.addActivityEventListener(listener) }
 
     override fun invalidate() {
+        synchronized(state) {
+            chatCache = null
+            client?.close()
+            client = null
+        }
         app.removeActivityEventListener(listener)
         watches.values.forEach { it.cancel() }
         executor.shutdownNow()
-        client?.close()
         super.invalidate()
     }
 }

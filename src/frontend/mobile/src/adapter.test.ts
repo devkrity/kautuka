@@ -963,3 +963,117 @@ it('uses the browser API key header without a bearer prefix', async () => {
   expect(draft.candidate.httpHeaders).toEqual([{ name: 'x-api-key', credentialKey: 'token' }]);
   expect(draft.entries).toEqual({ token: 'demo' });
 });
+
+const transcript = '/api/narad/v1/sessions/session-1/snapshot?agentId=helper&limit=40';
+function page22(n: number, older: number | null = null) {
+  return {
+    revision: 7440,
+    nextBeforeSessionSequence: older,
+    details: [{ messageId: 'row-' + n, reasoning: 'Public rationale', usage: { totalTokens: 14 } }],
+    snapshot: {
+      sessionId: record.id,
+      type: 'messages.snapshot',
+      protocolVersion: 'narad/v1',
+      snapshotId: 'snapshot-' + n,
+      timestamp: record.createdAt,
+      coversThroughSessionSequence: 7440,
+      messages: [
+        {
+          messageId: 'row-' + n,
+          role: 'assistant',
+          sessionSequence: n,
+          content: 'Answer ' + n,
+          completed: true,
+          rootRunId: 'run-' + n,
+          timestamp: record.createdAt,
+        },
+      ],
+    },
+  };
+}
+
+it('opens a bounded transcript, loads older messages on demand and continues at the snapshot boundary', async () => {
+  overrides[transcript] = response(page22(7100, 7100));
+  overrides[transcript + '&beforeSessionSequence=7100&revision=7440'] = response(page22(120));
+  await client.refresh();
+  await client.open(client.getSnapshot().sessions[0]!);
+  expect(client.getSnapshot().messages[0]).toMatchObject({
+    text: 'Answer 7100',
+    reasoning: 'Public rationale',
+    usage: { totalTokens: 14 },
+  });
+  expect(client.getSnapshot().hasOlder).toBe(true);
+  expect(wire.request.mock.calls.some(([, path]) => path.includes('/events?'))).toBe(false);
+  const stream = wire.watch.mock.calls.find(([path]) => path.includes('/stream?'))!;
+  expect(stream[0]).toContain('afterSessionSequence=7440');
+  await client.loadOlder!();
+  expect(client.getSnapshot().hasOlder).toBe(false);
+  DeviceEventEmitter.emit('KautukaEvent', { streamId: stream[1], data: JSON.stringify(authority(7441)) });
+  expect(client.getSnapshot().messages.map((m) => m.text)).toEqual([
+    'Answer 120',
+    'Answer 7100',
+    'Message 7441',
+  ]);
+});
+
+it('uses only a freshly authorized exact cache match and refuses stale content', async () => {
+  wire.readChatCache = jest
+    .fn()
+    .mockResolvedValue({ revision: '7440', payload: JSON.stringify(page22(7100)) });
+  overrides[transcript + '&ifRevision=7440'] = response({ revision: 7440, unchanged: true });
+  await client.refresh();
+  const session = client.getSnapshot().sessions[0]!;
+  await client.open(session);
+  expect(client.getSnapshot().messages[0]?.text).toBe('Answer 7100');
+  overrides[transcript + '&ifRevision=7440'] = response({ revision: 7441, unchanged: true });
+  await client.open(session);
+  expect(client.getSnapshot().messages[0]?.text).toBe('Message 1');
+  overrides[transcript + '&ifRevision=7440'] = response({}, 401);
+  await expect(client.open(session)).rejects.toThrow();
+  expect(client.getSnapshot().messages).toEqual([]);
+  wire.readChatCache.mockReset();
+});
+
+it('recovers an out-of-order frame without poisoning the reducer or applying the same event twice', async () => {
+  jest.useFakeTimers();
+  try {
+    await client.refresh();
+    await client.open(client.getSnapshot().sessions[0]!);
+    const streams = () => wire.watch.mock.calls.filter(([path]) => path.includes('/stream?'));
+    const sendFrame = (n: number) =>
+      DeviceEventEmitter.emit('KautukaEvent', {
+        streamId: streams().at(-1)![1],
+        data: JSON.stringify(authority(n)),
+      });
+    sendFrame(3);
+    await jest.advanceTimersByTimeAsync(200);
+    expect(streams().at(-1)![0]).toContain('afterSessionSequence=1');
+    for (const n of [2, 3, 3]) sendFrame(n);
+    expect(client.getSnapshot().messages.map((m) => m.text)).toEqual(['Message 1', 'Message 2', 'Message 3']);
+  } finally {
+    unsubscribe();
+    jest.useRealTimers();
+  }
+});
+
+it('rebuilds on a redaction outside the hydrated window instead of keeping a stale page', async () => {
+  overrides[transcript] = response(page22(7100, 7100));
+  overrides[transcript + '&beforeSessionSequence=7100&revision=7440'] = response(page22(120));
+  await client.refresh();
+  await client.open(client.getSnapshot().sessions[0]!);
+  await client.loadOlder!();
+  expect(client.getSnapshot().messages[0]?.text).toBe('Answer 120');
+  const stream = wire.watch.mock.calls.find(([path]) => path.includes('/stream?'))!;
+  DeviceEventEmitter.emit('KautukaEvent', {
+    streamId: stream[1],
+    data: JSON.stringify({
+      ...authority(7441),
+      type: 'message.redacted',
+      messageId: 'row-120',
+      displayReplacement: 'Removed',
+    }),
+  });
+  expect(client.getSnapshot().messages.some((row) => row.text === 'Answer 120')).toBe(false);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(client.getSnapshot().messages[0]?.text).toBe('Message 1');
+});

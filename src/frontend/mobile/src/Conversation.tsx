@@ -31,6 +31,7 @@ export function Conversation({
   const list = useRef<FlatList<Message>>(null);
 
   const [sending, setSending] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
 
   const [showJump, setShowJump] = useState(false);
 
@@ -48,6 +49,21 @@ export function Conversation({
   ].reverse();
   const online = snapshot.status === 'online';
   const destinations = session.destinations?.join(', ');
+  const canPage = snapshot.hasOlder && !!client.loadOlder;
+
+  function loadOlder() {
+    if (!online || busy || loadingOlder) return;
+    run(async () => {
+      const current = client.getSnapshot();
+      if (current.activeSessionId !== session.id || current.status !== 'online' || !current.hasOlder) return;
+      setLoadingOlder(true);
+      try {
+        await client.loadOlder?.();
+      } finally {
+        setLoadingOlder(false);
+      }
+    });
+  }
 
   function send() {
     const text = draft.trim();
@@ -120,16 +136,31 @@ export function Conversation({
           contentContainerStyle={[s.section, !snapshot.messages.length && chat.start]}
           data={data}
           keyExtractor={(item) => item.id}
+          maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 12 }}
           scrollEventThrottle={32}
           onScroll={({ nativeEvent }) => setShowJump(nativeEvent.contentOffset.y > 12)}
+          ListFooterComponent={
+            canPage ? (
+              <View style={chat.older}>
+                <Button
+                  tone="secondary"
+                  label={loadingOlder ? 'Loading older messages…' : 'Load older messages'}
+                  disabled={!online || busy || loadingOlder}
+                  onPress={loadOlder}
+                />
+              </View>
+            ) : undefined
+          }
           ListEmptyComponent={
-            <View style={chat.welcome}>
-              <AgentAvatar agent={agent} />
-              <Text style={s.heading}>{session.agentName}</Text>
-              <Text style={s.small}>
-                {online ? 'Send a message to get started.' : 'Waiting for a connection.'}
-              </Text>
-            </View>
+            canPage ? undefined : (
+              <View style={chat.welcome}>
+                <AgentAvatar agent={agent} />
+                <Text style={s.heading}>{session.agentName}</Text>
+                <Text style={s.small}>
+                  {online ? 'Send a message to get started.' : 'Waiting for a connection.'}
+                </Text>
+              </View>
+            )
           }
           renderItem={({ item }) => <Turn agent={agent} item={item} name={session.agentName} />}
         />
@@ -269,6 +300,7 @@ const useStyles = themed((c) =>
   StyleSheet.create({
     start: { flexGrow: 1, justifyContent: 'center' },
     welcome: { alignItems: 'center', gap: 8 },
+    older: { alignItems: 'center', paddingVertical: 6 },
     jump: { position: 'absolute', bottom: 8, alignSelf: 'center' },
     queue: { backgroundColor: c.wash, paddingHorizontal: 10, paddingVertical: 4 },
     waiting: { maxHeight: 108 },

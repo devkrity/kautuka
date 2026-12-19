@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 
 using Kautuka.Gateway.Domain.Auth;
+using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Stores;
 
 using Microsoft.AspNetCore.Authentication;
@@ -98,6 +99,30 @@ public sealed partial class RemoteAdmissionTests
             web.MapGet("/api/settings/provider-types", () => Results.Ok(new { providerTypes = Array.Empty<string>() }));
         });
         var store = app.Services.GetRequiredService<RemoteDeviceStore>();
+        int boundary = 7;
+        if (!physical && Environment.GetEnvironmentVariable("KAUTUKA_COMPARE_STREAM") == "1"
+            && Environment.GetEnvironmentVariable("KAUTUKA_LONG_HISTORY") == "1")
+        {
+            var seed = app.Services.GetRequiredService<NaradTestSupport.NaradTestAgentStore>();
+            for (int turn = 0; turn < 16; turn++)
+            {
+                string rootId = $"history-{turn}";
+                int ordinal = 0;
+                void Add(string kind, JsonObject payload)
+                {
+                    boundary++;
+                    seed.Append(NaradTestSupport.AuthorityEvent($"history-event-{boundary}", kind,
+                        "session-1", boundary, rootId, rootId, ++ordinal, payload));
+                }
+                Add(NaradEventTypes.RunStarted, new() { ["trigger"] = "user" });
+                Add(NaradEventTypes.MessageUserRecorded, new() { ["messageId"] = $"q-{turn}", ["content"] = "Question", ["messageScope"] = "run" });
+                Add(NaradEventTypes.MessageTextStarted, new() { ["messageId"] = rootId, ["role"] = "assistant", ["messageScope"] = "run" });
+                for (int i = 0; i < 460; i++)
+                    Add(NaradEventTypes.MessageTextDelta, new() { ["messageId"] = rootId, ["delta"] = "data " });
+                Add(NaradEventTypes.MessageTextCompleted, new() { ["messageId"] = rootId });
+                Add(NaradEventTypes.RunFinished, new());
+            }
+        }
         var invitation = store.Invite("user-1", "user-1", physical)!;
         string id = invitation["id"]!.GetValue<string>();
         invitation["peer"] = peer;
@@ -119,6 +144,53 @@ public sealed partial class RemoteAdmissionTests
         string code = await ReadAsync("confirm");
         Assert.True(store.Approve(id, "user-1", code));
         await File.WriteAllTextAsync(Path.Combine(root, "approved"), "ok", ct);
+        if (!physical && Environment.GetEnvironmentVariable("KAUTUKA_COMPARE_STREAM") == "1")
+        {
+            // A separate disposable TLS identity for the browser test relay.
+            var browser = store.Invite("user-1", "user-1", false)!;
+            string browserId = browser["id"]!.GetValue<string>();
+            string fingerprint = await ReadAsync("fingerprint");
+            string compare = store.Claim(browserId, browser["secret"]!.GetValue<string>(), fingerprint, "Browser fixture")!;
+            Assert.True(store.Approve(browserId, "user-1", compare));
+            await File.WriteAllTextAsync(Path.Combine(root, "ready"), "ok", ct);
+            await ReadAsync("start");
+            var history = app.Services.GetRequiredService<NaradTestSupport.NaradTestAgentStore>();
+            var hub = app.Services.GetRequiredService<IRuntimeEventStreamHub>();
+            int sequence = 0;
+            void Publish(string type, JsonObject body)
+            {
+                int index = ++sequence;
+                var item = NaradTestSupport.AuthorityEvent($"compare-{index}", type, "session-1", index + boundary, "compare", "compare", index, body);
+                history.Append(item);
+                hub.Publish(item);
+                File.AppendAllText(Path.Combine(root, "timings"), $"{index + boundary} {DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}\n");
+            }
+            Publish(NaradEventTypes.RunStarted, new() { ["trigger"] = "user" });
+            Publish(NaradEventTypes.MessageTextStarted, new() { ["messageId"] = "reply-2", ["role"] = "assistant", ["messageScope"] = "run" });
+            var answer = new StringBuilder();
+            await using (var writer = new AgentStreamDeltaWriter(delta =>
+            {
+                answer.Append(delta.Delta);
+                Publish(NaradEventTypes.MessageTextDelta, new() { ["messageId"] = "reply-2", ["delta"] = delta.Delta });
+                return ValueTask.FromResult<NaradPersistedEvent?>(null);
+            }, ct))
+            {
+                // Feed Ollama's NDJSON stream through a pipe inside the private fixture.
+                using var input = new StreamReader(Path.Combine(root, "provider"));
+                while (await input.ReadLineAsync(ct) is { } line)
+                {
+                    var frame = JsonNode.Parse(line)!;
+                    if (frame["response"]?.GetValue<string>() is { Length: > 0 } text)
+                        await writer.WriteAsync(text, false);
+                    if (frame["done"]?.GetValue<bool>() == true) break;
+                }
+            }
+            Assert.NotEmpty(answer.ToString());
+            Publish(NaradEventTypes.MessageTextCompleted, new() { ["messageId"] = "reply-2", ["text"] = answer.ToString() });
+            Publish(NaradEventTypes.RunFinished, new());
+            await ReadAsync("compared");
+            Assert.True(store.Remove(browserId, "user-1", false));
+        }
         await ReadAsync("revoke");
         Assert.True(store.Remove(id, "user-1", false));
         await File.WriteAllTextAsync(Path.Combine(root, "revoked"), "ok", ct);

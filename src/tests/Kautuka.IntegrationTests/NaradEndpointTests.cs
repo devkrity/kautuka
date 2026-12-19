@@ -153,6 +153,28 @@ public sealed class NaradEndpointTests
     }
 
     [Fact]
+    public async Task AuthorityOnlyAttachSkipsCoveredEventsAndDoesNotRequirePriorGraphState()
+    {
+        NaradPersistedEvent[] seed =
+        [
+            // This prefix cannot be folded, and an up-to-date client never requests it.
+            AuthorityEvent("old", NaradEventTypes.RunStarted, "session-1", 1, "root", "root", 1) with { EventJson = "{" },
+            AuthorityEvent("next", NaradEventTypes.RunFinished, "session-1", 2, "root", "root", 2),
+        ];
+        await using var app = await BuildAppAsync(seed);
+        using var client = app.GetTestClient();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        using var response = await client.GetAsync(
+            new Uri("/api/narad/v1/sessions/session-1/stream?agentId=agent-1&hydrate=false&afterSessionSequence=1", UriKind.Relative),
+            HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        response.EnsureSuccessStatusCode();
+        var frames = await ReadSseFramesAsync(await response.Content.ReadAsStreamAsync(timeout.Token), 2, timeout.Token);
+        Assert.Equal("next", frames[1].Id);
+        Assert.DoesNotContain(frames, frame => frame.Id == "old");
+    }
+
+    [Fact]
     public async Task SessionStreamIncludesRevisionOnlyWhenRequested()
     {
         NaradPersistedEvent[] seed =

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Collections.Concurrent;
 using System.Text.Json;
 
@@ -93,10 +94,14 @@ internal sealed class RuntimeEventPublisher : IRuntimeEventPublisher, IRuntimeEv
         ThrowIfQuiesced(sourceStorageLocatorKey);
         ThrowIfQuiesced(rootStorageLocatorKey);
 
+        long start = Stopwatch.GetTimestamp();
         NaradPersistedEvent persistedEvent = modelTurnStart
             ? agentDefinitionStore.AppendNaradModelTurnStart(rootStorageLocatorKey, sourceStorageLocatorKey, draft)
             : agentDefinitionStore.AppendNaradAuthorityEvent(rootStorageLocatorKey, sourceStorageLocatorKey, draft);
+        long appended = Stopwatch.GetTimestamp();
+        NaradDeliveryMetrics.JournalAppend.Record(Stopwatch.GetElapsedTime(start, appended).TotalMilliseconds);
         await DispatchOutboxAsync(rootStorageLocatorKey, cancellationToken).ConfigureAwait(false);
+        NaradDeliveryMetrics.OutboxDispatch.Record(Stopwatch.GetElapsedTime(appended).TotalMilliseconds);
 
         if (requireDelivery && !agentDefinitionStore.IsNaradEventDelivered(
             rootStorageLocatorKey, persistedEvent.EventId,

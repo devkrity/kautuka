@@ -232,7 +232,16 @@ export function mobileClient(): MobileClient {
   function publish(stream: Journal) {
     const sessions = reconcileRuns(state.sessions, stream);
     const messages = stream.messages();
-    emit({ sessions, messages, outgoing: outgoing(stream.session.id, messages) });
+    emit({ sessions, messages, hasOlder: stream.hasOlder, outgoing: outgoing(stream.session.id, messages) });
+  }
+  function rebuild(stream: Journal) {
+    if (stream !== journal) return;
+    stream.stop();
+    journal = undefined;
+    emit({ messages: [], outgoing: [], hasOlder: false });
+    void open(stream.session, true).catch(() => {
+      // open reports the failure. Do not reattach the invalid reducer.
+    });
   }
   function follow(stream: Journal) {
     if ((!foreground && !monitoring) || stream !== journal) return;
@@ -243,6 +252,7 @@ export function mobileClient(): MobileClient {
       },
       () => {
         if (stream !== journal) return;
+        if (stream.requiresRebuild) return rebuild(stream);
         queueChanged(stream);
         schedule(250);
       },
@@ -256,6 +266,7 @@ export function mobileClient(): MobileClient {
     } catch (error) {
       if (stream !== journal) return;
       if (error instanceof ApiError && error.status === 401) return unavailable(error);
+      if (stream.requiresRebuild) return rebuild(stream);
       // Let the persistent endpoint backfill from the last applied event.
       stream.stop();
       follow(stream);
@@ -426,7 +437,7 @@ export function mobileClient(): MobileClient {
     if (!session || session.id !== journal?.session.id) throw new Error('No session');
     return session;
   }
-  async function open(session: Session) {
+  async function open(session: Session, replay = false): Promise<void> {
     online();
     const generation = ++epoch;
     journal?.stop();
@@ -440,7 +451,8 @@ export function mobileClient(): MobileClient {
         .catch(() => {});
     });
     try {
-      await next.catchUp();
+      if (replay) await next.catchUp();
+      else await next.initialize(account!.id);
       if (generation !== epoch) return;
       journal = next;
       const messages = next.messages();
@@ -448,6 +460,7 @@ export function mobileClient(): MobileClient {
       emit({
         sessions: reconcileRuns(sessions, next),
         activeSessionId: session.id,
+        hasOlder: next.hasOlder,
         messages,
         outgoing: outgoing(session.id, messages),
         queue: undefined,
@@ -464,8 +477,12 @@ export function mobileClient(): MobileClient {
         .catch(() => {
           if (next === journal) emit({ notice: 'Refresh to reload files.' });
         });
-    } catch {
-      if (generation === epoch) {
+    } catch (error) {
+      if (!replay && generation === epoch && next.requiresRebuild) return open(session, true);
+      if (generation === epoch && error instanceof ApiError && error.status === 401) {
+        unavailable(error);
+      } else if (generation === epoch) {
+        if (journal) follow(journal);
         emit({ notice: 'Could not load this chat. Refresh to check whether it is available.' });
         schedule();
       }
@@ -602,6 +619,19 @@ export function mobileClient(): MobileClient {
       reset('unpaired');
     },
     open,
+    async loadOlder() {
+      const stream = journal;
+      if (!stream?.hasOlder) return;
+      try {
+        await stream.loadOlder();
+        if (stream === journal) publish(stream);
+      } catch (error) {
+        if (stream !== journal) return;
+        if (error instanceof ApiError && error.status === 401) return unavailable(error);
+        if (error instanceof ApiError && error.status === 409) await repair(stream);
+        throw new Error('Could not load older messages. Try again.');
+      }
+    },
     async create(agentId) {
       online();
       const id = await requestId('create', agentId);

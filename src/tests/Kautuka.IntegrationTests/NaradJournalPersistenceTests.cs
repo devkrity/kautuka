@@ -11,7 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Kautuka.IntegrationTests;
 
 [Collection(ProcessEnvironmentTestGroup.Name)]
-public sealed class NaradJournalPersistenceTests
+public sealed partial class NaradJournalPersistenceTests
 {
     [Fact]
     public async Task ModelTurnOrdinalsFollowJournalOrderAcrossStoresAndRestart()
@@ -1086,6 +1086,8 @@ public sealed class NaradJournalPersistenceTests
                 AppContext.BaseDirectory,
                 "..", "..", "..", "..", "..",
                 "backend", "Kautuka.Gateway", "NativeAssets", "sqlite-vec", ridFolder, vecFileName));
+            if (!File.Exists(sqliteVecPath))
+                sqliteVecPath = Path.Combine(AppContext.BaseDirectory, "sqlite-vec", ridFolder, vecFileName);
             if (!File.Exists(sqliteVecPath))
             {
                 sqliteVecPath = Path.GetFullPath(Path.Combine(

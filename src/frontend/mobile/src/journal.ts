@@ -1,3 +1,4 @@
+import { olderTranscript, recentTranscript, type TranscriptPage } from './transcript';
 import { DeviceEventEmitter } from 'react-native';
 import {
   createNaradReducer,
@@ -78,7 +79,49 @@ export class Journal {
   private stopStream?: () => void;
   private reconnect?: ReturnType<typeof setTimeout>;
   private retries = 0;
-  private paint?: number;
+  private paint?: ReturnType<typeof setTimeout>;
+  private paintedAt = -Infinity;
+  private before?: number;
+  private invalid = false;
+  get requiresRebuild() {
+    return this.invalid;
+  }
+  private older: Message[] = [];
+  private readonly details = new Map<string, TranscriptPage['details'][number]>();
+  private get transcriptPath() {
+    return this.base + '/snapshot?' + this.agent + '&limit=40';
+  }
+  get hasOlder() {
+    return this.before !== undefined;
+  }
+  private hydrate(page: TranscriptPage) {
+    const result = this.reducer.apply(page.snapshot);
+    if (result.error || result.gap || result.resyncRequired) throw new Error('Invalid transcript');
+    this.cursor = page.snapshot.coversThroughSessionSequence;
+    this.before = page.nextBeforeSessionSequence ?? undefined;
+    for (const detail of page.details) this.details.set(detail.messageId, detail);
+  }
+  async initialize(owner: string) {
+    const page = await recentTranscript(owner, this.session, this.transcriptPath);
+    if (page) {
+      this.hydrate(page);
+      if (page.revision === this.cursor) return;
+    }
+    await this.catchUp();
+  }
+  async loadOlder() {
+    const before = this.before;
+    if (before === undefined) return;
+    const revision = this.cursor;
+    const page = await olderTranscript(this.session, this.transcriptPath, before, revision);
+    if (this.before !== before) return;
+    if (this.cursor !== revision) throw new Error('History changed');
+    const previous = new Journal(this.session);
+    previous.hydrate(page);
+    const known = new Set(this.messages().map((row) => row.id));
+    this.older = [...previous.messages().filter((row) => !known.has(row.id)), ...this.older];
+    this.before = previous.before;
+  }
   private cursor = 0;
   get streaming() {
     return !!this.stopStream || this.reconnect !== undefined;
@@ -98,8 +141,16 @@ export class Journal {
     // Live delivery can overtake an in-flight recovery page.
     const sequence = (event as { sessionSequence?: number }).sessionSequence;
     if (sequence !== undefined && sequence <= before) return;
+    // A reducer gap marks its state as requiring resync. Reject out-of-order
+    // delivery before mutation so reconnect can safely replay from the cursor.
+    if (sequence !== undefined && sequence !== before + 1) throw new Error('Missing event');
+    // Lifecycle violations (e.g. a redaction for a message outside the
+    // hydrated window) can leave the SDK in resync-required state. Never
+    // reconnect that reducer or continue displaying a possibly stale page.
+    this.invalid = true;
     const result = this.reducer.apply(event);
     if (result.gap || result.resyncRequired || result.error) throw new Error('Session requires recovery');
+    this.invalid = false;
     const frame = event as {
       sessionSequence: number;
       type: string;
@@ -109,7 +160,23 @@ export class Journal {
     };
     if (!(frame.sessionSequence > before)) return;
     this.cursor = frame.sessionSequence;
+    if (native.streamDiagnostics) native.streamTiming(this.cursor, Date.now());
     const { type, runId, rootRunId, messageId } = frame;
+    if (messageId && type === 'message.redacted') {
+      this.details.delete(messageId);
+      const row = this.older.find((item) => item.id === messageId);
+      if (row)
+        this.older = this.older.map((item) =>
+          item !== row
+            ? item
+            : {
+                id: row.id,
+                time: row.time,
+                role: row.role,
+                text: (event as { displayReplacement?: string }).displayReplacement ?? 'Message hidden',
+              },
+        );
+    }
     if (messageId && (rootRunId || runId)) this.owners.set(messageId, rootRunId || runId!);
     if (messageId && type === 'message.text.completed') this.completed.add(messageId);
     if (runId && ['run.finished', 'run.error', 'run.cancelled'].includes(type)) {
@@ -144,6 +211,7 @@ export class Journal {
           }
         : {}),
       pending:
+        !message.redacted &&
         message.streaming &&
         !this.completed.has(message.messageId) &&
         !this.ended.has(message.rootRunId ?? this.owners.get(message.messageId) ?? ''),
@@ -201,7 +269,16 @@ export class Journal {
           ? 'Stopped'
           : undefined;
     }
-    return rows;
+    for (const row of rows) {
+      const detail = this.details.get(row.id);
+      if (detail) {
+        row.reasoning = detail.reasoning;
+        row.actions = detail.actions;
+        row.usage = detail.usage;
+        row.stage = detail.stage;
+      }
+    }
+    return [...this.older, ...rows];
   }
 
   private replay?: Promise<void>;
@@ -227,8 +304,9 @@ export class Journal {
   follow(publish: () => void, recover: () => void) {
     if (this.streaming) return;
     const paintNow = () => {
-      if (this.paint !== undefined) cancelAnimationFrame(this.paint);
+      if (this.paint !== undefined) clearTimeout(this.paint);
       this.paint = undefined;
+      this.paintedAt = Date.now();
       publish();
     };
     const path =
@@ -254,16 +332,21 @@ export class Journal {
           // Lifecycle and redaction records must take effect immediately.
           const type = (event as { type: string }).type;
           if (type === 'message.text.delta' || type === 'reasoning.delta') {
-            if (this.paint === undefined)
-              this.paint = requestAnimationFrame(() => {
-                this.paint = undefined;
-                publish();
-              });
+            // Deliver sparse fragments immediately, even if Choreographer has
+            // stopped ticking while an idle chat waits for the provider.
+            const remaining = 16 - Math.max(0, Date.now() - this.paintedAt);
+            if (remaining <= 0) paintNow();
+            else if (this.paint === undefined) this.paint = setTimeout(paintNow, remaining);
           } else paintNow();
         }
       },
       () => {
         this.stopStream = undefined;
+        if (this.invalid) {
+          this.stop();
+          recover();
+          return;
+        }
         if (this.paint !== undefined) paintNow();
         // The stream endpoint backfills after the last applied sequence. No
         // dependency on a successful directory, file or settings request.
@@ -279,7 +362,7 @@ export class Journal {
   stop() {
     clearTimeout(this.reconnect);
     this.reconnect = undefined;
-    if (this.paint !== undefined) cancelAnimationFrame(this.paint);
+    if (this.paint !== undefined) clearTimeout(this.paint);
     this.paint = undefined;
     this.stopStream?.();
     this.stopStream = undefined;
