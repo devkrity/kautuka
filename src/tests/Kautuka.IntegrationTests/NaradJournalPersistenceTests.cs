@@ -112,6 +112,32 @@ public sealed partial class NaradJournalPersistenceTests
     }
 
     [Fact]
+    public void WarmJournalAndOutboxOperationsDoNotRewriteVectorValidationMetadata()
+    {
+        using var temp = NaradJournalTestDatabase.Create();
+        var store = CreateStore(temp);
+        const string key = "agent-1";
+        store.AppendNaradAuthorityEvent(key, key, Draft("evt-1", "session-1"));
+        temp.ExecuteAgentStoreSql(key, "UPDATE runtime_memory_vector_metadata SET validated_at = 'baseline'");
+
+        store.AppendNaradAuthorityEvent(key, key, Draft("evt-2", "session-1"));
+        Assert.Equal(2, store.ListPendingNaradEventOutbox(key, 10).Count);
+        Assert.Equal(2, store.ListNaradSessionHistory(key, "session-1").Count);
+        var claimed = store.ClaimNaradEventOutbox(key, "publisher", TimeSpan.FromSeconds(30), 10);
+        Assert.NotEmpty(claimed);
+        foreach (var entry in claimed)
+        {
+            store.MarkNaradEventPublished(key, entry.Event.EventId, "publisher");
+            Assert.True(store.IsNaradEventDelivered(key, entry.Event.EventId, includeParentProjection: false));
+        }
+
+        using var connection = temp.OpenAgentStore(key);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT validated_at FROM runtime_memory_vector_metadata";
+        Assert.Equal("baseline", command.ExecuteScalar());
+    }
+
+    [Fact]
     public void OutboxDiscoverySkipsExcludedStorageLocatorKeys()
     {
         using NaradJournalTestDatabase temp = NaradJournalTestDatabase.Create();

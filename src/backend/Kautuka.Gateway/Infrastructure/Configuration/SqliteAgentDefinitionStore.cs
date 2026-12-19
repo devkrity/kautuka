@@ -250,7 +250,7 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
         // A topology read visits every agent. Activate the schema on first access only.
         // Always read the current revision from SQLite, never cache grants or definitions.
         using var connection = SqliteAgentStoreSchema.IsValidated(databasePath)
-            ? OpenDefinitionReader(databasePath)
+            ? OpenPooledConnection(databasePath, SqliteOpenMode.ReadOnly)
             : OpenConnection(storageLocatorKey);
 
         long? currentVersion = GetCurrentVersion(connection);
@@ -393,7 +393,10 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
 
         try
         {
-            using var reader = CreateDefinitionReader(GetDatabasePath(storageLocatorKey));
+            string path = GetDatabasePath(storageLocatorKey);
+            using var reader = CreatePooledConnection(path, SqliteOpenMode.ReadOnly);
+            using var writer = CreatePooledConnection(path, SqliteOpenMode.ReadWrite);
+            SqliteConnection.ClearPool(writer);
             SqliteConnection.ClearPool(reader);
             Directory.Delete(directoryPath, recursive: true);
             SqliteAgentStoreSchema.Forget(GetDatabasePath(storageLocatorKey));
@@ -409,20 +412,35 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
         }
     }
 
-    private static SqliteConnection CreateDefinitionReader(string path)
+    private static SqliteConnection CreatePooledConnection(string path, SqliteOpenMode mode)
         => new(new SqliteConnectionStringBuilder
         {
             DataSource = path,
-            Mode = SqliteOpenMode.ReadOnly,
+            Mode = mode,
             Pooling = true,
         }.ToString());
 
-    private static SqliteConnection OpenDefinitionReader(string path)
+    // Journal, outbox and history statements never use vector functions. Keep schema
+    // activation on the original path and never pool a connection that loaded extensions.
+    private SqliteConnection OpenNaradConnection(string storageLocatorKey, bool write = false)
     {
-        SqliteConnection connection = CreateDefinitionReader(path);
+        string path = GetDatabasePath(storageLocatorKey);
+        return SqliteAgentStoreSchema.IsValidated(path)
+            ? OpenPooledConnection(path, write ? SqliteOpenMode.ReadWrite : SqliteOpenMode.ReadOnly)
+            : OpenConnection(storageLocatorKey);
+    }
+
+    private static SqliteConnection OpenPooledConnection(string path, SqliteOpenMode mode)
+    {
+        SqliteConnection connection = CreatePooledConnection(path, mode);
         try
         {
             connection.Open();
+            if (mode == SqliteOpenMode.ReadWrite)
+            {
+                ApplyConnectionPragmas(connection);
+            }
+
             return connection;
         }
         catch
