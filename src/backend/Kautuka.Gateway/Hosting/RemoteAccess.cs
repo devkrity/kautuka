@@ -137,7 +137,7 @@ internal static class RemoteAccess
             or "/api/narad/v1/agents/{agentId}/sessions/{sessionId}/commands/stop-active-root"
             or "/api/network-access/requests/{id}/decision" or "/api/sessions/{sessionId}/assets"
             or "/api/settings/providers/test" or "/api/settings/providers/save"
-            or "/api/settings/models/save" or "/api/settings/models/{modelId}/probe"
+            or "/api/settings/models/reasoning" or "/api/settings/models/save" or "/api/settings/models/{modelId}/probe"
             or "/api/credentials/connector-drafts" or "/api/connectors/drafts/{draftId}/test"
             or "/api/connectors/drafts/{draftId}/save",
         "PUT" => template is "/api/memories/agents/{agentId}/preferences"

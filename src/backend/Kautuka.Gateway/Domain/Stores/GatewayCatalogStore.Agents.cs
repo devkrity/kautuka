@@ -42,6 +42,12 @@ internal sealed partial class GatewayCatalogStore
         GatewayAgentToolExposurePayload toolExposurePayload = GatewayAgentSettingsMapper.NormalizeToolExposure(request.ToolExposure, existingAgent?.ToolExposure);
         GatewayAgentRuntimePayload runtimePayload = GatewayAgentSettingsMapper.NormalizeRuntime(request.Runtime, existingAgent?.Runtime);
 
+        if (runtimePayload.Reasoning is { } level &&
+            (!state.Models.TryGetValue(modelId, out var selectedModel)
+             || !state.Providers.TryGetValue(selectedModel.ProviderId, out var selectedProvider)
+             || !ReasoningControls.Accepts(selectedProvider.Type, selectedModel.ModelName, level)))
+            throw new ArgumentException("Choose a supported reasoning level or inherit the model setting.");
+
         if (toolExposurePayload.ExposedAsTool && approvalConfigPayload.AgentToolIds.Length > 0)
         {
             throw new ArgumentException(exposedAgentToolLeafValidationMessage);

@@ -72,6 +72,7 @@ internal static class GatewayAgentSettingsMapper
             HitlExpiryAction = runtime?.HitlExpiryAction,
             AllowMultipleToolCalls = runtime?.AllowMultipleToolCalls,
             AllowConcurrentInvocation = runtime?.AllowConcurrentInvocation,
+            Reasoning = runtime?.Reasoning,
             MaxParallelTools = runtime?.MaxParallelTools,
         };
 
@@ -155,6 +156,7 @@ internal static class GatewayAgentSettingsMapper
                 HitlExpiryAction = ReadString(existing, "hitlExpiryAction", "hitl_expiry_action"),
                 AllowMultipleToolCalls = ReadNullableBool(existing, "allowMultipleToolCalls", "allow_multiple_tool_calls"),
                 AllowConcurrentInvocation = ReadNullableBool(existing, "allowConcurrentInvocation", "allow_concurrent_invocation"),
+                Reasoning = ReadString(existing, "reasoning"),
                 MaxParallelTools = ReadNullableInt(existing, "maxParallelTools", "max_parallel_tools") is int storedMax
                     ? RuntimeSettingKeys.ClampMaxParallelTools(storedMax)
                     : null,
@@ -170,6 +172,7 @@ internal static class GatewayAgentSettingsMapper
                 : HitlExpiryActions.ToStorage(HitlExpiryActions.Parse(request.HitlExpiryAction)),
             AllowMultipleToolCalls = request.AllowMultipleToolCalls,
             AllowConcurrentInvocation = request.AllowConcurrentInvocation,
+            Reasoning = request.Reasoning,
             MaxParallelTools = request.MaxParallelTools is int maxParallel
                 ? RuntimeSettingKeys.ClampMaxParallelTools(maxParallel)
                 : null,
@@ -249,6 +252,9 @@ internal static class GatewayAgentSettingsMapper
             result["allowConcurrentInvocation"] = allowConcurrent;
         }
 
+        if (payload.Reasoning is { } reasoning)
+            result["reasoning"] = reasoning;
+
         if (payload.MaxParallelTools is int maxParallel)
         {
             result["maxParallelTools"] = RuntimeSettingKeys.ClampMaxParallelTools(maxParallel);
@@ -303,6 +309,7 @@ internal static class GatewayAgentSettingsMapper
             HitlExpiryAction = payload.HitlExpiryAction,
             AllowMultipleToolCalls = payload.AllowMultipleToolCalls,
             AllowConcurrentInvocation = payload.AllowConcurrentInvocation,
+            Reasoning = payload.Reasoning,
             MaxParallelTools = payload.MaxParallelTools is int maxParallel
                 ? RuntimeSettingKeys.ClampMaxParallelTools(maxParallel)
                 : null,

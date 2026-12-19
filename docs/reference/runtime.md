@@ -116,6 +116,12 @@ Runtime platform configuration is stored in SQLite normalized tables. Host boots
 
 Fresh empty stores receive the current embedded baseline. Non-empty stores must match the current schema exactly and fail otherwise. Removed fields/tables are not maintained for backward compatibility unless an explicit future decision says otherwise.
 
+## Reasoning controls
+
+In the browser or Android, edit a model and choose **Reasoning** to set its default. Open an agent's model settings to override it or choose **Inherit from model**. Changing the selected model in the agent editor clears the override. A run keeps its original selection while awaiting approval. These settings control reasoning effort for agent runs. They do not change journal visibility.
+
+Gateway uses the configured Ollama server's `/api/show` metadata when the editor opens. No inference is needed for this lookup. For selected Gemini and OpenAI model IDs the editor uses documented options. If no reliable choices are known, leave the provider default in place. A saved choice can still be cleared when discovery is unavailable.
+
 ## Checking model capabilities
 
 In the browser model editor, **Check Capabilities** tests the provider and model currently shown without saving the draft. It sends synthetic streaming, tool calling and structured response requests to that provider. These requests can incur provider charges. Switching providers refreshes the discovery list. Editing the model name keeps the list available without rediscovering the provider on each change. A late result from an earlier draft is ignored. Saving still checks the selected model and stores its capabilities. The check on the saved model card continues to update that entry directly.

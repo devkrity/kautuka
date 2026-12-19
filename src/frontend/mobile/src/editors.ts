@@ -27,6 +27,31 @@ type Model = {
   providerId: string;
   settings: Record<string, unknown>;
 };
+function modelReasoning(settings?: Record<string, unknown>) {
+  return typeof settings?.reasoning === 'string'
+    ? settings.reasoning
+    : settings?.disableThinking === true
+    ? 'off'
+    : '';
+}
+function reasoningField(models: Model[], value?: string | null): SettingField {
+  return {
+    id: 'reasoning',
+    label: 'Reasoning',
+    value: value ?? '',
+    reasoning: {
+      models: Object.fromEntries(models.map((model) => [model.id, modelReasoning(model.settings)])),
+    },
+  };
+}
+export function reasoningSettings(settings: Record<string, unknown>, level?: string) {
+  if (level === undefined) return settings;
+  const result = { ...settings };
+  delete result.disableThinking;
+  delete result.reasoning;
+  if (level) result.reasoning = level;
+  return result;
+}
 type Connector = {
   id: string;
   name: string;
@@ -347,6 +372,10 @@ function agentChanges(agent: Agent, fields: Record<string, string>): Partial<Age
     };
   }
   const runtime = { ...agent.runtime };
+  if (fields.reasoning !== undefined || (fields.model !== undefined && fields.model !== agent.modelId)) {
+    runtime.reasoning = fields.reasoning || null;
+    changes.runtime = runtime;
+  }
   for (const key of ['maxRunDurationSeconds', 'hitlExpirySeconds', 'maxParallelTools'] as const) {
     const raw = fields[key]?.trim();
     if (raw === undefined || raw === String(runtime[key] ?? '')) continue;
@@ -465,12 +494,14 @@ async function createPersonal(
   model: string,
   prompt: string,
   persona?: Agent['persona'],
+  reasoning?: string
 ) {
   await request(
     '/api/settings/agents/' + enc(id),
     {
       name: name,
       modelId: model,
+      ...(reasoning ? { runtime: { reasoning } } : {}),
       systemPrompt: prompt,
       superExecMode: 'disabled',
       mcpBindings: [],
@@ -518,7 +549,12 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
             choices: models.map((m) => ({ id: m.id, label: modelLabel(m) })),
             value: models[0]?.id,
           },
-          { id: 'prompt', label: 'Instructions', placeholder: 'What should this agent help with?' },
+          reasoningField(models),
+          {
+            id: 'prompt',
+            label: 'Instructions',
+            placeholder: 'What should this agent help with?',
+          },
         ],
         options: [
           {
@@ -535,7 +571,14 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         const latest = await request<{ agents: Agent[] }>('/api/settings/agents');
         if (latest.agents.some((a) => a.id === pendingId))
           throw new InputError('This agent was already created. Refresh the list.');
-        await createPersonal(pendingId, fields.name.trim(), fields.model!, fields.prompt ?? '');
+        await createPersonal(
+          pendingId,
+          fields.name.trim(),
+          fields.model!,
+          fields.prompt ?? '',
+          undefined,
+          fields.reasoning
+        );
         pendingId = undefined;
       },
     });
@@ -644,6 +687,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
               label: modelLabel(model),
             })),
           },
+          reasoningField(models, agent.runtime?.reasoning),
           {
             id: 'prompt',
             label: 'Instructions',
@@ -970,6 +1014,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
             choices: providers.map((p) => ({ id: p.id, label: p.id })),
           },
           { id: 'name', label: 'Exact model ID from provider', required: true },
+          { id: 'reasoning', label: 'Reasoning', reasoning: {} },
         ],
         options: [{ id: 'add', label: 'Add model' }],
       },
@@ -982,7 +1027,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
           id,
           providerId: fields.provider,
           modelName,
-          settings: {},
+          settings: reasoningSettings({}, fields.reasoning),
         });
       },
     });
@@ -1000,6 +1045,12 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
             value: model.modelName,
             required: true,
           },
+          {
+            id: 'reasoning',
+            label: 'Reasoning',
+            value: modelReasoning(model.settings),
+            reasoning: { providerId: model.providerId },
+          },
         ],
         options: [
           {
@@ -1014,7 +1065,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         await request('/api/settings/models/save', {
           id: model.id,
           providerId: model.providerId,
-          settings: model.settings,
+          settings: reasoningSettings(model.settings, fields.reasoning),
           modelName: fields.modelName.trim(),
         });
       },

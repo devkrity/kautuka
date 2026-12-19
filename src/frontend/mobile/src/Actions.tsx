@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, NativeModules, Switch, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { request } from './gateway';
 import { AgentActions } from './AgentActions';
 import { AgentAvatar } from './ChatRow';
 import type { Decision, Setting } from './client';
@@ -267,7 +268,64 @@ export function Preference({
   const [section, setSection] = useState('Main');
   const agent = item.agent;
   const editing = !!agent || expanded;
-  const fields = item.fields ?? [];
+  const baseFields = item.fields ?? [];
+  const reasoning = baseFields.find((f) => f.reasoning)?.reasoning;
+  const modelId = reasoning?.models && (values.model ?? baseFields.find((f) => f.id === 'model')?.value);
+  const providerId = reasoning?.providerId ?? values.provider;
+  const modelName = values.modelName ?? values.name ?? baseFields.find((f) => f.id === 'modelName')?.value;
+  const lookup =
+    editing && reasoning && section === 'Main' && (modelId || (providerId && modelName?.trim()))
+      ? JSON.stringify(modelId ? { modelId } : { providerId, modelName })
+      : '';
+  const [control, setControl] = useState<{
+    key: string;
+    levels: string[];
+    default: string | null;
+  }>();
+  React.useEffect(() => {
+    if (!lookup) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      void request<{ levels: string[]; default: string | null }>(
+        '/api/settings/models/reasoning',
+        JSON.parse(lookup)
+      )
+        .then((data) => {
+          if (active && Array.isArray(data?.levels)) setControl({ ...data, key: lookup });
+        })
+        .catch(() => {
+          if (active) setControl(undefined);
+        });
+    }, 300);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [lookup]);
+  const discovered = control?.key === lookup ? control : undefined;
+  const inherited = (modelId && reasoning?.models?.[modelId]) || discovered?.default;
+  const display = (level: string) => (level === 'xhigh' ? 'Extra high' : level.charAt(0).toUpperCase() + level.slice(1));
+  const fields = baseFields.flatMap((field) => {
+    if (!field.reasoning) return [field];
+    const selected = values.reasoning ?? field.value;
+    if (!discovered?.levels.length && !selected) return [];
+    const fallback =
+      (modelId ? 'Inherit from model' : 'Provider default') +
+      (inherited ? ' (' + display(inherited) + ')' : '');
+    const levels = discovered?.levels ?? [];
+    return [
+      {
+        ...field,
+        choices: [
+          { id: '', label: fallback },
+          ...levels.map((id) => ({ id, label: display(id) })),
+          ...(selected && !levels.includes(selected)
+            ? [{ id: selected, label: display(selected) + ' (saved)' }]
+            : []),
+        ],
+      },
+    ];
+  });
   const [access, setAccess] = useState(false);
   const [panel, setPanel] = useState('');
   const [query, setQuery] = useState('');
@@ -286,6 +344,9 @@ export function Preference({
       setValues((previous) => ({
         ...previous,
         ...(field.id === 'auth' ? { token: '' } : {}),
+        ...(reasoning && (field.id === 'provider' || field.id === 'model') && value !== read(field)
+          ? { reasoning: '' }
+          : {}),
         [field.id]: value,
       }));
     }
@@ -768,6 +829,9 @@ export function Preference({
                   onChangeText={(value) =>
                     setValues((previous) => ({
                       ...previous,
+                      ...(reasoning && !reasoning.models && (field.id === 'name' || field.id === 'modelName')
+                        ? { reasoning: '' }
+                        : {}),
                       [field.id]: value,
                     }))
                   }

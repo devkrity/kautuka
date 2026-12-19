@@ -164,11 +164,13 @@ internal sealed class OllamaAiClientProvider(
             ? f.GetString()
             : null;
 
-        // Ollama doesn't declare thinking capability via API; we detect it from model family name.
-        bool isThinkingModel = IsKnownThinkingFamily(family, modelName);
+        var controls = ReasoningControls.FromOllama(root);
+        bool isThinkingModel = controls.Levels.Length > 0 || IsKnownThinkingFamily(family, modelName);
 
         return (new DeclaredCapabilities
         {
+            ReasoningLevels = controls.Levels,
+            DefaultReasoning = controls.Default,
             ModelFamily = family,
             ModelDigest = digest,
             IsThinkingModel = isThinkingModel ? true : null,

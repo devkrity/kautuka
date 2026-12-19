@@ -99,6 +99,7 @@ export interface AgentRuntimeSettings {
   hitlExpiryAction?: HitlExpiryAction | null;
   allowMultipleToolCalls?: boolean | null;
   allowConcurrentInvocation?: boolean | null;
+  reasoning?: string | null;
   maxParallelTools?: number | null;
 }
 

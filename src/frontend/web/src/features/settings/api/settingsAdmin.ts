@@ -138,6 +138,11 @@ export const settingsAdmin = {
   saveProvider: (body: Record<string, unknown>) => apiClient.post('/settings/providers/save', body),
   deleteProvider: (id: string) => apiClient.delete(`/settings/providers/${id}`),
   // Models
+  reasoning: (body: { modelId?: string; providerId?: string; modelName?: string }) =>
+    apiClient.post<{ levels: string[]; default: string | null }>(
+      '/settings/models/reasoning',
+      body
+    ),
   listModels: () => apiClient.get<ModelsResponse>('/settings/models'),
   discoverModels: (body: Record<string, unknown>) =>
     apiClient.post<DiscoverModelsResponse>('/settings/models/discover', body),

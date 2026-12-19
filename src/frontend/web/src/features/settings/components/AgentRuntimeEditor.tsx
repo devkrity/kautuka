@@ -56,6 +56,7 @@ function withRuntime(
   return {
     ...previous,
     runtime: {
+      reasoning: previous.runtime?.reasoning,
       maxRunDurationSeconds: previous.runtime?.maxRunDurationSeconds ?? null,
       hitlExpirySeconds: previous.runtime?.hitlExpirySeconds ?? null,
       hitlExpiryAction: previous.runtime?.hitlExpiryAction ?? null,

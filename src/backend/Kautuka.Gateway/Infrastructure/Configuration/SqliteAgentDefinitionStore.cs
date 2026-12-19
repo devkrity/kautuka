@@ -1123,6 +1123,9 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
             payload["allowConcurrentInvocation"] = allowConcurrent;
         }
 
+        if (value.Reasoning is { } reasoning)
+            payload["reasoning"] = reasoning;
+
         if (value.MaxParallelTools is int maxParallel)
         {
             payload["maxParallelTools"] = RuntimeSettingKeys.ClampMaxParallelTools(maxParallel);

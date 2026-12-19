@@ -57,6 +57,10 @@ In More → Agents, open the agent that will do the work. Under Main, turn on Ex
 
 The Android settings editor uses the existing Gateway settings API. It reads both agentToolIds and approvalRequiredAgentToolIds, rechecks the caller and target before a grant, and preserves unrelated permissions. In the offline fixture check My Assistant → Connectors → Roller in both themes, inspect the confirmation when changing Ask first to Trusted, and check the delegation restriction in Roller’s own settings.
 
+## Preview 0.0.28
+
+Model settings show supported reasoning options. Agents inherit the model setting unless you choose an override. Selecting a different model clears the override. The matching Gateway must be installed for discovery.
+
 ## Preview 0.0.27
 
 Connector file access follows the Gateway modes. Unknown legacy modes display as no file access. Choosing read access permits reading this person’s files for the agent across conversations. Office delivers edits as separate files.

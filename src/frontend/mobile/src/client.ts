@@ -57,6 +57,7 @@ export type Decision = {
 };
 
 export type SettingField = {
+  reasoning?: { providerId?: string; models?: Record<string, string> };
   agentTool?: AgentIdentity & { id: string; revision: number; description?: string; unavailable: boolean };
   section?: 'Connectors' | 'Main' | 'Persona' | 'Runtime' | 'Skills';
   skill?: { name: string; description: string; available: boolean };

@@ -180,14 +180,9 @@ internal sealed class AgentRuntimeFactory(
                 providerDef.Type,
                 invocation.AllowMultipleToolCalls);
             EffectiveSamplingPolicy samplingPolicy = resumedBehavior?.SamplingPolicy ?? samplingPolicyResolver.Resolve(ReadPersonaTemperature(personaProfile));
-            bool nativeOllama = string.Equals(providerDef.Type, "ollama", StringComparison.OrdinalIgnoreCase);
-            // Keep the original run's choice across approvals, including pre-setting snapshots.
-            if (nativeOllama && resumedBehavior is null && !isContinuationResume
-                && modelDef.Settings.TryGetValue("disableThinking", out object? disableThinking)
-                && disableThinking is true or JsonElement { ValueKind: JsonValueKind.True })
-            {
-                samplingPolicy = samplingPolicy with { DisableThinking = true };
-            }
+            // Approvals resume with the original run's choice, even after an edit.
+            if (resumedBehavior is null && !isContinuationResume)
+                samplingPolicy = ReasoningControls.Resolve(samplingPolicy, providerDef.Type, modelDef, agentDef.Runtime.Reasoning);
 
             AgentToolContext toolContext = WorkspaceTooling.BuildAgentToolContext(
                 workspaceTool, agentDef, agentId, sessionId, userId, stageTransitionId, effectiveSkillManifest: effectiveSkillManifest)
@@ -238,10 +233,8 @@ internal sealed class AgentRuntimeFactory(
                 Instructions = baseInstructions,
                 Temperature = samplingPolicy.Temperature,
                 TopP = samplingPolicy.TopP,
-                Reasoning = nativeOllama && samplingPolicy.DisableThinking
-                    ? new ReasoningOptions { Effort = ReasoningEffort.None }
-                    : null,
             };
+            ReasoningControls.Apply(chatOptions, providerDef.Type, samplingPolicy);
             if (tools.Count > 0)
             {
                 chatOptions.Tools = [.. tools];

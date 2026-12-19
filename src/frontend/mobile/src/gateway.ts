@@ -84,6 +84,7 @@ export type Agent = {
   skillAttachments?: { skillId: string; mode: string | number; context?: string }[];
   session?: { maxHistoryRuns?: number; summariesEnabled?: boolean; memoryFactExtractionEnabled?: boolean };
   runtime?: {
+    reasoning?: string | null;
     maxRunDurationSeconds?: number | null;
     hitlExpirySeconds?: number | null;
     allowMultipleToolCalls?: boolean | null;

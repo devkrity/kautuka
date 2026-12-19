@@ -49,6 +49,7 @@ const parsePercentage = (value: string): number | null => {
 };
 
 export interface ModelFormState {
+  reasoning?: string;
   id: string;
   providerId: string;
   modelName: string;
@@ -210,6 +211,12 @@ export function useModelsTab() {
       id: model.id,
       providerId: model.providerId,
       modelName: model.modelName,
+      reasoning:
+        typeof model.settings?.reasoning === 'string'
+          ? model.settings.reasoning
+          : model.settings?.disableThinking === true
+            ? 'off'
+            : '',
       custom_output_text: readCustomOutputText(model.settings?.custom_output_text),
       contextWindowTokens: readNumericSetting(model.settings?.contextWindowTokens),
       autoCompactThresholdPercent: readNumericSetting(model.settings?.autoCompactThresholdPercent),
@@ -236,7 +243,18 @@ export function useModelsTab() {
     setSaving(true);
     setResult(null);
     try {
-      const settings: Record<string, unknown> = {};
+      const settings: Record<string, unknown> = {
+        ...models.find((m) => m.id === editingId)?.settings,
+      };
+      for (const key of [
+        'disableThinking',
+        'reasoning',
+        'contextWindowTokens',
+        'autoCompactThresholdPercent',
+        'custom_output_text',
+      ])
+        delete settings[key];
+      if (form.reasoning) settings.reasoning = form.reasoning;
       const providerType = providers.find((provider) => provider.id === form.providerId)?.type;
       if (providerType === PROVIDER_KIND_TEST && form.custom_output_text.trim()) {
         settings.custom_output_text = form.custom_output_text.trim();

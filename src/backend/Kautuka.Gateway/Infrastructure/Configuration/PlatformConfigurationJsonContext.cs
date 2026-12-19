@@ -44,7 +44,8 @@ internal sealed record AgentRuntimeDocument(
     [property: JsonPropertyName("hitl_expiry_action")] string? HitlExpiryAction,
     [property: JsonPropertyName("allow_multiple_tool_calls")] bool? AllowMultipleToolCalls = null,
     [property: JsonPropertyName("allow_concurrent_invocation")] bool? AllowConcurrentInvocation = null,
-    [property: JsonPropertyName("max_parallel_tools")] int? MaxParallelTools = null);
+    [property: JsonPropertyName("max_parallel_tools")] int? MaxParallelTools = null,
+    [property: JsonPropertyName("reasoning")] string? Reasoning = null);
 
 internal sealed record AgentSandboxDocument(
     [property: JsonPropertyName("enabled")] bool Enabled,

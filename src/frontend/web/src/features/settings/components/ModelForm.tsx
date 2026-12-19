@@ -1,3 +1,4 @@
+import { ReasoningSelect } from './ReasoningSelect';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -173,7 +174,7 @@ export const ModelForm: React.FC<{
                 value={form.providerId}
                 onChange={(e) => {
                   onSetCapabilities(null);
-                  onChange({ ...form, providerId: e.target.value });
+                  onChange({ ...form, reasoning: undefined, providerId: e.target.value });
                 }}
               >
                 <option value="">Select provider...</option>
@@ -198,10 +199,18 @@ export const ModelForm: React.FC<{
           variant={variant}
           onModelNameChange={(value) => {
             onSetCapabilities(null);
-            onChange({ ...form, modelName: value });
+            onChange({ ...form, reasoning: undefined, modelName: value });
           }}
           onRefresh={() => onDiscover(form.providerId, form.modelName)}
         />
+        {variant === 'settings' && (
+          <ReasoningSelect
+            providerId={form.providerId}
+            modelName={form.modelName}
+            value={form.reasoning}
+            onChange={(reasoning) => onChange({ ...form, reasoning })}
+          />
+        )}
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div>

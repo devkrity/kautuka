@@ -50,7 +50,8 @@ internal static class AgentDefinitionSerializer
                     runtime.HitlExpiryAction,
                     runtime.AllowMultipleToolCalls,
                     runtime.AllowConcurrentInvocation,
-                    runtime.MaxParallelTools)),
+                    runtime.MaxParallelTools,
+                    runtime.Reasoning)),
             jsonContext.AgentSessionDocument);
         string sandboxJson = JsonSerializer.Serialize(
             new AgentSandboxDocument(
@@ -132,6 +133,7 @@ internal static class AgentDefinitionSerializer
                 HitlExpiryAction = runtimeDoc?.HitlExpiryAction,
                 AllowMultipleToolCalls = runtimeDoc?.AllowMultipleToolCalls,
                 AllowConcurrentInvocation = runtimeDoc?.AllowConcurrentInvocation,
+                Reasoning = runtimeDoc?.Reasoning,
                 MaxParallelTools = runtimeDoc?.MaxParallelTools,
             },
         };

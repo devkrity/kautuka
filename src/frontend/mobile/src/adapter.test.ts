@@ -921,6 +921,14 @@ async function agentEditor(caller = assistant) {
   await client.refresh();
   return client.getSnapshot().settings.find((entry) => entry.agent?.id === caller.id)!;
 }
+it.each(['off', 'on', ''])('saves per-agent reasoning %s without changing the model', async (level) => {
+  const item = await agentEditor();
+  expect(item.fields?.find((field) => field.id === 'reasoning')).toBeDefined();
+  await client.configure(item, 'save', { reasoning: level });
+  const put = wire.request.mock.calls.find(([method]) => method === 'PUT')!;
+  expect(JSON.parse(put[2]).runtime.reasoning).toBe(level || null);
+});
+
 it.each(['off', 'on', 'ask'])('round trips Roller mode %s alongside connector settings', async (mode) => {
   const item = await agentEditor();
   expect(item.fields?.filter((f) => f.agentTool).map((f) => [f.label, f.value])).toEqual([
@@ -1343,13 +1351,13 @@ describe('administrator catalog names', () => {
     for (const row of [provider, model])
       expect(row.item.fields).toContainEqual(expect.objectContaining({ id: 'id', required: true }));
     await provider.save('add', { id: ' home ', type: 'ollama' });
-    await model.save('add', { id: ' office ', name: ' gemma4:12b ', provider: 'local' });
+    await model.save('add', { id: ' office ', name: ' gemma4:12b ', provider: 'local', reasoning: 'off' });
     const saved = wire.request.mock.calls
       .filter(([, path]) => path.endsWith('/save'))
       .map(([, , body]) => JSON.parse(body));
     expect(saved).toEqual([
       expect.objectContaining({ id: 'home', type: 'ollama' }),
-      expect.objectContaining({ id: 'office', modelName: 'gemma4:12b', providerId: 'local' }),
+      expect.objectContaining({ id: 'office', modelName: 'gemma4:12b', providerId: 'local', settings: { reasoning: 'off' } }),
     ]);
   });
 
