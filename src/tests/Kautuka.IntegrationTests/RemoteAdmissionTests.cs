@@ -157,6 +157,31 @@ public sealed partial class RemoteAdmissionTests
     }
 
     [Fact]
+    public void BrowserLogoutKeepsPairedPhonesAndAccountRevocationStillDisconnectsThem()
+    {
+        using var fixture = new Fixture();
+        using var devices = new RemoteDeviceStore(fixture.Database, TimeProvider.System);
+        var tokens = new GatewayTokenStore(fixture.Database, TimeProvider.System, devices);
+        var phone = Claim(devices, "user-1", "member", "paired");
+        Assert.True(devices.Approve(phone.Id, "member", phone.Code));
+        Assert.Equal("member", devices.Authorize("paired", out var stream));
+        string access = tokens.IssueAccessToken("member");
+        string refresh = tokens.IssueRefreshToken("member");
+        tokens.RevokeBrowserSessions("member");
+        var reopened = new GatewayTokenStore(fixture.Database, TimeProvider.System, devices);
+        Assert.False(reopened.TryResolveAccessToken(access, out _));
+        Assert.False(reopened.TryResolveRefreshToken(refresh, out _));
+        Assert.False(stream.IsCancellationRequested);
+        Assert.Equal("member", devices.Authorize("paired", out _));
+        string next = reopened.IssueAccessToken("member");
+        Assert.True(reopened.TryResolveAccessToken(next, out _));
+        reopened.RevokeUserSessions("member");
+        Assert.False(reopened.TryResolveAccessToken(next, out _));
+        Assert.True(stream.IsCancellationRequested);
+        Assert.Null(devices.Authorize("paired", out _));
+    }
+
+    [Fact]
     public void GenerationChangesInvalidateEnrolmentsAndDisconnectSessions()
     {
         using var fixture = new Fixture();

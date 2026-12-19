@@ -153,17 +153,23 @@ internal sealed class GatewayTokenStore : IGatewayTokenStore
             new { hash = HashToken(token), now = Timestamp(timeProvider.GetUtcNow()) });
     }
 
-    public void RevokeUserSessions(string userId)
+    public void RevokeBrowserSessions(string userId) => RevokeSessions(userId, includeDevices: false);
+
+    public void RevokeUserSessions(string userId) => RevokeSessions(userId, includeDevices: true);
+
+    private void RevokeSessions(string userId, bool includeDevices)
     {
         string now = Timestamp(timeProvider.GetUtcNow());
         using var connection = OpenConnection();
         using var transaction = connection.BeginTransaction();
         connection.Execute("UPDATE auth_refresh_sessions SET revoked_at=@now WHERE user_id=@userId AND revoked_at IS NULL", new { now, userId }, transaction);
         connection.Execute(
-            "INSERT INTO auth_user_session_generations (user_id,generation) VALUES (@userId,1) ON CONFLICT(user_id) DO UPDATE SET generation=generation+1",
+            includeDevices
+                ? "INSERT INTO auth_user_session_generations (user_id,generation) VALUES (@userId,1) ON CONFLICT(user_id) DO UPDATE SET generation=generation+1"
+                : "INSERT INTO auth_browser_generations (user_id,generation) VALUES (@userId,1) ON CONFLICT(user_id) DO UPDATE SET generation=generation+1",
             new { userId }, transaction);
         transaction.Commit();
-        remoteDevices?.RevokeUser(userId);
+        if (includeDevices) remoteDevices?.RevokeUser(userId);
     }
 
     private void CleanupExpiredSessions()
@@ -187,7 +193,11 @@ internal sealed class GatewayTokenStore : IGatewayTokenStore
 
     private static long GetSessionGeneration(SqliteConnection connection, string userId)
         => connection.QueryFirstOrDefault<long?>(
-            "SELECT generation FROM auth_user_session_generations WHERE user_id=@userId",
+            // Both counters only increase. Existing tokens start with a browser offset of zero.
+            """
+            SELECT COALESCE((SELECT generation FROM auth_user_session_generations WHERE user_id=@userId),0)
+                 + COALESCE((SELECT generation FROM auth_browser_generations WHERE user_id=@userId),0)
+            """,
             new { userId }) ?? 0;
 
     private static byte[] LoadOrCreateSigningKey(string dataDirectory)

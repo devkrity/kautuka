@@ -16,6 +16,32 @@ public sealed class GatewaySchemaUpgradeTests
     private const string fixtureFileName = "gateway-2026-10-10.1.sql";
 
     [Fact]
+    public void BrowserLogoutUpgradePreservesExistingAccountGeneration()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        KautukaDatabase database = CreateDatabase(temp.SqlitePath);
+        database.EnsureReady();
+        using (SqliteConnection connection = new(database.ConnectionString))
+        {
+            connection.Open();
+            connection.ExecuteScript(
+                "DROP TABLE auth_browser_generations; " +
+                "INSERT INTO auth_user_session_generations(user_id,generation) VALUES ('member',19); " +
+                "UPDATE gateway_schema SET schema_id='gateway-2026-12-12.4';");
+        }
+
+        database.EnsureReady();
+        var tokens = new GatewayTokenStore(database, TimeProvider.System);
+        tokens.RevokeBrowserSessions("member");
+        database.EnsureReady();
+        using SqliteConnection migrated = new(database.ConnectionString);
+        migrated.Open();
+        SqliteGatewaySchemaBootstrapper.ValidateExisting(migrated);
+        Assert.Equal(19L, migrated.ExecuteScalar<long>("SELECT generation FROM auth_user_session_generations WHERE user_id='member'"));
+        Assert.Equal(1L, migrated.ExecuteScalar<long>("SELECT generation FROM auth_browser_generations WHERE user_id='member'"));
+    }
+
+    [Fact]
     public void PreviousCurrentSchemaInvalidatesInvitesWithoutEmailAndExpirySnapshots()
     {
         using var temp = new TemporaryGatewayStateDirectory();
@@ -338,6 +364,7 @@ public sealed class GatewaySchemaUpgradeTests
         public bool TryResolveRefreshToken(string token, out string? userId) { userId = null; return false; }
         public void RevokeRefreshToken(string token) { }
         public bool TryRotateRefreshToken(string token, out string? userId, out string? replacementToken) { userId = null; replacementToken = null; return false; }
+        public void RevokeBrowserSessions(string userId) { }
         public void RevokeUserSessions(string userId) { }
     }
 

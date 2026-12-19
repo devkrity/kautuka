@@ -243,7 +243,7 @@ internal static partial class GatewayAuthEndpointMappings
         {
             string userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier)
                 ?? throw new InvalidOperationException("Authenticated principal has no user identifier.");
-            tokens.RevokeUserSessions(userId);
+            tokens.RevokeBrowserSessions(userId);
             if (context.Request.Cookies.TryGetValue(refreshCookieName, out string? refreshToken)
                 && !string.IsNullOrWhiteSpace(refreshToken))
             {
@@ -254,7 +254,7 @@ internal static partial class GatewayAuthEndpointMappings
             return Results.Json(new AuthLogoutResponse(true), KautukaJsonContext.Default.AuthLogoutResponse);
         });
         logout.WithTags("Auth")
-            .WithSummary("Revoke refresh token and clear auth cookie")
+            .WithSummary("Sign out browser sessions without unpairing phones")
             .Produces<AuthLogoutResponse>(StatusCodes.Status200OK);
 
         RouteHandlerBuilder me = app.MapGet("/api/auth/me", (IGatewayAuthGuard auth, IGatewayUserStore users, HttpContext context) =>

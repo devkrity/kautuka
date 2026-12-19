@@ -3580,6 +3580,7 @@ public sealed class WorkspaceDesiredStatePublicationTests
         public bool TryResolveRefreshToken(string token, out string? userId) { userId = null; return false; }
         public void RevokeRefreshToken(string token) { }
         public bool TryRotateRefreshToken(string token, out string? userId, out string? replacementToken) { userId = null; replacementToken = null; return false; }
+        public void RevokeBrowserSessions(string userId) { }
         public void RevokeUserSessions(string userId) { }
     }
 
