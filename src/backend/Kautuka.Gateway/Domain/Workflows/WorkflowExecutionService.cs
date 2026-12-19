@@ -22,6 +22,8 @@ internal interface IWorkflowExecutionService
     Task ContinueAsync(string instanceId, string decision, CancellationToken cancellationToken, string? waitId = null);
 
     void Cancel(string instanceId);
+
+    Task DrainScheduledAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 internal sealed partial class WorkflowExecutionService(
@@ -32,7 +34,8 @@ internal sealed partial class WorkflowExecutionService(
     IRuntimeEventStreamHub runtimeEventStreamHub,
     IGatewayApprovalStore approvalStore,
     IMediator mediator,
-    ILogger<WorkflowExecutionService> logger) : IWorkflowExecutionService
+    ILogger<WorkflowExecutionService> logger,
+    IHostApplicationLifetime? lifetime = null) : IWorkflowExecutionService
 {
     private readonly ConcurrentDictionary<string, CancellationTokenSource> runs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> executing = new(StringComparer.Ordinal);
@@ -122,8 +125,40 @@ internal sealed partial class WorkflowExecutionService(
         return Task.CompletedTask;
     }
 
+    private readonly Lock scheduleGate = new();
+    private readonly Dictionary<Guid, Task> scheduled = [];
+    private bool stopping;
+
     private void ScheduleExecute(string instanceId, bool resume, string? retryNodeId)
-        => _ = Task.Run(() => ExecuteSafeAsync(instanceId, resume, retryNodeId, CancellationToken.None));
+    {
+        CancellationToken shutdown = lifetime?.ApplicationStopping ?? CancellationToken.None;
+        lock (scheduleGate)
+        {
+            // Recovery owns durable rows that arrive after shutdown starts.
+            if (stopping || shutdown.IsCancellationRequested) return;
+            Guid id = Guid.NewGuid();
+            scheduled.Add(id, Task.Run(async () =>
+            {
+                try
+                {
+                    await ExecuteSafeAsync(instanceId, resume, retryNodeId, shutdown).ConfigureAwait(false);
+                }
+                finally
+                {
+                    lock (scheduleGate) scheduled.Remove(id);
+                }
+            }, CancellationToken.None));
+        }
+    }
+
+    public Task DrainScheduledAsync(CancellationToken cancellationToken)
+    {
+        lock (scheduleGate)
+        {
+            stopping = true;
+            return Task.WhenAll(scheduled.Values).WaitAsync(cancellationToken);
+        }
+    }
 
     public void Cancel(string instanceId)
     {
@@ -148,6 +183,11 @@ internal sealed partial class WorkflowExecutionService(
         try
         {
             await ExecuteAsync(instanceId, resume, retryNodeId, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Host shutdown is not a user stop. Keep the checkpoint recoverable.
+            return;
         }
         catch (OperationCanceledException)
         {

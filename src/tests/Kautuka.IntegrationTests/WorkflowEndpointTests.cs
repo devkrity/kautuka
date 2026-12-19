@@ -553,6 +553,7 @@ public sealed partial class WorkflowEndpointTests
         public async ValueTask DisposeAsync()
         {
             Client.Dispose();
+            await app.StopAsync(TestContext.Current.CancellationToken);
             await app.DisposeAsync();
 
             Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", previousEnvironment);

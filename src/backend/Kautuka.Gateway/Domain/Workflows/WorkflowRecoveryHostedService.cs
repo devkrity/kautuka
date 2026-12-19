@@ -7,6 +7,12 @@ internal sealed class WorkflowRecoveryHostedService(
     IWorkflowExecutionService executionService,
     ILogger<WorkflowRecoveryHostedService> logger) : BackgroundService
 {
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await base.StopAsync(cancellationToken).ConfigureAwait(false);
+        await executionService.DrainScheduledAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
     {
         IReadOnlyList<GatewayWorkflowInstance> instances;

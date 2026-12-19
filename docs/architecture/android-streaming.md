@@ -108,3 +108,7 @@ Gateway retries an oversized compact snapshot with successively smaller complete
 The integration test method `NativeToolApprovalTests.LocalProviderPersistsStreamAndTerminal` is explicit. Run it with the xUnit executable and `-explicit only` on a host with local Gemma and MedGemma. It uses a disposable Gateway and a loopback-only network checker. Gemma must return the result of one read-only marker call. MedGemma must answer a simple arithmetic question. Both must save a successful terminal. The two packed-call tests that generate live Qwen responses are also explicit to avoid displacing local models during a normal suite run.
 
 Use a non-root Linux account for the synthetic Podman fixtures. They intercept the rootless Podman commands. Running as root selects direct namespace checks against synthetic process IDs.
+
+## Workflow shutdown
+
+Gateway tracks scheduled workflow executions. Host shutdown cancels their work and drains those tasks before disposing shared services. A host cancellation leaves the durable checkpoint available for recovery. A user stop still records a stop. Test hosts should call StopAsync before disposal so they exercise this path.
