@@ -1,5 +1,6 @@
 import { AppState, DeviceEventEmitter } from 'react-native';
 import { mobileClient } from './adapter';
+import { editors } from './editors';
 import { native } from './gateway';
 
 jest.mock('./gateway', () => {
@@ -1076,4 +1077,45 @@ it('rebuilds on a redaction outside the hydrated window instead of keeping a sta
   expect(client.getSnapshot().messages.some((row) => row.text === 'Answer 120')).toBe(false);
   await new Promise<void>((resolve) => setImmediate(resolve));
   expect(client.getSnapshot().messages[0]?.text).toBe('Message 1');
+});
+
+describe('administrator catalog names', () => {
+  async function catalog() {
+    overrides['/api/settings/providers'] = response({
+      providers: [{ id: 'local', type: 'ollama', settings: {} }],
+    });
+    overrides['/api/settings/provider-types'] = response({
+      providerTypes: [{ type: 'ollama', friendlyName: 'Ollama' }],
+    });
+    const rows = await editors({ ...me, role: 'admin' }, []);
+    return {
+      provider: rows.find((row) => row.item.id === 'add-provider')!,
+      model: rows.find((row) => row.item.id === 'new-model')!,
+    };
+  }
+
+  it('saves local names separately from the provider type and exact model tag', async () => {
+    const { provider, model } = await catalog();
+    for (const row of [provider, model])
+      expect(row.item.fields).toContainEqual(expect.objectContaining({ id: 'id', required: true }));
+    await provider.save('add', { id: ' home ', type: 'ollama' });
+    await model.save('add', { id: ' office ', name: ' gemma4:12b ', provider: 'local' });
+    const saved = wire.request.mock.calls
+      .filter(([, path]) => path.endsWith('/save'))
+      .map(([, , body]) => JSON.parse(body));
+    expect(saved).toEqual([
+      expect.objectContaining({ id: 'home', type: 'ollama' }),
+      expect.objectContaining({ id: 'office', modelName: 'gemma4:12b', providerId: 'local' }),
+    ]);
+  });
+
+  it('rejects blank names, duplicate names and unknown providers before sending', async () => {
+    const { provider, model } = await catalog();
+    for (const id of [' ', ' LOCAL '])
+      await expect(provider.save('add', { id, type: 'ollama' })).rejects.toThrow();
+    for (const id of ['', 'Model'])
+      await expect(model.save('add', { id, provider: 'local', name: 'tag' })).rejects.toThrow();
+    await expect(model.save('add', { id: 'new', provider: 'gone', name: 'tag' })).rejects.toThrow();
+    expect(wire.request.mock.calls.some(([, path]) => path.endsWith('/save'))).toBe(false);
+  });
 });

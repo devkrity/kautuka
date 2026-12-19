@@ -44,6 +44,19 @@ export type Editor = {
 };
 export class InputError extends Error {}
 
+function newCatalogId(label: string, value: string | undefined, entries: { id: string }[]) {
+  const id = value?.trim();
+  if (!id) throw new InputError('Enter a ' + label + ' name.');
+  if (entries.some((entry) => entry.id.toLowerCase() === id.toLowerCase()))
+    throw new InputError('That ' + label + ' name is already in use. Choose another name.');
+  return id;
+}
+
+function modelLabel(model: Model) {
+  const name = /^model-[0-9a-f-]{36}$/i.test(model.id) ? model.modelName : model.id;
+  return name + ' · ' + model.providerId;
+}
+
 async function providerSave(body: Provider) {
   const route = '/api/settings/providers/save';
   const response = await native.request('POST', route, JSON.stringify(body));
@@ -502,7 +515,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
             id: 'model',
             label: 'Model',
             required: true,
-            choices: models.map((m) => ({ id: m.id, label: m.modelName + ' · ' + m.providerId })),
+            choices: models.map((m) => ({ id: m.id, label: modelLabel(m) })),
             value: models[0]?.id,
           },
           { id: 'prompt', label: 'Instructions', placeholder: 'What should this agent help with?' },
@@ -629,7 +642,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
             required: true,
             choices: models.map((model) => ({
               id: model.id,
-              label: model.modelName + ' · ' + model.providerId,
+              label: modelLabel(model),
             })),
           },
           {
@@ -864,8 +877,9 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
       group: 'Providers',
       id: 'add-provider',
       title: 'Add a provider',
-      detail: 'Shared by this installation.',
+      detail: 'Choose a unique name for this installation, such as local-ollama.',
       fields: [
+        { id: 'id', label: 'Provider name (ID)', required: true },
         {
           id: 'type',
           label: 'Provider type',
@@ -887,6 +901,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
       ],
     },
     save: async (_, fields) => {
+      const id = newCatalogId('provider', fields.id, providers);
       const type = providerTypes.find((p) => p.type === fields.type);
       if (!type) throw new InputError('Select a provider type.');
       const address = fields.address?.trim() || type.defaultBaseUrl;
@@ -896,7 +911,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
       if (fields.key?.trim() && address && !/^https:\/\//i.test(address))
         throw new InputError('Use HTTPS for a provider with an API key.');
       await providerSave({
-        id: '',
+        id,
         type: type.type,
         settings: {
           base_url: address || null,
@@ -946,23 +961,28 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         group: 'Models',
         id: 'new-model',
         title: 'Add a model',
-        detail: 'Use the exact model name supplied by the provider.',
+        detail: 'Give the model a local name, then enter its exact provider ID, such as gemma4:12b.',
         fields: [
+          { id: 'id', label: 'Model name (ID)', required: true },
           {
             id: 'provider',
             label: 'Provider',
             required: true,
             choices: providers.map((p) => ({ id: p.id, label: p.id })),
           },
-          { id: 'name', label: 'Model name', required: true },
+          { id: 'name', label: 'Exact model ID from provider', required: true },
         ],
         options: [{ id: 'add', label: 'Add model' }],
       },
       save: async (_, fields) => {
+        const id = newCatalogId('model', fields.id, models);
+        const modelName = fields.name?.trim();
+        if (!providers.some((p) => p.id === fields.provider) || !modelName)
+          throw new InputError('Select a provider and enter its exact model ID.');
         await request('/api/settings/models/save', {
-          id: 'model-' + (await native.requestId()),
+          id,
           providerId: fields.provider,
-          modelName: fields.name?.trim(),
+          modelName,
           settings: {},
         });
       },
@@ -977,7 +997,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         fields: [
           {
             id: 'modelName',
-            label: 'Model name',
+            label: 'Exact model ID from provider',
             value: model.modelName,
             required: true,
           },
