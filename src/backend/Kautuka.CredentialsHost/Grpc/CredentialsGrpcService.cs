@@ -179,12 +179,9 @@ internal sealed class CredentialsGrpcService(
         ServerCallContext context)
     {
         await using SqliteConnection connection = await db.OpenConnectionAsync(context.CancellationToken).ConfigureAwait(false);
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "PRAGMA quick_check;";
-        string? integrity = Convert.ToString(await command.ExecuteScalarAsync(context.CancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
         return new CredentialHealthResponse
         {
-            State = string.Equals(integrity, "ok", StringComparison.Ordinal)
+            State = db.CheckReadiness(connection, context.CancellationToken)
                 ? CredentialHealthState.Ready
                 : CredentialHealthState.IntegrityFailed,
             ActiveClientCertificateNotAfterUnixSeconds = clientIdentityState.Current.NotAfter.ToUnixTimeSeconds()

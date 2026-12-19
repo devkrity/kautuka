@@ -16,7 +16,7 @@ internal sealed partial class SqliteAgentDefinitionStore
         int limit, long? before, long? ifRevision)
     {
         if (!File.Exists(GetDatabasePath(storageLocatorKey))) return new(0, 0, null, []);
-        using var connection = OpenConnection(storageLocatorKey);
+        using var connection = OpenNaradConnection(storageLocatorKey);
         using var transaction = connection.BeginTransaction(deferred: true);
         using var command = connection.CreateCommand();
         command.Transaction = transaction;

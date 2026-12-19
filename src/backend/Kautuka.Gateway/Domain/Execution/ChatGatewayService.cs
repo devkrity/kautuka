@@ -241,12 +241,13 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         GatewayChatApprovalRequest? latestApprovalRequest = null;
         var pausedOpenToolCalls = new List<GatewayToolCall>();
         bool persistedTurnUsage = false;
+        var timing = new TurnTiming();
         string resolvedSource = string.IsNullOrWhiteSpace(source) ? "chat" : source;
 
         await foreach (NaradPersistedEvent evt in stream.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             TryRecordPausedToolCallStarted(evt, targetId, pausedOpenToolCalls);
-            if (TryEnqueueUsageTurnFromProgress(evt, targetType, targetId, session.Id, userId, resolvedSource))
+            if (TryEnqueueUsageTurnFromProgress(timing, evt, targetType, targetId, session.Id, userId, resolvedSource))
             {
                 persistedTurnUsage = true;
             }
@@ -373,9 +374,10 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
             agentChatService.StreamAsync(targetId, sessionId, userId, "hitl", originalUserMessage, null, [], [], memoryFacts, continuationApprovalResponse, continuationRequest, requestContext, cancellationToken);
 
         bool persistedTurnUsage = false;
+        var timing = new TurnTiming();
         await foreach (NaradPersistedEvent evt in stream.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            if (TryEnqueueUsageTurnFromProgress(evt, targetType, targetId, sessionId, userId, "hitl"))
+            if (TryEnqueueUsageTurnFromProgress(timing, evt, targetType, targetId, sessionId, userId, "hitl"))
             {
                 persistedTurnUsage = true;
             }
@@ -617,7 +619,16 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         return null;
     }
 
+    private sealed class TurnTiming
+    {
+        internal string? ProgressId;
+        internal string? RunId;
+        internal DateTimeOffset Started;
+        internal string? FirstOutput;
+    }
+
     private bool TryEnqueueUsageTurnFromProgress(
+        TurnTiming timing,
         NaradPersistedEvent persistedEvent,
         string targetType,
         string targetId,
@@ -625,6 +636,9 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         string? userId,
         string? sourceChannel)
     {
+        if (timing.ProgressId is not null && timing.RunId == persistedEvent.RunId
+            && persistedEvent.EventType is NaradEventTypes.MessageTextDelta or NaradEventTypes.ReasoningDelta)
+            timing.FirstOutput ??= persistedEvent.OccurredAt;
         if (!string.Equals(persistedEvent.EventType, NaradEventTypes.ProgressRecorded, StringComparison.Ordinal))
         {
             return false;
@@ -633,11 +647,20 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         JsonElement body = NaradPersistedEventReader.ParseBody(persistedEvent);
         string? category = NaradPersistedEventReader.String(body, "category");
         string? status = NaradPersistedEventReader.String(body, "status");
-        if (!string.Equals(category, NaradProgressCategories.AgentTurn, StringComparison.Ordinal)
-            || string.Equals(status, "active", StringComparison.Ordinal))
+        if (category != NaradProgressCategories.AgentTurn) return false;
+        string? progressId = NaradPersistedEventReader.String(body, "progressId");
+        if (status == "active")
         {
+            timing.ProgressId = progressId;
+            timing.RunId = persistedEvent.RunId;
+            timing.FirstOutput = null;
+            if (!DateTimeOffset.TryParse(persistedEvent.OccurredAt, out timing.Started))
+                timing.ProgressId = null;
             return false;
         }
+
+        bool matched = progressId is not null && timing.ProgressId == progressId && timing.RunId == persistedEvent.RunId;
+        if (matched) timing.ProgressId = null;
 
         if (!NaradPersistedEventReader.TryGetUsage(persistedEvent, out long promptTokens, out long completionTokens))
         {
@@ -655,10 +678,10 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
             userId,
             sourceChannel,
             runStatus: status ?? "completed",
-            startedAt: at,
+            startedAt: matched && timing.Started <= at ? timing.Started : at,
             endedAt: at,
-            durationMs: 0,
-            firstModelOutputAt: null,
+            durationMs: matched ? (int)Math.Clamp((at - timing.Started).TotalMilliseconds, 0, int.MaxValue) : 0,
+            firstModelOutputAt: matched ? timing.FirstOutput : null,
             tokenIn: promptTokens > 0 ? (int)promptTokens : null,
             tokenOut: completionTokens > 0 ? (int)completionTokens : null,
             providerRequestCount: 1,

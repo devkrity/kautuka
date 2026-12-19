@@ -75,6 +75,9 @@ internal interface IAgentDefinitionStore
         long afterRootSequence,
         int limit);
 
+    IReadOnlyList<NaradPersistedEvent> ListNaradToolHistory(string storageLocatorKey, string rootRunId, string runId)
+        => ListNaradRootHistoryFull(storageLocatorKey, rootRunId);
+
     IReadOnlyList<NaradPersistedEvent> ListNaradRootHistoryFull(string storageLocatorKey, string rootRunId);
 
     IReadOnlyList<NaradPersistedEvent> ListNaradRootHistory(string storageLocatorKey, string rootRunId);

@@ -10,6 +10,18 @@ namespace Kautuka.IntegrationTests;
 public sealed class SessionTurnQueueStoreTests
 {
     [Fact]
+    public async Task DurableEnqueueWakesWorkerEvenBeforeWaitStarts()
+    {
+        using var fixture = new Fixture();
+        SessionTurnQueueStore store = fixture.Open();
+        Assert.True(store.Enqueue("turn", "session", "agent", Payload("waiting")));
+        Task wake = store.WaitForWorkAsync(TestContext.Current.CancellationToken);
+        Assert.True(wake.IsCompletedSuccessfully);
+        await wake;
+        Assert.True(fixture.Open().HasQueued("session"));
+    }
+
+    [Fact]
     public void MessageSessionMappingsAreImmutableAndScopedAcrossRestart()
     {
         using var fixture = new Fixture();

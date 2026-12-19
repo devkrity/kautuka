@@ -26,6 +26,20 @@ internal sealed class SessionTurnConflictException : Exception
 internal sealed class SessionTurnQueueStore
 {
     private readonly string connectionString;
+    // One pending hint covers every committed row. The durable table remains authoritative.
+    private readonly System.Threading.Channels.Channel<bool> wake =
+        System.Threading.Channels.Channel.CreateBounded<bool>(1);
+
+    internal void SignalWork() => wake.Writer.TryWrite(true);
+
+    internal async Task WaitForWorkAsync(CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMilliseconds(500));
+        try { _ = await wake.Reader.ReadAsync(timeout.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+    }
+
     public SessionTurnQueueStore(KautukaDatabase database)
     {
         connectionString = new SqliteConnectionStringBuilder
@@ -155,6 +169,7 @@ internal sealed class SessionTurnQueueStore
         command.Parameters.AddWithValue("$payload", payloadJson);
         command.ExecuteNonQuery();
         transaction.Commit();
+        SignalWork();
         return true;
     }
 
@@ -224,7 +239,15 @@ internal sealed class SessionTurnQueueStore
     private SqliteConnection Open()
     {
         var connection = new SqliteConnection(connectionString);
-        connection.Open();
-        return connection;
+        try
+        {
+            connection.Open();
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 }

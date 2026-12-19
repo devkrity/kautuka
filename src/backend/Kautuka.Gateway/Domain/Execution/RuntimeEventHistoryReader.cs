@@ -32,6 +32,12 @@ internal sealed class RuntimeEventHistoryReader(IAgentDefinitionStore agentDefin
         return events;
     }
 
+    public IReadOnlyList<NaradPersistedEvent> ReadToolHistory(string rootRunId, string runId)
+    {
+        string? key = agentDefinitionStore.FindNaradRootStorageLocatorKey(rootRunId);
+        return key is null ? [] : agentDefinitionStore.ListNaradToolHistory(key, rootRunId, runId);
+    }
+
     public IReadOnlyList<NaradPersistedEvent> ReadSessionHistory(string rootAgentId, string sessionId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootAgentId);

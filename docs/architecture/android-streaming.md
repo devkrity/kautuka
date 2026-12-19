@@ -86,3 +86,11 @@ For an isolated storage measurement, start a new temporary agent store per proce
 A nested agent can mirror events into another store. Gateway locates the authoritative journal using a row whose run ID matches the root ID. Only a root start can trigger interruption recovery. Recovery rechecks terminal events and continuation leases under the stop decision lock. Earlier journal entries remain immutable.
 
 The session watch subscribes before reading its revision and keeps that bounded reader through replay and live delivery. A slow subscriber reconnects from its cursor. Disposing a run reader cancels and joins its producer before releasing the provider client. Only Manager host status and CredentialsHost health opt into automatic retries on unavailable responses. Tool execution and credential mutations can have taken effect even when the reply was lost.
+
+## Admission and history reads
+
+The queue sends a coalesced wake-up after the pending row commits and after completion. The 500 ms fallback still covers other writers and recovery. An empty scan for pre-start interruptions delays only the next empty sweep for five minutes. Active candidates, approvals and waits continue to be checked every cycle.
+
+A validated agent database uses the pooled journal reader for transcript snapshots. Tool replay verifies continuity against the unique canonical sequence index and loads just the selected run’s tool boundaries. Usage timing comes from matching progress IDs on the same run and the first observed text or reasoning delta. Older completion-only records retain their previous timing fallback.
+
+CredentialsHost reads the vault schema on every health check. A successful integrity scan is shared for 30 seconds per database instance. An I/O failure still fails the request. Corruption outside pages touched by readiness may take until the next scan to detect.

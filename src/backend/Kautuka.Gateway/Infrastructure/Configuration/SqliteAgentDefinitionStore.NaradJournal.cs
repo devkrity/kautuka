@@ -328,6 +328,43 @@ internal sealed partial class SqliteAgentDefinitionStore
         return ReadNaradRootHistoryWindow(storageLocatorKey, rootRunId, afterRootSequence, limit);
     }
 
+    public IReadOnlyList<NaradPersistedEvent> ListNaradToolHistory(string storageLocatorKey, string rootRunId, string runId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(rootRunId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(runId);
+        using var connection = OpenNaradConnection(storageLocatorKey);
+        using var transaction = connection.BeginTransaction(deferred: true);
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // Preserve gap detection using the unique canonical index without materializing text deltas.
+        command.CommandText = """
+            SELECT COUNT(*) = MAX(sequence) AND MIN(sequence) = 1
+            FROM narad_runtime_journal
+            WHERE root_run_id = $root AND sequence > 0
+              AND json_extract(event_json, '$.sourceEventId') IS NULL;
+            """;
+        command.Parameters.AddWithValue("$root", rootRunId);
+        if (command.ExecuteScalar() is not 1L)
+            throw new InvalidDataException("Cannot verify canonical root history for tool replay.");
+
+        command.CommandText = """
+            SELECT event_id, protocol_version, event_type, session_id, session_sequence,
+                   root_run_id, run_id, sequence, workflow_id, workflow_sequence,
+                   record_class, event_json, occurred_at
+            FROM narad_runtime_journal
+            WHERE root_run_id = $root AND run_id = $run
+              AND event_type IN ($started, $finished)
+              AND json_extract(event_json, '$.sourceEventId') IS NULL
+            ORDER BY sequence;
+            """;
+        command.Parameters.AddWithValue("$run", runId);
+        command.Parameters.AddWithValue("$started", NaradEventTypes.ToolCallStarted);
+        command.Parameters.AddWithValue("$finished", NaradEventTypes.ToolCallFinished);
+        var events = ReadNaradPersistedEvents(command);
+        foreach (var item in events) NaradJournalValidation.ValidateAuthorityPersistedEvent(item);
+        return events;
+    }
+
     public IReadOnlyList<NaradPersistedEvent> ListNaradRootHistoryFull(string storageLocatorKey, string rootRunId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(storageLocatorKey);

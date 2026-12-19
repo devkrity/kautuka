@@ -20,6 +20,7 @@ internal sealed class ExecutionReconciliationService(
     ILogger<ExecutionReconciliationService> logger) : BackgroundService
 {
     private static readonly TimeSpan interval = TimeSpan.FromSeconds(15);
+    private long nextEmptySweep;
     private readonly string startupCutoff = DateTimeOffset.UtcNow.ToString("O");
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -96,7 +97,15 @@ internal sealed class ExecutionReconciliationService(
             quarantineStore.Resolve("run_wait", wait.WaitId);
         }
 
-        foreach (string rootRunId in agentDefinitionStore.ListInterruptedNaradRootRuns(startupCutoff))
+        // The cutoff is fixed. Back off only after a successful empty scan.
+        // Pending candidates and failed reads still retry on every cycle.
+        IReadOnlyList<string> interrupted = [];
+        if (Environment.TickCount64 >= nextEmptySweep)
+        {
+            interrupted = agentDefinitionStore.ListInterruptedNaradRootRuns(startupCutoff);
+            if (interrupted.Count == 0) nextEmptySweep = Environment.TickCount64 + 300_000;
+        }
+        foreach (string rootRunId in interrupted)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (protectedRootRunIds.Contains(rootRunId)

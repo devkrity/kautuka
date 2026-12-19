@@ -8,7 +8,7 @@ internal static class AgentToolCallReplayGuard
 {
     public static bool IsAlreadyStarted(IRuntimeEventHistoryReader? historyReader, NaradEventContext context, GatewayChatToolCall toolCall)
     {
-        NaradPersistedEvent? prior = historyReader?.ReadRootHistory(context.RootRunId).LastOrDefault(item => item.RunId == context.RunId
+        NaradPersistedEvent? prior = historyReader?.ReadToolHistory(context.RootRunId, context.RunId).LastOrDefault(item => item.RunId == context.RunId
             && item.EventType is NaradEventTypes.ToolCallStarted or NaradEventTypes.ToolCallFinished
             && NaradPersistedEventReader.String(NaradPersistedEventReader.ParseBody(item), "toolCallId") == toolCall.ToolCallId);
         if (prior is null) return false;

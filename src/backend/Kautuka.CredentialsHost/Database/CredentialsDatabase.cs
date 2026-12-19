@@ -17,6 +17,27 @@ internal sealed class CredentialsDatabase(string dataRoot)
 
     private readonly string connectionString = BuildConnectionString(dataRoot);
     private bool permissionsApplied;
+    private readonly Lock integrityGate = new();
+    private long nextIntegrityCheck;
+
+    internal bool CheckReadiness(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        // Always touch the vault schema. Only a successful full scan earns a short
+        // grace period, shared across RPC scopes on this database instance.
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM user_credentials LIMIT 1;";
+        _ = command.ExecuteScalar();
+        if (Environment.TickCount64 < Volatile.Read(ref nextIntegrityCheck)) return true;
+        lock (integrityGate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Environment.TickCount64 < nextIntegrityCheck) return true;
+            command.CommandText = "PRAGMA quick_check;";
+            if (command.ExecuteScalar() is not "ok") return false;
+            Volatile.Write(ref nextIntegrityCheck, Environment.TickCount64 + 30_000);
+            return true;
+        }
+    }
 
     public string DatabasePath { get; } = Path.GetFullPath(Path.Combine(dataRoot, dbFileName));
 
