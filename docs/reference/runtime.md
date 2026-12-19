@@ -102,6 +102,8 @@ Ollama runs through OllamaSharp against the native `/api/chat` endpoint (not the
 
 ## Office file delivery
 
+Office package upgrades keep the connector ID `kautuka-office`. Version 2.0.0 supersedes both the legacy OfficeCLI releases numbered 1.x and the Python preview numbered 0.1.0. Check the installed archive digest against the intended build and run **Test connection**. Expect `inspect_document`, `write_docx`, `write_xlsx`, `write_pptx` and `write_pdf`. Seeing `officecli` means the old bundle is still active. Back up the original package and configuration before replacing it. Review function-specific approvals before activation because the tool names changed. Legacy editable file bindings fall back to isolation. Grant read access only when the owner wants the helper to revise existing files.
+
 The [Office connector](../../mcps/kautuka-office/INSTALL.md) creates DOCX, XLSX, PPTX and PDF downloads through the standard connector file result. Bind it with agent-file access to revise uploads. The chat retains the uploaded original and delivers a separately named revision. Download access is checked against the conversation on each request. A later unsuccessful tool action can leave a valid download alongside a mixed turn outcome. For streaming Ollama calls, the Gateway applies the normal network policy handler before opening the connection. Stopping a turn cancels the response stream as well as pending tool dispatch.
 
 ## Configuration

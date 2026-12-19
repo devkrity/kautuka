@@ -617,7 +617,7 @@ export function Preference({
               })}
               {!!panel && (
                 <Text style={s.small}>
-                  “Can edit” includes deleting working files. Chat attachments stay read-only.
+                  Can read lets a connector read Agent Files across this agent’s chats. Office returns revisions as new files.
                 </Text>
               )}
               {panel && fields.filter((f) => f.connector === panel).length > 6 ? (

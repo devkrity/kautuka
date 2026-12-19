@@ -557,7 +557,6 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         { id: 'OwnContext', label: 'No access' },
         { id: 'OwnContextWithAgentFiles', label: 'Can read' },
       ];
-      if (agent.sandbox?.enabled) choices.push({ id: 'OwnContextWithEditableAgentFiles', label: 'Can edit' });
       if (binding.context === 'AgentContext')
         choices.push({ id: 'AgentContext', label: 'Within agent sandbox' });
       permissions.push({
@@ -565,7 +564,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         id: JSON.stringify([id]),
         section: 'Connectors',
         label: connector.name + ' · Agent Files',
-        value: binding.context,
+        value: choices.some((choice) => choice.id === binding.context) ? binding.context : 'OwnContext',
         choices,
       });
       const ask = policy?.requireMcpFunctionFilters?.[id] ?? [];

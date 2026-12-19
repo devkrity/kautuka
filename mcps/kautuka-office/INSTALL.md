@@ -2,7 +2,7 @@
 
 Build from this folder using CPython 3.14 and uv. Run `uv sync --locked`, `uv run --locked pytest` and `uv run --locked python build_mcpb.py`. The last command prints the SHA-256 digest and local archive path.
 
-1. In **Connectors**, choose **Import** and select `artifacts/kautuka-office-0.1.0.mcpb`. To share an administrator theme, import it as a system connector and limit configuration changes to administrators.
+1. In **Connectors**, choose **Import** and select `artifacts/kautuka-office-2.0.0.mcpb`. To share an administrator theme, import it as a system connector and limit configuration changes to administrators.
 2. Keep the imported uv command and argument lines. Adjust the theme if needed. Save and wait for installation and tool discovery. Kautuka installs dependencies through its package proxy. No runtime network destination or account credential is required.
 3. On the helper, bind **Kautuka Office**. Choose **Isolated with access to Agent Files** for edits, attached themes and images. **Isolated** allows creation with inline content only. The connector never needs write access to the helper workspace.
 4. Set the helper's usual approvals for `inspect_document` and the four write tools. A write tool returns a new file. The helper's read access covers that user's attachments across conversations with the same helper. Choose a different helper for a separate set of files.

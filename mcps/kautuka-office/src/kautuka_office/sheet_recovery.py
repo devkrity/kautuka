@@ -31,6 +31,10 @@ def hints(arguments):
             break
         if (op.keys() - {"op"} != SHEET_FIELDS[kind]
                 or ("key" in op and not isinstance(op["key"], str))):
-            tips.append(_RECORD_SYNTAX[kind])
+            if kind == "update_record" and any(isinstance(k, str) and k.isdecimal() for k in op):
+                tips.append('Remove numeric field names. Use "value" for the new number. '
+                            'Keep only op, sheet, table, key, equals, column and value.')
+            else:
+                tips.append(_RECORD_SYNTAX[kind])
             break
     return tips

@@ -57,6 +57,10 @@ In More → Agents, open the agent that will do the work. Under Main, turn on Ex
 
 The Android settings editor uses the existing Gateway settings API. It reads both agentToolIds and approvalRequiredAgentToolIds, rechecks the caller and target before a grant, and preserves unrelated permissions. In the offline fixture check My Assistant → Connectors → Roller in both themes, inspect the confirmation when changing Ask first to Trusted, and check the delegation restriction in Roller’s own settings.
 
+## Preview 0.0.27
+
+Connector file access follows the Gateway modes. Unknown legacy modes display as no file access. Choosing read access permits reading this person’s files for the agent across conversations. Office delivers edits as separate files.
+
 ## Preview 0.0.26
 
 When the root message closes, Android shows Finishing until Narad confirms success, failure or cancellation. If the outcome is missing after 1.2 seconds, Android checks for later events and retries once four seconds later. This also covers runs that produced no text fragments.

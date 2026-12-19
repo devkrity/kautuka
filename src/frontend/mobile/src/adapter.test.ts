@@ -793,7 +793,7 @@ it('checks agent revision before saving and preserves other settings', async () 
 it('keeps unrelated policy while changing file access and approvals', async () => {
   overrides['/api/settings/agents'] = response({
     agents: [
-      { ...agent, sandbox: { enabled: true }, mcpBindings: [{ connectorId: 'docs', context: 'OwnContext' }] },
+      { ...agent, sandbox: { enabled: true }, mcpBindings: [{ connectorId: 'docs', context: 'OwnContextWithEditableAgentFiles' }] },
     ],
   });
   overrides['/api/connectors'] = response({
@@ -810,6 +810,9 @@ it('keeps unrelated policy while changing file access and approvals', async () =
   });
   await client.refresh();
   const item = client.getSnapshot().settings.find((entry) => entry.agent)!;
+  await expect(client.configure(item, 'save', {
+    [JSON.stringify(['docs'])]: 'OwnContextWithEditableAgentFiles',
+  })).rejects.toThrow('Invalid connector choice');
   await client.configure(item, 'save', {
     [JSON.stringify(['docs'])]: 'OwnContextWithAgentFiles',
     [JSON.stringify(['docs', 'edit'])]: 'ask',

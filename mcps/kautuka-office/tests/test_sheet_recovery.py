@@ -8,6 +8,7 @@ from kautuka_office.sheet_recovery import hints
 
 
 @pytest.mark.parametrize("arguments,expected", [
+    ({"operations": [{"op": "update_record", "100": "secret"}]}, ("Remove numeric field", '"value"', "top-level source")),
     ({"operations": [{"op": "remove_record", "value": "secret"}]}, ("top-level source", "key (column header)", "equals")),
     ({"source": "file.xlsx", "operations": [{"op": "remove_rows", "rows": [1]}]}, ("one-based data row", "count")),
     ({"operations": [{"op": "set_cell", "source": "secret", "cell": "B3"}]}, ("top-level source", "A1 address", "value")),
