@@ -204,6 +204,13 @@ def test_actionable_errors_cover_related_fields_without_echoing_document_data(tm
             await failure("pptx", [malformed, chart, malformed], "plain strings", ".body[0]",
                           "operations[1]", "categories and series", "one number per label")
             await failure("pptx", [intro, chart], "operations[1]", "categories and series")
+            await failure("pptx", [intro | {"chart": {"series": private}}],
+                          "Remove chart", "categories and series", "layout")
+            update = {"op": "update_chart", "title": private, "shape": 4, "slide": 1, "series": chart["series"]}
+            for attempt in (update, update | {"category": [private]}):
+                await failure("pptx", [attempt], "top-level source", "categories and series", "omit title")
+            msg = await failure("pptx", [update], "categories and series", source=private + ".pptx")
+            assert "top-level source" not in msg
             await failure("pptx", [intro | {private: "malformed"}], "operations[0][field]")
             await failure("pptx", [intro | {"frames": [{"part": private, "box": [1, 1, 60, 45]}]}], "Frame 1")
             await failure("xlsx", [{"op": "sheet"}], "operations[0] requires headers, rows, sheet")

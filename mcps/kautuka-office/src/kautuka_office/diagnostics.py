@@ -9,6 +9,9 @@ def _slide_hints(operations):
     body_hint = chart_hint = None
     for index, op in enumerate(operations):
         if op.get("op") == "slide":
+            if "chart" in op and chart_hint is None:
+                chart_hint = (f"operations[{index}]: Remove chart. Set layout to 'chart' and put categories and series "
+                              "beside title. Each series needs name and values.")
             body = op.get("body", "")
             plain = isinstance(body, str) or isinstance(body, list) and all(isinstance(item, str) for item in body)
             if "text" in op or not plain:
@@ -40,6 +43,11 @@ def repair_message(name, arguments, message, enforced):
     elif any("source" in op for op in ops):
         hints.append("Put the exact attachment filename in top-level source beside filename.")
     if name == "write_pptx":
+        if any(op.get("op") == "update_chart" for op in ops):
+            if not arguments.get("source") and not any("source" in op for op in ops):
+                hints.append("For edits set top-level source to the exact attachment filename.")
+            hints.append("For update_chart use only op, slide, shape, categories and series; omit title. "
+                         "Use one number per label in each series.")
         hints.extend(_slide_hints(ops))
 
     for tip in hints:
