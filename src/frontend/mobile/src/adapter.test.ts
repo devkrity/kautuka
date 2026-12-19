@@ -811,6 +811,7 @@ it('keeps unrelated policy while changing file access and approvals', async () =
   });
   await client.refresh();
   const item = client.getSnapshot().settings.find((entry) => entry.agent)!;
+  expect(item.fields?.find(f => f.id === JSON.stringify(['docs']))).toMatchObject({ legacyFileAccess: true, value: 'OwnContext' });
   await expect(client.configure(item, 'save', {
     [JSON.stringify(['docs'])]: 'OwnContextWithEditableAgentFiles',
   })).rejects.toThrow('Invalid connector choice');

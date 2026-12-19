@@ -275,6 +275,7 @@ public sealed class McpAgentToolProviderTests
     [Theory]
     [InlineData("OwnContextWithAgentFiles", WorkspaceMcpExecutionContext.IsolatedWithAgentFiles)]
     [InlineData("AgentContext", WorkspaceMcpExecutionContext.AgentSandbox)]
+    [InlineData("OwnContextWithEditableAgentFiles", WorkspaceMcpExecutionContext.Isolated)]
     public async Task SavedConnectorToolUsesConfiguredExecutionContext(string binding, WorkspaceMcpExecutionContext expected)
     {
         var grpc = new CapturingWorkspaceGrpcService { RecordCalls = true };
@@ -284,6 +285,10 @@ public sealed class McpAgentToolProviderTests
         var tool = Assert.Single(await provider.BuildToolsAsync(CreateContainerToolContext(agent, "user-1"), CancellationToken.None));
         _ = await tool.InvokeAsync(new Microsoft.Extensions.AI.AIFunctionArguments(), CancellationToken.None);
         Assert.Equal(expected, grpc.LastCall?.ExecutionContext);
+        if (expected == WorkspaceMcpExecutionContext.Isolated)
+            Assert.Contains("Agent Files unavailable", tool.Description, StringComparison.Ordinal);
+        if (expected == WorkspaceMcpExecutionContext.IsolatedWithAgentFiles)
+            Assert.Contains("read-only", tool.Description, StringComparison.Ordinal);
         Assert.Equal("/workspace", grpc.LastCall?.WorkspaceContext?.ContainerWorkspacePath);
         Assert.Equal(0, grpc.ListToolsCallCount);
     }

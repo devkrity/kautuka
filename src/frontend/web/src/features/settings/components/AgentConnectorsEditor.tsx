@@ -82,7 +82,7 @@ export function AgentConnectorsEditor({
         return defaultBundleExecutionContext;
       }
     }
-    return current ?? defaultBundleExecutionContext;
+    return current === 'OwnContextWithEditableAgentFiles' ? defaultBundleExecutionContext : current ?? defaultBundleExecutionContext;
   };
 
   const upsertBinding = (connectorId: string, context: string) => {
@@ -215,6 +215,12 @@ export function AgentConnectorsEditor({
               return (
                 <div className="space-y-2">
                   <div className="text-sm font-medium">Execution Context</div>
+                  {getBinding(connectorId)?.context === 'OwnContextWithEditableAgentFiles' && (
+                    <p className="text-sm text-muted-foreground">
+                      The old edit setting no longer grants access. This connector is isolated. To revise copies,
+                      allow it to read Agent Files across this helper’s chats.
+                    </p>
+                  )}
                   <SegmentedControl
                     value={selectedContext}
                     onChange={(next) => upsertBinding(connectorId, next)}

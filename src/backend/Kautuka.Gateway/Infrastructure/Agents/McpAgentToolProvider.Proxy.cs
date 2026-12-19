@@ -118,7 +118,12 @@ internal sealed partial class McpAgentToolProvider
                     group.Key,
                     binding,
                     entry.Name,
-                    entry.Description,
+                    server.Transport != McpTransport.Container ? entry.Description : binding.ExecutionContext switch
+                    {
+                        WorkspaceMcpExecutionContext.Isolated => entry.Description + " Agent Files unavailable in isolation, even if listed in chat.",
+                        WorkspaceMcpExecutionContext.IsolatedWithAgentFiles => entry.Description + " Agent Files mounted read-only. Revisions return as separate files.",
+                        _ => entry.Description,
+                    },
                     McpToolInvocationCodec.ParseToolJsonSchema(entry.JsonSchema),
                     entry.ArtifactDigest,
                     entry.ImageDigest,

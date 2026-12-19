@@ -35,7 +35,7 @@ internal sealed class ConversationFilesToolProvider(ConversationAssetStore asset
             JsonObject result = new() { ["files"] = files };
             if (names.Count > pageSize) result["nextOffset"] = offset + pageSize;
             return result;
-        }, toolName, "List exact filenames in this conversation, newest first. Use before editing if the name is uncertain. Pass nextOffset as offset for more.");
+        }, toolName, "List exact filenames in this conversation, newest first. Listing does not grant connector access. Use before editing if the name is uncertain. Pass nextOffset as offset for more.");
         return ValueTask.FromResult<IEnumerable<AIFunction>>([list]);
     }
 }

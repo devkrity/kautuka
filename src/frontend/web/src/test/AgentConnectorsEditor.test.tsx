@@ -26,7 +26,7 @@ function createAgent(overrides: Partial<AgentSettingsEntry> = {}): AgentSettings
     superExecMode: 'disabled',
     mcpBindings: [
       { connectorId: 'secret-bundle', context: 'OwnContextWithAgentFiles' },
-      { connectorId: 'plain-bundle', context: 'OwnContext' },
+      { connectorId: 'plain-bundle', context: 'OwnContextWithEditableAgentFiles' },
     ],
     skillAttachments: [],
     persona: { temperature: 0.3, style: 'default', tone: 'friendly', verbosity: 'normal' },
@@ -126,6 +126,8 @@ describe('AgentConnectorsEditor credentialed connector execution context', () =>
       screen.getByText(/This connector uses sign-in or secret keys, so it runs separately for safety/i)
     ).toBeInTheDocument();
 
+    expect(screen.getByText(/old edit setting no longer grants access/)).toBeInTheDocument();
+    expect(onPatch).not.toHaveBeenCalled();
     // Only the plain bundle offers "Within Agent Sandbox"; the credentialed bundle omits it.
     expect(screen.getAllByRole('button', { name: 'Within Agent Sandbox' })).toHaveLength(1);
     expect(

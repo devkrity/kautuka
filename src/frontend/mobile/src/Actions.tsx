@@ -668,7 +668,10 @@ export function Preference({
                       setQuery('');
                     }}
                   >
-                    <Text style={[s.strong, s.fill]}>{label}</Text>
+                    <View style={s.fill}>
+                      <Text style={s.strong}>{label}</Text>
+                      {field.legacyFileAccess && <Text style={s.small}>Old file setting · No access</Text>}
+                    </View>
                     <Text style={s.small}>
                       {count > 0 ? count + (count === 1 ? ' tool' : ' tools') : 'Files'}
                     </Text>

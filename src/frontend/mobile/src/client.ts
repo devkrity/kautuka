@@ -63,6 +63,7 @@ export type SettingField = {
   section?: 'Connectors' | 'Main' | 'Persona' | 'Runtime' | 'Skills';
   skill?: { name: string; description: string; available: boolean };
   connector?: string;
+  legacyFileAccess?: boolean;
   id: string;
   label: string;
   type?: 'text' | 'secret' | 'number' | 'url';

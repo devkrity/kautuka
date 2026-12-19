@@ -607,6 +607,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         id: JSON.stringify([id]),
         section: 'Connectors',
         label: connector.name + ' · Agent Files',
+        legacyFileAccess: binding.context === 'OwnContextWithEditableAgentFiles',
         value: choices.some((choice) => choice.id === binding.context) ? binding.context : 'OwnContext',
         choices,
       });
