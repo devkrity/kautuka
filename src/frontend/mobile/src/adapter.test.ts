@@ -379,6 +379,57 @@ it('paints ordered partial Narad text before the response finishes', async () =>
   }
 });
 
+it('restarts live turn labels on the next prompt and retains each completed action', async () => {
+  await client.refresh();
+  await client.open({ ...client.getSnapshot().sessions[0]!, activeRootRunId: 'root', status: 'In progress' });
+  const stream = wire.watch.mock.calls.find(([path]) => path.includes('/stream?'))!;
+  const frame = (seq: number, type: string, body: object) =>
+    DeviceEventEmitter.emit('KautukaEvent', {
+      streamId: stream[1],
+      data: JSON.stringify({
+        type,
+        protocolVersion: 'narad/v1',
+        sessionId: record.id,
+        eventId: 'event-' + seq,
+        sessionSequence: seq,
+        timestamp: '2026-08-05T00:00:00Z',
+        runId: 'root',
+        rootRunId: 'root',
+        sequence: seq - 1,
+        ...body,
+      }),
+    });
+  let seq = 2;
+  for (const [runId, first] of [['root', 8], ['next', 10]] as const) {
+    let sequence = 0;
+    const send = (type: string, body: object) =>
+      frame(seq++, type, { runId, rootRunId: runId, sequence: ++sequence, ...body });
+    send('run.started', { trigger: 'user' });
+    send('message.text.started', { messageId: 'reply-' + runId, role: 'assistant', messageScope: 'run' });
+    for (const ordinal of [first, first + 1]) {
+      for (const status of ['active', 'completed']) {
+        send('progress.recorded', {
+          progressId: 'agent-turn:' + runId + ':' + ordinal,
+          privacy: 'public',
+          category: 'agent.turn',
+          label: 'Agent turn ' + ordinal,
+          status,
+        });
+        expect(client.getSnapshot().messages.at(-1)?.actions?.at(-1)).toMatchObject({
+          label: 'Agent turn ' + (ordinal - first + 1),
+          status,
+        });
+      }
+    }
+    send('run.finished', {});
+  }
+  const replies = client.getSnapshot().messages.slice(-2);
+  expect(replies.map((row) => row.actions?.map((action) => action.label))).toEqual([
+    ['Agent turn 1', 'Agent turn 2'],
+    ['Agent turn 1', 'Agent turn 2'],
+  ]);
+});
+
 it('clears stale directory and unfinished bubble state for the completed root only', async () => {
   await client.refresh();
   await client.open({ ...client.getSnapshot().sessions[0]!, activeRootRunId: 'root', status: 'In progress' });
@@ -992,6 +1043,27 @@ function page22(n: number, older: number | null = null) {
     },
   };
 }
+
+it('ranks saved turns by ordinal per run without renaming tools or changing action IDs', async () => {
+  const page = page22(7);
+  const actions = [
+    { id: 'progress:run-7:agent-turn:run-7:10', label: 'Agent turn 10', status: 'completed' },
+    { id: 'progress:child:agent-turn:child:65', label: 'Nested agent turn 65', status: 'completed' },
+    { id: 'tool:other', label: 'Agent turn 77', status: 'completed' },
+    { id: 'progress:run-7:agent-turn:run-7:9', label: 'Agent turn 9', status: 'completed' },
+  ];
+  overrides[transcript] = response({ ...page, details: [{ ...page.details[0], actions }] });
+  await client.refresh();
+  await client.open(client.getSnapshot().sessions[0]!);
+  const saved = client.getSnapshot().messages[0].actions;
+  expect(saved?.map((a) => a.id)).toEqual(actions.map((a) => a.id));
+  expect(saved?.map((a) => a.label)).toEqual([
+    'Agent turn 2',
+    'Nested agent turn 1',
+    'Agent turn 77',
+    'Agent turn 1',
+  ]);
+});
 
 it('opens a bounded transcript, loads older messages on demand and continues at the snapshot boundary', async () => {
   overrides[transcript] = response(page22(7100, 7100));

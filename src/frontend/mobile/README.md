@@ -57,6 +57,10 @@ In More → Agents, open the agent that will do the work. Under Main, turn on Ex
 
 The Android settings editor uses the existing Gateway settings API. It reads both agentToolIds and approvalRequiredAgentToolIds, rechecks the caller and target before a grant, and preserves unrelated permissions. In the offline fixture check My Assistant → Connectors → Roller in both themes, inspect the confirmation when changing Ask first to Trusted, and check the delegation restriction in Roller’s own settings.
 
+## Preview 0.0.23
+
+Agent turn numbering starts at 1 for each reply in live and saved conversations. Nested agents have their own counts.
+
 ## Preview 0.0.22
 
 Administrators can choose a unique provider ID and a local model ID when adding entries. For example, use local-ollama as the provider, office-gemma as the local model name and gemma4:12b as the exact model ID supplied by Ollama. Existing IDs and agent assignments stay unchanged.

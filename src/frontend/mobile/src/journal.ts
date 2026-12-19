@@ -68,6 +68,32 @@ export function watch(path: string, consume: (event: unknown) => void, ended: ()
   return stop;
 }
 
+// Live progress and saved transcript details use the same action IDs. As in
+// the browser, rank durable ordinals within each run without changing IDs.
+function replyActions(actions: Action[]): Action[] {
+  const runs = new Map<string, { index: number; ordinal: string; prefix: string }[]>();
+  actions.forEach(({ id, label }, index) => {
+    const prefix = /^(Agent turn|Nested agent turn) \d+$/.exec(label)?.[1];
+    if (!prefix) return;
+    const match = /^progress:(.+):agent-turn:\1:([1-9]\d*)$/.exec(id);
+    if (!match) return;
+    const [, run, ordinal] = match;
+    const turns = runs.get(run) ?? [];
+    turns.push({ index, ordinal, prefix });
+    runs.set(run, turns);
+  });
+  if (!runs.size) return actions;
+  const result = actions.slice();
+  for (const turns of runs.values()) {
+    // Compare decimal strings without losing precision on 64-bit ordinals.
+    turns.sort((a, b) => a.ordinal.length - b.ordinal.length || a.ordinal.localeCompare(b.ordinal));
+    turns.forEach(({ index, prefix }, position) => {
+      result[index] = { ...actions[index], label: prefix + ' ' + (position + 1) };
+    });
+  }
+  return result;
+}
+
 export class Journal {
   private readonly reducer;
 
@@ -99,7 +125,12 @@ export class Journal {
     if (result.error || result.gap || result.resyncRequired) throw new Error('Invalid transcript');
     this.cursor = page.snapshot.coversThroughSessionSequence;
     this.before = page.nextBeforeSessionSequence ?? undefined;
-    for (const detail of page.details) this.details.set(detail.messageId, detail);
+    for (const detail of page.details) {
+      this.details.set(detail.messageId, {
+        ...detail,
+        actions: detail.actions && replyActions(detail.actions),
+      });
+    }
   }
   async initialize(owner: string) {
     const page = await recentTranscript(owner, this.session, this.transcriptPath);
@@ -256,7 +287,8 @@ export class Journal {
     for (const row of rows) if (row.root) last.set(row.root, row);
     for (const [root, row] of last) {
       const run = snapshot.runs.get(root);
-      row.actions = actions.get(root)?.sort((a, b) => (a.time ?? '').localeCompare(b.time ?? ''));
+      const activity = actions.get(root);
+      if (activity) row.actions = replyActions(activity.sort((a, b) => (a.time ?? '').localeCompare(b.time ?? '')));
       row.usage = run?.usage;
       row.stage =
         run?.state === 'paused'
