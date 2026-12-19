@@ -221,6 +221,8 @@ def test_actionable_errors_cover_related_fields_without_echoing_document_data(tm
             await failure("xlsx", [{"op": "remove_rows", "rows": [1], "source": private}],
                           "top-level source", "one-based data row", "count")
             await failure("xlsx", [{"op": "sheet", "formats": {private: []}}], "formats[field]")
+            for merge in ({"op": "merge"}, {"op": "merge", "source": private}):
+                await failure("pdf", [merge], "first PDF", "top-level source", "second PDF", "asset")
             await failure("pdf", [{"op": "form", "field": private, "source": private}], "top-level source")
             await failure("docx", [{"op": "paragraph", "source": private}], "top-level source")
             await failure("pptx", [None], "operations[0]")

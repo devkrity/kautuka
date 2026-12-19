@@ -40,6 +40,10 @@ def repair_message(name, arguments, message, enforced):
                      "Put theme beside filename at the top level. Use the exact brand filename for an attachment.")
     if name == "write_xlsx":
         hints.extend(sheet_recovery.hints(arguments))
+    elif name == "write_pdf" and any(op.get("op") == "merge" and
+                                     ("source" in op or not op.get("asset")) for op in ops):
+        hints.append("Put the first PDF filename in top-level source. Put the second PDF filename in asset "
+                     "on the merge operation. Use only op and asset there.")
     elif any("source" in op for op in ops):
         hints.append("Put the exact attachment filename in top-level source beside filename.")
     if name == "write_pptx":
