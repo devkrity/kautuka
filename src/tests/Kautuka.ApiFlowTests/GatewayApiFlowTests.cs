@@ -436,6 +436,7 @@ public sealed class GatewayApiFlowTests
         public async ValueTask DisposeAsync()
         {
             Client.Dispose();
+            await app.StopAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
             await app.DisposeAsync().ConfigureAwait(true);
 
             Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", previousEnvironment);
