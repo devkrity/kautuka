@@ -6,6 +6,14 @@ Examples of ordinary requests include “Turn these notes into a committee brief
 
 Administrators install and bind one MCP bundle. They can leave the design open, set a default theme, or enforce a palette and font policy. With overrides enabled, users can ask for particular colours and typography or attach a theme JSON file. Font availability and layout options depend on the format. [Installation and theme settings](INSTALL.md)
 
+## Preview and formatting
+
+Each write returns a file and a compact description of the operation and final structure. The connector renders a low-resolution JPEG from the output bytes in a disposable offline worker. The preview shows up to six numbered pages from the first output, at most 960 pixels per side and 120 KiB before MCP encoding. Layout and font substitutions can differ from the desktop application. A failed preview leaves the download available and reports the failure. Models without image support can use the text result.
+
+Use `render_document` with an exact source and optional one-based page numbers, including for slides. For a workbook, select a visible sheet and optionally an A1 range. The range view shows cell content only. A preview can include sensitive content anywhere on a selected page and goes to the configured model.
+
+Word supports `format_paragraph` with an optional run index and `format_cell` for table cells. Excel supports `format_range` for existing cells. Text frames in PowerPoint and PDF support colours, fills, type size, font, bold, italic and alignment. PDF frames use Helvetica, Times-Roman or Courier. Use theme roles or six-digit RGB colours. Enforced themes restrict colours to roles and fix the font.
+
 ## Editing support
 
 Set source to the exact attachment name and supply only the changes. In Word, after_heading selects an exact heading for an insertion, and paragraph_text identifies a paragraph by a unique excerpt for a citation, bookmark, cross-reference or removal. PowerPoint accepts slide_text and PDF replacements accept page_text. Text selectors are case sensitive and fail on missing or ambiguous targets. For a named Excel table, use update_record with a unique key. Inspect the source before changing it.

@@ -1558,6 +1558,79 @@ def restyle(pkg, theme):
 
 
 
+def format_range(pkg, op, theme):
+    """Clone styles once per distinct input style. Keep formulas, borders and number formats."""
+    from .themes import component_color
+    path = pkg.sheets.get(op["sheet"])
+    if not path:
+        raise ValueError("Unknown worksheet")
+    if pkg.xml(path).find(S+"sheetProtection") is not None or any(
+        n.attrib for n in pkg.xml("xl/workbook.xml").findall(S+"workbookProtection")
+    ):
+        raise ValueError("Protected workbook or sheet")
+    top, left, bottom, right = rectangle(op["range"])
+    pkg.spend((bottom-top+1)*(right-left+1))
+    style = op["format"]
+    root = pkg.xml("xl/styles.xml")
+    xfs = root.find(S+"cellXfs")
+    fonts = root.find(S+"fonts")
+    fills = root.find(S+"fills")
+    def add(parent, element):
+        if len(parent) >= 64000:
+            raise ValueError("Workbook style limit exceeded")
+        parent.append(element)
+        parent.set("count", str(len(parent)))
+        return str(len(parent)-1)
+
+    mapping = {}
+    cells = pkg.cells(path)
+    pkg.spend(len(cells))
+    for address_key, cell in cells.items():
+        row, col = coords(address_key)
+        if not (top <= row <= bottom and left <= col <= right):
+            continue
+        original = int(cell.get("s", "0"))
+        if original not in mapping:
+            xf = deepcopy(xfs[original])
+            if style.keys() & {"color", "font", "bold", "italic", "underline", "size"}:
+                font = deepcopy(fonts[int(xf.get("fontId", "0"))])
+                for key, tag in (("font","name"), ("size","sz"), ("bold","b"), ("italic","i"),
+                                 ("underline","u"), ("color","color")):
+                    if key not in style:
+                        continue
+                    for old in font.findall(S+tag):
+                        font.remove(old)
+                    if key == "font":
+                        for old in font.findall(S+"scheme"):
+                            font.remove(old)
+                    if key == "color":
+                        ET.SubElement(font, S+tag, rgb="FF"+component_color(theme, style[key]))
+                    elif type(style[key]) is bool:
+                        ET.SubElement(font, S+tag, val=("single" if style[key] else "none") if key == "underline" else str(int(style[key])))
+                    else:
+                        ET.SubElement(font, S+tag, val=str(style[key]))
+                xf.set("fontId", add(fonts, font))
+                xf.set("applyFont", "1")
+            if "fill" in style:
+                fill = ET.Element(S+"fill")
+                pattern = ET.SubElement(fill, S+"patternFill", patternType="solid")
+                ET.SubElement(pattern, S+"fgColor", rgb="FF"+component_color(theme, style["fill"]))
+                xf.set("fillId", add(fills, fill))
+                xf.set("applyFill", "1")
+            if "align" in style:
+                alignment = xf.find(S+"alignment")
+                if alignment is None:
+                    alignment = ET.Element(S+"alignment")
+                    xf.insert(0, alignment)
+                alignment.set("horizontal", style["align"])
+                xf.set("applyAlignment", "1")
+            mapping[original] = add(xfs, xf)
+        cell.set("s", mapping[original])
+    if not mapping:
+        raise ValueError("No existing cells in this range")
+    pkg.dirty.update({path, "xl/styles.xml"})
+
+
 def render(source, operations, theme):
     if not isinstance(operations, list) or not 1 <= len(operations) <= 100:
         raise ValueError("Provide 1 to 100 spreadsheet operations")
@@ -1574,7 +1647,14 @@ def render(source, operations, theme):
         missing = required - op.keys()
         if missing:
             raise ValueError(f"operations[{index}] requires " + ", ".join(sorted(missing)) + ".")
-    pkg = Package(create(operations, theme) if source is None else source)
+    content = [op for op in operations if op["op"] != "format_range"]
+    if source is None and not content:
+        raise ValueError("Provide source or create a sheet before formatting")
+    pkg = Package(create(content, theme) if source is None else source)
+    if source is None:
+        for op in operations:
+            if op["op"] == "format_range":
+                format_range(pkg, op, theme)
     if source is not None:
         if any(
             p.startswith(
@@ -1610,6 +1690,9 @@ def render(source, operations, theme):
                     if pkg.xml(path).find(S + "sheetProtection") is not None:
                         raise ValueError("Cannot restyle a protected worksheet")
                 restyle(pkg, theme)
+                continue
+            if op["op"] == "format_range":
+                format_range(pkg, op, theme)
                 continue
             resize = apply_edit(pkg, op)
             if resize:

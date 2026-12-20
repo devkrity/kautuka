@@ -54,6 +54,11 @@ def repair_message(name, arguments, message, enforced):
                          "Use one number per label in each series.")
         hints.extend(_slide_hints(ops))
 
+    if name in ("write_pdf", "write_pptx", "write_docx") and any(op.get("op") == "replace_text" for op in ops):
+        location = {"write_pdf": ',"page":1', "write_pptx": ',"slide":0', "write_docx": ""}[name]
+        hints.append('Syntax: {"source":"<existing>","filename":"<new>","operations":['
+                     '{"op":"replace_text","old":"<match>","new":"<replacement>"' + location + '}]}')
+
     for tip in hints:
         if len(message) + 1 + len(tip) <= LIMIT:
             message += " " + tip

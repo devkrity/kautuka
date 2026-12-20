@@ -3,7 +3,7 @@
 import re
 from math import isfinite
 
-from .themes import DEFAULT, contrasting_role
+from .themes import DEFAULT, contrasting_role, component_color, validate
 
 ROLES = ("foreground", "background", "accent")
 SHAPES = ("rect", "ellipse")
@@ -46,6 +46,14 @@ def _style(frame, label, ext):
             raise ValueError(f"{label} needs a whole point size from {minimum} to 96.")
         if type(frame.get("bold", title)) is not bool or frame.get("align", "left") not in ("left", "center", "right"):
             raise ValueError(f"{label} needs true/false bold and left, center or right alignment.")
+        if "font" in frame:
+            defaults["font"] = validate({"font": frame["font"]})["font"]
+            if ext == "pdf" and frame["font"] not in ("Helvetica", "Times-Roman", "Courier"):
+                raise ValueError("PDF frames support Helvetica, Times-Roman or Courier.")
+        if "italic" in frame:
+            if type(frame["italic"]) is not bool:
+                raise ValueError("Use true or false for italic.")
+            defaults["italic"] = frame["italic"]
         if "fill" in frame:
             defaults["fill"] = frame["fill"]
     unknown = frame.keys() - defaults.keys() - {"part", "box"}
@@ -55,8 +63,9 @@ def _style(frame, label, ext):
     if unknown:
         raise ValueError(f"{label} does not support " + ", ".join(sorted(unknown)))
     result = defaults | frame
-    if any(result[key] not in ROLES for key in ("color", "fill") if key in result):
-        raise ValueError(f"{label} accepts only foreground, background or accent theme colours.")
+    for key in ("color", "fill"):
+        if key in result:
+            component_color(DEFAULT, result[key])
     return result
 
 
@@ -133,7 +142,7 @@ def validate_frames(op, format, theme=None):
         if "color" in styled and backdrop is not None:
             if "color" not in item:
                 styled["color"] = contrasting_role(theme or DEFAULT, backdrop)
-            elif styled["color"] == backdrop:
+            elif component_color(theme or DEFAULT, styled["color"]) == component_color(theme or DEFAULT, backdrop):
                 raise ValueError(f"{label} would be invisible. Choose a contrasting text colour.")
         result.append(styled)
     if pending:

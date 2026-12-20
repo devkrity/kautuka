@@ -148,8 +148,11 @@ def _replace(doc, old, new, *, everywhere=False):
         replace_in_text_nodes(paragraph.xpath("./w:r/w:t"), text, old, new, preserve_space=True)
 
 
-def _format_paragraph(paragraph, style, theme):
-    if not isinstance(style, dict) or set(style) - {"size", "bold", "align", "color", "space_after"}:
+from .themes import component_color
+
+
+def _format_paragraph(paragraph, style, theme, run_index=None):
+    if not isinstance(style, dict) or set(style) - {"size", "bold", "align", "color", "space_after", "font", "italic", "underline", "fill"}:
         raise ValueError("Paragraph formatting accepts size, bold, align, color and space_after")
     alignments = {"left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER,
                   "right": WD_ALIGN_PARAGRAPH.RIGHT}
@@ -162,17 +165,34 @@ def _format_paragraph(paragraph, style, theme):
             raise ValueError(f"{key} requires a whole point value from {low} to {high}")
     if "bold" in style and type(style["bold"]) is not bool:
         raise ValueError("Use true or false for bold")
-    if "color" in style and style["color"] not in ("foreground", "accent"):
-        raise ValueError("Use a theme role for paragraph colour")
+    if run_index is not None and style.keys() & {"align", "space_after"}:
+        raise ValueError("Alignment and spacing apply to a whole paragraph.")
     if "space_after" in style:
         paragraph.paragraph_format.space_after = Pt(style["space_after"])
-    for run in paragraph.runs:
+    runs = paragraph.runs
+    if run_index is not None:
+        if not 0 <= run_index < len(runs):
+            raise ValueError("Unknown text run")
+        runs = [runs[run_index]]
+    if "fill" in style:
+        props = paragraph._p.get_or_add_pPr() if run_index is None else runs[0]._r.get_or_add_rPr()
+        shade = props.find(qn("w:shd"))
+        if shade is None:
+            shade = OxmlElement("w:shd")
+            props.append(shade)
+        shade.set(qn("w:fill"), component_color(theme, style["fill"]))
+    for run in runs:
+        if "font" in style:
+            run.font.name = style["font"]
+        for key in ("italic", "underline"):
+            if key in style:
+                setattr(run.font, key, style[key])
         if "size" in style:
             run.font.size = Pt(style["size"])
         if "bold" in style:
             run.bold = style["bold"]
         if "color" in style:
-            run.font.color.rgb = RGBColor.from_string(theme[style["color"]])
+            run.font.color.rgb = RGBColor.from_string(component_color(theme, style["color"]))
 
 
 def _inherit_paragraph_format(paragraph, reference):
@@ -222,7 +242,31 @@ def render(source, operations, theme):
                 raise ValueError("Unknown paragraph anchor")
             anchor = doc.paragraphs[idx]._p
         element = None
-        if kind in styles or kind == "heading":
+        if kind == "format_paragraph":
+            if not 0 <= op["index"] < len(doc.paragraphs):
+                raise ValueError("Unknown paragraph")
+            _format_paragraph(doc.paragraphs[op["index"]], op["format"], theme, op.get("run"))
+        elif kind == "format_cell":
+            if op["table"] >= len(doc.tables):
+                raise ValueError("Unknown table")
+            table = doc.tables[op["table"]]
+            if op["row"] >= len(table.rows) or op["column"] >= len(table.columns):
+                raise ValueError("Unknown table cell")
+            cell = table.cell(op["row"], op["column"])
+            style = dict(op["format"])
+            if "fill" in style:
+                props = cell._tc.get_or_add_tcPr()
+                for old in props.findall(qn("w:shd")):
+                    props.remove(old)
+                shade = OxmlElement("w:shd")
+                shade.set(qn("w:fill"), component_color(theme, style.pop("fill")))
+                props.append(shade)
+                for para in cell.paragraphs:
+                    for old in para._p.xpath("./w:pPr/w:shd"):
+                        old.getparent().remove(old)
+            for para in cell.paragraphs:
+                _format_paragraph(para, style, theme)
+        elif kind in styles or kind == "heading":
             style = styles.get(kind) or f"Heading {int(op.get('level', 1))}"
             text = op["text"] if "text" in op else op["title"]
             reference = None

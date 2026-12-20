@@ -2,10 +2,12 @@
 
 The source-only MCPB contains Kautuka code under Apache-2.0, its LICENSE and NOTICE, manifests, documentation and third-party notices. It does not bundle third-party binaries, fonts, wheels or standalone templates. Kautuka installs Python packages into the managed image through its configured package proxy. The [MCPB manifest](https://github.com/modelcontextprotocol/mcpb/blob/main/MANIFEST.md) uses the uv server type. The [MCP Python SDK](https://pypi.org/project/mcp/1.30.0/) handles stdio, protocol negotiation, schema validation and cancellation.
 
-The runtime dependencies below may be used without fees. Preserve [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) with the package. It contains the notices and license texts provided by the upstream wheels. The component list was checked against the Linux CPython dependency set from `uv export --frozen --no-dev --no-emit-project`. For each entry the universal or Linux x86-64 and arm64 wheel downloads were checked against SHA-256 digests in `uv.lock`. Their distribution metadata license files agreed across both targets. Test-only extras and Windows-only bindings are outside the Linux image.
+The runtime dependencies below may be used without fees. Preserve [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) with the package. It contains the notices and license texts provided by the upstream wheels. The component list was checked against the Linux CPython dependency set from `uv export --frozen --no-dev --no-emit-project`. For the original dependencies excluding the two rendering packages the universal or Linux x86-64 and arm64 wheel downloads were checked against SHA-256 digests in `uv.lock`. Their distribution metadata license files agreed across both targets. Test-only extras and Windows-only bindings are outside the Linux image.
 
 | Package and source | Version | Wheel license |
 | --- | --- | --- |
+| [oxidocs](https://pypi.org/project/oxidocs/0.9.0.post4/) | 0.9.0.post4 | MPL-2.0 AND OFL-1.1 AND (MIT OR Apache-2.0) |
+| [pypdfium2](https://pypi.org/project/pypdfium2/5.15.2/) | 5.15.2 | Apache-2.0 or BSD-3-Clause with PDFium dependency notices |
 | [annotated-types](https://pypi.org/project/annotated-types/0.8.0/) | 0.8.0 | MIT |
 | [anyio](https://pypi.org/project/anyio/4.16.0/) | 4.16.0 | MIT |
 | [attrs](https://pypi.org/project/attrs/26.1.0/) | 26.1.0 | MIT |
@@ -47,6 +49,8 @@ The runtime dependencies below may be used without fees. Preserve [THIRD_PARTY_N
 The MIT, BSD, MIT-CMU, PSF and Apache licenses permit royalty-free use and redistribution with their notices and applicable conditions. Select the Apache-2.0 option for cryptography. Keep certifi unchanged and available separately under [MPL 2.0](https://mozilla.org/MPL/2.0/) with its [corresponding source](https://pypi.org/project/certifi/2026.11.20/#files). The wheels retain their own license files on installation. Redistribution of the populated runtime image would require a separate inventory of that exact image, native libraries and applicable sources.
 
 Blank Word and PowerPoint files use the packages' own default templates under their respective [python-docx](https://github.com/python-openxml/python-docx/blob/master/LICENSE) and [python-pptx](https://github.com/scanny/python-pptx/blob/master/LICENSE) MIT terms. No additional template is distributed. Office font families are references to fonts on the reader's device. PDF creation references built-in PDF fonts. User-supplied images, files and themes remain user material.
+
+The preview worker uses the locked Linux wheels of oxidocs and pypdfium2. Preserve their installed license directories and native dependency notices when distributing built images. The [Oxi source](https://github.com/Ryujiyasu/oxi) includes the renderer. The source bundle contains no compiled renderer or fonts.
 
 Portions of the Pillow wheel use the FreeType Project (www.freetype.org). This software is based in part on the work of the Independent JPEG Group. The wheel also includes code from XZ Utils. For detailed credits and additional native component terms, see the Pillow and lxml sections of the notices.
 

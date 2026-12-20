@@ -4,6 +4,8 @@ from .frames import validate_frames
 
 # Required and optional fields for each operation. XLSX has its own validator in sheets.py.
 WORD = {
+    "format_paragraph": ({"index", "format"}, {"run"}),
+    "format_cell": ({"table", "row", "column", "format"}, set()),
     "table_of_contents": (set(), {"after", "title"}),
     "bibliography": (set(), {"after", "title"}),
     "bookmark": ({"index", "tag"}, set()),
@@ -67,6 +69,7 @@ PDF = {
 
 
 SHEET_FIELDS = {
+    "format_range": {"sheet", "range", "format"},
     "sheet": {
         "sheet",
         "table",
@@ -124,15 +127,23 @@ def _choice(*options):
     return {"type": "string", "enum": list(options)}
 
 
+COLOR = {"type": "string", "description": "accent, foreground, background or #RRGGBB",
+         "pattern": "^(accent|foreground|background|#?[a-fA-F0-9]{6})$"}
+STYLE = {"size": {"type": "integer", "minimum": 8, "maximum": 72}, "font": _TEXT,
+         "bold": _BOOL, "italic": _BOOL, "underline": _BOOL, "align": _choice("left", "center", "right"),
+         "color": COLOR, "fill": COLOR}
+
+
 def _page_fields(ext):
     slides = ext == "pptx"
-    role = _choice("foreground", "background", "accent")
+    role = COLOR
     frame = _object({
         "part": {"type": "string", "description": "title, body, body:N (zero-based), image, rect, ellipse" + (", chart" if slides else "")},
         "box": _array({"type": "number", "minimum": 0, "maximum": 100}, minItems=4, maxItems=4),
         "align": _choice("left", "center", "right"), "bold": _BOOL,
         "size": {"type": "integer", "minimum": 14 if slides else 10, "maximum": 96},
-        "color": role, "fill": role, "fit": _choice("contain", "cover"),
+        "color": role, "fill": role, "font": _TEXT if slides else _choice("Helvetica", "Times-Roman", "Courier"),
+        "italic": _BOOL, "fit": _choice("contain", "cover"),
     }, "part", "box")
     paragraph = _TEXT if slides else {"anyOf": [_TEXT, _object({"heading": _TEXT, "text": _TEXT}, "heading", "text")]}
     fields = {
@@ -165,6 +176,7 @@ def _sheet_fields():
     formula = _object({"formula": {"type": "string", "pattern": "^="}}, "formula")
     cell_types = [*_SCALAR["anyOf"], formula]
     return {
+        "format": _object(STYLE), "range": _TEXT,
         "rows": _array(_array({"anyOf": cell_types})) | {"description": "Rows in header order: text, number, boolean, null or {formula:'=...'}."},
         "headers": _array(_TEXT, minItems=1, maxItems=128), "totals": _array(_TEXT),
         "chart": chart | {"description": "Editable chart. Optional type: column, bar or line."},
@@ -195,9 +207,8 @@ def operation_schema(ext):
                 },
                 "rows": _array(_array({})), "values": _array({}) | {"description": "Cells to append in table column order."},
                 "start": _choice("next_page", "continuous"),
-                "format": _object({"size": {"type": "integer", "minimum": 8, "maximum": 72},
-                                   "bold": _BOOL, "align": _choice("left", "center", "right"),
-                                   "color": _choice("foreground", "accent"),
+                "run": _INT, "row": _INT, "column": _INT,
+                "format": _object({**STYLE,
                                    "space_after": {"type": "integer", "minimum": 0, "maximum": 72}}),
             }
         else:
@@ -269,7 +280,7 @@ def validate(ext, operations):
                 raise ValueError(f"{kind} expects text in {key}.")
         if "body" in op and not isinstance(op["body"], (str, list)):
             raise ValueError("Supply text or a list of paragraphs.")
-        for key in ("index", "to", "slide", "table", "after", "insert_at", "image"):
+        for key in ("index", "run", "row", "column", "to", "slide", "table", "after", "insert_at", "image"):
             if key in op and (type(op[key]) is not int or op[key] < 0):
                 raise ValueError(f"{kind} expects a zero-based integer for {key}.")
         if "start" in op and op["start"] not in ("next_page", "continuous"):

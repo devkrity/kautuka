@@ -8,6 +8,8 @@ Kautuka treats a run as a durable event-producing state machine. Browser streams
 
 The model interprets intent, discovers capabilities, chooses tools and arguments, interprets results, decides whether to retry or ask for help, and determines when the task is complete. Connectors validate their inputs and report what actually happened, including specific error details.
 
+**The Gateway orchestrates. Each connector owns its domain behaviour end to end.** Keep a responsibility in one place unless independent connectors need the same protocol operation. For example, the Office connector chooses which pages to preview, renders the final document, describes changes and reports rendering failures. The Gateway enforces access and resource limits, records the actual saved names and carries the connector's result. Provider adapters encode supported content for their models. Adding another document format should require no Gateway change.
+
 The harness preserves the link between each call and its result, including across approval, checkpoint and resume. It preserves provider-required conversation state, enforces permissions and configured resource limits, and records progress without steering decisions. Cancellation, authorisation, idempotent delivery and safe handling of secrets remain runtime responsibilities.
 
 When a model struggles, verify the request, authorised definitions, actual tool results, original errors, conversation state and effective provider settings before changing execution. Measure repeated calls without adding corrective prompts, behavioural retry rules, prompt-based tool selection or automatic reasoning changes. Keep diagnostics free of message contents and secrets.

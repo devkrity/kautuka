@@ -79,7 +79,7 @@ if __name__ == "__main__":
             parser.error("--run must be a unique identifier")
         destination = OUT / args.run
         destination.mkdir(parents=True)
-        bundle = destination / "kautuka-office-2.1.0.mcpb"
+        bundle = destination / "kautuka-office-2.2.0.mcpb"
         shutil.copyfile(args.archive or OFFICE / "artifacts" / bundle.name, bundle)
         with ZipFile(bundle) as archive:
             archive.extractall(destination / "bundle")

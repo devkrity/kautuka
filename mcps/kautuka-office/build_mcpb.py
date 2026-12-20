@@ -19,7 +19,7 @@ def build(destination, filename=None):
         "THIRD_PARTY.md", "THIRD_PARTY_NOTICES.txt",
         *(f"src/kautuka_office/{name}.py" for name in
           ("__init__", "attachments", "diagnostics", "sheet_recovery",
-           "frames", "operations", "text_runs", "themes", "specs", "server", "word_fields", "word", "slides", "sheets", "pdf")),
+           "preview", "preview_worker", "frames", "operations", "text_runs", "themes", "specs", "server", "word_fields", "word", "slides", "sheets", "pdf")),
     ]
     contents = {name: (ROOT / name).read_bytes() for name in sources}
     for name in ("LICENSE", "NOTICE"):

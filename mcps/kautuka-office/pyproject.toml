@@ -1,6 +1,6 @@
 [project]
 name = "kautuka-office"
-version = "2.1.0"
+version = "2.2.0"
 description = "Create, inspect and revise Office documents and PDFs through Kautuka."
 license = "Apache-2.0"
 requires-python = ">=3.14,<3.15"
@@ -8,8 +8,10 @@ dependencies = [
     "jsonschema==4.26.0",
     "lxml==6.1.1",
     "mcp==1.30.0",
+    "oxidocs==0.9.0.post4",
     "Pillow==12.3.0",
     "pypdf==6.21.4",
+    "pypdfium2==5.15.2",
     "python-docx==1.2.0",
     "python-pptx==1.0.2",
     "XlsxWriter==3.2.9",

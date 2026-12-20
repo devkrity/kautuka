@@ -26,7 +26,9 @@ from .text_runs import replace_in_text_nodes
 # Keep role order separate from RGB values. A two-colour theme may use the same
 # colour for the foreground and accent but a subsequent theme can separate them.
 _STYLE = "kautuka-slide-v1:"
-_ROLES = {"a": "accent", "f": "foreground", "b": "background"}
+from .themes import component_color
+
+_ROLES = {"x": None, "a": "accent", "f": "foreground", "b": "background"}
 
 
 def _style_digest(slide, roles):
@@ -68,7 +70,8 @@ def _restyle(deck, theme):
             raise ValueError(f"Slide {index} has no matching style record. "
                              "Restyle requires an entire deck of supported connector-generated slides.")
         for colour, role in zip(colours, roles, strict=True):
-            colour.set("val", theme[_ROLES[role]])
+            if role != "x":
+                colour.set("val", theme[_ROLES[role]])
         for root in _drawing_parts(slide):
             for font in root.xpath(".//a:defRPr/a:latin"):
                 font.set("typeface", theme["font"])
@@ -166,8 +169,12 @@ def _title_size(title, width, preferred):
     return min(preferred, int(width / 12700 / longest))
 
 
+def _role(key):
+    return key[0] if key in ("foreground", "background", "accent") else "x"
+
+
 def _text(slide, box, paragraphs, size, theme, color, bold=False, align="left", fill=None, fixed=False,
-          centered_vertically=False):
+          centered_vertically=False, italic=None):
     x, y, w, h = box
     # Reduce the type size only when the supplied copy needs more lines.
     minimum = size if fixed else 14
@@ -182,7 +189,7 @@ def _text(slide, box, paragraphs, size, theme, color, bold=False, align="left", 
     shape = slide.shapes.add_textbox(x, y, w, h)
     if fill:
         shape.fill.solid()
-        shape.fill.fore_color.rgb = RGBColor.from_string(theme[fill])
+        shape.fill.fore_color.rgb = RGBColor.from_string(component_color(theme, fill))
     frame = shape.text_frame
     frame.margin_top = frame.margin_bottom = frame.margin_left = frame.margin_right = 0
     frame.word_wrap = True
@@ -196,8 +203,10 @@ def _text(slide, box, paragraphs, size, theme, color, bold=False, align="left", 
         p.font.name = theme["font"]
         p.font.size = Pt(size)
         p.font.bold = bold
-        p.font.color.rgb = RGBColor.from_string(theme[color])
-    return (fill[0] if fill else "") + color[0] * len(paragraphs)
+        if italic is not None:
+            p.font.italic = italic
+        p.font.color.rgb = RGBColor.from_string(component_color(theme, color))
+    return (_role(fill) if fill else "") + _role(color) * len(paragraphs)
 
 
 def _visual(slide, kind, op, bounds, theme, comparison=False, fit="contain", preset=False):
@@ -310,9 +319,9 @@ def _add(deck, op, theme, external):
                 style = MSO_SHAPE.RECTANGLE if kind == "rect" else MSO_SHAPE.OVAL
                 shape = slide.shapes.add_shape(style, *bounds)
                 shape.fill.solid()
-                shape.fill.fore_color.rgb = RGBColor.from_string(theme[frame["fill"]])
+                shape.fill.fore_color.rgb = RGBColor.from_string(component_color(theme, frame["fill"]))
                 shape.line.fill.background()
-                roles += frame["fill"][0]
+                roles += _role(frame["fill"])
             elif kind in ("image", "chart"):
                 _visual(slide, kind, op, bounds, theme, fit=frame.get("fit", "contain"))
             else:
@@ -324,7 +333,8 @@ def _add(deck, op, theme, external):
                     text = op["body"][int(kind.split(":")[1])]
                 roles += _text(
                     slide, bounds, [text] if isinstance(text, str) else text, frame["size"],
-                    theme, frame["color"], frame["bold"], frame["align"], frame.get("fill"), fixed=True,
+                    theme | {"font": frame.get("font", theme["font"])}, frame["color"], frame["bold"],
+                    frame["align"], frame.get("fill"), fixed=True, italic=frame.get("italic"),
                 )
         _remember_style(slide, roles)
         _finish_slide(deck, slide, op)

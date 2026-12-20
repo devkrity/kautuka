@@ -13,7 +13,7 @@ import mcp.server.stdio
 import mcp.types as types
 from mcp.server.lowlevel import Server
 
-from . import specs, themes
+from . import specs, themes, preview
 from .attachments import Attachments, MAX_FILE, leaf, validate_package
 from .diagnostics import repair_message
 from .operations import operation_schema, validate
@@ -55,11 +55,21 @@ def tools(admin, enforced):
         },
         annotations=types.ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )]
+    result.append(types.Tool(
+        name="render_document",
+        description="Preview an attachment. Select 1-based pages (slides for PPTX) or a sheet and optional cell range (cells only). Layout is approximate.",
+        inputSchema={"type": "object", "properties": {
+            "source": {"type": "string"}, "pages": {"type": "array", "items": {"type": "integer", "minimum": 1},
+                "minItems": 1, "maxItems": 6, "uniqueItems": True},
+            "sheet": {"type": "string", "minLength": 1}, "range": {"type": "string", "minLength": 1, "maxLength": 21},
+        }, "required": ["source"], "additionalProperties": False},
+        annotations=types.ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+    ))
     for ext, (_, _, label, guidance) in FORMATS.items():
         fields = {
             "filename": {"type": "string", "description": f"New download name ending in .{ext}."},
             "source": SOURCE,
-            "operations": {"type": "array", "minItems": 1, "maxItems": 100 if ext == "xlsx" else 250,
+            "operations": {"type": "array", "description": "Objects, each with op. source and filename belong outside this array.", "minItems": 1, "maxItems": 100 if ext == "xlsx" else 250,
                            "items": operation_schema(ext)},
         }
         if not enforced:
@@ -81,7 +91,11 @@ def tools(admin, enforced):
     return result
 
 
-def downloads(filename, ext, documents):
+def image_block(picture):
+    return types.ImageContent(type="image", data=b64encode(picture).decode("ascii"), mimeType="image/jpeg")
+
+
+def downloads(filename, ext, documents, prior=None, operations=()):
     """The Manager extracts files before gRPC. Gateway opens the view paths as chat assets."""
     if (not documents or len(documents) > 20 or sum(map(len, documents)) > 30 << 20
             or any(not 0 < len(data) <= MAX_FILE for data in documents)):
@@ -99,13 +113,29 @@ def downloads(filename, ext, documents):
         shared = {"fileId": secrets.token_hex(16), "name": name, "mediaType": FORMATS[ext][1]}
         blocks.append({"type": "file", "role": "primary", **shared})
         files.append({**shared, "base64": b64encode(data).decode("ascii")})
+    feedback = {"action": "revise" if prior is not None else "create",
+                "operations": list(dict.fromkeys(op["op"] for op in operations))[:12]}
+    try:
+        stats = preview.structure(documents[0], ext)
+        feedback["structure"] = stats
+        if prior is not None:
+            before = preview.structure(prior, ext)
+            feedback["delta"] = {k: v-before[k] for k, v in stats.items() if v != before[k]}
+    except Exception as error:
+        feedback["structureError"] = type(error).__name__
+    if len(documents) > 1:
+        feedback["scope"] = "first output only"
+    info, picture = preview.preview(documents[0], ext)
+    feedback.update(info)
     names = ", ".join(block["name"] for block in blocks)
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=(
             f"Prepared files:\n{names}\nChat provides a file card. Refer to files by exact name only, without URLs or paths. "
             "This write is complete. Only write again for a distinct remaining request. If a file is marked unavailable, report the failed delivery."
-        ))],
+            + "\n" + json.dumps(feedback, separators=(",", ":"))
+        )), *([image_block(picture)] if picture else [])],
         structuredContent={
+            "feedback": feedback,
             "fileReceipt": True,
             "view": {"catalogVersion": 1, "viewId": version, "title": filename, "blocks": blocks},
             "files": files,
@@ -178,6 +208,17 @@ def _edit_guide(ext, source, document):
 def execute(name, arguments, workspace, admin, enforced):
     attachments = Attachments(workspace)
     source = arguments.get("source")
+    if name == "render_document":
+        data = attachments.read(source, FORMATS)
+        ext = source.rsplit(".", 1)[-1].lower()
+        if "sheet" in arguments or "range" in arguments:
+            if ext != "xlsx" or "sheet" not in arguments:
+                raise ValueError("Specify sheet only for XLSX. A range requires a sheet.")
+            data = preview.worksheet(data, arguments["sheet"], arguments.get("range"))
+        info, picture = preview.preview(data, ext, arguments.get("pages"))
+        if not picture:
+            raise ValueError(info["previewError"])
+        return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(info)), image_block(picture)])
     if name == "inspect_document":
         data = attachments.read(source, FORMATS)
         ext = source.rsplit(".", 1)[-1].lower()
@@ -200,6 +241,7 @@ def execute(name, arguments, workspace, admin, enforced):
     if not filename.lower().endswith("." + ext):
         raise ValueError(f"Choose a filename ending in .{ext}.")
     validate(ext, arguments["operations"])
+    themes.check_styles(arguments["operations"], enforced)
     data = attachments.read(source, {ext}) if source is not None else None
     prior = themes.previous_theme(data, ext)
     requested_restyle = any(isinstance(op, dict) and op.get("op") == "restyle" for op in arguments["operations"])
@@ -235,7 +277,7 @@ def execute(name, arguments, workspace, admin, enforced):
         raise
     if ext != "pdf" and theme["remember"]:
         rendered = themes.remember(rendered, theme)
-    return downloads(filename, ext, rendered if isinstance(rendered, list) else [rendered])
+    return downloads(filename, ext, rendered if isinstance(rendered, list) else [rendered], data, operations)
 
 
 def _input_error(error):
@@ -289,7 +331,7 @@ def _input_error(error):
 
 
 def build_server(workspace, admin, enforced):
-    server = Server("kautuka-office", version="2.1.0")
+    server = Server("kautuka-office", version="2.2.0")
 
     advertised = {tool.name: tool for tool in tools(admin, enforced)}
 

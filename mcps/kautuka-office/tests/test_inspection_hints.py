@@ -17,7 +17,7 @@ def attach(root, ext, operations):
     folder = root / "attachments"
     folder.mkdir()
     create = server.execute(f"write_{ext}", {"filename": name, "operations": operations}, root, {}, False)
-    assert len(create.content) == 1 and not create.isError
+    assert [item.type for item in create.content] == ["text", "image"] and not create.isError
     data = b64decode(create.structuredContent["files"][0]["base64"])
     (folder / name).write_bytes(data)
     return "attachments/" + name, data

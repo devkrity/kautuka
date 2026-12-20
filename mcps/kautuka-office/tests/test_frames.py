@@ -43,7 +43,7 @@ def test_decorations_draw_behind_content_in_stable_order(ext):
     [TITLE, BODY | {"box": [4, 33, 99, 60]}], [TITLE, BODY | {"box": [True, 50, 20, 40]}],
     [TITLE, BODY | {"box": [0, 50, 1, 0]}], [TITLE, BODY | {"box": [0, 50, float("nan"), 1]}],
     [TITLE | {"size": 120}, BODY], [TITLE | {"size": 5}, BODY], [TITLE | {"bold": "no"}, BODY],
-    [TITLE | {"align": "bottom"}, BODY], [TITLE | {"color": "ff0000"}, BODY],
+    [TITLE | {"align": "bottom"}, BODY], [TITLE | {"color": "ff000z"}, BODY],
     [TITLE | {"color": "accent", "fill": "accent"}, BODY], [TITLE | {"text": "Other"}, BODY],
     [{"part": "rect", "box": [0, 0, 100, 100], "fill": "foreground"}, TITLE | {"color": "foreground"}, BODY],
     [{"part": "ellipse", "box": [1, 1, 2, 2]}] * 11 + [TITLE, BODY],
