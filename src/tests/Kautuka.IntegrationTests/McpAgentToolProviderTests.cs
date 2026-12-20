@@ -1912,6 +1912,40 @@ public sealed class McpAgentToolProviderTests
             ]);
     }
 
+    [Fact]
+    public async Task OfficeRunnerAndOtherConnectorHaveDistinctModelFacingNames()
+    {
+        var agent = new AgentDefinition
+        {
+            Id = "multi",
+            Scope = "system",
+            SuperExecMode = "disabled",
+            McpBindings = [new() { ConnectorId = "office", Context = "OwnContext" },
+                           new() { ConnectorId = "other", Context = "OwnContext" }],
+        };
+        var provider = new McpAgentToolProvider(
+            new StaticPlatformConfigurationProvider(new PlatformConfiguration
+            {
+                Agents = [agent],
+                McpServers = [Server("office", "office_run_code"), Server("other", "run_code")],
+            }),
+            CreateHeldSecretResolver("unused", "unused"), new CapturingMcpHttpClientFactory(),
+            new CapturingWorkspaceGrpcService(), new ToolExecutionPolicyService(),
+            NullLogger<McpAgentToolProvider>.Instance);
+        var tools = await provider.BuildToolsAsync(CreateContainerToolContext(agent, "user-alpha"), TestContext.Current.CancellationToken);
+        Assert.Equal(["office_run_code", "run_code"], tools.Select(t => t.Name).Order(StringComparer.Ordinal));
+
+        static McpServerDefinition Server(string id, string name) => new()
+        {
+            Id = id,
+            Name = id,
+            Scope = GatewayOwnershipScopes.System,
+            Transport = McpTransport.Container,
+            LocalImageDigest = "sha256:" + new string('a', 64),
+            LocalToolDefinitions = [new ConnectorToolDefinition(name, name, "{}")],
+        };
+    }
+
     private static AgentToolContext CreateContainerToolContext(AgentDefinition agent, string? userId = null)
     {
         var workspaceTool = new CapturingWorkspaceTool();

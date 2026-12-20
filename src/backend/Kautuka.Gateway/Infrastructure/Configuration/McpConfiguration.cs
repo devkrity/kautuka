@@ -143,4 +143,7 @@ internal sealed class McpServerDefinition
     public string? LocalArtifactDigest { get; init; }
 
     public string? LocalImageDigest { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Kautuka.Gateway.Domain.Connectors.ConnectorSkill[]? LocalSkills { get; init; }
 }

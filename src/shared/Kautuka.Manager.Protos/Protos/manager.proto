@@ -272,6 +272,14 @@ message WorkspaceMcpProbeResponse {
   bool network_approval_required = 6;
   string image_digest = 7;
   string source_digest = 8;
+  repeated WorkspaceMcpSkill skills = 9;
+}
+
+message WorkspaceMcpSkill {
+  string name = 1;
+  string description = 2;
+  string instructions = 3;
+  map<string, string> references = 4;
 }
 
 message WorkspaceContextMessage {

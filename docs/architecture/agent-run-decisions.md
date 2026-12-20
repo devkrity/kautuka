@@ -49,7 +49,9 @@ Read and edit containers have different identities. Reject stale execution conte
 
 ## Office and provider feedback
 
-Use progressive discovery for DOCX, XLSX, PPTX and PDF. Preserve unaffected content and styling in targeted edits. Respect configured font and colour policies. Keep implementation utilities such as OfficeCLI out of the public tools. The connector returns compact structure, create or revise status, relevant changes and a bounded low-resolution preview rendered offline from final bytes. Report rendering errors separately from save errors. Allow selective page, slide and sheet rendering.
+Office 3 ships Anthropic's unmodified docx, xlsx, pptx and pdf skills via the MCP Skills extension. Manager verifies the package documentation during discovery. Gateway advertises metadata for the current connector grant and loads instructions and references on demand. Each connector names its own runner distinctly. Office exposes only `office_run_code`. It executes in the connector container under normal connector policy with the original scripts and the granted file mounts. Never enable the agent shell or register connector scripts as standalone agent skills. Chat delivery stays explicit through `send_file_to_chat`.
+
+Office 2.x operations, enforced themes, automatic revision suffixes and automatic rendered feedback are not features of the upstream skills. Preserve original files when editing and check the actual saved file before claiming a change. Do not add document-specific functions in Gateway.
 
 Use [the shared import mapping](../../src/backend/Kautuka.Gateway/Domain/Connectors/ConnectorImportRequests.cs) for connector validation and activation. Keep caller authorization, local discovery inputs and hosted provenance checks in their respective flows. Hosted validation must never inherit caller credentials or test environment values.
 

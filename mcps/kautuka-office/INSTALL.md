@@ -1,34 +1,14 @@
 # Install Kautuka Office
 
-Build from this folder using CPython 3.14 and uv. Run `uv sync --locked`, `uv run --locked pytest` and `uv run --locked python build_mcpb.py`. The last command prints the SHA-256 digest and local archive path.
+Use the Kautuka Manager and Gateway build with Skills over MCP. Build from this directory with Node, npm, Python 3.14 and uv.
 
-1. In **Connectors**, choose **Import** and select `artifacts/kautuka-office-2.3.0.mcpb`. To share an administrator theme, import it as a system connector and limit configuration changes to administrators.
-2. Keep the imported uv command and argument lines. Adjust the theme if needed. Save and wait for installation and tool discovery. Kautuka installs dependencies through its package proxy. No runtime network destination or account credential is required.
-3. On the agent, bind **Kautuka Office**. Choose **Can read** to inspect and render, or **Can edit** to create and revise files. With **No access**, the connector cannot save a document.
-4. Choose the agent’s usual approval settings for `inspect_document`, `render_document` and the four write tools. File access applies across the agent’s conversations. Attachments stay read-only.
-5. Ask the agent to create or revise a document and link the file in chat. The built-in `send_file_to_chat` permission controls sharing. Office keeps existing files and numbers duplicate names such as `Plan (1).docx`.
-
-## Theme policy
-
-With no added arguments the helper may choose the design. To set a default, append these two lines to **Container Arguments** on the connector, keeping the existing arguments intact.
-
-```text
---theme
-00796B,FFFFFF,193447,Aptos
+```sh
+npm ci --ignore-scripts
+uv sync --locked
+uv run --locked pytest
+python -I build_mcpb.py
 ```
 
-The values in order are accent, background, foreground and font family. Add `--enforce-theme` on a third line to lock this connector to that palette and font for new content and supported restyling. Save after changes. Enforced settings are launch arguments controlled by the connector owner. They cannot be changed by tool arguments or personal credentials. Users allowed to install independent connectors can configure their own separate instance.
+Import the resulting archive under Connectors. Review approval settings before enabling it. Test connection should report one tool, `office_run_code`. Confirm the agent can load docx, pptx, xlsx and pdf. Choose the existing file grant for each agent. Creating persistent files requires Can edit. Agent shell access is unnecessary.
 
-Unless enforced, a user may request a theme in chat or attach a UTF-8 JSON file of at most 4 KiB with any of these fields.
-
-```json
-{"accent":"98511B","background":"FFFFFF","foreground":"222F40","font":"Georgia"}
-```
-
-Generated documents carry a small palette hint for later revisions. Editing software may remove it. Supply the theme again in that case. An explicit user choice takes precedence over the saved hint and the administrator default. Edits preserve existing styles where supported. A theme change alone does not restyle the entire source document.
-
-## Delivery and limits
-
-The connector runs over stdio in the standard Kautuka container. It reads only named attachments. Kautuka's Manager saves returned files under unique view identifiers and the Gateway publishes them as chat assets. A connector response cannot confirm that a downstream save succeeded. Check for an available file before reporting delivery.
-
-Each input and output is limited to 15 MiB. One call may read 30 MiB and return up to 20 files totaling 30 MiB. Office archives are limited to 2,048 entries and 64 MiB expanded. Encrypted or macro-enabled Office packages, linked files and images above 16 megapixels are rejected. JPEG and PNG are supported. See the format-specific help for editing limits.
+Check document generation with synthetic files before using important data. The runner can change any writable file in its mount. Keep backups of files and the previous package when upgrading.

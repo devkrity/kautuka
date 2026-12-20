@@ -106,7 +106,7 @@ internal static class AgentDefinitionSerializer
             bool askAll = tools.Count == 0 && policy["requireMcpIds"] is JsonArray groups
                 && groups.Any(id => string.Equals(id?.ToString(), BuiltInToolProvider.Group, StringComparison.OrdinalIgnoreCase));
             if (!askAll && !tools.Any(tool => tool?.ToString() == BuiltInToolProvider.ReadFile))
-                tools.Add(BuiltInToolProvider.ReadFile);
+                tools.Add((JsonNode?)BuiltInToolProvider.ReadFile);
         }
         policy["builtInToolsVersion"] = 1;
         ApprovalPolicy approvalPolicy = policy.Deserialize(jsonContext.ApprovalPolicy) ?? new ApprovalPolicy();

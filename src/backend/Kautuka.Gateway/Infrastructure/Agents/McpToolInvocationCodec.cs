@@ -61,7 +61,7 @@ internal static class McpToolInvocationCodec
             var content = new JsonArray();
             foreach (string block in textBlocks)
             {
-                content.Add(new JsonObject { ["type"] = "text", ["text"] = block });
+                content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = block });
             }
 
             var response = new JsonObject { ["is_error"] = isError == true, ["content"] = content };

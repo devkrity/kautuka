@@ -63,7 +63,7 @@ internal sealed class BuiltInToolProvider(ConversationAssetStore assets, IPlatfo
 
             var names = assets.ListConversationFiles(context.SessionId, context.AgentId, context.UserId, offset, pageSize + 1);
             JsonArray files = [];
-            foreach (string name in names.Take(pageSize)) files.Add(name);
+            foreach (string name in names.Take(pageSize)) files.Add((JsonNode?)name);
             JsonObject result = new() { ["files"] = files };
             if (names.Count > pageSize) result["nextOffset"] = offset + pageSize;
             return result;

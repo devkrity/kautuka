@@ -12,6 +12,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 using ModelContextProtocol.Client;
+using ModelContextProtocol.Extensions.Skills;
+#pragma warning disable MCPEXP005 // MCP Skills beta
 using ModelContextProtocol.Protocol;
 
 namespace Kautuka.Manager.RuntimeContainer.Hosting;
@@ -346,7 +348,8 @@ public sealed partial class WorkspaceContainerConnectorExecutionService(
         int timeoutSeconds,
         CancellationToken cancellationToken,
         string? userId = null,
-        bool saveDiscovery = false)
+        bool saveDiscovery = false,
+        ICollection<WorkspaceMcpSkill>? skills = null)
     {
         ArgumentNullException.ThrowIfNull(connector);
 
@@ -378,7 +381,7 @@ public sealed partial class WorkspaceContainerConnectorExecutionService(
 
             transportLaunch = await CreateTransportCoreAsync(effectiveConnector, requireEnabled: false, workspaceContext: probeContext, isProbe: true, saveDiscovery: saveDiscovery, cancellationToken: cancellationToken, authoritativeSnapshot: authoritativeSnapshot).ConfigureAwait(false);
             ephemeralWorkload = transportLaunch.EphemeralWorkload;
-            var tools = await ListMcpToolsAsync(transportLaunch, ClientOptionsFor(effectiveConnector.McpProtocolVersion), cancellationToken).ConfigureAwait(false);
+            var tools = await ListMcpToolsAsync(transportLaunch, ClientOptionsFor(effectiveConnector.McpProtocolVersion), cancellationToken, skills).ConfigureAwait(false);
 
             _ = desiredStateStore.TryTransitionConnectorState(
                 effectiveConnector.ConnectorId,
@@ -2267,7 +2270,8 @@ public sealed partial class WorkspaceContainerConnectorExecutionService(
     private async Task<IReadOnlyList<McpClientTool>> ListMcpToolsAsync(
         TransportLaunch launch,
         McpClientOptions? clientOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ICollection<WorkspaceMcpSkill>? skills = null)
     {
         using CancellationTokenSource launchCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, launch.CancellationToken);
         launch.ApplyWriterStartupTimeout(launchCancellation);
@@ -2277,7 +2281,48 @@ public sealed partial class WorkspaceContainerConnectorExecutionService(
             launch.CleanupEnvironmentFile();
             await ReleaseLaunchLeaseAsync(launch).ConfigureAwait(false);
             IList<McpClientTool> tools = await client.ListToolsAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (skills is not null && client.ServerCapabilities.SupportsSkills())
+                await ReadSkillsAsync(client, skills, launchCancellation.Token).ConfigureAwait(false);
             return [.. tools];
+        }
+    }
+
+    // Only package documentation is cached with the verified image. Scripts stay inside the connector.
+    private static async Task ReadSkillsAsync(McpClient client, ICollection<WorkspaceMcpSkill> output, CancellationToken ct)
+    {
+        long remaining = 512 * 1024;
+        foreach (Skill skill in await client.ListSkillsAsync(cancellationToken: ct).ConfigureAwait(false))
+        {
+            if (skill.Resources.IsDynamic || string.IsNullOrWhiteSpace(skill.Name) || string.IsNullOrWhiteSpace(skill.Description))
+                continue;
+            var item = new WorkspaceMcpSkill { Name = skill.Name, Description = skill.Description };
+            if (!skill.Uri.EndsWith("/SKILL.md", StringComparison.Ordinal))
+                continue;
+            string prefix = skill.Uri[..^"SKILL.md".Length];
+            foreach (SkillResource resource in skill.Resources.Entries ?? [])
+            {
+                if (!resource.Uri.StartsWith(prefix, StringComparison.Ordinal) || !resource.Uri.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (resource.Size < 0 || resource.Size > remaining)
+                    throw new InvalidOperationException("Connector skill documentation exceeds the discovery limit.");
+                var content = await client.ReadSkillResourceAsync(skill, resource.Uri, cancellationToken: ct).ConfigureAwait(false);
+                string path = resource.Uri[prefix.Length..];
+                string text = content.Contents.Single() switch
+                {
+                    ModelContextProtocol.Protocol.TextResourceContents plain => plain.Text,
+                    ModelContextProtocol.Protocol.BlobResourceContents binary => Encoding.UTF8.GetString(binary.Blob.Span),
+                    _ => throw new InvalidOperationException("Unsupported skill resource."),
+                };
+                remaining -= resource.Size;
+                if (path == "SKILL.md") item.Instructions = text;
+                else item.References.Add(path, text);
+            }
+            if (item.Instructions.Length > 0)
+            {
+                if (output.Count >= 64 || output.Any(s => string.Equals(s.Name, item.Name, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("Invalid or duplicate connector skill.");
+                output.Add(item);
+            }
         }
     }
 

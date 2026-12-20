@@ -59,6 +59,7 @@ jobs:
       - name: Test and package Kautuka Office
         working-directory: mcps/kautuka-office
         run: |
+          npm ci --ignore-scripts
           uv sync --locked
           uv run --locked pytest
           python3 -I build_mcpb.py --output "$RUNNER_TEMP/kautuka-office.mcpb"

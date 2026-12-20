@@ -63,6 +63,7 @@ internal static class ConnectorImportRequests
             ToolCount = validation.ToolCount,
             ToolNames = validation.ToolNames?.ToArray(),
             LocalToolDefinitions = validation.ToolDefinitions,
+            LocalSkills = validation.Skills,
             LocalArtifactDigest = validation.Success && !string.IsNullOrWhiteSpace(connector.BundlePath) ? validation.SourceDigest : null,
             LocalImageDigest = validation.ImageDigest,
             LocalDiscoveryAttempted = true,

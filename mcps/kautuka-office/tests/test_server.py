@@ -144,12 +144,8 @@ def test_stdio_discovery_and_failed_calls_no_success_artifact(tmp_path):
         async with stdio_client(launch) as streams, ClientSession(*streams) as client:
             await client.initialize()
             listed = await client.list_tools()
-            manifest = json.loads((Path(__file__).parents[1] / "manifest.json").read_text())
-            # AgentSandboxInstallContract replaces "uv run python" with the installed interpreter.
-            assert manifest["server"]["mcp_config"] == {
-                "command": "uv", "args": ["run", "python", "-m", "kautuka_office.server"],
-            }
-            assert [tool.name for tool in listed.tools] == [t["name"] for t in manifest["tools"]]
+            # Legacy 2.x implementation only. The release test checks the 3.x MCPB.
+            assert any(tool.name == "write_docx" for tool in listed.tools)
             args = {"operations": [{"op": "title", "text": "Overview"}], "filename": "Plan.docx"}
             for bad in ({"theme": USER}, {"source": "missing.docx"}, {"operations": []},
                         {"operations": [{"op": "unknown"}]}):

@@ -81,7 +81,14 @@ internal sealed class OllamaAiClientProvider(
             || contract.Properties.Any(static property => property.Name == "error"))
             return;
 
-        var error = contract.CreateJsonPropertyInfo(typeof(string), "error");
+        var error = JsonMetadataServices.CreatePropertyInfo<string>(contract.Options, new JsonPropertyInfoValues<string>
+        {
+            DeclaringType = contract.Type,
+            PropertyName = "error",
+            IsProperty = true,
+            IsPublic = true,
+            PropertyTypeInfo = JsonMetadataServices.CreateValueInfo<string>(contract.Options, JsonMetadataServices.StringConverter),
+        });
         error.Set = static (_, value) =>
         {
             if (value is not string message || string.IsNullOrWhiteSpace(message)) return;

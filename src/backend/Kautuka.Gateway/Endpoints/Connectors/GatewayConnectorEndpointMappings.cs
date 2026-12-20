@@ -166,7 +166,7 @@ internal static class GatewayConnectorEndpointMappings
                     return ConnectorEnablementConflict("The Web Tools bundle changed during discovery. Test it again.");
                 try
                 {
-                    await catalog.SaveVerifiedLocalToolsAsync(saved.Id, saved.UpdatedAt, result.ToolDefinitions, digest, result.ImageDigest!, ct).ConfigureAwait(false);
+                    await catalog.SaveVerifiedLocalToolsAsync(saved.Id, saved.UpdatedAt, result.ToolDefinitions, digest, result.ImageDigest!, result.Skills, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
                 {
@@ -392,7 +392,7 @@ internal static class GatewayConnectorEndpointMappings
                 try
                 {
                     visible = await catalog.SaveVerifiedLocalToolsAsync(serverId, visible.UpdatedAt, result.ToolDefinitions,
-                        sourceDigest, result.ImageDigest!, ct).ConfigureAwait(false);
+                        sourceDigest, result.ImageDigest!, result.Skills, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or ArgumentException) { return ConnectorEnablementConflict(ex.Message); }
             }

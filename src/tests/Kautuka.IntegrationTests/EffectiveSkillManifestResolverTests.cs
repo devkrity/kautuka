@@ -106,6 +106,45 @@ public sealed class EffectiveSkillManifestResolverTests
         Assert.Throws<InvalidOperationException>(() => resolver.Resolve(configuration, agent, actingUserId: null));
     }
 
+    [Theory]
+    [InlineData(true, "owner", true, true)]
+    [InlineData(true, "owner", false, false)]
+    [InlineData(false, "owner", true, false)]
+    [InlineData(true, "someone-else", true, false)]
+    public void ConnectorDocumentationRequiresCurrentGrant(bool enabled, string caller, bool sameImage, bool expected)
+    {
+        var current = new EffectiveSkillManifestResolver(new Kautuka.Gateway.Infrastructure.Agents.ToolExecutionPolicyService());
+        string digest = new('a', 64);
+        PlatformConfiguration configuration = new()
+        {
+            McpServers = [new()
+            {
+                Id = "bundle", Name = "Documents", Scope = "user", OwnerUserId = "owner",
+                Enabled = enabled, Transport = McpTransport.Container,
+                LocalArtifactDigest = digest, RuntimeArtifactSourceDigest = sameImage ? digest : new string('b', 64),
+                LocalImageDigest = "sha256:" + digest,
+                LocalSkills = [new("pptx", "Slides", "Instructions", new(StringComparer.Ordinal))],
+            }],
+        };
+        AgentDefinition agent = new()
+        {
+            Id = "example",
+            SuperExecMode = "disabled",
+            McpBindings = [new() { ConnectorId = "bundle", Context = "OwnContext" }],
+        };
+        var result = current.Resolve(configuration, agent, caller);
+        if (!expected)
+        {
+            Assert.Empty(result);
+            return;
+        }
+        var skill = Assert.Single(result);
+        Assert.False(skill.HasScripts);
+        Assert.Equal("mcp:bundle:pptx", skill.SkillId);
+        Assert.Equal("Instructions", skill.ConnectorSkill?.Instructions);
+        Assert.Empty(current.Resolve(configuration, new AgentDefinition { Id = "example" }, caller));
+    }
+
     private static SkillDefinition CreateSkill(
         string skillId,
         bool hasResources,

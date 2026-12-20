@@ -1,4 +1,10 @@
-# Reproduce the Office acceptance run
+# Office 3 acceptance
+
+Build the [current package](../../INSTALL.md). Check that the bound connector offers only `office_run_code` alongside the existing skill readers, even with the agent shell disabled. Verify a second connector advertising `run_code` remains distinct. Run the model prompts against the new connector in a disposable workspace. Independently open each file and compare revisions. Test the read-only mount and an unbound agent.
+
+## Historical Office 2 acceptance
+
+The remaining instructions describe the previous package. Use the matching 2.x checkout for this fixture.
 
 Choose the [isolated Gateway fixture](#isolated-gateway-fixture) for rapid diagnosis or the [managed deployment](#managed-deployment) for installation, permissions and real container delivery. Both use the [same prompts](prompts.json) and [scoring protocol](README.md).
 
@@ -57,7 +63,7 @@ The renderer requires local Word, Excel and PowerPoint for their respective form
 | `POST /api/settings/models/save` | `{"id":"office-gemma","providerId":"office-local","modelName":"gemma4:12b","settings":{}}` |
 | `PUT /api/settings/agents/office-gemma` | `{"name":"Office Gemma","modelId":"office-gemma","systemPrompt":"You are a helpful assistant.","mcpBindings":[{"connectorId":"kautuka-office","context":"OwnContextWithAgentFiles"}],"session":{"historyEnabled":true,"maxHistoryRuns":5,"summariesEnabled":false},"sandbox":{"enabled":true,"allowedLanguages":[],"maxMemory":"2g","maxTimeout":120},"approvalConfig":{"requireMcpIds":[],"requireMcpFunctionFilters":{},"disabledMcpFunctions":{},"timeoutSeconds":300}}` |
 
-Repeat the model and helper saves with distinct IDs and `qwen3.8:latest`. Verify saved bindings, permissions and model settings with `GET /api/settings/agents` and `GET /api/settings/models`. Run one model at a time. Follow [theme configuration](../../INSTALL.md#theme-policy) to test creative choice, administrator default, a user-supplied [brand file](Brand.json) and enforced settings. Keep themes fixed during each case.
+Repeat the model and helper saves with distinct IDs and `qwen3.8:latest`. Verify saved bindings, permissions and model settings with `GET /api/settings/agents` and `GET /api/settings/models`. Run one model at a time. Follow [theme configuration](../../INSTALL.md) to test creative choice, administrator default, a user-supplied [brand file](Brand.json) and enforced settings. Keep themes fixed during each case.
 
 ### Submit, observe and download
 

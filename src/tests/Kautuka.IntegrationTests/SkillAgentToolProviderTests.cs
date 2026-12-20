@@ -82,6 +82,46 @@ public sealed class SkillAgentToolProviderTests
     }
 
     [Fact]
+    public async Task ConnectorSkillUsesExistingReadersWithoutShellOrScriptAccess()
+    {
+        using var temp = new TemporarySqliteDatabase();
+        var workspace = new CapturingWorkspaceTool(temp.Workspace);
+        var agent = new AgentDefinition
+        {
+            Id = "demo",
+            SuperExecMode = "disabled",
+            Sandbox = new() { Enabled = false },
+            McpBindings = [new() { ConnectorId = "docs", Context = "OwnContext" }],
+        };
+        string digest = new('b', 64);
+        var config = new PlatformConfiguration
+        {
+            McpServers = [new()
+            {
+                Id = "docs", Name = "Docs", Scope = "system", Transport = McpTransport.Container,
+                RuntimeArtifactSourceDigest = digest, LocalArtifactDigest = digest, LocalImageDigest = "sha256:" + digest,
+                LocalSkills = [new("pdf", "PDF skill", "Read the reference.", new() { ["REFERENCE.md"] = "Example" })],
+            }],
+        };
+        var policy = new ToolExecutionPolicyService();
+        var provider = new SkillAgentToolProvider(
+            new StaticPlatformConfigurationProvider(config), CreateSkillPackageService(temp.Path),
+            CreateCredentialResolverService(), policy, NullLogger<SkillAgentToolProvider>.Instance);
+        var manifest = new EffectiveSkillManifestResolver(policy).Resolve(config, agent, "owner");
+        var context = new AgentToolContext(agent, agent.Id, "owner", workspace,
+            WorkspaceTooling.BuildAgentSessionBinding(workspace, agent.Id, "owner", null), manifest);
+        var ct = TestContext.Current.CancellationToken;
+        var tools = (await provider.BuildToolsAsync(context, ct)).ToDictionary(t => t.Name, StringComparer.Ordinal);
+        Assert.Equal(["load_skill", "read_skill_resource"], tools.Keys.Order(StringComparer.Ordinal));
+        var args = new AIFunctionArguments { ["skillId"] = "mcp:docs:pdf" };
+        var loaded = Assert.IsType<JsonElement>(await tools["load_skill"].InvokeAsync(args, ct));
+        Assert.Equal("Read the reference.", loaded.GetProperty("instructions_markdown").GetString());
+        args["resourcePath"] = "REFERENCE.md";
+        var resource = Assert.IsType<JsonElement>(await tools["read_skill_resource"].InvokeAsync(args, ct));
+        Assert.Equal("Example", resource.GetProperty("content").GetString());
+    }
+
+    [Fact]
     public async Task LoadSkillReturnsMafScriptToolMetadataForCallableSkill()
     {
         using var temp = new TemporarySqliteDatabase();

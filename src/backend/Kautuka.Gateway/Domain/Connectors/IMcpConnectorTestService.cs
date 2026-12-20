@@ -1,5 +1,7 @@
 namespace Kautuka.Gateway.Domain.Connectors;
 
+internal sealed record ConnectorSkill(string Name, string Description, string Instructions, Dictionary<string, string> References);
+
 internal sealed record ConnectorToolDefinition(string Name, string Description, string JsonSchema);
 
 internal sealed record McpConnectorTestResult(
@@ -12,7 +14,8 @@ internal sealed record McpConnectorTestResult(
     bool NetworkApprovalRequired = false,
     IReadOnlyList<ConnectorToolDefinition>? ToolDefinitions = null,
     string? ImageDigest = null,
-    string? SourceDigest = null);
+    string? SourceDigest = null,
+    ConnectorSkill[]? Skills = null);
 
 internal interface IMcpConnectorTestService
 {

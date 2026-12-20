@@ -176,7 +176,7 @@ internal sealed partial class AgentChatService
         foreach (JsonObject file in blocks.OfType<JsonObject>())
         {
             if (file["path"]?.ToString() is { } path && viewAssets.TryGetValue(path, out GatewayConversationAsset? saved))
-                names.Add(saved.FileName);
+                names.Add((JsonNode?)saved.FileName);
         }
         if (deliveryError is null && names.Count != blocks.Count)
             return null;

@@ -501,8 +501,9 @@ public sealed partial class WorkspaceGrpcService(
         WorkspaceMcpContainerConnectorDefinition probeConnector = WorkspaceGrpcContractMapper.FromProbe(request);
         DateTimeOffset discoveryStarted = DateTimeOffset.UtcNow;
 
+        var skills = new List<WorkspaceMcpSkill>();
         (bool ok, IReadOnlyList<McpClientTool> tools, WorkspaceMcpConnectorUnavailabilityReason? reason, string? failureMessage, string? imageDigest) = await this.connectorExecutionService
-            .ProbeConnectorAsync(probeConnector, request.TimeoutSeconds <= 0 ? 30 : request.TimeoutSeconds, context.CancellationToken, request.UserId, request.SaveDiscovery)
+            .ProbeConnectorAsync(probeConnector, request.TimeoutSeconds <= 0 ? 30 : request.TimeoutSeconds, context.CancellationToken, request.UserId, request.SaveDiscovery, skills)
             .ConfigureAwait(false);
 
         bool approvalRequired = request.SaveDiscovery && !ok && !string.IsNullOrWhiteSpace(request.UserId)
@@ -519,6 +520,7 @@ public sealed partial class WorkspaceGrpcService(
             SourceDigest = ok && !string.IsNullOrWhiteSpace(probeConnector.BundlePath) && File.Exists(probeConnector.BundlePath)
                 ? McpbImageMaterializer.ComputeSha256Hex(probeConnector.BundlePath) : string.Empty,
         };
+        if (ok) response.Skills.AddRange(skills);
         response.Tools.AddRange(tools.Select(static t => new WorkspaceMcpToolMessage
         {
             Name = t.Name,

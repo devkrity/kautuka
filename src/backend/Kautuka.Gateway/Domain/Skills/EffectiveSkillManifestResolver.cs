@@ -1,6 +1,8 @@
+using Kautuka.Gateway.Domain.Connectors;
+
 namespace Kautuka.Gateway.Domain.Skills;
 
-internal sealed class EffectiveSkillManifestResolver : IEffectiveSkillManifestResolver
+internal sealed class EffectiveSkillManifestResolver(IToolExecutionPolicyService? policy = null, IConnectorUserEnablement? enablement = null) : IEffectiveSkillManifestResolver
 {
     public IReadOnlyList<EffectiveSkillManifestEntry> Resolve(
         PlatformConfiguration configuration,
@@ -14,10 +16,44 @@ internal sealed class EffectiveSkillManifestResolver : IEffectiveSkillManifestRe
         Dictionary<string, AgentSkillAttachmentDefinition> attachments = SkillIdentity.Index(
             agentDefinition.SkillAttachments.Where(static attachment => attachment.Mode != SkillAttachmentMode.Disabled),
             static attachment => attachment.SkillId);
-        return [.. attachments.Values
+        List<EffectiveSkillManifestEntry> manifest = [.. attachments.Values
             .Select(attachment => TryCreateAgentEntry(agentDefinition.Id, attachment, skills, actingUserId))
             .Where(static entry => entry is not null)
             .Cast<EffectiveSkillManifestEntry>()];
+
+        if (policy is null
+            || !policy.EvaluateExposure(ToolPolicyCategory.Connector, agentDefinition).Allowed)
+            return manifest;
+
+        foreach (var binding in agentDefinition.McpBindings.DistinctBy(static b => b.ConnectorId))
+        {
+            var server = configuration.McpServers.FirstOrDefault(s => s.Id == binding.ConnectorId);
+            if (server is not { Transport: McpTransport.Container, LocalSkills.Length: > 0 }
+                || !ConnectorImportRequests.IsCanonicalImageDigest(server.LocalImageDigest)
+                || string.IsNullOrEmpty(server.LocalArtifactDigest)
+                || !string.Equals(server.LocalArtifactDigest, server.RuntimeArtifactSourceDigest, StringComparison.OrdinalIgnoreCase)
+                || !(enablement?.IsEnabled(actingUserId, server.Id, server.Enabled) ?? server.Enabled)
+                || !GatewayOwnershipAccess.CallerCanUse(actingUserId, server.Scope, server.OwnerUserId)
+                || !policy.EvaluateConnectorExposure(agentDefinition, McpAgentToolProvider.NormalizeBindingContext(binding.Context)).Allowed)
+                continue;
+
+            foreach (var skill in server.LocalSkills)
+            {
+                manifest.Add(new EffectiveSkillManifestEntry
+                {
+                    SkillId = $"mcp:{server.Id}:{skill.Name}",
+                    SourceScope = EffectiveSkillSourceScope.Connector,
+                    SourceOwnerId = server.Id,
+                    Name = $"{server.Name} / {skill.Name}",
+                    Description = skill.Description,
+                    Mode = SkillAttachmentMode.Trusted, // Documentation only. Execution always goes through connector policy.
+                    PackageHash = server.LocalArtifactDigest,
+                    HasResources = skill.References.Count > 0,
+                    ConnectorSkill = skill,
+                });
+            }
+        }
+        return manifest;
     }
 
     private static EffectiveSkillManifestEntry? TryCreateAgentEntry(

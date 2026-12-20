@@ -2,29 +2,38 @@
   "manifest_version": "0.4",
   "name": "kautuka-office",
   "display_name": "Kautuka Office",
-  "version": "2.3.0",
-  "description": "Create and revise Word documents, Excel workbooks, PowerPoint presentations and PDFs. To edit attachments, choose Isolated with access to Agent Files.",
+  "version": "3.0.1",
+  "description": "Anthropic document skills with Python and Node execution in this connector. Can edit allows code to change or delete working files. Attachments stay read-only.",
   "license": "Apache-2.0",
-  "author": { "name": "Kautuka" },
+  "author": {
+    "name": "Kautuka"
+  },
   "homepage": "https://github.com/devkrity/kautuka",
   "tools": [
-    { "name": "inspect_document", "description": "Inspect an attached Office document or PDF." },
-    { "name": "render_document", "description": "Preview selected pages, slides or worksheet cells." },
-    { "name": "write_docx", "description": "Create or revise a Word document." },
-    { "name": "write_xlsx", "description": "Create or revise an Excel workbook." },
-    { "name": "write_pptx", "description": "Create or revise a PowerPoint presentation." },
-    { "name": "write_pdf", "description": "Create, revise, merge or split PDF files." }
+    {
+      "name": "office_run_code",
+      "description": "Execute document skill code in the Office container using Python or JavaScript."
+    }
   ],
   "compatibility": {
-    "platforms": ["linux"],
-    "runtimes": { "python": ">=3.14,<3.15" }
+    "platforms": [
+      "linux"
+    ],
+    "runtimes": {
+      "python": ">=3.14,<3.15"
+    }
   },
   "server": {
     "type": "uv",
-    "entry_point": "src/kautuka_office/server.py",
+    "entry_point": "src/kautuka_office/skills_server.py",
     "mcp_config": {
       "command": "uv",
-      "args": ["run", "python", "-m", "kautuka_office.server"]
+      "args": [
+        "run",
+        "python",
+        "-m",
+        "kautuka_office.skills_server"
+      ]
     }
   }
 }

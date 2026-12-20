@@ -135,7 +135,8 @@ internal sealed class McpConnectorTestService(
             IReadOnlyList<string> toolNames = response.Tools.Select(static t => t.Name).ToList();
             IReadOnlyDictionary<string, string?> toolDescriptions = response.Tools.ToDictionary(static t => t.Name, static t => (string?)t.Description);
             return new McpConnectorTestResult(true, $"Connected. {response.ToolCount} tool(s) available.", response.ToolCount, ToolNames: toolNames, ToolDescriptions: toolDescriptions,
-                ToolDefinitions: response.Tools.Select(static t => new ConnectorToolDefinition(t.Name, t.Description, t.JsonSchema)).ToArray(), ImageDigest: response.ImageDigest, SourceDigest: response.SourceDigest);
+                ToolDefinitions: response.Tools.Select(static t => new ConnectorToolDefinition(t.Name, t.Description, t.JsonSchema)).ToArray(), ImageDigest: response.ImageDigest, SourceDigest: response.SourceDigest,
+                Skills: [.. response.Skills.Select(static s => new ConnectorSkill(s.Name, s.Description, s.Instructions, new(s.References, StringComparer.Ordinal)))]);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -219,7 +220,8 @@ internal sealed class McpConnectorTestService(
                 PackageChecked: package,
                 ToolNames: toolNames,
                 ToolDescriptions: toolDescriptions,
-                ToolDefinitions: response.Tools.Select(static t => new ConnectorToolDefinition(t.Name, t.Description, t.JsonSchema)).ToArray(), ImageDigest: response.ImageDigest, SourceDigest: response.SourceDigest);
+                ToolDefinitions: response.Tools.Select(static t => new ConnectorToolDefinition(t.Name, t.Description, t.JsonSchema)).ToArray(), ImageDigest: response.ImageDigest, SourceDigest: response.SourceDigest,
+                Skills: [.. response.Skills.Select(static s => new ConnectorSkill(s.Name, s.Description, s.Instructions, new(s.References, StringComparer.Ordinal)))]);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {

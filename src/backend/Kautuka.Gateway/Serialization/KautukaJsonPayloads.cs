@@ -473,6 +473,9 @@ internal sealed class GatewayConnectorUpsertRequest
     [JsonIgnore]
     public string? LocalImageDigest { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Kautuka.Gateway.Domain.Connectors.ConnectorSkill[]? LocalSkills { get; init; }
+
     [JsonIgnore]
     public bool LocalDiscoveryAttempted { get; init; }
 

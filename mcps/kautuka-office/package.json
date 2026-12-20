@@ -1,0 +1,1 @@
+{"name":"kautuka-office","private":true,"version":"3.0.1","dependencies":{"docx":"9.18.0","jszip":"3.10.2","pptxgenjs":"4.0.1"},"devDependencies":{"esbuild":"0.28.2"}}

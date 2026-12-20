@@ -275,7 +275,8 @@ internal sealed partial class GatewayCatalogStore
             requiresCredentialReentry,
             request.LocalToolDefinitions ?? (retainLocalTools ? existingServer!.LocalToolDefinitions : null),
             request.LocalArtifactDigest ?? (retainLocalTools ? existingServer!.LocalArtifactDigest : null),
-            request.LocalImageDigest ?? (retainLocalTools ? existingServer!.LocalImageDigest : null));
+            request.LocalImageDigest ?? (retainLocalTools ? existingServer!.LocalImageDigest : null),
+            request.LocalSkills ?? (retainLocalTools ? existingServer!.LocalSkills : null));
 
         McpServerDefinition candidate = ToDefinition(server);
         if (candidate.RequiresIsolation(authCatalog) && state.Agents.Values.Any(agent =>
@@ -369,7 +370,7 @@ internal sealed partial class GatewayCatalogStore
         finally { mutex.Release(); }
     }
 
-    public async Task<GatewayMcpServer> SaveVerifiedLocalToolsAsync(string serverId, string expectedUpdatedAt, IReadOnlyList<Kautuka.Gateway.Domain.Connectors.ConnectorToolDefinition> definitions, string? digest, string imageDigest, CancellationToken cancellationToken = default)
+    public async Task<GatewayMcpServer> SaveVerifiedLocalToolsAsync(string serverId, string expectedUpdatedAt, IReadOnlyList<Kautuka.Gateway.Domain.Connectors.ConnectorToolDefinition> definitions, string? digest, string imageDigest, Kautuka.Gateway.Domain.Connectors.ConnectorSkill[]? skills = null, CancellationToken cancellationToken = default)
     {
         SemaphoreSlim mutex = ConnectorMutationLock(serverId);
         await mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -378,7 +379,7 @@ internal sealed partial class GatewayCatalogStore
             if (!state.McpServers.TryGetValue(serverId, out GatewayMcpServer? existing)
                 || existing is null || !string.Equals(existing.UpdatedAt, expectedUpdatedAt, StringComparison.Ordinal))
                 throw new InvalidOperationException("Connector changed during discovery. Test it again.");
-            GatewayMcpServer updated = existing with { LocalToolDefinitions = [.. definitions], LocalArtifactDigest = digest, LocalImageDigest = imageDigest, RuntimeArtifactSourceDigest = digest, ToolCount = definitions.Count, ToolNames = [.. definitions.Select(static tool => tool.Name)], UpdatedAt = Timestamp() };
+            GatewayMcpServer updated = existing with { LocalToolDefinitions = [.. definitions], LocalSkills = skills, LocalArtifactDigest = digest, LocalImageDigest = imageDigest, RuntimeArtifactSourceDigest = digest, ToolCount = definitions.Count, ToolNames = [.. definitions.Select(static tool => tool.Name)], UpdatedAt = Timestamp() };
             topologyWriter.SaveMcpServer(ToDefinition(updated));
             state.McpServers[serverId] = updated;
             return updated;
@@ -443,6 +444,7 @@ internal sealed partial class GatewayCatalogStore
             LocalArtifactDigest = server.LocalArtifactDigest,
             EnvKeys = [.. server.EnvKeys ?? []],
             LocalImageDigest = server.LocalImageDigest,
+            LocalSkills = server.LocalSkills,
             Credentials = [.. server.Credentials ?? []],
             HttpHeaders = [.. server.HttpHeaders ?? []],
             CredentialNamespace = server.CredentialNamespace,
@@ -497,6 +499,7 @@ internal sealed partial class GatewayCatalogStore
             LocalArtifactDigest = server.LocalArtifactDigest,
             EnvKeys = [.. server.EnvKeys ?? []],
             LocalImageDigest = server.LocalImageDigest,
+            LocalSkills = server.LocalSkills,
             Credentials = [.. server.Credentials ?? []],
             HttpHeaders = [.. server.HttpHeaders ?? []],
             CredentialNamespace = server.CredentialNamespace,

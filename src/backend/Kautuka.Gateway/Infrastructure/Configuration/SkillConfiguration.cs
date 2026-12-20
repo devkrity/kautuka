@@ -71,10 +71,14 @@ internal static class SkillExecutionContext
 internal enum EffectiveSkillSourceScope
 {
     Agent,
+    Connector,
 }
 
 internal sealed class EffectiveSkillManifestEntry
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Kautuka.Gateway.Domain.Connectors.ConnectorSkill? ConnectorSkill { get; init; }
+
     public string SkillId { get; init; } = string.Empty;
 
     public EffectiveSkillSourceScope SourceScope { get; init; }
