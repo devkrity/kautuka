@@ -26,6 +26,35 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public void FileGrantUsesDefaultWorkloadNamespaceForNetworkAdmission(bool edit)
+    {
+        string root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            const string name = "kautuka-mcp-file-test";
+            string image = "ghcr.io/devkrity/kautuka-base@sha256:" + new string('a', 64);
+            var workspace = new ContainerContext("agent", "owner-alpha", "owner", Path.Combine(root, "alpha"), "/workspace",
+                image, 30, "512m", 1, [], new Dictionary<string, string>())
+            { AgentId = "alpha", WorkspaceBaseRoot = root };
+            var connector = new WorkspaceMcpContainerConnectorDefinition("owner::notes", image, "sh", [], true, false, null, null, [], 30, 60);
+            var mode = edit ? WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles : WorkspaceMcpExecutionContext.IsolatedWithAgentFiles;
+            var args = ConnectorContainerSpecBuilder.BuildRun(connector, name, mode, workspace, true, "10.247.1.1", false);
+
+            Assert.DoesNotContain(args, arg => arg.StartsWith("--userns", StringComparison.Ordinal));
+            Assert.Contains(WorkloadContainerSpec.DefaultUser, args);
+            if (OperatingSystem.IsLinux()) Assert.Contains("--group-add=0", args);
+            foreach (var mount in ConnectorFileAccess.Mounts(workspace, edit))
+                Assert.Contains(new WorkloadMount(mount.HostPath, mount.ContainerPath, mount.ReadOnly).ToString(), args);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task WithdrawingAgentFileEditStopsTheLiveWriterAfterManagerRestart(bool edit)
     {
         string? image = Environment.GetEnvironmentVariable("KAUTUKA_FILE_GRANT_TEST_IMAGE");
@@ -67,9 +96,8 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
             var read = await runner.RunAsync(["run", "--rm", .. common, .. readMounts, "--entrypoint", "sh", image,
                 "-ec", "test -s /workspace/existing; if touch /workspace/changed; then exit 1; fi"], 30, token);
             Assert.True(read.ExitCode == 0, read.StdErr);
-            var args = new List<string> { "run", "-d", "--name", name, "--network", "none", "--read-only", "--user", WorkloadContainerSpec.DefaultUser, "--group-add=0", "--userns=keep-id:uid=65532,gid=65532", "--label", "kautuka.managed=manager",
+            var args = new List<string> { "run", "-d", "--name", name, "--network", "none", "--read-only", "--user", WorkloadContainerSpec.DefaultUser, "--group-add=0", "--label", "kautuka.managed=manager",
                 "--label", "kautuka.role=connector", "--label", "io.kautuka.exec-context=isolated-with-agent-files", "--label", ConnectorFileAccess.Label + "=" + ConnectorFileAccess.GrantId(workspace, connector.ConnectorId, edit) };
-            if (!edit) args.Remove("--userns=keep-id:uid=65532,gid=65532");
             foreach (var mount in ConnectorFileAccess.Mounts(workspace, edit))
                 args.AddRange(["-v", new WorkloadMount(mount.HostPath, mount.ContainerPath, mount.ReadOnly).ToString()]);
             args.AddRange(["--entrypoint", "sleep", image, "240"]);

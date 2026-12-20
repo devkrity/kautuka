@@ -156,7 +156,8 @@ internal static class ConnectorContainerSpecBuilder
         {
             // The Linux sandbox creates its workspace as 0770. In rootless
             // Podman GID 0 maps to the service account's workspace group.
-            // Only the authorized read-only workspace mount needs traversal.
+            // Use the same group for editable grants. A separate keep-id user namespace
+            // leaves only loopback visible to the network hook at createRuntime.
             arguments.Insert(1, "--group-add=0");
         }
         if (!string.IsNullOrWhiteSpace(environmentFile))

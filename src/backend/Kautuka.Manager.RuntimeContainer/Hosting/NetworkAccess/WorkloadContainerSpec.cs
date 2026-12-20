@@ -190,10 +190,6 @@ public sealed record WorkloadContainerSpec
             "--cap-drop", "ALL",
         ]);
 
-        // Native Linux workspaces need owner mapping. Podman Machine on Windows shares
-        // NTFS directories through its VM mount using the existing workload namespace.
-        if (OperatingSystem.IsLinux() && FileGrantId is not null && !FileGrantId.StartsWith("read-", StringComparison.Ordinal) && !allowRootUser) args.Add("--userns=keep-id:uid=65532,gid=65532");
-
         if (allowFileOwnershipCaps)
         {
             args.AddRange([
