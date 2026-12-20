@@ -138,7 +138,7 @@ internal sealed partial class AgentChatService
         }
 
         io.SuppressToolFailureAssistantOutput = !ChatExecutionHelpers.CanEmitAssistantOutput(io.CompletedToolCalls);
-        if (!lifecycleJournaled || !GetRuntimeEventHistoryReader().ReadToolHistory(io.RuntimeEventContext.RootRunId, io.RuntimeEventContext.RunId)
+        if (!lifecycleJournaled || !GetRuntimeEventHistoryReader().ReadToolHistory(io.RuntimeEventContext.RootRunId, io.RuntimeEventContext.RunId, io.RuntimeEventContext.RootAgentId)
             .Any(item => item.RunId == io.RuntimeEventContext.RunId && item.EventType == NaradEventTypes.ToolCallFinished
                 && NaradPersistedEventReader.String(item, "toolCallId") == callId))
         {

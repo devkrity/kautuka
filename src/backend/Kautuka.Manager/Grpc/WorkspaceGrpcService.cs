@@ -599,7 +599,7 @@ public sealed partial class WorkspaceGrpcService(
                 request.ConnectorId,
                 environment,
                 request.ToolName,
-                string.IsNullOrWhiteSpace(request.ToolInputJson) ? "{}" : request.ToolInputJson,
+                request.ToolInputJson.Length == 0 ? "{}" : request.ToolInputJson,
                 request.TimeoutSeconds <= 0 ? 30 : request.TimeoutSeconds,
                 request.AllowInternalSystemConnector,
                 workspaceContext,
@@ -683,7 +683,8 @@ public sealed partial class WorkspaceGrpcService(
                     binding.ScopeType,
                     binding.ScopeId,
                     [.. binding.ConnectorIds.Where(static connectorId => !string.IsNullOrWhiteSpace(connectorId)).Distinct(StringComparer.Ordinal)],
-                    [.. binding.EditableConnectorIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]))];
+                    [.. binding.EditableConnectorIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+                    [.. binding.ReadableConnectorIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]))];
 
             if (this.logger.IsEnabled(LogLevel.Information))
             {
@@ -695,7 +696,7 @@ public sealed partial class WorkspaceGrpcService(
                     desiredConnectors.Count);
             }
 
-            bool hadFileWriters = this.desiredStateStore.Snapshot.DesiredSandboxConnectorBindings.Any(b => b.EditableConnectorIds is { Count: > 0 });
+            bool hadFileGrants = this.desiredStateStore.Snapshot.DesiredSandboxConnectorBindings.Any(b => b.EditableConnectorIds is { Count: > 0 } || b.ReadableConnectorIds is { Count: > 0 });
             WorkspaceDesiredStateApplyResult applyResult = this.desiredStateStore.ApplyDesiredState(
                 request.DesiredStateVersion,
                 request.SyncReason,
@@ -709,7 +710,7 @@ public sealed partial class WorkspaceGrpcService(
             // appliance is fenced after recovery. Persist that source of truth, but
             // never reconcile containers or connector side effects in maintenance.
             if (!KautukaMaintenanceMode.IsActive && !applyResult.IsStale
-                && ((hadFileWriters && applyResult.RequiresReconciliation) || this.connectorExecutionService.FileGrantAuditPending))
+                && ((hadFileGrants && applyResult.RequiresReconciliation) || this.connectorExecutionService.FileGrantAuditPending))
             {
                 await this.connectorExecutionService.RevokeRemovedFileGrantsAsync(context.CancellationToken).ConfigureAwait(false);
             }

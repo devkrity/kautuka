@@ -40,7 +40,7 @@ internal enum SkillAttachmentMode
 
 internal sealed class AgentSkillAttachmentDefinition
 {
-    private string context = SkillExecutionContext.AgentSandbox;
+    private string context = SkillExecutionContext.Isolated;
 
     public string SkillId { get; init; } = string.Empty;
 
@@ -83,7 +83,7 @@ internal sealed class EffectiveSkillManifestEntry
 
     public SkillAttachmentMode Mode { get; init; } = SkillAttachmentMode.Disabled;
 
-    public string Context { get; init; } = SkillExecutionContext.AgentSandbox;
+    public string Context { get; init; } = SkillExecutionContext.Isolated;
 
     public bool HasResources { get; init; }
 

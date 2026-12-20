@@ -13,6 +13,9 @@ internal static class ConnectorFileAccess
     internal const string Label = "io.kautuka.file-grant";
 
     internal static bool CanEdit(WorkspaceDesiredStateSnapshot state, ContainerContext? workspace, string connector)
+        => Allows(state, workspace, connector, true);
+
+    internal static bool Allows(WorkspaceDesiredStateSnapshot state, ContainerContext? workspace, string connector, bool edit)
         => workspace is { ScopeType: "agent", UserId.Length: > 0 }
         && connector.StartsWith(workspace.UserId + "::", StringComparison.Ordinal)
         && state.DesiredWorkspaces.Any(w => w.ScopeType == workspace.ScopeType && w.ScopeId == workspace.ScopeId
@@ -20,10 +23,10 @@ internal static class ConnectorFileAccess
             && w.ContainerWorkspacePath == workspace.ContainerWorkspacePath)
         && state.DesiredContainerConnectors.Any(c => c.ConnectorId == connector && c.Enabled && !c.IsInternalSystemConnector)
         && state.DesiredSandboxConnectorBindings.Any(b => b.ScopeType == workspace.ScopeType && b.ScopeId == workspace.ScopeId
-            && b.EditableConnectorIds?.Contains(connector, StringComparer.Ordinal) == true);
+            && (edit ? b.EditableConnectorIds : b.ReadableConnectorIds)?.Contains(connector, StringComparer.Ordinal) == true);
 
-    internal static string GrantId(ContainerContext workspace, string connector)
-        => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0',
+    internal static string GrantId(ContainerContext workspace, string connector, bool edit = true)
+        => (edit ? "" : "read-") + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0',
             workspace.ScopeType, workspace.ScopeId, workspace.UserId, workspace.HostWorkspacePath, workspace.ContainerWorkspacePath, connector))));
 
     internal static WorkspaceSidecarVolumeBinding[] Mounts(ContainerContext workspace, bool editable = true)

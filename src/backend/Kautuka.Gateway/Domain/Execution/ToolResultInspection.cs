@@ -39,13 +39,9 @@ internal static class ToolResultInspection
             return element.EnumerateArray().Any(MayDeliverOutput);
         if (element.ValueKind != JsonValueKind.Object)
             return false;
-        if ((element.TryGetProperty("name", out _) || element.TryGetProperty("fileName", out _))
-            && (element.TryGetProperty("text", out _) || element.TryGetProperty("base64", out _)
-                || element.TryGetProperty("base64Data", out _) || element.TryGetProperty("contentBase64", out _)))
-            return true;
         foreach (JsonProperty property in element.EnumerateObject())
         {
-            if (property.Name is "view" or "path" or "filePath" or "uri" || MayDeliverOutput(property.Value))
+            if (property.Name is "view" or "artifacts" || MayDeliverOutput(property.Value))
                 return true;
         }
         return false;

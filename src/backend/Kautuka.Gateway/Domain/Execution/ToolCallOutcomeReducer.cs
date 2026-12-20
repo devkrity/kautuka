@@ -40,6 +40,9 @@ internal static class ToolCallOutcomeReducer
     public static bool RecordResult(List<GatewayToolCall> toolCalls, string toolCallId, string? resultJson)
         => RecordTerminal(toolCalls, toolCallId, resultJson, ToolResultInspection.IsFailureJson(resultJson) ? "failed" : "done");
 
+    public static bool RecordDenied(List<GatewayToolCall> calls, string callId, string? resultJson)
+        => RecordTerminal(calls, callId, resultJson, "denied");
+
     public static bool RecordFailure(List<GatewayToolCall> toolCalls, string toolCallId, string failureJson)
         => RecordTerminal(toolCalls, toolCallId, failureJson, "failed");
 
@@ -49,7 +52,7 @@ internal static class ToolCallOutcomeReducer
         return exception is not null;
     }
 
-    public static bool IsTerminal(string? status) => status is "done" or "failed";
+    public static bool IsTerminal(string? status) => status is "done" or "failed" or "denied";
 
     public static bool HasUnrecoveredFailure(IEnumerable<GatewayToolCall> toolCalls)
     {

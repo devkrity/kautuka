@@ -158,19 +158,23 @@ internal sealed class WorkspaceRuntimeContextResolver(
             workspace.ScopeType,
             workspace.ScopeId,
             [],
+            Grants(WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles),
+            Grants(WorkspaceMcpExecutionContext.IsolatedWithAgentFiles));
+
+        string[] Grants(WorkspaceMcpExecutionContext permission) =>
             [.. workspaces.Where(w => w.ScopeType == "agent" && w.ScopeId == workspace.ScopeId && !string.IsNullOrEmpty(w.UserId))
                 .SelectMany(w => (agent.McpBindings ?? [])
                     .GroupBy(binding => binding.ConnectorId, StringComparer.Ordinal)
                     .Select(group => group.First())
                     .Where(binding => agent.Enabled
-                        && McpAgentToolProvider.NormalizeBindingContext(binding.Context) == WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles
+                        && McpAgentToolProvider.NormalizeBindingContext(binding.Context) == permission
                         && connectorsById.TryGetValue(binding.ConnectorId, out var server)
                         && server.Transport == McpTransport.Container
                         && GatewayOwnershipAccess.CallerCanUse(w.UserId, server.Scope, server.OwnerUserId)
                         && IsConnectorEnabled(server, w.UserId)
                         && ResolveConnectorScopeUserIds(server, activeUserIds).Contains(w.UserId, StringComparer.Ordinal))
                     .Select(binding => WorkspaceMcpConnectorIdentity.BuildScopedConnectorId(w.UserId, binding.ConnectorId)))
-                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]);
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
     }
 
     private static string[] LoadActiveUserIds(KautukaDatabase database)
@@ -547,4 +551,5 @@ internal sealed record WorkspaceSandboxConnectorBindingsPayload(
     string ScopeType,
     string ScopeId,
     IReadOnlyList<string> ConnectorIds,
-    IReadOnlyList<string>? EditableConnectorIds = null);
+    IReadOnlyList<string>? EditableConnectorIds = null,
+    IReadOnlyList<string>? ReadableConnectorIds = null);

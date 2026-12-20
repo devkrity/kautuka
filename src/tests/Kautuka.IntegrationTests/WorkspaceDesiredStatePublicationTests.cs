@@ -376,6 +376,7 @@ public sealed class WorkspaceDesiredStatePublicationTests
 
         Assert.NotEqual("agent-alpha", binding.ScopeId);
         Assert.Equal(shared ? ["user-a::own-bundle"] : Array.Empty<string>(), binding.ConnectorIds);
+        Assert.Equal(context == "OwnContextWithAgentFiles" ? ["user-a::own-bundle"] : Array.Empty<string>(), binding.ReadableConnectorIds);
         Assert.Equal(edit ? ["user-a::own-bundle"] : Array.Empty<string>(), binding.EditableConnectorIds);
     }
 
@@ -2240,7 +2241,7 @@ public sealed class WorkspaceDesiredStatePublicationTests
                     Sandbox = new AgentSandboxDefinition { Enabled = true },
                     SkillAttachments =
                     [
-                        new AgentSkillAttachmentDefinition { SkillId = "legacy", Mode = SkillAttachmentMode.Trusted },
+                        new AgentSkillAttachmentDefinition { SkillId = "legacy", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.AgentSandbox },
                         new AgentSkillAttachmentDefinition { SkillId = "own", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.Isolated },
                         new AgentSkillAttachmentDefinition { SkillId = "files", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.WithAgentFiles },
                         new AgentSkillAttachmentDefinition { SkillId = "edit", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.WithEditableAgentFiles },

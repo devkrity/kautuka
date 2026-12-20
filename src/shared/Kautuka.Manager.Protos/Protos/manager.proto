@@ -101,6 +101,7 @@ message WorkspaceSandboxConnectorBindingsMessage {
   string scope_id = 2;
   repeated string connector_ids = 3;
   repeated string editable_connector_ids = 4;
+  repeated string readable_connector_ids = 5;
 }
 
 enum WorkspaceDesiredStateSyncReason {

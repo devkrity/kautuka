@@ -5,6 +5,24 @@ namespace Kautuka.IntegrationTests;
 public sealed class ViewFileMaterializerTests
 {
     [Fact]
+    public void SameNameAcrossResultsKeepsEachAttachment()
+    {
+        string root = CreateWorkspaceDirectory();
+        try
+        {
+            string Stage(string payload) => System.Text.Json.Nodes.JsonNode.Parse(
+                ViewFileMaterializer.Materialize(payload, root, null, TestContext.Current.CancellationToken))!
+                ["structured_content"]!["view"]!["blocks"]![0]!["path"]!.GetValue<string>();
+            string first = Stage(ViewFileResult);
+            string second = Stage(ViewFileResult.Replace("aGVsbG8=", "d29ybGQ=", StringComparison.Ordinal));
+            Assert.NotEqual(first, second);
+            Assert.Equal("hello", File.ReadAllText(Path.Combine(root, first)));
+            Assert.Equal("world", File.ReadAllText(Path.Combine(root, second)));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public void CancelledToolResultLeavesWorkspaceEmpty()
     {
         string root = CreateWorkspaceDirectory();
@@ -48,8 +66,11 @@ public sealed class ViewFileMaterializerTests
                 File.CreateSymbolicLink(Path.Combine(folder, "notes.txt"), target);
             }
             string result = ViewFileMaterializer.Materialize(ViewFileResult, root, null, TestContext.Current.CancellationToken);
-            Assert.Contains("\"unavailable\":true", result, StringComparison.Ordinal);
-            Assert.DoesNotContain("\"path\"", result, StringComparison.Ordinal);
+            if (component == "view-files")
+                Assert.Contains("unavailable", result, StringComparison.Ordinal);
+            else
+                Assert.DoesNotContain(hash, result, StringComparison.Ordinal);
+            if (component == "view-files") Assert.DoesNotContain("\"path\"", result, StringComparison.Ordinal);
             Assert.Equal("original", File.ReadAllText(target));
             Assert.Single(Directory.EnumerateFileSystemEntries(outside));
         }
@@ -80,7 +101,10 @@ public sealed class ViewFileMaterializerTests
             await process.WaitForExitAsync(TestContext.Current.CancellationToken);
             Assert.Equal(0, process.ExitCode);
             string result = ViewFileMaterializer.Materialize(ViewFileResult, root, null, TestContext.Current.CancellationToken);
-            Assert.Contains("\"unavailable\":true", result, StringComparison.Ordinal);
+            if (component == "view-files")
+                Assert.Contains("unavailable", result, StringComparison.Ordinal);
+            else
+                Assert.DoesNotContain(hash, result, StringComparison.Ordinal);
             Assert.Empty(Directory.EnumerateFileSystemEntries(outside));
         }
         finally
@@ -100,7 +124,7 @@ public sealed class ViewFileMaterializerTests
     [InlineData(4, 1, false)]
     [InlineData(5, 0, false)]
     [InlineData(5, 1, true)]
-    public void Version027ViewFileObeysConfiguredLimitsAndReplacesExistingFile(int bytes, int count, bool accepted)
+    public void ViewFileObeysConfiguredLimitsAndPreservesEarlierResult(int bytes, int count, bool accepted)
     {
         string root = CreateWorkspaceDirectory();
         try
@@ -110,7 +134,8 @@ public sealed class ViewFileMaterializerTests
             string path = Assert.Single(Directory.GetFiles(root, "*.txt", SearchOption.AllDirectories));
             File.WriteAllText(path, "previous");
             result = ViewFileMaterializer.Materialize(ViewFileResult, root, new ViewFileOptions { MaxFileBytes = bytes, MaxFilesPerResult = count }, TestContext.Current.CancellationToken);
-            Assert.Equal(accepted ? "hello" : "previous", File.ReadAllText(path));
+            Assert.Equal("previous", File.ReadAllText(path));
+            Assert.Equal(accepted ? 2 : 1, Directory.GetFiles(root, "*.txt", SearchOption.AllDirectories).Length);
             Assert.Equal(!accepted, result.Contains("\"unavailable\":true", StringComparison.Ordinal));
         }
         finally { Directory.Delete(root, true); }

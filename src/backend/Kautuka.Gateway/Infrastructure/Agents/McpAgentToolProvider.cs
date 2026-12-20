@@ -23,7 +23,6 @@ internal sealed partial class McpAgentToolProvider(
     ConnectorOAuthService? connectorOAuth = null,
     IConversationAssetIngestionService? documentIngestion = null,
     GatewayState? gatewayState = null,
-    MailImageHandoff? mailImages = null,
     RemoteMcpCredentialRevisionTracker? credentialRevisions = null,
     ConnectorUserEnablement? connectorEnablement = null) : IAgentToolSurfaceContributor
 {

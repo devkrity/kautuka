@@ -46,6 +46,25 @@ public sealed class McpAgentToolProviderTests
     }
 
     [Fact]
+    public void MixedRemoteContentPreservesTextAndStructure()
+    {
+        using var detail = JsonDocument.Parse("""{"count":1}""");
+        var value = McpToolInvocationCodec.ToInvokeResult(detail.RootElement, false, ["original text"]);
+        var response = Assert.IsType<System.Text.Json.Nodes.JsonObject>(value);
+        Assert.Equal("original text", response["content"]![0]!["text"]!.ToString());
+        Assert.Equal(1, response["structured_content"]!["count"]!.GetValue<int>());
+        Assert.False(ToolResultInspection.IsReportedFailure(response));
+    }
+
+    [Theory]
+    [InlineData("{bad")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("{\"a\":1,\"a\":2}")]
+    public void MalformedToolInputIsNeverAnEmptyInvocation(string input)
+        => Assert.ThrowsAny<JsonException>(() => Kautuka.Manager.Protos.McpToolArguments.Parse(input));
+
+    [Fact]
     public void ConnectorExecutionHashIgnoresMetadataTimestampButTracksExecutionSettings()
     {
         McpServerDefinition Server(string updatedAt, string command) => new()

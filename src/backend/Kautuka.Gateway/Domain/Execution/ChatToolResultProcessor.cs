@@ -260,7 +260,8 @@ internal static class ChatToolResultProcessor
 
     private static JsonObject SanitizeJsonObject(JsonObject obj, List<PendingConversationAsset> assets)
     {
-        if (TryCreatePendingAsset(obj, out PendingConversationAsset? asset, out JsonObject? summary)
+        if (obj["type"]?.ToString() == "file" && obj["path"]?.ToString().StartsWith("view-files/", StringComparison.Ordinal) == true
+            && TryCreatePendingAsset(obj, out PendingConversationAsset? asset, out JsonObject? summary)
             && asset is not null
             && summary is not null)
         {
@@ -271,7 +272,7 @@ internal static class ChatToolResultProcessor
         var clone = new JsonObject();
         foreach (KeyValuePair<string, JsonNode?> property in obj)
         {
-            if (IsArtifactCollectionProperty(property.Key)
+            if (property.Key == "artifacts"
                 && TrySanitizeArtifactCollection(property.Value, assets, out JsonNode? sanitizedCollection))
             {
                 clone[property.Key] = sanitizedCollection;
@@ -344,11 +345,6 @@ internal static class ChatToolResultProcessor
         sanitized = summaries;
         return true;
     }
-
-    private static bool IsArtifactCollectionProperty(string propertyName)
-        => propertyName.Equals("artifacts", StringComparison.OrdinalIgnoreCase)
-            || propertyName.Equals("assets", StringComparison.OrdinalIgnoreCase)
-            || propertyName.Equals("files", StringComparison.OrdinalIgnoreCase);
 
     private static bool TryCreatePendingAsset(DataContent dataContent, out PendingConversationAsset? asset)
     {

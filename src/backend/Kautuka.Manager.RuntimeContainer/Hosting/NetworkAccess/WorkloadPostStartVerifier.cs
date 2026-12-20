@@ -260,18 +260,17 @@ public sealed class WorkloadPostStartVerifier
             {
                 bool writable = mountsElem.EnumerateArray().Any(m => m.GetProperty("Type").GetString() == "bind"
                     && (!m.TryGetProperty("RW", out var rw) || rw.ValueKind != JsonValueKind.False));
-                bool declaredEdit = container.TryGetProperty("Config", out var mountConfig)
-                    && mountConfig.TryGetProperty("Labels", out var labels) && labels.ValueKind == JsonValueKind.Object
-                    && labels.TryGetProperty(ConnectorFileAccess.Label, out _);
                 var snapshot = desiredStateStore?.Snapshot;
                 var workspace = snapshot?.DesiredWorkspaces.SingleOrDefault(w => w.ScopeType == "agent"
                     && (w.AgentId ?? w.ScopeId) == workloadIdentity.AgentId && w.UserId == workloadIdentity.UserId);
-                if (workspace is null || !ConnectorFileAccess.Matches(mountsElem, ConnectorFileAccess.Mounts(workspace, declaredEdit)))
+                if (workspace is null || !ConnectorFileAccess.Matches(mountsElem, ConnectorFileAccess.Mounts(workspace, writable)))
                     throw new InvalidOperationException("Mount check failed: connector mounts do not match the helper workspace.");
-                if ((writable || declaredEdit) && (snapshot is null || workloadIdentity.ConnectorId is not { } connector
-                    || !ConnectorFileAccess.CanEdit(snapshot, workspace, connector)
-                    || !container.GetProperty("Config").GetProperty("Labels").TryGetProperty(ConnectorFileAccess.Label, out var grant)
-                    || grant.GetString() != ConnectorFileAccess.GrantId(workspace, connector)))
+                if (snapshot is null || workloadIdentity.ConnectorId is not { } connector
+                    || !ConnectorFileAccess.Allows(snapshot, workspace, connector, writable)
+                    || !container.TryGetProperty("Config", out var mountConfig)
+                    || !mountConfig.TryGetProperty("Labels", out var labels) || labels.ValueKind != JsonValueKind.Object
+                    || !labels.TryGetProperty(ConnectorFileAccess.Label, out var grant)
+                    || grant.GetString() != ConnectorFileAccess.GrantId(workspace, connector, writable))
                     throw new InvalidOperationException("Mount check failed: connector file access does not match the helper permission.");
             }
             foreach (JsonElement mount in mountsElem.EnumerateArray())

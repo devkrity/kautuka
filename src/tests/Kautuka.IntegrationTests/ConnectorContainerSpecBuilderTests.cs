@@ -376,7 +376,7 @@ public sealed class ConnectorContainerSpecBuilderTests
         Assert.Contains("io.kautuka.exec-context=isolated-with-agent-files", read);
         Assert.Contains("io.kautuka.exec-context=isolated-with-agent-files", edit);
         Assert.Contains(ConnectorFileAccess.Label + "=" + ConnectorFileAccess.GrantId(workspace, connector.ConnectorId), edit);
-        Assert.DoesNotContain(read, a => a.StartsWith(ConnectorFileAccess.Label, StringComparison.Ordinal));
+        Assert.Contains(ConnectorFileAccess.Label + "=" + ConnectorFileAccess.GrantId(workspace, connector.ConnectorId, false), read);
         foreach (var mount in ConnectorFileAccess.Mounts(workspace))
             Assert.Contains(new WorkloadMount(mount.HostPath, mount.ContainerPath, mount.ReadOnly).ToString(), edit);
     }

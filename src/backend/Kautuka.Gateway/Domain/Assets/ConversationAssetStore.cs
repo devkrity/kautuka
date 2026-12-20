@@ -12,7 +12,10 @@ internal sealed record StoredConversationAsset(
     GatewayConversationAsset Public,
     string SessionId,
     string? OwnerUserId,
-    string StoragePath);
+    string StoragePath)
+{
+    internal bool IsWorkingLink => Public.Origin == "agentOutput" && StoragePath == Public.FileName;
+}
 
 internal sealed record AssetUploadCommand(
     string FileName,
@@ -422,6 +425,52 @@ internal sealed class ConversationAssetStore(
         return ToPublicAsset(new ConversationAssetRecord(id, sessionId, filename, type, size, "agentOutput", "download", createdAt));
     }
 
+    internal async Task<System.Text.Json.Nodes.JsonObject> ReadFileAsync(string sessionId, string agentId,
+        string userId, string filename, IConversationAssetIngestionService ingestion, CancellationToken ct)
+    {
+        if (!state.Sessions.TryGetValue(sessionId, out var session) || session.TargetType != "agent"
+            || session.TargetId != agentId || session.OwnerUserId != userId
+            || !state.Agents.TryGetValue(agentId, out var agent) || !agent.Enabled
+            || !GatewayOwnershipAccess.CallerCanUse(userId, agent.Scope, agent.OwnerUserId))
+            throw new InvalidOperationException("This conversation is unavailable.");
+
+        const string prefix = "attachments/";
+        bool shared = filename.StartsWith(prefix, StringComparison.Ordinal);
+        string name = shared ? filename[prefix.Length..] : filename;
+        if (string.IsNullOrWhiteSpace(name) || name.StartsWith('.') || name.AsSpan().ContainsAny('/', '\\', ':'))
+            throw new InvalidOperationException("Use an exact working filename or attachments/<filename>.");
+        using var file = shared ? OpenSharedFile(sessionId, userId, name) : OpenWorkingFile(sessionId, userId, name);
+        if (file is null || file.Length is <= 0 or > maxAssetBytes)
+            throw new InvalidOperationException("File unavailable in this conversation or workspace.");
+        var result = new System.Text.Json.Nodes.JsonObject { ["filename"] = filename };
+        result["result"] = await ViewAttachmentReader.ReadBodyAsync(file, name,
+            WorkspaceAttachmentUploadPolicy.InferContentType(name), sessionId, ingestion,
+            state.SystemSettings.DocumentIngestionEnabled, result, ct).ConfigureAwait(false);
+        return result;
+    }
+
+    private Stream? OpenSharedFile(string sessionId, string userId, string name)
+    {
+        using var connection = new SqliteConnection(database.ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT a.id FROM conversation_assets a
+            WHERE a.session_id = $sessionId AND (a.owner_user_id IS NULL OR a.owner_user_id = $userId)
+              AND a.file_name = $name AND (a.origin = 'agentOutput' OR EXISTS (
+                  SELECT 1 FROM message_asset_refs r WHERE r.session_id = a.session_id AND r.asset_id = a.id))
+            LIMIT 2;
+            """;
+        command.Parameters.AddWithValue(sessionIdParameter, sessionId);
+        command.Parameters.AddWithValue("$userId", userId);
+        command.Parameters.AddWithValue("$name", name);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) return null;
+        string id = reader.GetString(0);
+        if (reader.Read()) throw new InvalidOperationException("Multiple conversation files have this name. Ask the owner to identify the file.");
+        return TryOpenAsset(sessionId, id, userId, out var asset) ? asset?.Content : null;
+    }
+
     private FileStream? OpenWorkingFile(string sessionId, string? userId, string filename)
     {
         if (string.IsNullOrWhiteSpace(userId) || !state.Sessions.TryGetValue(sessionId, out var session)
@@ -808,7 +857,7 @@ internal sealed class ConversationAssetStore(
             return false;
         }
 
-        if (asset.StoragePath == asset.Public.FileName && asset.Public.Origin == "agentOutput")
+        if (asset.IsWorkingLink)
         {
             FileStream? file = null;
             try

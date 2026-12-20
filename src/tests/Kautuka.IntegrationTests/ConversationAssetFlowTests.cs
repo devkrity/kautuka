@@ -29,6 +29,15 @@ namespace Kautuka.IntegrationTests;
 public sealed class ConversationAssetFlowTests
 {
     [Fact]
+    public void OrdinarySearchResultsAreNotFiles()
+    {
+        var raw = JsonNode.Parse("""{"items":[{"name":"Quarterly review","text":"Schedule a meeting"}],"files":[{"name":"item","text":"metadata"}]}""")!;
+        var result = ChatToolResultProcessor.ProcessToolResult(raw, "search");
+        Assert.Empty(result.Assets);
+        Assert.True(JsonNode.DeepEquals(raw, JsonNode.Parse(result.ResultJson!)));
+    }
+
+    [Fact]
     public async Task BuiltInPermissionsAndWorkingFileLinksAreScoped()
     {
         await using var fixture = await AssetApiFixture.CreateAsync();
@@ -54,6 +63,25 @@ public sealed class ConversationAssetFlowTests
         string path = fixture.GetWorkspaceFullPath(session.TargetId, "Plan.txt");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllTextAsync(path, "original", TestContext.Current.CancellationToken);
+        var ingestion = fixture.GetRequiredService<IConversationAssetIngestionService>();
+        var config = fixture.GetRequiredService<IPlatformConfigurationProvider>();
+        var current = config.GetCurrent().Agents.Single(agent => agent.Id == session.TargetId);
+        var workspace = fixture.GetRequiredService<IWorkspaceRuntimeTool>();
+        var provider = new BuiltInToolProvider(store, config, ingestion);
+        var ctx = new AgentToolContext(current, current.Id, owner, workspace,
+            WorkspaceTooling.BuildAgentSessionBinding(workspace, current.Id, owner, null), SessionId: session.Id);
+        var tools = await provider.BuildToolsAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(tools, tool => tool.Name == "read_file"));
+        var text = await store.ReadFileAsync(session.Id, session.TargetId, owner, "Plan.txt", ingestion, TestContext.Current.CancellationToken);
+        Assert.Equal("original", text["result"]!.ToString());
+        byte[] png = [137, 80, 78, 71, 13, 10, 26, 10, 1];
+        await File.WriteAllBytesAsync(fixture.GetWorkspaceFullPath(session.TargetId, "preview.png"), png, TestContext.Current.CancellationToken);
+        var picture = await store.ReadFileAsync(session.Id, session.TargetId, owner, "preview.png", ingestion, TestContext.Current.CancellationToken);
+        Assert.True(ConnectorImageHandoff.TryTake(picture, out var data));
+        Assert.Equal(png, data.Data.ToArray());
+        Assert.DoesNotContain(Convert.ToBase64String(png), picture.ToJsonString(), StringComparison.Ordinal);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadFileAsync(session.Id, session.TargetId, "other", "preview.png", ingestion, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadFileAsync(session.Id, session.TargetId, owner, "../preview.png", ingestion, TestContext.Current.CancellationToken));
         Task<GatewayConversationAsset> Send(string name, string user, string agent) =>
             store.SendWorkingFileAsync(session.Id, agent, user, name, CancellationToken.None);
         foreach (string bad in new[] { "../Plan.txt", "attachments/Plan.txt", ".secret", "missing.txt" })

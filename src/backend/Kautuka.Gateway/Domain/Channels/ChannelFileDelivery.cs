@@ -58,7 +58,7 @@ internal sealed class ChannelFileDelivery(IChannelOutboxStore deliveryOutbox, Ga
 
         var action = new ChannelOutboundFileAction("", conversationId, threadId,
             file.FileName, file.ContentType, file.SizeBytes, null, null, viewId, sessionId, assetId);
-        if (stored!.StoragePath == file.FileName)
+        if (stored!.IsWorkingLink)
         {
             outbox.EnqueueOnce(key, registration.ChannelType, registration.Id, "send_file",
                 JsonSerializer.Serialize(action, ChannelContractsJsonContext.Default.ChannelOutboundFileAction),

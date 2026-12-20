@@ -132,7 +132,9 @@ public sealed partial class WorkspaceContainerConnectorExecutionService(
                     continue;
                 }
 
-                WorkspaceMcpExecutionContext[] executionContexts = [WorkspaceMcpExecutionContext.Isolated, WorkspaceMcpExecutionContext.IsolatedWithAgentFiles];
+                WorkspaceMcpExecutionContext[] executionContexts = ConnectorFileAccess.Allows(authoritativeSnapshot, workspace, connector.ConnectorId, false)
+                    ? [WorkspaceMcpExecutionContext.Isolated, WorkspaceMcpExecutionContext.IsolatedWithAgentFiles]
+                    : [WorkspaceMcpExecutionContext.Isolated];
                 foreach (WorkspaceMcpExecutionContext executionContext in ConnectorFileAccess.CanEdit(authoritativeSnapshot, workspace, connector.ConnectorId)
                     ? executionContexts.Append(WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles) : executionContexts)
                 {
@@ -184,13 +186,11 @@ public sealed partial class WorkspaceContainerConnectorExecutionService(
                     }
 
                     bool editing = executionContext == WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles;
-                    var grantLease = editing ? await fileGrantLocks.AcquireAsync(FileGrantLockKey, cancellationToken).ConfigureAwait(false) : null;
+                    bool mounted = editing || executionContext == WorkspaceMcpExecutionContext.IsolatedWithAgentFiles;
+                    var grantLease = mounted ? await fileGrantLocks.AcquireAsync(FileGrantLockKey, cancellationToken).ConfigureAwait(false) : null;
                     await using var grantScope = (grantLease ?? NoopLaunchLease.Instance).ConfigureAwait(false);
-                    if (editing)
-                    {
-                        if (!ConnectorFileAccess.CanEdit(desiredStateStore.Snapshot, workspace, connector.ConnectorId)) continue;
-                    }
-                    if (editing || executionContext == WorkspaceMcpExecutionContext.IsolatedWithAgentFiles)
+                    if (mounted && !ConnectorFileAccess.Allows(desiredStateStore.Snapshot, workspace, connector.ConnectorId, editing)) continue;
+                    if (mounted)
                         ConnectorFileAccess.Prepare(WithConfiguredWorkspaceRoot(workspace)!);
                     ConnectorContainerSpecBuilder.ConnectorIdentity identity = ConnectorContainerSpecBuilder.ResolveIdentity(runtimeConnector, workspace, purpose: null);
                     WorkspaceMcpContainerConnectorDefinition expectedConnector = runtimeConnector with
@@ -218,7 +218,7 @@ public sealed partial class WorkspaceContainerConnectorExecutionService(
                     {
                         try
                         {
-                            await EnsureConnectorContainerRunningCoreAsync(
+                            await EnsureConnectorContainerRunningAsync(
                                 expectedConnector,
                                 runtimeKey,
                                 containerName,
@@ -247,7 +247,7 @@ public sealed partial class WorkspaceContainerConnectorExecutionService(
                     string reason = inspection.Drift ?? "its spec label changed";
                     try
                     {
-                        string? replacedId = await EnsureConnectorContainerRunningCoreAsync(
+                        string? replacedId = await EnsureConnectorContainerRunningAsync(
                             expectedConnector,
                             runtimeKey,
                             containerName,
@@ -589,6 +589,13 @@ public sealed partial class WorkspaceContainerConnectorExecutionService(
                 "call-start");
 
             long prepareStarted = Stopwatch.GetTimestamp();
+            Dictionary<string, object?> toolInput;
+            try { toolInput = McpToolArguments.Parse(toolInputJson); }
+            catch (System.Text.Json.JsonException ex)
+            {
+                return (true, McpToolContractCodec.SerializeResult(
+                    new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = ex.Message }] }), null, null);
+            }
             transportLaunch = await CreateTransportAsync(connector, requireEnabled: true, allowInternalSystemConnector, workspaceContext, executionContext, isProbe: false, authoritativeSnapshot: authoritativeSnapshot, expectedImageDigest: expectedImageDigest, runtimeEnvironmentOverrides: environmentOverrides, cancellationToken: cancellationToken).ConfigureAwait(false);
             ephemeralWorkload = transportLaunch.EphemeralWorkload;
             CancellationToken toolCancellation = cancellationToken;
@@ -601,7 +608,6 @@ public sealed partial class WorkspaceContainerConnectorExecutionService(
                 transportLaunch.CleanupEnvironmentFile();
                 long initialized = Stopwatch.GetTimestamp();
                 await ReleaseLaunchLeaseAsync(transportLaunch).ConfigureAwait(false);
-                var toolInput = McpToolContractCodec.ParseInput(toolInputJson);
                 long callStarted = Stopwatch.GetTimestamp();
                 CallToolResult result;
                 try
@@ -866,11 +872,12 @@ public sealed partial class WorkspaceContainerConnectorExecutionService(
                 connector = connector with { Image = imageDigest };
             }
 
-            if (effectiveExecutionContext == WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles)
+            if (effectiveExecutionContext is WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles or WorkspaceMcpExecutionContext.IsolatedWithAgentFiles)
             {
                 fileGrantLease = await fileGrantLocks.AcquireAsync(FileGrantLockKey, cancellationToken).ConfigureAwait(false);
-                if (!ConnectorFileAccess.CanEdit(desiredStateStore.Snapshot, workspaceContext, connector.ConnectorId))
-                    throw new InvalidOperationException("This connector no longer has permission to edit this helper’s files.");
+                if (!ConnectorFileAccess.Allows(desiredStateStore.Snapshot, workspaceContext, connector.ConnectorId,
+                    effectiveExecutionContext == WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles))
+                    throw new InvalidOperationException("This connector no longer has permission to access this helper’s files.");
             }
             if (effectiveExecutionContext is WorkspaceMcpExecutionContext.IsolatedWithAgentFiles or WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles)
                 ConnectorFileAccess.Prepare(WithConfiguredWorkspaceRoot(workspaceContext)!);
@@ -943,7 +950,7 @@ public sealed partial class WorkspaceContainerConnectorExecutionService(
                         connector.ConnectorId, authoritativeSnapshot, desiredStateStore.Snapshot);
                 }
 
-                persistentContainerId = await EnsureConnectorContainerRunningCoreAsync(
+                persistentContainerId = await EnsureConnectorContainerRunningAsync(
                     connector,
                     runtimeKey,
                     containerName,
@@ -1053,22 +1060,7 @@ public sealed partial class WorkspaceContainerConnectorExecutionService(
         return result;
     }
 
-    private async Task EnsureConnectorContainerRunningAsync(
-        WorkspaceMcpContainerConnectorDefinition connector,
-        string runtimeKey,
-        string containerName,
-        WorkspaceMcpExecutionContext executionContext,
-        ContainerContext? workspaceContext,
-        CancellationToken cancellationToken,
-        bool isProbe = false,
-        ContainerContext? identityContext = null,
-        WorkspaceDesiredStateSnapshot? authoritativeSnapshot = null)
-    {
-        _ = await EnsureConnectorContainerRunningCoreAsync(connector, runtimeKey, containerName, executionContext,
-            workspaceContext, cancellationToken, isProbe, false, identityContext, authoritativeSnapshot).ConfigureAwait(false);
-    }
-
-    private async Task<string?> EnsureConnectorContainerRunningCoreAsync(
+    internal async Task<string?> EnsureConnectorContainerRunningAsync(
         WorkspaceMcpContainerConnectorDefinition connector,
         string runtimeKey,
         string containerName,

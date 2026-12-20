@@ -63,7 +63,7 @@ Choose **Isolated** or **In agent sandbox** for skills. Isolated skills offer **
 
 ## Preview 0.0.30
 
-Agent settings expose built-in tool permissions and separate read and edit access for connector files.
+Agent settings expose built-in tool permissions and separate read and edit access for connector files. Read file starts at Ask me first. Reading a file sends its contents to the model. Send files to chat controls publication separately.
 
 ## Preview 0.0.29
 

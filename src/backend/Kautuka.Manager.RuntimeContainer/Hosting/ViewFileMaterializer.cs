@@ -38,6 +38,7 @@ public static class ViewFileMaterializer
         JsonArray? blocks = structured["view"]?["blocks"] as JsonArray;
         options ??= new ViewFileOptions();
         int fileCount = 0;
+        HashSet<string> seen = new(StringComparer.Ordinal);
         foreach (JsonNode? node in files)
         {
             if (node is not JsonObject file)
@@ -50,7 +51,7 @@ public static class ViewFileMaterializer
             string? base64 = file["base64"]?.GetValue<string>();
             file.Remove("base64");
             JsonObject? block = FindBlock(blocks, fileId);
-            if (++fileCount > options.MaxFilesPerResult || string.IsNullOrWhiteSpace(base64) || string.IsNullOrWhiteSpace(hostDirectory))
+            if (!seen.Add(fileId) || block is null || ++fileCount > options.MaxFilesPerResult || string.IsNullOrWhiteSpace(base64) || string.IsNullOrWhiteSpace(hostDirectory))
             {
                 if (block is not null)
                 {
@@ -62,7 +63,8 @@ public static class ViewFileMaterializer
                 continue;
             }
 
-            string folder = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(fileId)))[..12];
+            // IDs and filenames are local to a single result, even across parallel calls.
+            string folder = Guid.NewGuid().ToString("N");
             try
             {
                 long encodedLength = base64.Count(static ch => ch is not (' ' or '\t' or '\n' or '\r'));

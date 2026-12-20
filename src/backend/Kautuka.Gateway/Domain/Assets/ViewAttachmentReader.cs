@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Kautuka.ChannelContracts.Assets;
@@ -13,39 +11,18 @@ namespace Kautuka.Gateway.Domain.Assets;
 /// </summary>
 internal static class ViewAttachmentReader
 {
-    public static async Task<string> ApplyAsync(
+    public static async Task ApplyAsync(
         string toolName,
-        string resultJson,
+        JsonObject payload,
         string? hostDirectory,
         string sessionId,
         IConversationAssetIngestionService ingestion,
         bool documentParsingEnabled,
-        CancellationToken cancellationToken,
-        MailImageHandoff? images = null,
-        string? toolCallId = null)
+        CancellationToken cancellationToken)
     {
-        if (!IsMailAttachmentRead(toolName)
-            || string.IsNullOrWhiteSpace(resultJson)
-            || string.IsNullOrWhiteSpace(hostDirectory))
-        {
-            return resultJson;
-        }
-
-        JsonNode? root;
-        try
-        {
-            root = JsonNode.Parse(resultJson);
-        }
-        catch (JsonException)
-        {
-            return resultJson;
-        }
-
-        if (root is not JsonObject payload
+        if (!IsMailAttachmentRead(toolName) || string.IsNullOrWhiteSpace(hostDirectory)
             || payload["structured_content"]?["view"]?["blocks"] is not JsonArray blocks)
-        {
-            return resultJson;
-        }
+            return;
 
         string? relativePath = null;
         string name = "attachment";
@@ -73,22 +50,20 @@ internal static class ViewAttachmentReader
 
         if (relativePath is null || !TryResolve(hostDirectory, relativePath, out string fullPath))
         {
-            return resultJson;
+            return;
         }
 
+        using var file = WorkspaceFile.OpenRead(fullPath);
         string body = await ReadBodyAsync(
-            fullPath,
-            relativePath,
+            file,
             name,
             mediaType,
             string.IsNullOrWhiteSpace(sessionId) ? "mail" : sessionId,
             ingestion,
             documentParsingEnabled,
-            images,
-            toolCallId,
+            payload,
             cancellationToken).ConfigureAwait(false);
         SetText(payload, string.IsNullOrEmpty(body) ? $"[{name}]" : $"[{name}]\n{body}");
-        return payload.ToJsonString();
     }
 
     private static bool IsMailAttachmentRead(string toolName)
@@ -105,83 +80,53 @@ internal static class ViewAttachmentReader
         return true;
     }
 
-    private static async Task<string> ReadBodyAsync(
-        string fullPath,
-        string relativePath,
+    internal static async Task<string> ReadBodyAsync(
+        Stream file,
         string name,
         string mediaType,
         string sessionId,
         IConversationAssetIngestionService ingestion,
         bool documentParsingEnabled,
-        MailImageHandoff? images,
-        string? toolCallId,
+        JsonObject payload,
         CancellationToken cancellationToken)
     {
         switch (ingestion.ClassifyAttachment(name, mediaType))
         {
             case AttachmentCategory.DirectText:
-                using (FileStream text = WorkspaceFile.OpenRead(fullPath))
+                using (var reader = new StreamReader(file, leaveOpen: true))
                 {
-                    using var reader = new StreamReader(text);
-                    return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+                    var chars = new char[32769];
+                    int count = await reader.ReadBlockAsync(chars, cancellationToken).ConfigureAwait(false);
+                    return Bounded(new string(chars, 0, count));
                 }
 
             case AttachmentCategory.ParseRequiredDocument:
                 if (!documentParsingEnabled)
+                    return "Document parsing is turned off.";
+                // File links are live. A revised file at the same name must not reuse a stale conversion.
+                using (var snapshot = new MemoryStream())
                 {
-                    return "Document parsing is turned off. The owner can open the file.";
-                }
-
-                using (FileStream document = WorkspaceFile.OpenRead(fullPath))
-                {
-                    try
-                    {
-                        ParsedAsset parsed = await ingestion.IngestParseRequiredAsync(
-                            sessionId,
-                            "mail-attachment-" + relativePath.Replace('/', '_'),
-                            name,
-                            document,
-                            cancellationToken).ConfigureAwait(false);
-                        if (parsed.IsSuccessful && parsed.NormalizedMarkdown is not null)
-                        {
-                            return parsed.NormalizedMarkdown;
-                        }
-
-                        return string.IsNullOrWhiteSpace(parsed.SummaryMessage)
-                            ? "The document could not be read. The owner can open the file."
-                            : parsed.SummaryMessage;
-                    }
-                    catch (IOException ex)
-                    {
-                        return ex.Message;
-                    }
-                    catch (InvalidOperationException ex)
-                    {
-                        return ex.Message;
-                    }
+                    await file.CopyToAsync(snapshot, cancellationToken).ConfigureAwait(false);
+                    string digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                        snapshot.GetBuffer().AsSpan(0, checked((int)snapshot.Length))));
+                    snapshot.Position = 0;
+                    ParsedAsset parsed = await ingestion.IngestParseRequiredAsync(sessionId,
+                        "file-" + digest + Path.GetExtension(name), name, snapshot, cancellationToken).ConfigureAwait(false);
+                    return parsed.IsSuccessful && parsed.NormalizedMarkdown is not null
+                        ? Bounded(parsed.NormalizedMarkdown)
+                        : parsed.SummaryMessage ?? "Document parsing failed.";
                 }
 
             case AttachmentCategory.DirectImage:
-                byte[] bytes;
-                using (FileStream image = WorkspaceFile.OpenRead(fullPath))
-                {
-                    using var buffer = new MemoryStream();
-                    await image.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
-                    bytes = buffer.ToArray();
-                }
-                if (images is not null && !string.IsNullOrEmpty(toolCallId) && bytes.Length > 0)
-                {
-                    images.Hold(toolCallId, name, mediaType, bytes);
-                    return string.Empty;
-                }
-
-                long size = bytes.LongLength;
-                return $"Image {mediaType}, {size.ToString(CultureInfo.InvariantCulture)} bytes. The owner can open it.";
+                return await ConnectorImageHandoff.ReadAsync(payload, file, name, cancellationToken).ConfigureAwait(false);
 
             default:
                 return "This file is not text or a document. The owner can open it.";
         }
     }
+
+    private static string Bounded(string text)
+        => text.Length <= 32768 ? text : text[..32768] + "\n[Truncated after 32768 characters.]";
 
     private static string? ReadString(JsonObject block, string name)
         => block[name] is JsonValue value && value.TryGetValue<string>(out string? text) ? text : null;

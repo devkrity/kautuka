@@ -91,8 +91,25 @@ internal static class AgentDefinitionSerializer
             ?? new AgentSessionDocument(true, 5, true, null, true);
         AgentSandboxDocument sandboxDoc = JsonSerializer.Deserialize(serialized.SandboxJson, jsonContext.AgentSandboxDocument)
             ?? new AgentSandboxDocument(true, [], "2g", 120);
-        ApprovalPolicy approvalPolicy = JsonSerializer.Deserialize(serialized.ApprovalConfigJson, jsonContext.ApprovalPolicy)
-            ?? new ApprovalPolicy();
+        var policy = JsonNode.Parse(serialized.ApprovalConfigJson) as JsonObject ?? [];
+        // Source-generated init setters receive null for omitted keys in older documents.
+        policy["requireMcpIds"] ??= new JsonArray();
+        policy["agentToolIds"] ??= new JsonArray();
+        policy["approvalRequiredAgentToolIds"] ??= new JsonArray();
+        policy["disabledMcpFunctions"] ??= new JsonObject();
+        policy["requireMcpFunctionFilters"] ??= new JsonObject();
+        policy["timeoutSeconds"] ??= 300;
+        if (!policy.ContainsKey("builtInToolsVersion") && policy["requireMcpFunctionFilters"] is JsonObject filters)
+        {
+            if (filters[BuiltInToolProvider.Group] is not JsonArray tools)
+                filters[BuiltInToolProvider.Group] = tools = [];
+            bool askAll = tools.Count == 0 && policy["requireMcpIds"] is JsonArray groups
+                && groups.Any(id => string.Equals(id?.ToString(), BuiltInToolProvider.Group, StringComparison.OrdinalIgnoreCase));
+            if (!askAll && !tools.Any(tool => tool?.ToString() == BuiltInToolProvider.ReadFile))
+                tools.Add(BuiltInToolProvider.ReadFile);
+        }
+        policy["builtInToolsVersion"] = 1;
+        ApprovalPolicy approvalPolicy = policy.Deserialize(jsonContext.ApprovalPolicy) ?? new ApprovalPolicy();
         List<AgentMcpBindingDefinition> mcpBindings = JsonSerializer.Deserialize(serialized.McpBindingsJson, jsonContext.ListAgentMcpBindingDefinition) ?? [];
         AgentRuntimeDocument? runtimeDoc = sessionDoc.Runtime;
 

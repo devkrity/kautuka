@@ -113,7 +113,8 @@ internal static class GatewayAgentSettingsMapper
     public static GatewayApprovalConfigPayload NormalizeApprovalConfig(
         GatewayApprovalConfigPayload? request,
         JsonObject? existing = null)
-        => new()
+    {
+        var config = new GatewayApprovalConfigPayload
         {
             RequireMcpIds = request?.RequireMcpIds is { Length: > -1 } requireMcpIds
                 ? [.. requireMcpIds]
@@ -132,6 +133,16 @@ internal static class GatewayAgentSettingsMapper
                 ? [.. approvalRequiredAgentToolIds]
                 : [.. ReadStringArray(existing, "approvalRequiredAgentToolIds")],
         };
+        var filters = config.RequireMcpFunctionFilters;
+        filters.TryGetValue(BuiltInToolProvider.Group, out var current);
+        // Both editors use explicit tool names. Preserve the other approvals when one is changed.
+        if (current is not { Length: > 0 } && config.RequireMcpIds.Contains(BuiltInToolProvider.Group, StringComparer.OrdinalIgnoreCase))
+            filters[BuiltInToolProvider.Group] = [.. BuiltInToolProvider.Catalog.Select(tool => tool.Name)];
+        else if (existing is null)
+            filters[BuiltInToolProvider.Group] = [.. (current ?? []).Append(BuiltInToolProvider.ReadFile).Distinct(StringComparer.Ordinal)];
+
+        return config;
+    }
 
     public static GatewayAgentToolExposurePayload NormalizeToolExposure(
         GatewayAgentToolExposurePayload? request,

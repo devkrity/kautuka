@@ -91,12 +91,12 @@ internal sealed class GatewayHostedCatalogInstaller(
         }
 
         McpConnectorTestResult validation = await mcpConnectorTestService
-            .TestAsync(BuildImportValidationRequest(inspection.ServerId, inspection.Connector, user.Id), cancellationToken)
+            .TestAsync(ConnectorImportRequests.BuildImportValidationRequest(inspection.ServerId, inspection.Connector, user.Id, hosted: true), cancellationToken)
             .ConfigureAwait(false);
 
         if (validation.Success && validation.ToolDefinitions is not null
-            && (!IsCanonicalImageDigest(validation.ImageDigest)
-                || (!string.IsNullOrWhiteSpace(inspection.Connector.BundlePath) && !IsCanonicalSourceDigest(validation.SourceDigest))))
+            && (!ConnectorImportRequests.IsCanonicalImageDigest(validation.ImageDigest)
+                || (!string.IsNullOrWhiteSpace(inspection.Connector.BundlePath) && !ConnectorImportRequests.IsCanonicalSourceDigest(validation.SourceDigest))))
             throw new InvalidOperationException("Connector tools could not be saved without an immutable image digest.");
 
         if (!validation.Success && !validation.NetworkApprovalRequired)
@@ -106,7 +106,7 @@ internal sealed class GatewayHostedCatalogInstaller(
 
         _ = await catalogStore.SaveMcpServerAsync(
             inspection.ServerId,
-            BuildActivatedImportRequest(inspection.Connector, validation),
+            ConnectorImportRequests.BuildActivatedImportRequest(inspection.Connector, validation, hosted: true),
             scope,
             ownerUserId,
             cancellationToken).ConfigureAwait(false);
@@ -311,66 +311,6 @@ internal sealed class GatewayHostedCatalogInstaller(
             ["catalogTrustKind"] = item.TrustKind,
             ["catalogArtifactUrl"] = item.ArtifactUrl ?? string.Empty,
         };
-
-    private static GatewayConnectorTestRequest BuildImportValidationRequest(string serverId, GatewayConnectorUpsertRequest connector, string userId)
-        => new()
-        {
-            Id = serverId,
-            UserId = userId,
-            SaveDiscovery = true,
-            Transport = connector.Transport ?? "container",
-            ContainerImage = connector.ContainerImage,
-            ContainerCommand = connector.ContainerCommand,
-            ContainerArgs = connector.ContainerArgs,
-            BundlePath = connector.BundlePath,
-            ServerType = connector.ServerType,
-            ReadinessTimeoutSeconds = connector.ReadinessTimeoutSeconds,
-            JitCooldownSeconds = connector.JitCooldownSeconds,
-        };
-
-    private static GatewayConnectorUpsertRequest BuildActivatedImportRequest(
-        GatewayConnectorUpsertRequest connector,
-        McpConnectorTestResult validation)
-        => new()
-        {
-            Scope = connector.Scope,
-            Name = connector.Name,
-            Description = connector.Description,
-            IconUrl = connector.IconUrl,
-            PresetId = connector.PresetId,
-            Transport = connector.Transport,
-            HttpUrl = connector.HttpUrl,
-            LocalCommand = connector.LocalCommand,
-            LocalArgs = connector.LocalArgs,
-            ContainerImage = connector.ContainerImage,
-            ContainerCommand = connector.ContainerCommand,
-            ContainerArgs = connector.ContainerArgs,
-            ContainerSidecarName = connector.ContainerSidecarName,
-            BundlePath = connector.BundlePath,
-            ServerType = connector.ServerType,
-            RuntimeArtifactType = connector.RuntimeArtifactType,
-            RuntimeArtifactSourceDigest = validation.Success && !string.IsNullOrWhiteSpace(connector.BundlePath) ? validation.SourceDigest : connector.RuntimeArtifactSourceDigest,
-            RuntimeArtifactBuildStatus = connector.RuntimeArtifactType is null ? connector.RuntimeArtifactBuildStatus : "ready",
-            ReadinessTimeoutSeconds = connector.ReadinessTimeoutSeconds,
-            JitCooldownSeconds = connector.JitCooldownSeconds,
-            HealthcheckUrl = connector.HealthcheckUrl,
-            HealthcheckIntervalMilliseconds = connector.HealthcheckIntervalMilliseconds,
-            EnvKeys = connector.EnvKeys,
-            Enabled = connector.Enabled,
-            ToolCount = validation.ToolCount,
-            ToolNames = validation.ToolNames?.ToArray(),
-            LocalToolDefinitions = validation.ToolDefinitions,
-            LocalArtifactDigest = validation.Success && !string.IsNullOrWhiteSpace(connector.BundlePath) ? validation.SourceDigest : null,
-            LocalImageDigest = validation.ImageDigest,
-            LocalDiscoveryAttempted = true,
-        };
-
-    private static bool IsCanonicalImageDigest(string? digest)
-        => digest is { Length: 71 } && digest.StartsWith("sha256:", StringComparison.Ordinal)
-            && digest.AsSpan(7).ToString().All(Uri.IsHexDigit);
-
-    private static bool IsCanonicalSourceDigest(string? digest)
-        => digest is { Length: 64 } && digest.All(Uri.IsHexDigit);
 
     private static void EnsureCanImportConnectors(GatewayUser user)
     {

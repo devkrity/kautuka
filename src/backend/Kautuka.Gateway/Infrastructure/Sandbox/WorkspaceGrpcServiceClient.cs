@@ -154,6 +154,7 @@ internal sealed class ManagerGrpcServiceClient(CallInvoker callInvoker, string m
         };
 
         message.ConnectorIds.AddRange(binding.ConnectorIds);
+        message.ReadableConnectorIds.AddRange(binding.ReadableConnectorIds ?? []);
         message.EditableConnectorIds.AddRange(binding.EditableConnectorIds ?? []);
         return message;
     }

@@ -23,8 +23,10 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class WorkspaceContainerConnectorExecutionServiceTests
 {
-    [Fact]
-    public async Task WithdrawingAgentFileEditStopsTheLiveWriterAfterManagerRestart()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WithdrawingAgentFileEditStopsTheLiveWriterAfterManagerRestart(bool edit)
     {
         string? image = Environment.GetEnvironmentVariable("KAUTUKA_FILE_GRANT_TEST_IMAGE");
         if (!OperatingSystem.IsLinux() || string.IsNullOrWhiteSpace(image))
@@ -40,20 +42,20 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
                 image, 30, "512m", 1, [], new Dictionary<string, string>())
             { AgentId = "alpha", WorkspaceBaseRoot = root };
             var connector = new WorkspaceMcpContainerConnectorDefinition("owner::notes", image, "sh", [], true, false, null, null, [], 30, 60);
-            var binding = new WorkspaceSandboxConnectorBindingsDefinition("agent", workspace.ScopeId, [], [connector.ConnectorId]);
+            var binding = new WorkspaceSandboxConnectorBindingsDefinition("agent", workspace.ScopeId, [], edit ? [connector.ConnectorId] : [], edit ? [] : [connector.ConnectorId]);
             var settings = new ManagerRuntimeSettings(new ManagerWorkspaceDefinition { BaseRoot = root },
                 new ManagerSandboxRuntimeDefinition { Image = image, DefaultTimeout = 30 }, new WorkspaceTelemetryDefinition());
             string storePath = Path.Combine(root, "manager-state.json");
             var store = new WorkspaceDesiredStateStore(storePath, NullLogger<WorkspaceDesiredStateStore>.Instance);
             store.ApplyDesiredState(1, WorkspaceDesiredStateSyncReason.Bootstrap, settings, [workspace], [connector], [binding]);
-            Assert.True(ConnectorFileAccess.CanEdit(store.Snapshot, workspace, connector.ConnectorId));
+            Assert.True(ConnectorFileAccess.Allows(store.Snapshot, workspace, connector.ConnectorId, edit));
             Assert.False(ConnectorFileAccess.CanEdit(store.Snapshot, workspace with { ScopeId = "owner-beta" }, connector.ConnectorId));
             ConnectorFileAccess.Prepare(workspace);
             if (OperatingSystem.IsLinux())
             {
                 const UnixFileMode shared = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
                     | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute;
-                foreach (var mount in ConnectorFileAccess.Mounts(workspace))
+                foreach (var mount in ConnectorFileAccess.Mounts(workspace, edit))
                     File.SetUnixFileMode(mount.HostPath, shared);
             }
             await File.WriteAllTextAsync(Path.Combine(workspace.HostWorkspacePath, "existing"), "data", token);
@@ -66,8 +68,9 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
                 "-ec", "test -s /workspace/existing; if touch /workspace/changed; then exit 1; fi"], 30, token);
             Assert.True(read.ExitCode == 0, read.StdErr);
             var args = new List<string> { "run", "-d", "--name", name, "--network", "none", "--read-only", "--user", WorkloadContainerSpec.DefaultUser, "--group-add=0", "--userns=keep-id:uid=65532,gid=65532", "--label", "kautuka.managed=manager",
-                "--label", "kautuka.role=connector", "--label", ConnectorFileAccess.Label + "=" + ConnectorFileAccess.GrantId(workspace, connector.ConnectorId) };
-            foreach (var mount in ConnectorFileAccess.Mounts(workspace))
+                "--label", "kautuka.role=connector", "--label", "io.kautuka.exec-context=isolated-with-agent-files", "--label", ConnectorFileAccess.Label + "=" + ConnectorFileAccess.GrantId(workspace, connector.ConnectorId, edit) };
+            if (!edit) args.Remove("--userns=keep-id:uid=65532,gid=65532");
+            foreach (var mount in ConnectorFileAccess.Mounts(workspace, edit))
                 args.AddRange(["-v", new WorkloadMount(mount.HostPath, mount.ContainerPath, mount.ReadOnly).ToString()]);
             args.AddRange(["--entrypoint", "sleep", image, "240"]);
             var launched = await runner.RunAsync(args, 30, token);
@@ -77,13 +80,14 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
             // Constrain the inventory to the disposable fixture even on a shared developer engine.
             var scoped = new PodmanCommandRunner((args, ct) =>
                 runner.RunAsync(args[0] == "ps" ? [.. args, "--filter", "id=" + id] : args, 30, ct));
-            var edit = await runner.RunAsync(["exec", id, "sh", "-ec",
-                "echo start > /workspace/notes; echo one >> /workspace/notes; echo two >> /workspace/notes; if touch /workspace/attachments/change || touch /workspace/.kautuka/change; then exit 1; fi"], 10, token);
-            Assert.True(edit.ExitCode == 0, edit.StdErr);
-            Assert.Equal(["start", "one", "two"], await File.ReadAllLinesAsync(Path.Combine(workspace.HostWorkspacePath, "notes"), token));
-            store.ApplyDesiredState(2, WorkspaceDesiredStateSyncReason.Bootstrap, settings, [workspace], [connector], [binding with { EditableConnectorIds = [] }]);
+            var execution = await runner.RunAsync(["exec", id, "sh", "-ec",
+                edit ? "echo start > /workspace/notes; echo one >> /workspace/notes; echo two >> /workspace/notes; if touch /workspace/attachments/change || touch /workspace/.kautuka/change; then exit 1; fi"
+                    : "test -s /workspace/existing; if touch /workspace/changed; then exit 1; fi"], 10, token);
+            Assert.True(execution.ExitCode == 0, execution.StdErr);
+            if (edit) Assert.Equal(["start", "one", "two"], await File.ReadAllLinesAsync(Path.Combine(workspace.HostWorkspacePath, "notes"), token));
+            store.ApplyDesiredState(2, WorkspaceDesiredStateSyncReason.Bootstrap, settings, [workspace], [connector], [binding with { EditableConnectorIds = [], ReadableConnectorIds = [] }]);
             var restarted = new WorkspaceDesiredStateStore(storePath, NullLogger<WorkspaceDesiredStateStore>.Instance);
-            Assert.False(ConnectorFileAccess.CanEdit(restarted.Snapshot, workspace, connector.ConnectorId));
+            Assert.False(ConnectorFileAccess.Allows(restarted.Snapshot, workspace, connector.ConnectorId, edit));
             await using var service = new WorkspaceContainerConnectorExecutionService(restarted, scoped,
                 new McpbImageMaterializer(scoped, NullLogger<McpbImageMaterializer>.Instance),
                 new PodmanContainerTool(scoped), NullLogger<WorkspaceContainerConnectorExecutionService>.Instance);
@@ -1316,20 +1320,7 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
                 workloadRegistry: new WorkloadRegistry(),
                 workloadLaunchGate: new WorkloadLaunchGate(new TestWorkloadStartupState(true), policyStore));
 
-            MethodInfo ensure = typeof(WorkspaceContainerConnectorExecutionService)
-                .GetMethod("EnsureConnectorContainerRunningAsync", BindingFlags.Instance | BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException("EnsureConnectorContainerRunningAsync method was not found.");
-            Task launch = Assert.IsAssignableFrom<Task>(ensure.Invoke(service, [
-                connector,
-                "runtime-key",
-                "brake-reconcile-container",
-                WorkspaceMcpExecutionContext.Isolated,
-                workspace,
-                CancellationToken.None,
-                false,
-                workspace,
-                null,
-            ]));
+            Task launch = service.EnsureConnectorContainerRunningAsync(connector, "runtime-key", "brake-reconcile-container", WorkspaceMcpExecutionContext.Isolated, workspace, CancellationToken.None, identityContext: workspace);
 
             InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(() => launch);
             Assert.Contains("user network brake is active", exception.Message, StringComparison.OrdinalIgnoreCase);
@@ -2301,7 +2292,7 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
             latestContainerId = new string('0', 63) + (++launchCount).ToString("x", System.Globalization.CultureInfo.InvariantCulture);
             latestWorkloadIp = registry.GetAll().Single(entry => string.Equals(entry.ContainerId, containerName, StringComparison.Ordinal)).Ip;
             string activeWorkspace = launchCount == 1 ? hostWorkspace : hostWorkspace + "-beta";
-            inspectJson = ConnectorInspectJson(activeWorkspace, startedFingerprint, desiredVersion: 7, latestContainerId, latestWorkloadIp);
+            inspectJson = ConnectorInspectJson(activeWorkspace, startedFingerprint, desiredVersion: 7, latestContainerId, latestWorkloadIp, args);
             Assert.True(PodmanContainerIdentity.TryRead(inspectJson, out string parsedId, out string parsedIp));
             Assert.Equal(latestContainerId, parsedId);
             Assert.Equal(latestWorkloadIp, parsedIp);
@@ -2318,6 +2309,15 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
         try
         {
             var desiredState = new WorkspaceDesiredStateStore();
+            var connector = new WorkspaceMcpContainerConnectorDefinition(
+                "user-alpha::shared",
+                "ghcr.io/devkrity/kautuka-base@sha256:" + new string('a', 64),
+                "node",
+                ["server.js"], true, false, null, null, [], 30, 600)
+            {
+                DesiredStateVersion = 7,
+                SpecFingerprint = "state-store-fingerprint-without-agent",
+            };
             ContainerContext agentAlpha = FingerprintContext("agent-alpha", hostWorkspace);
             ContainerContext agentBeta = FingerprintContext("agent-beta", hostWorkspace + "-beta");
             _ = desiredState.ApplyDesiredState(
@@ -2328,8 +2328,9 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
                     new ManagerSandboxRuntimeDefinition { Image = "kautuka-base:latest", DefaultTimeout = 30 },
                     new WorkspaceTelemetryDefinition()),
                 [agentAlpha, agentBeta],
-                [],
-                []);
+                [connector],
+                [new("agent", agentAlpha.ScopeId, [], [], [connector.ConnectorId]),
+                 new("agent", agentBeta.ScopeId, [], [], [connector.ConnectorId])]);
             await using var service = new WorkspaceContainerConnectorExecutionService(
                 desiredState,
                 runner,
@@ -2340,30 +2341,8 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
                 registry,
                 postStartVerifier: new WorkloadPostStartVerifier(runner, desiredState),
                 workloadLaunchGate: TestOpenWorkloadLaunchGate);
-            var connector = new WorkspaceMcpContainerConnectorDefinition(
-                "user-alpha::shared",
-                "ghcr.io/devkrity/kautuka-base@sha256:" + new string('a', 64),
-                "node",
-                ["server.js"], true, false, null, null, [], 30, 600)
-            {
-                DesiredStateVersion = 7,
-                SpecFingerprint = "state-store-fingerprint-without-agent",
-            };
-            MethodInfo ensure = typeof(WorkspaceContainerConnectorExecutionService)
-                .GetMethod("EnsureConnectorContainerRunningAsync", BindingFlags.Instance | BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException("EnsureConnectorContainerRunningAsync method was not found.");
             async Task EnsureAsync(ContainerContext context)
-                => await ((Task)ensure.Invoke(service, [
-                    connector,
-                    "runtime-key",
-                    containerName,
-                    WorkspaceMcpExecutionContext.IsolatedWithAgentFiles,
-                    context,
-                    CancellationToken.None,
-                    false,
-                    context,
-                    null,
-                ])!).ConfigureAwait(false);
+                => await service.EnsureConnectorContainerRunningAsync(connector, "runtime-key", containerName, WorkspaceMcpExecutionContext.IsolatedWithAgentFiles, context, CancellationToken.None, identityContext: context).ConfigureAwait(false);
             await EnsureAsync(agentAlpha);
             string alphaContainerId = latestContainerId!;
             Assert.True(registry.IsVerified(latestWorkloadIp!, alphaContainerId));
@@ -2422,7 +2401,7 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
                 new WorkspaceTelemetryDefinition()),
             [workspace],
             [sourceConnector],
-            []);
+            [new("agent", workspace.ScopeId, [], [], [connectorId])]);
         WorkspaceMcpContainerConnectorDefinition connector = Assert.Single(desired.Snapshot.DesiredContainerConnectors);
         string containerName = InvokeBuildContainerName(connectorId, WorkspaceMcpExecutionContext.IsolatedWithAgentFiles, workspace);
         string runtimeKey = string.Join('|', connectorId, WorkspaceMcpExecutionContext.IsolatedWithAgentFiles, workspace.ScopeType, workspace.ScopeId, workspace.UserId);
@@ -2463,7 +2442,7 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
                     .First(static label => label.StartsWith("kautuka.spec-fingerprint=", StringComparison.Ordinal))
                     ["kautuka.spec-fingerprint=".Length..];
                 string workloadIp = Assert.Single(registry.GetAll()).Ip;
-                inspectJson = ConnectorInspectJson(workspace.HostWorkspacePath, fingerprint, desiredVersion: 1, containerId, workloadIp);
+                inspectJson = ConnectorInspectJson(workspace.HostWorkspacePath, fingerprint, desiredVersion: 1, containerId, workloadIp, args);
                 containerExists = true;
                 return Task.FromResult(Success(containerId));
             }
@@ -2494,20 +2473,7 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
             workloadLaunchGate: TestOpenWorkloadLaunchGate);
         Assert.Contains(containerName, service.DesiredIsolatedContainerNames([connector]), StringComparer.OrdinalIgnoreCase);
 
-        MethodInfo ensure = typeof(WorkspaceContainerConnectorExecutionService)
-            .GetMethod("EnsureConnectorContainerRunningAsync", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("EnsureConnectorContainerRunningAsync method was not found.");
-        await ((Task)ensure.Invoke(service, [
-            connector,
-            runtimeKey,
-            containerName,
-            WorkspaceMcpExecutionContext.IsolatedWithAgentFiles,
-            workspace,
-            CancellationToken.None,
-            false,
-            workspace,
-            null,
-        ])!).ConfigureAwait(false);
+        await service.EnsureConnectorContainerRunningAsync(connector, runtimeKey, containerName, WorkspaceMcpExecutionContext.IsolatedWithAgentFiles, workspace, CancellationToken.None, identityContext: workspace).ConfigureAwait(false);
 
         Assert.Equal(1, commands.Count(static args => args[0] == "run"));
         int commandsBeforeReconcile = commands.Count;
@@ -3198,7 +3164,7 @@ Egress: "normal", Attribution: "user", CompatProfile: null, DateTimeOffset.UtcNo
         => new("agent", agentId, "user-alpha", hostPath, "/workspace", "image@sha256:digest",
             1, "512m", 30, [], new Dictionary<string, string>());
 
-    private static string ConnectorInspectJson(string hostPath, string fingerprint, long desiredVersion, string containerId, string workloadIp)
+    private static string ConnectorInspectJson(string hostPath, string fingerprint, long desiredVersion, string containerId, string workloadIp, IReadOnlyList<string> args)
     {
         var mounts = new[]
         {
@@ -3222,6 +3188,7 @@ Egress: "normal", Attribution: "user", CompatProfile: null, DateTimeOffset.UtcNo
                     Env = new[] { "PATH=/usr/bin", "HOME=/tmp", "NPM_CONFIG_CACHE=/tmp/.npm", "PIP_CACHE_DIR=/tmp/.pip", "UV_CACHE_DIR=/tmp/.uv" },
                     Labels = new Dictionary<string, string>
                     {
+                        [ConnectorFileAccess.Label] = args.Single(arg => arg.StartsWith(ConnectorFileAccess.Label + "=", StringComparison.Ordinal)).Split('=')[1],
                         ["kautuka.desired-version"] = desiredVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
                         ["kautuka.spec-fingerprint"] = fingerprint,
                     },

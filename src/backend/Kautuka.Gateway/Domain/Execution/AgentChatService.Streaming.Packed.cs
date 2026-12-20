@@ -233,7 +233,8 @@ internal sealed partial class AgentChatService
             };
         }
 
-        ChatExecutionHelpers.RecordToolCallResult(io.CompletedToolCalls, current.ToolCallId, current.ResultJson);
+        // A user decision closes the call without executing it. It cannot recover an earlier failure.
+        ToolCallOutcomeReducer.RecordDenied(io.CompletedToolCalls, current.ToolCallId, current.ResultJson);
         io.SuppressToolFailureAssistantOutput = !ChatExecutionHelpers.CanEmitAssistantOutput(io.CompletedToolCalls);
         // Start was emitted in the packed start pass (or already present for non-defer tools).
         // Always close the open call — deny/expired is finished(denied), never a lone finish.

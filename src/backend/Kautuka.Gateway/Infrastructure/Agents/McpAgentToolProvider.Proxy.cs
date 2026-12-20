@@ -278,7 +278,7 @@ internal sealed partial class McpAgentToolProvider
             expectedExecutionHash: executionConfigHash).ConfigureAwait(false);
         await using (client.ConfigureAwait(false))
         {
-            Dictionary<string, object?> toolInput = McpToolInvocationCodec.ParseInput(
+            Dictionary<string, object?> toolInput = McpToolArguments.Parse(
                 McpToolInvocationCodec.SerializeToolArguments(arguments));
             CallToolResult result;
             try
@@ -302,7 +302,15 @@ internal sealed partial class McpAgentToolProvider
                 GatewayFailureDiagnostics.RecordOutcome(logger, "connector.call", "mcp_tool_error", serverDef.Id,
                     capture ? string.Join("\n", textBlocks) : null, capture);
             }
-            return McpToolInvocationCodec.ToInvokeResult(result.StructuredContent, result.IsError, textBlocks);
+            object? response = McpToolInvocationCodec.ToInvokeResult(result.StructuredContent, result.IsError, textBlocks);
+            if (result.IsError != true && result.Content.OfType<ImageContentBlock>().FirstOrDefault() is { } image)
+            {
+                var payload = response as JsonObject ?? new JsonObject { ["result"] = response as JsonNode };
+                if (!Infrastructure.AI.ConnectorImageChatClient.AttachImage(payload, image.MimeType, image.DecodedData))
+                    payload["image_status"] = "Preview unavailable. Use a PNG or JPEG up to 240 KiB.";
+                return payload;
+            }
+            return response;
         }
     }
 
@@ -370,23 +378,21 @@ internal sealed partial class McpAgentToolProvider
         }
 
         string resultJson = string.IsNullOrWhiteSpace(callResponse.ResultJson) ? "{}" : callResponse.ResultJson;
-        if (documentIngestion is not null)
-        {
-            resultJson = await ViewAttachmentReader.ApplyAsync(
-                toolName,
-                resultJson,
-                ResolveHostArtifactDirectory(context),
-                context.SessionId,
-                documentIngestion,
-                gatewayState?.SystemSettings.DocumentIngestionEnabled ?? true,
-                cancellationToken,
-                mailImages,
-                FunctionInvokingChatClient.CurrentContext?.CallContent.CallId).ConfigureAwait(false);
-        }
-
         try
         {
-            return Infrastructure.AI.ConnectorImageChatClient.Extract(JsonNode.Parse(resultJson));
+            JsonNode? result = JsonNode.Parse(resultJson);
+            if (documentIngestion is not null && result is JsonObject payload && payload["is_error"]?.GetValueKind() != JsonValueKind.True
+                && payload["structured_content"] is JsonObject structured && structured["view"] is JsonObject
+                && configProvider.GetCurrent().Agents.FirstOrDefault(agent => agent.Id == context.AgentId) is { Enabled: true } current
+                && GatewayOwnershipAccess.CallerCanUse(context.UserId, current.Scope, current.OwnerUserId)
+                && BuiltInToolProvider.CanReadWithoutPrompt(current.ApprovalPolicy, context.AgentDefinition.ApprovalPolicy))
+            {
+                await ViewAttachmentReader.ApplyAsync(
+                    toolName, payload, ResolveHostArtifactDirectory(context), context.SessionId,
+                    documentIngestion, gatewayState?.SystemSettings.DocumentIngestionEnabled ?? true,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            return Infrastructure.AI.ConnectorImageChatClient.Extract(result);
         }
         catch (JsonException)
         {

@@ -7,24 +7,6 @@ namespace Kautuka.Manager.RuntimeContainer.Hosting;
 
 internal static class McpToolContractCodec
 {
-    public static Dictionary<string, object?> ParseInput(string toolInputJson)
-    {
-        if (string.IsNullOrWhiteSpace(toolInputJson))
-        {
-            return [];
-        }
-
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(toolInputJson);
-            return document.RootElement.ValueKind == JsonValueKind.Object ? ToDictionary(document.RootElement) : [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-    }
-
     public static string SerializeResult(CallToolResult result)
     {
         var payload = new JsonObject();
@@ -55,26 +37,6 @@ internal static class McpToolContractCodec
         }
 
         return payload.ToJsonString();
-    }
-
-    private static Dictionary<string, object?> ToDictionary(JsonElement element)
-    {
-        var dictionary = new Dictionary<string, object?>(StringComparer.Ordinal);
-        foreach (JsonProperty property in element.EnumerateObject())
-        {
-            dictionary[property.Name] = property.Value.ValueKind switch
-            {
-                JsonValueKind.Object or JsonValueKind.Array => property.Value.Clone(),
-                JsonValueKind.String => property.Value.GetString(),
-                JsonValueKind.Number => property.Value.TryGetInt64(out long integer) ? integer : property.Value.GetDouble(),
-                JsonValueKind.True => true,
-                JsonValueKind.False => false,
-                JsonValueKind.Null => null,
-                _ => null,
-            };
-        }
-
-        return dictionary;
     }
 
     private static JsonObject ToContent(ContentBlock block)

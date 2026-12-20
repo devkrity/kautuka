@@ -28,8 +28,6 @@ import { AgentRuntimeEditor } from './AgentRuntimeEditor';
 import { AgentChannelsTab } from './AgentChannelsTab';
 import { normalizeSystemRuntimeLimits } from '../utils/settingsUtils';
 
-const agentSandboxExecutionContext = 'AgentContext';
-const defaultBundleExecutionContext = 'OwnContext';
 
 interface AgentFormProps {
   variant?: 'wizard' | 'settings';
@@ -407,14 +405,6 @@ export function AgentForm({
                     onPatch((prev) => ({
                       ...prev,
                       sandbox: { ...prev.sandbox, enabled: value === 'on' },
-                      mcpBindings:
-                        value === 'on'
-                          ? prev.mcpBindings
-                          : prev.mcpBindings.map((binding) =>
-                              binding.context === agentSandboxExecutionContext
-                                ? { ...binding, context: defaultBundleExecutionContext }
-                                : binding
-                            ),
                     }))
                   }
                   options={[

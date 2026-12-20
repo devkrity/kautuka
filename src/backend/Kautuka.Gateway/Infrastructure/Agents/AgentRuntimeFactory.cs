@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-using Kautuka.Gateway.Domain.Assets;
 using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Sandbox;
@@ -49,7 +48,6 @@ internal sealed class AgentRuntimeFactory(
     IToolInvocationSettingsResolver toolInvocationSettingsResolver,
     IServiceProvider serviceProvider,
     ILogger<AgentRuntimeFactory> logger,
-    MailImageHandoff? mailImages = null,
     IGatewaySettingsStore? settingsStore = null, GatewayState? state = null, TimeProvider? clock = null) : IAgentRuntimeFactory
 {
     /// <summary>
@@ -274,10 +272,6 @@ internal sealed class AgentRuntimeFactory(
 #pragma warning disable CA2000
             chatClient = new ConnectorImageChatClient(chatClient,
                 aiClientFactory.SupportsImageInput(providerDef.Type, modelDef));
-            if (mailImages is not null)
-            {
-                chatClient = new MailImageChatClient(chatClient, mailImages);
-            }
 
             chatClient = new MalformedToolCallChatClient(new ModelTurnProgressChatClient(chatClient));
 #pragma warning restore CA2000

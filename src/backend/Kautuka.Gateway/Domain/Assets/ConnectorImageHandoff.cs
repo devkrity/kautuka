@@ -32,8 +32,21 @@ internal static class ConnectorImageHandoff
         {
             if (!Approvals.TryGetValue(key, out DataContent? picture) || picture is null) return;
             Approvals.Remove(key);
-            Pictures.Add(result, picture);
+            Pictures.TryAdd(result.Result is JsonObject payload ? payload : result, picture);
         }
+    }
+
+    internal static async Task<string> ReadAsync(JsonObject result, Stream file, string name, CancellationToken ct)
+    {
+        if (file.Length is < 4 or > 4 * 1024 * 1024)
+            return "Image unavailable. Use a PNG or JPEG up to 4 MiB.";
+        byte[] bytes = new byte[file.Length];
+        await file.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+        string? mime = bytes.AsSpan().StartsWith((ReadOnlySpan<byte>)[255, 216, 255]) ? "image/jpeg"
+            : bytes.AsSpan().StartsWith((ReadOnlySpan<byte>)[137, 80, 78, 71, 13, 10, 26, 10]) ? "image/png" : null;
+        if (mime is null) return "Image unavailable. Use PNG or JPEG.";
+        Put(result, new DataContent(bytes, mime) { Name = name });
+        return $"Image {mime}, {bytes.Length} bytes. Visual content requires a vision model.";
     }
 
     internal static void Put(JsonObject payload, DataContent image) => Pictures.TryAdd(payload, image);

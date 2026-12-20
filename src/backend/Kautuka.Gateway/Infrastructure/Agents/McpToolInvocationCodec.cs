@@ -53,29 +53,9 @@ internal static class McpToolInvocationCodec
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
-    public static Dictionary<string, object?> ParseInput(string toolInputJson)
-    {
-        if (string.IsNullOrWhiteSpace(toolInputJson))
-        {
-            return [];
-        }
-
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(toolInputJson);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                ? ToDictionary(document.RootElement)
-                : [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-    }
-
     public static object? ToInvokeResult(JsonElement? structuredContent, bool? isError, IReadOnlyList<string> textBlocks)
     {
-        if (isError == true)
+        if (isError == true || (structuredContent is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } && textBlocks.Count > 0))
         {
             // Match the container result so approval replay and direct calls retain both diagnostics.
             var content = new JsonArray();
@@ -84,13 +64,13 @@ internal static class McpToolInvocationCodec
                 content.Add(new JsonObject { ["type"] = "text", ["text"] = block });
             }
 
-            var failure = new JsonObject { ["is_error"] = true, ["content"] = content };
+            var response = new JsonObject { ["is_error"] = isError == true, ["content"] = content };
             if (structuredContent is JsonElement detail && detail.ValueKind is not JsonValueKind.Undefined and not JsonValueKind.Null)
             {
-                failure["structured_content"] = JsonNode.Parse(detail.GetRawText());
+                response["structured_content"] = JsonNode.Parse(detail.GetRawText());
             }
 
-            return failure;
+            return response;
         }
 
         if (structuredContent is JsonElement structured
@@ -113,26 +93,6 @@ internal static class McpToolInvocationCodec
         {
             return new JsonObject { ["result"] = text };
         }
-    }
-
-    private static Dictionary<string, object?> ToDictionary(JsonElement element)
-    {
-        var dictionary = new Dictionary<string, object?>(StringComparer.Ordinal);
-        foreach (JsonProperty property in element.EnumerateObject())
-        {
-            dictionary[property.Name] = property.Value.ValueKind switch
-            {
-                JsonValueKind.Object or JsonValueKind.Array => property.Value.Clone(),
-                JsonValueKind.String => property.Value.GetString(),
-                JsonValueKind.Number => property.Value.TryGetInt64(out long integer) ? integer : property.Value.GetDouble(),
-                JsonValueKind.True => true,
-                JsonValueKind.False => false,
-                JsonValueKind.Null => null,
-                _ => null,
-            };
-        }
-
-        return dictionary;
     }
 
     private static void WriteToolArgumentValue(Utf8JsonWriter writer, object? value)

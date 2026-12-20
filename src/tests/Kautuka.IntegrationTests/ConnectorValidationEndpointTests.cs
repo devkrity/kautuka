@@ -33,6 +33,34 @@ namespace Kautuka.IntegrationTests;
 [Collection(ProcessEnvironmentTestGroup.Name)]
 public sealed class ConnectorValidationEndpointTests
 {
+    [Fact]
+    public void HostedAndLocalImportsShareEvidenceButKeepTheirDiscoveryBoundaries()
+    {
+        var request = new GatewayConnectorUpsertRequest
+        {
+            LocalCommand = "local-test",
+            EnvKeys = ["allowed"],
+            DiscoveryEnv = new() { ["allowed"] = "value", ["other"] = "ignored" },
+            Credentials = [],
+            ConfirmLegacyAuthReplacement = true,
+            BundlePath = "test.mcpb",
+        };
+        var hosted = ConnectorImportRequests.BuildImportValidationRequest("id", request, "user", hosted: true);
+        var local = ConnectorImportRequests.BuildImportValidationRequest("id", request, "user", hosted: false);
+        Assert.Null(hosted.TestEnv);
+        Assert.Null(hosted.LocalCommand);
+        Assert.Equal("local-test", local.LocalCommand);
+        Assert.Equal("allowed", Assert.Single(local.TestEnv!).Key);
+        var validation = new McpConnectorTestResult(true, "ok", SourceDigest: new string('a', 64));
+        var catalog = ConnectorImportRequests.BuildActivatedImportRequest(request, validation, hosted: true);
+        var upload = ConnectorImportRequests.BuildActivatedImportRequest(request, validation, hosted: false);
+        Assert.Null(catalog.Credentials);
+        Assert.False(catalog.ConfirmLegacyAuthReplacement);
+        Assert.True(upload.ConfirmLegacyAuthReplacement);
+        Assert.Equal(validation.SourceDigest, catalog.LocalArtifactDigest);
+        Assert.Equal(catalog.LocalArtifactDigest, upload.LocalArtifactDigest);
+    }
+
     [Theory]
     [InlineData("http")]
     [InlineData("container")]

@@ -288,21 +288,8 @@ public sealed class WorkloadPostStartVerifierCleanupTests
                     "connector-cleanup-test", "localhost/test:latest", "node", [], true, false, null, null, [], 30, 600);
                 var workspaceContext = new ContainerContext(
                     "agent", "agent-1", "user-1", Path.GetTempPath(), "/workspace", "image", 30, "512m", 1, [], new Dictionary<string, string>());
-                MethodInfo ensure = typeof(WorkspaceContainerConnectorExecutionService)
-                    .GetMethod("EnsureConnectorContainerRunningAsync", BindingFlags.Instance | BindingFlags.NonPublic)
-                    ?? throw new InvalidOperationException("EnsureConnectorContainerRunningAsync was not found.");
 
-                InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task)ensure.Invoke(service, [
-                    connector,
-                    "connector-cleanup-runtime",
-                    ContainerId,
-                    WorkspaceMcpExecutionContext.Isolated,
-                    null,
-                    TestContext.Current.CancellationToken,
-                    false,
-                    workspaceContext,
-                    null,
-                ])!);
+                InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() => service.EnsureConnectorContainerRunningAsync(connector, "connector-cleanup-runtime", ContainerId, WorkspaceMcpExecutionContext.Isolated, null, TestContext.Current.CancellationToken, identityContext: workspaceContext));
                 failureDetail = failure.ToString();
                 Assert.False(service.IsTrackedContainerName(ContainerId));
             }

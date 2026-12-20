@@ -108,12 +108,6 @@ internal sealed record GatewayActiveRunState(
     string StartedAt,
     string Status);
 
-internal sealed record GatewayActiveRunSnapshot(
-    GatewayActiveRunState ActiveRun,
-    GatewayRunState? Run = null,
-    IReadOnlyList<GatewayActivityEntry>? ActivityEntries = null,
-    IReadOnlyList<GatewayToolApprovalRequest>? PendingApprovals = null);
-
 internal sealed record GatewayChatSessionView(
     GatewayChatSessionViewSession Session,
     GatewayChatSessionRunView RunStatus,

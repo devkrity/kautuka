@@ -22,15 +22,11 @@ public sealed class UpdateServiceIntegration(
     IHostApplicationLifetime applicationLifetime,
     ILogger<UpdateServiceIntegration> logger) : IUpdateServiceIntegration
 {
-    private const string activationLauncherRelativePath = "updates/activate-updateservice.sh";
     private const string activationRequestRelativePath = "updates/activation-request.env";
-    private const string pendingActivationRequestRelativePath = "updates/pending-activation.env";
     private const string applianceActivationRequestName = "activate-appliance";
     private const string installedVersionFileName = "release-version.txt";
     private const string activationPathUnitName = "kautuka-activate.path";
     private const string serviceScopeDocumentPath = "/etc/kautuka/service-scope.json";
-    private const string updateSourceDocumentPath = "/etc/kautuka/update-source.json";
-    private const string manifestPublicKeyPath = "/etc/kautuka/manifest-public-key.pem";
     private const string sudoExecutablePath = "/usr/bin/sudo";
     private const string systemctlExecutablePath = "/usr/bin/systemctl";
     private const string privilegedUnitRestartHelperPath = "/usr/local/lib/kautuka/restart-system-units";
@@ -130,6 +126,34 @@ public sealed class UpdateServiceIntegration(
         return ValueTask.CompletedTask;
     }
 
+    internal static ProcessStartInfo BuildApplyReleaseStartInfo(UpdateOptions updateOptions, string runtimeRoot, IReadOnlyList<string> arguments)
+    {
+        var start = new ProcessStartInfo
+        {
+            FileName = updateOptions.ApplyReleaseHelperUseSudo ? sudoExecutablePath : updateOptions.ApplyReleaseHelperPath,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            WorkingDirectory = ResolveSafeWorkingDirectory(runtimeRoot),
+        };
+
+        if (updateOptions.ApplyReleaseHelperUseSudo)
+        {
+            start.ArgumentList.Add("-n");
+            start.ArgumentList.Add(updateOptions.ApplyReleaseHelperPath);
+        }
+
+        foreach (string argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        return start;
+    }
+
     private async Task<string> RunApplyReleaseHelperAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
     {
         if (updateOptions.ApplianceReleaseId is not null)
@@ -144,31 +168,7 @@ public sealed class UpdateServiceIntegration(
             throw new InvalidOperationException($"Apply-release helper was not found: {updateOptions.ApplyReleaseHelperPath}");
         }
 
-        using var process = new Process
-        {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = updateOptions.ApplyReleaseHelperUseSudo ? sudoExecutablePath : updateOptions.ApplyReleaseHelperPath,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8,
-                WorkingDirectory = ResolveSafeWorkingDirectory(runtimePaths.RuntimeRoot),
-            }
-        };
-
-        if (updateOptions.ApplyReleaseHelperUseSudo)
-        {
-            process.StartInfo.ArgumentList.Add("-n");
-            process.StartInfo.ArgumentList.Add(updateOptions.ApplyReleaseHelperPath);
-        }
-
-        foreach (string argument in arguments)
-        {
-            process.StartInfo.ArgumentList.Add(argument);
-        }
+        using var process = new Process { StartInfo = BuildApplyReleaseStartInfo(updateOptions, runtimePaths.RuntimeRoot, arguments) };
 
         process.Start();
         Task<string> stdOutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
@@ -557,13 +557,6 @@ public sealed class UpdateServiceIntegration(
         return ContinueSafeRecoveryAsync(cancellationToken);
     }
 
-    internal ValueTask<bool> TryContinuePendingActivationAsync(string baseDirectory, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        _ = baseDirectory;
-        return ValueTask.FromResult(false);
-    }
-
     private void RequestHostRestart(string operation, string releaseId)
     {
         Environment.ExitCode = updateRestartExitCode;
@@ -635,71 +628,6 @@ public sealed class UpdateServiceIntegration(
         {
             return false;
         }
-    }
-
-    private async ValueTask ContinuePreparedActivationAsync(string baseDirectory, string operation, string releaseId, string? platformExtractedPath, CancellationToken cancellationToken)
-    {
-        string managerInstallRoot = ResolveManagerInstallRoot(baseDirectory);
-        logger.LogInformation(
-            "Resolved manager install root to {ManagerInstallRoot} for release {ReleaseId}.",
-            managerInstallRoot,
-            releaseId);
-
-        EnsureProvisionedConfigurationWritable(platformExtractedPath, updateSourceDocumentPath, manifestPublicKeyPath, logger);
-
-        HostServiceVersionActivator.ActivateManagerAndHostServices(
-            managerInstallRoot,
-            releaseId,
-            platformExtractedPath,
-            logger);
-        SyncProvisionedConfiguration(platformExtractedPath, updateSourceDocumentPath, manifestPublicKeyPath, logger);
-
-        LogResolvedInstallRoots(baseDirectory, releaseId);
-        ClearPendingActivationRequest();
-
-        bool includeUpdateServiceRestart = ShouldRestartUpdateServiceAfterApply(baseDirectory, releaseId);
-
-        if (await TryRunUserScopedActivationAsync(operation, includeUpdateServiceRestart, cancellationToken).ConfigureAwait(false))
-        {
-            logger.LogInformation(
-                "Activated {Operation} for release {ReleaseId} via user-scoped systemd restart.",
-                operation,
-                releaseId);
-            return;
-        }
-
-        if (await TryRunPrivilegedSystemActivationAsync(operation, releaseId, includeUpdateServiceRestart, cancellationToken).ConfigureAwait(false))
-        {
-            logger.LogInformation(
-                "Activated {Operation} for release {ReleaseId} via privileged system-unit restart.",
-                operation,
-                releaseId);
-            return;
-        }
-
-        if (await TryRunActivationCommandAsync(operation, releaseId, cancellationToken).ConfigureAwait(false))
-        {
-            logger.LogInformation(
-                "Activated {Operation} for release {ReleaseId} via configured host service activation command.",
-                operation,
-                releaseId);
-            return;
-        }
-
-        if (await TryQueueSystemdActivationRequestAsync(operation, releaseId).ConfigureAwait(false))
-        {
-            logger.LogInformation(
-                "Activated {Operation} for release {ReleaseId} by queuing a systemd activation request.",
-                operation,
-                releaseId);
-            return;
-        }
-
-        _ = Task.Run(async () =>
-        {
-            await Task.Yield();
-            RequestHostRestart(operation, releaseId);
-        }, CancellationToken.None);
     }
 
     internal static bool CurrentPointerTargetsVersion(string currentPath, string expectedVersion)
@@ -1167,7 +1095,6 @@ public sealed class UpdateServiceIntegration(
         return false;
     }
 
-    private sealed record PendingActivationRequest(string Operation, string ReleaseId, string? PlatformExtractedPath, DateTimeOffset RequestedAtUtc);
 
     private sealed record InstalledServiceScope(string? Scope, string? Username, string? Target);
 
@@ -1270,196 +1197,8 @@ public sealed class UpdateServiceIntegration(
         return true;
     }
 
-    private async ValueTask<bool> TryRestartIntoTargetUpdateServiceAsync(string operation, string releaseId, CancellationToken cancellationToken)
-    {
-        string launcherPath = await EnsureActivationLauncherAsync(cancellationToken).ConfigureAwait(false);
-        string requestPath = Path.Combine(runtimePaths.RuntimeRoot, pendingActivationRequestRelativePath);
-
-        using var process = new Process
-        {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = launcherPath,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8,
-                WorkingDirectory = ResolveSafeWorkingDirectory(runtimePaths.RuntimeRoot),
-            }
-        };
-
-        process.StartInfo.ArgumentList.Add(operation);
-        process.StartInfo.ArgumentList.Add(releaseId);
-        process.StartInfo.ArgumentList.Add(requestPath);
-        process.Start();
-
-        Task<string> stdOutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        Task<string> stdErrTask = process.StandardError.ReadToEndAsync(cancellationToken);
-
-        using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(updateOptions.HostServiceActivationTimeout);
-
-        try
-        {
-            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            logger.LogInformation(
-                "Staged UpdateService handoff for release {ReleaseId} is continuing after the current process restart.",
-                releaseId);
-            return true;
-        }
-
-        string stdOut = await stdOutTask.ConfigureAwait(false);
-        string stdErr = await stdErrTask.ConfigureAwait(false);
-
-        if (IsExpectedRestartHandoffExitCode(process.ExitCode))
-        {
-            logger.LogInformation(
-                "Staged UpdateService handoff for release {ReleaseId} was terminated by SIGTERM during service restart; treating as successful handoff.",
-                releaseId);
-            return true;
-        }
-
-        if (process.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"UpdateService handoff launcher failed with exit code {process.ExitCode}: {stdErr}");
-        }
-
-        logger.LogInformation(
-            "Staged UpdateService handoff launcher exited for release {ReleaseId}. StdOut: {StdOut}",
-            releaseId,
-            stdOut.Trim());
-        return true;
-    }
-
     internal static bool IsExpectedRestartHandoffExitCode(int exitCode)
         => exitCode == terminatedBySigTermExitCode;
-
-    private async ValueTask<string> EnsureActivationLauncherAsync(CancellationToken cancellationToken)
-    {
-        string launcherPath = Path.Combine(runtimePaths.RuntimeRoot, activationLauncherRelativePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(launcherPath)!);
-
-        string script = string.Join(
-            '\n',
-            "#!/usr/bin/env bash",
-            "set -euo pipefail",
-            "operation=\"${1:-}\"",
-            "release_id=\"${2:-}\"",
-            "request_path=\"${3:-}\"",
-            "[[ -n \"$operation\" ]] || { echo 'missing operation' >&2; exit 64; }",
-            "[[ -n \"$release_id\" ]] || { echo 'missing release id' >&2; exit 64; }",
-            "[[ -n \"$request_path\" ]] || { echo 'missing request path' >&2; exit 64; }",
-            "[[ -f \"$request_path\" ]] || { echo \"activation request not found: $request_path\" >&2; exit 66; }",
-            "# shellcheck disable=SC1090",
-            ". \"$request_path\"",
-            "[[ \"$operation\" == \"${ACTIVATION_OPERATION:-}\" ]] || { echo 'activation operation mismatch' >&2; exit 65; }",
-            "[[ \"$release_id\" == \"${ACTIVATION_RELEASE_ID:-}\" ]] || { echo 'activation release mismatch' >&2; exit 65; }",
-            "[[ \"${ACTIVATION_OPERATION:-}\" == 'apply' ]] || { echo 'only apply handoff is supported' >&2; exit 65; }",
-            "source_root=\"${ACTIVATION_PLATFORM_EXTRACTED_PATH}/services/updateservice\"",
-            "[[ -d \"$source_root\" ]] || { echo \"staged UpdateService payload not found: $source_root\" >&2; exit 66; }",
-            "install_root='/opt/kautuka/updateservice'",
-            "version_root=\"$install_root/versions/$release_id\"",
-            "current_link=\"$install_root/current\"",
-            "next_link=\"$install_root/current.next\"",
-            "rm -rf \"$version_root\"",
-            "mkdir -p \"$version_root\"",
-            "cp -a \"$source_root/.\" \"$version_root/\"",
-            "chmod +x \"$version_root/kautuka-updateservice\"",
-            "ln -sfn \"$version_root\" \"$next_link\"",
-            "mv -Tf \"$next_link\" \"$current_link\"",
-            "if [[ -f '/etc/kautuka/service-scope.json' ]] && grep -q '\"scope\"[[:space:]]*:[[:space:]]*\"user\"' '/etc/kautuka/service-scope.json'; then",
-            "  : \"${XDG_RUNTIME_DIR:=/run/user/$(id -u)}\"",
-            "  : \"${DBUS_SESSION_BUS_ADDRESS:=unix:path=${XDG_RUNTIME_DIR}/bus}\"",
-            "  export XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS",
-            "  exec systemctl --user restart kautuka-updateservice.service",
-            "fi",
-            "helper_path='/usr/local/lib/kautuka/restart-system-units'",
-            "[[ -x \"$helper_path\" ]] || { echo \"activation helper not found: $helper_path\" >&2; exit 66; }",
-            $"exec {sudoExecutablePath} -n \"$helper_path\" kautuka-updateservice.service",
-            string.Empty);
-
-        await File.WriteAllTextAsync(launcherPath, script, cancellationToken).ConfigureAwait(false);
-        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
-        {
-            File.SetUnixFileMode(
-                launcherPath,
-                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
-                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-        }
-        return launcherPath;
-    }
-
-    private async ValueTask WritePendingActivationRequestAsync(PendingActivationRequest request, CancellationToken cancellationToken)
-    {
-        string requestPath = Path.Combine(runtimePaths.RuntimeRoot, pendingActivationRequestRelativePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(requestPath)!);
-
-        string[] lines =
-        [
-            $"ACTIVATION_OPERATION={request.Operation}",
-            $"ACTIVATION_RELEASE_ID={request.ReleaseId}",
-            $"ACTIVATION_PLATFORM_EXTRACTED_PATH={request.PlatformExtractedPath ?? string.Empty}",
-            $"ACTIVATION_REQUESTED_AT_UTC={request.RequestedAtUtc:O}",
-        ];
-
-        string tempPath = requestPath + ".tmp";
-        await File.WriteAllLinesAsync(tempPath, lines, cancellationToken).ConfigureAwait(false);
-        File.Move(tempPath, requestPath, overwrite: true);
-    }
-
-    private PendingActivationRequest? TryReadPendingActivationRequest()
-    {
-        string requestPath = Path.Combine(runtimePaths.RuntimeRoot, pendingActivationRequestRelativePath);
-        if (!File.Exists(requestPath))
-        {
-            return null;
-        }
-
-        Dictionary<string, string> values = new(StringComparer.Ordinal);
-        foreach (string line in File.ReadLines(requestPath))
-        {
-            int separatorIndex = line.IndexOf('=', StringComparison.Ordinal);
-            if (separatorIndex <= 0)
-            {
-                continue;
-            }
-
-            string key = line[..separatorIndex].Trim();
-            string value = line[(separatorIndex + 1)..].Trim();
-            values[key] = value;
-        }
-
-        if (!values.TryGetValue("ACTIVATION_OPERATION", out string? operation)
-            || !values.TryGetValue("ACTIVATION_RELEASE_ID", out string? releaseId))
-        {
-            return null;
-        }
-
-        DateTimeOffset requestedAtUtc = DateTimeOffset.UtcNow;
-        if (values.TryGetValue("ACTIVATION_REQUESTED_AT_UTC", out string? requestedAtRaw)
-            && DateTimeOffset.TryParse(requestedAtRaw, out DateTimeOffset parsedRequestedAtUtc))
-        {
-            requestedAtUtc = parsedRequestedAtUtc;
-        }
-
-        values.TryGetValue("ACTIVATION_PLATFORM_EXTRACTED_PATH", out string? platformExtractedPath);
-        return new PendingActivationRequest(operation, releaseId, string.IsNullOrWhiteSpace(platformExtractedPath) ? null : platformExtractedPath, requestedAtUtc);
-    }
-
-    private void ClearPendingActivationRequest()
-    {
-        string requestPath = Path.Combine(runtimePaths.RuntimeRoot, pendingActivationRequestRelativePath);
-        if (File.Exists(requestPath))
-        {
-            File.Delete(requestPath);
-        }
-    }
 
     private string? TryResolveCurrentInstalledReleaseId(string baseDirectory, string serviceKey)
     {

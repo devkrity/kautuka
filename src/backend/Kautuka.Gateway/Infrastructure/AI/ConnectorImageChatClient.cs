@@ -28,12 +28,18 @@ internal sealed class ConnectorImageChatClient(IChatClient inner, bool acceptsIm
             if (mime is not ("image/jpeg" or "image/png")) continue;
             byte[] buffer = new byte[encoded.Length / 4 * 3];
             if (!Convert.TryFromBase64String(encoded, buffer, out int size) || size is < 8 or > 245760) continue;
-            if (mime == "image/jpeg" ? !buffer.AsSpan().StartsWith((ReadOnlySpan<byte>)[255, 216, 255])
-                : !buffer.AsSpan().StartsWith((ReadOnlySpan<byte>)[137, 80, 78, 71, 13, 10, 26, 10])) continue;
-            ConnectorImageHandoff.Put(payload, new DataContent(buffer.AsMemory(0, size), mime));
-            taken = true;
+            taken = AttachImage(payload, mime, buffer.AsMemory(0, size));
         }
         return node;
+    }
+
+    internal static bool AttachImage(JsonObject payload, string? mime, ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.Length is < 8 or > 245760 || mime is not ("image/jpeg" or "image/png")) return false;
+        if (mime == "image/jpeg" ? !bytes.Span.StartsWith((ReadOnlySpan<byte>)[255, 216, 255])
+            : !bytes.Span.StartsWith((ReadOnlySpan<byte>)[137, 80, 78, 71, 13, 10, 26, 10])) return false;
+        ConnectorImageHandoff.Put(payload, new DataContent(bytes, mime));
+        return true;
     }
 
     public override Task<ChatResponse> GetResponseAsync(
