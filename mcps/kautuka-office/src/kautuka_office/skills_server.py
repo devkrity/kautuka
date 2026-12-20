@@ -15,6 +15,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 ROOT = Path(__file__).resolve().parents[2]
 server = MCPServer("kautuka-office", extensions=[Skills(ROOT / "skills")])
 LIMIT = 16384
+# Preserve Manager's package routing without forwarding connector credentials.
+PACKAGE_ENV = (
+    "NPM_CONFIG_REGISTRY", "NPM_CONFIG_CACHE", "PIP_INDEX_URL", "PIP_TRUSTED_HOST",
+    "PIP_CACHE_DIR", "UV_INDEX_URL", "UV_DEFAULT_INDEX", "UV_CACHE_DIR",
+)
 
 
 @server.tool()
@@ -23,7 +28,9 @@ def office_run_code(language: Literal["python", "javascript"], code: str) -> str
     Working directory is the granted Agent Files mount, with read-only attachments/; without
     a mount only temporary storage is available. The SKILLS_DIR environment variable points to docx/, pptx/, xlsx/ and pdf/
     and original scripts. Use fresh filenames for edits, preserve originals, and print
-    exact output filenames. Each call starts a new interpreter. Limit output to 16 KiB.
+    exact output filenames. Install missing dependencies on demand using npm or uv
+    through the configured package proxy. Use the installed packages in the same call.
+    Each call starts a new interpreter. Limit output to 16 KiB.
     """
     if len(code.encode()) > 262144:
         raise ToolError("Code exceeds 256 KiB.")
@@ -32,6 +39,7 @@ def office_run_code(language: Literal["python", "javascript"], code: str) -> str
         env = {"PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"], "HOME": temp, "TMPDIR": temp,
                "SKILLS_DIR": str(ROOT / "skills"), "NODE_PATH": str(ROOT / "modules"),
                "LANG": "C.UTF-8"}
+        env.update({key: os.environ[key] for key in PACKAGE_ENV if key in os.environ})
         if os.name == "nt":
             env["SystemRoot"] = os.environ["SystemRoot"]
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,

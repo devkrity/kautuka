@@ -25,7 +25,10 @@ def test_skills_and_connector_execution(tmp_path):
     workspace.mkdir()
     command = StdioServerParameters(command=sys.executable,
         args=["-B", str(tmp_path / "package/src/kautuka_office/skills_server.py")],
-        env={"KAUTUKA_AGENT_FILES": str(workspace)})
+        env={"KAUTUKA_AGENT_FILES": str(workspace), "CONNECTOR_SECRET": "private",
+             "NPM_CONFIG_REGISTRY": "http://proxy.test/npm/", "PIP_INDEX_URL": "http://proxy.test/simple/",
+             "PIP_TRUSTED_HOST": "proxy.test", "UV_INDEX_URL": "http://proxy.test/simple/",
+             "UV_DEFAULT_INDEX": "http://proxy.test/simple/"})
 
     async def exercise():
         async with Client(command, extensions=[SkillsClientExtension()]) as client:
@@ -38,6 +41,9 @@ def test_skills_and_connector_execution(tmp_path):
             assert [tool.name for tool in (await client.list_tools()).tools] == ["office_run_code"]
             for language, code in [
                 ("javascript", """
+const assert = require("node:assert/strict");
+assert.equal(process.env.NPM_CONFIG_REGISTRY, "http://proxy.test/npm/");
+assert.equal(process.env.CONNECTOR_SECRET, undefined);
 const Pptx = require("pptxgenjs"), d = require("docx");
 const p = new Pptx();
 p.addSlide().addText("Test");
@@ -47,6 +53,9 @@ d.Packer.toBuffer(new d.Document({sections:[{children:[new d.Paragraph("Test")]}
 """),
                 ("python", """
 import os, shutil, subprocess
+assert os.environ["PIP_INDEX_URL"] == os.environ["UV_INDEX_URL"] == os.environ["UV_DEFAULT_INDEX"] == "http://proxy.test/simple/"
+assert os.environ["PIP_TRUSTED_HOST"] == "proxy.test"
+assert "CONNECTOR_SECRET" not in os.environ
 from openpyxl import Workbook
 subprocess.run([shutil.which("python"), os.environ["SKILLS_DIR"] + "/pptx/scripts/office/validate.py", "--help"], check=True)
 from reportlab.pdfgen.canvas import Canvas
