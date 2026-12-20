@@ -1,0 +1,57 @@
+# Agent runs, mobile and file delivery
+
+Read this before changing agent execution, Narad, mobile access or connector delivery. Update the affected decision and its regression check in the same commit as a behaviour change. Link the implementation and the test. If a decision changes, explain why. Keep private installation details, credentials and local test data out of this file.
+
+## Ownership
+
+| Responsibility | Owner | Regression to prevent |
+| --- | --- | --- |
+| Sessions, run state, tool selection policy, approvals and durable events | Gateway | A client guesses completion from silence or a connector implements its own approval path. |
+| Chat, session and run synchronisation | Narad | Polling replaces live events, or reconnect loses the last answer. Settings continue to use their own APIs. |
+| Identity, device pairing and mobile transport | Remote host and Gateway | Public port forwarding, middleware operated by the project, or a separate APK for each install. |
+| Workspace grants, mounts, runtime isolation, revocation and container lifecycle | Manager | Treating the agent sandbox as a connector permission. |
+| Document access, formatting, validation, inspection, saving and rendering | Office connector | Gateway parses Office operations, renders a preview or saves connector output on its behalf. |
+| Choosing actions and correcting tool arguments | Model | A harness silently rewrites tool calls, guesses files, fabricates a successful result or hides the actual error. |
+| Provider upload and delivery outcome | ChannelHost | A Telegram or Slack upload forces every chat client to maintain a duplicate file. |
+
+## File lifecycle
+
+1. Manager runs a local connector in its own container. **No access** mounts no agent files. **Can read** mounts read-only. **Can edit** permits working file changes and deletion. Chat attachments remain read-only and internal files stay hidden. A remote connector gets no workspace mount. Skills can use an isolated runtime or the agent sandbox. SuperExec retains its sandbox and approval controls.
+2. Honour an existing explicit edit grant only for its original owner, agent, connector and workspace. An old sandbox selection is not an edit grant. Reconcile running containers on revocation and restart. Check pending approvals against the current scope.
+3. Office writes the final file itself. It returns the actual saved name including collision suffixes. A new revision with a different name is a separate file. Saving does not publish it. Use the exact returned filename for further operations.
+4. The Gateway lists built-in functions together. `list_conversation_files` and `send_file_to_chat` use the existing **Disabled**, **Ask me first** and **Trusted** function controls. Both default to Trusted. Listing is paged, excludes unsent uploads and grants no file access. Keep file inventories out of the initial prompt.
+5. `send_file_to_chat` links an allowed working filename to the current conversation. The existing conversation asset row holds metadata and a reference. Do not copy working bytes into `attachments/`, rename the file again or let a connector publish a guessed workspace path. Uploaded attachments and existing stored downloads retain their original storage semantics.
+6. Browser and Android use the authenticated session asset URL. Resolve the reference at download time. Recheck owner, session, agent, containment, link safety and size. An in-place edit is visible on the next download. Moving or deleting the file makes the link unavailable. Reusing the same path makes the link point to the replacement. Deleting a conversation must not delete the working file.
+7. A Narad file block carries the authorised asset ID. Only the Gateway binds it. The channel projector preserves the exact source thread and configured owner DM mirrors. A replay must not send another copy to the same destination.
+8. For a linked working file, ChannelHost verifies the recipient and requests the file before the provider action. The Gateway serves only the original scoped outbox reference over the existing authenticated gRPC stream. No new listener, file path supplied by ChannelHost, or provider credential in Gateway is needed. ChannelHost verifies the transfer and uploads to Telegram or Slack. A provider upload is a point-in-time delivery. Later edits affect the chat link, never a file already uploaded. Preserve idempotency and distinguish definite non-delivery from an uncertain outcome.
+
+The shared session URL works without enabling the skill sandbox. It grants access only to the referenced file. The separate agent file browser still applies its own sandbox access rules. Keep the difference explicit when testing downloads.
+
+The previous snapshot implementation reused the upload writer because channel delivery needed bytes. That coupled storage to presentation and could give a second filename to the same document. The previous browser selector discarded the asset ID and projection assumed a materialised view path. Test the event, download and provider transfer together.
+
+## Office and provider feedback
+
+Use progressive discovery for DOCX, XLSX, PPTX and PDF. Preserve unaffected content and styling in targeted edits. Respect configured font and colour policies. Keep implementation utilities such as OfficeCLI out of the public tools. The connector returns compact structure, create or revise status, relevant changes and a bounded low-resolution preview rendered offline from final bytes. Report rendering errors separately from save errors. Allow selective page, slide and sheet rendering.
+
+Preserve native MCP images through the normal and approved tool paths. Bound image sizes and history. Text-only models still need useful feedback. A legacy file receipt must never replace the connector’s entire response. Send the actual tool error back to the model, subject to normal secret handling. A failed operation is not permission for the harness to repair arguments or retry a side effect.
+
+## Run and mobile behaviour
+
+- Use one Android app. The owner sets up the private network once. Member invitations are single use with independent confirmation, including away from home. Preserve pairing across an upgrade. A paired device reconnecting must not be shown the initial pairing flow.
+- Group chats by agent, retain identity colours and icons, and remember the last conversation. Ask Kautuka should offer the last conversation, a new one with that agent, or another destination. Never send selected text to a guessed destination.
+- Show sending, queue, streaming progress, approvals, completion, cancellation and failure from the same run. Reset displayed turn numbers per run. Render supported progress events. Reconcile missed events after backgrounding. Do not report a disconnect on every transient transport interruption.
+- Keep agent settings, agent-as-a-tool visibility, provider and model selection, reasoning overrides and connector controls consistent with the browser. Verify Android keyboard insets, jump to latest, copy, Markdown, timestamps, theming, notifications and biometric lock on real devices where possible.
+- Measure queue, credentials, model discovery, container startup, first token and final delivery separately. Reuse clients and connections. Check cache keys, invalidation and permission changes. Distinguish total tool calls across a run from concurrent calls. Measure context growth, tool schemas and repeated results before assigning latency to the provider.
+
+## Checks to run before shipping
+
+| Area | Evidence |
+| --- | --- |
+| File links and scope | [ConversationAssetFlowTests](../../src/tests/Kautuka.IntegrationTests/ConversationAssetFlowTests.cs) covers edits, missing files, owner and session boundaries. Check a disabled agent and a replaced link. |
+| Channel delivery | [ChannelIngressServiceHardeningTests.Files](../../src/tests/Kautuka.IntegrationTests/ChannelIngressServiceHardeningTests.Files.cs) exercises projection, mirrors, retries and transfer. Also exercise a real provider in an authorised test destination before claiming end-to-end delivery. |
+| Mounts | [WorkspaceContainerConnectorExecutionServiceTests](../../src/tests/Kautuka.IntegrationTests/WorkspaceContainerConnectorExecutionServiceTests.cs) plus the Linux Podman revocation test. Verify the old writer stops after Manager restarts. |
+| UI | [Browser navigation tests](../../src/frontend/web/src/test/AgentPageV2.navigation.test.tsx) and [Android adapter tests](../../src/frontend/mobile/src/adapter.test.ts). Check one live run in both clients, including a long answer and a reconnect. |
+| Office | [Office tests](../../mcps/kautuka-office/tests/) and [installation](../../mcps/kautuka-office/INSTALL.md). Test Gemma 4 12B and Gemini Flash Lite with real tools, synthetic documents, an image-only detail and independent native verification. Inspect every revision by name. Models can produce multiple successful but inconsistent edits. |
+| Deployment | Compare the running binaries, installed MCPB digest and APK signing identity with the tested builds. A Gateway restart alone does not install a new connector. Check approvals, workflow checkpoints, journal continuity, pairing, credentials and grants before and after. |
+
+See [execution](execution.md), [mobile sessions](mobile-sessions.md), [Android streaming](android-streaming.md) and [runtime](../reference/runtime.md) for implementation details. These checks describe acceptance criteria. Record actual results separately and distinguish fixtures, isolated containers, live providers and phone tests.

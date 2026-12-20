@@ -38,6 +38,7 @@ import {
   useKautukaNaradSelector,
   useSessionContextUsage,
   useKautukaTranscriptTurns,
+  fetchConversationAssetBlob,
   useSessionAssets,
   type ActivityEntry,
   type ChatMetrics,
@@ -149,10 +150,22 @@ const openViewFile = async (agentId: string, path: string, action: 'open' | 'dow
   }
 };
 
+async function openSharedFile(sessionId: string, assetId: string, name: string, action?: 'open' | 'download') {
+  try {
+    const url = '/api/sessions/' + encodeURIComponent(sessionId) + '/assets/' + encodeURIComponent(assetId);
+    const blob = await fetchConversationAssetBlob(url);
+    if (action === 'download') triggerBrowserDownload(blob, name);
+    else await openDownloadedFile(blob, name);
+  } catch {
+    toast.error('This file is unavailable. It may have been moved or deleted.');
+  }
+}
+
 const OpenViewCard: React.FC<{
+  sessionId: string | null;
   agentId: string;
   view: KautukaTranscriptTurn['views'][number];
-}> = ({ agentId, view }) => {
+}> = ({ agentId, sessionId, view }) => {
   const intents = useKautukaNaradIntents();
   const openFile = (path: string, action?: 'open' | 'download') => openViewFile(agentId, path, action);
   const record = view.blocks.find((block) => block.type === 'record');
@@ -196,7 +209,9 @@ const OpenViewCard: React.FC<{
       {files.some((file) => file.role === 'primary') ? (
         <div className="flex flex-wrap gap-2 px-3 py-3">
           {files.filter((file) => file.role === 'primary').map((file) => (
-            <FileChip key={`${view.viewId}-${file.name}`} file={file} onOpen={openFile} />
+            <FileChip key={`${view.viewId}-${file.name}`} file={file} onOpen={file.assetId && sessionId
+                ? (action) => openSharedFile(sessionId, file.assetId!, file.name, action)
+                : file.path ? (action) => openFile(file.path!, action) : undefined} />
           ))}
         </div>
       ) : null}
@@ -235,7 +250,7 @@ const OpenViewCard: React.FC<{
 
 const FileChip: React.FC<{
   file: Extract<KautukaTranscriptTurn['views'][number]['blocks'][number], { type: 'file' }>;
-  onOpen(path: string, action?: 'open' | 'download'): Promise<void>;
+  onOpen?: (action?: 'open' | 'download') => Promise<void>;
 }> = ({ file, onOpen }) => {
   const extension = file.name.includes('.') ? file.name.split('.').pop()?.slice(0, 4).toUpperCase() : 'FILE';
   return (
@@ -243,8 +258,8 @@ const FileChip: React.FC<{
       <button
         type="button"
         className="inline-flex min-w-0 items-center gap-2 px-2.5 py-1.5 text-left hover:bg-accent disabled:opacity-60"
-        disabled={!file.path}
-        onClick={() => file.path && void onOpen(file.path)}
+        disabled={!onOpen}
+        onClick={() => void onOpen?.()}
       >
         <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{extension}</span>
         <span className="truncate text-sm">{file.name}</span>
@@ -254,8 +269,8 @@ const FileChip: React.FC<{
         aria-label={'Download ' + file.name}
         title={'Download ' + file.name}
         className="shrink-0 border-l border-border px-2.5 hover:bg-accent disabled:opacity-60"
-        disabled={!file.path}
-        onClick={() => file.path && void onOpen(file.path, 'download')}
+        disabled={!onOpen}
+        onClick={() => void onOpen?.('download')}
       >
         <Download className="h-4 w-4" />
       </button>
@@ -387,7 +402,7 @@ const TurnCard: React.FC<{
             </p>
           )}
           {turn.views.map((view) => (
-            <OpenViewCard key={view.viewId} agentId={agentId} view={view} />
+            <OpenViewCard sessionId={sessionId} key={view.viewId} agentId={agentId} view={view} />
           ))}
           {hasActivity ? (
             <ActivityLedger

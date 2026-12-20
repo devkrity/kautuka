@@ -6,7 +6,7 @@ Build from this folder using CPython 3.14 and uv. Run `uv sync --locked`, `uv ru
 2. Keep the imported uv command and argument lines. Adjust the theme if needed. Save and wait for installation and tool discovery. Kautuka installs dependencies through its package proxy. No runtime network destination or account credential is required.
 3. On the agent, bind **Kautuka Office**. Choose **Can read** to inspect and render, or **Can edit** to create and revise files. With **No access**, the connector cannot save a document.
 4. Choose the agent’s usual approval settings for `inspect_document`, `render_document` and the four write tools. File access applies across the agent’s conversations. Attachments stay read-only.
-5. Ask the agent to create or revise a document and send a copy to chat. The built-in `send_file_to_chat` permission controls sharing. Office keeps existing files and numbers duplicate names such as `Plan (1).docx`.
+5. Ask the agent to create or revise a document and link the file in chat. The built-in `send_file_to_chat` permission controls sharing. Office keeps existing files and numbers duplicate names such as `Plan (1).docx`.
 
 ## Theme policy
 

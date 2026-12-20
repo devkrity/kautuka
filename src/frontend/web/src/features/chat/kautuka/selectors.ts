@@ -35,6 +35,7 @@ export type KautukaViewBlock =
       readonly type: 'file';
       readonly name: string;
       readonly mediaType: string;
+      readonly assetId?: string;
       readonly path: string | null;
       readonly role: 'primary' | 'source';
     }
@@ -784,6 +785,7 @@ function parseViewModel(viewId: string, model: Record<string, unknown>): Kautuka
     } else if (block.type === 'file' && typeof block.name === 'string') {
       blocks.push({
         type: 'file',
+        ...(typeof block.assetId === 'string' && block.assetId ? { assetId: block.assetId } : {}),
         name: block.name,
         mediaType: typeof block.mediaType === 'string' ? block.mediaType : 'application/octet-stream',
         path: typeof block.path === 'string' ? block.path : null,

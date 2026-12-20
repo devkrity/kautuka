@@ -11,6 +11,7 @@ jest.mock('./gateway', () => {
     notifyEvent: jest.fn(),
     restore: jest.fn(),
     upload: jest.fn(),
+    download: jest.fn(),
     pendingCode: jest.fn(),
     rememberAsk: jest.fn(),
     watch: jest.fn(),
@@ -993,6 +994,19 @@ it('uses normal tool permissions for built-ins without adding a connector', asyn
   expect(put.approvalConfig.requireMcpFunctionFilters[group]).toEqual([name]);
   expect(put.approvalConfig.requireMcpIds).not.toContain(group);
   expect(put.mcpBindings).toEqual(caller.mcpBindings);
+});
+
+it('downloads a linked working file through the authenticated session asset URL', async () => {
+  overrides['/api/sessions/session-1/assets'] = response({
+    assets: [{ id: 'asset-live', fileName: 'Live.txt', origin: 'agentOutput' }],
+  });
+  await client.refresh();
+  await client.open(client.getSnapshot().sessions[0]!);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await client.download!('asset-live');
+  expect(native.download).toHaveBeenCalledWith('/api/sessions/session-1/assets/asset-live', 'Live.txt');
+  await client.download!('unknown');
+  expect(native.download).toHaveBeenCalledTimes(1);
 });
 
 it('preserves the live Ask first layout on a connector-only update', async () => {

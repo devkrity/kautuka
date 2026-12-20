@@ -29,7 +29,7 @@ namespace Kautuka.IntegrationTests;
 public sealed class ConversationAssetFlowTests
 {
     [Fact]
-    public async Task BuiltInPermissionsAndChatCopiesAreScoped()
+    public async Task BuiltInPermissionsAndWorkingFileLinksAreScoped()
     {
         await using var fixture = await AssetApiFixture.CreateAsync();
         await fixture.LoginAsBootstrapAdminAsync();
@@ -64,8 +64,12 @@ public sealed class ConversationAssetFlowTests
         await File.WriteAllTextAsync(path, "changed", TestContext.Current.CancellationToken);
         Assert.Equal("download", asset.Disposition);
         Assert.True(store.TryOpenAsset(session.Id, asset.Id, owner, out var file));
-        using var reader = new StreamReader(file!.Content);
-        Assert.Equal("original", await reader.ReadToEndAsync(TestContext.Current.CancellationToken));
+        using (var reader = new StreamReader(file!.Content))
+            Assert.Equal("changed", await reader.ReadToEndAsync(TestContext.Current.CancellationToken));
+        Assert.False(File.Exists(fixture.GetWorkspaceFullPath(session.TargetId, "attachments/Plan.txt")));
+        Assert.False(store.TryOpenAsset(session.Id, asset.Id, "other", out _));
+        File.Delete(path);
+        Assert.False(store.TryOpenAsset(session.Id, asset.Id, owner, out _));
         Assert.Empty(store.ListSessionAssets(fixture.CreateSession().Id, owner, [asset.Id]));
     }
 

@@ -4,6 +4,8 @@ This directory explains the system that the current code implements. Code, schem
 
 ## Start here
 
+- [Agent run decisions and regression checks](architecture/agent-run-decisions.md) covers ownership, mobile, file sharing, Office and channel delivery.
+
 - [Mobile sessions](architecture/mobile-sessions.md) — the Narad session directory, replay and channel delivery.
 - [Android streaming](architecture/android-streaming.md) — transcript snapshots, protected caching and same-run browser comparisons.
 

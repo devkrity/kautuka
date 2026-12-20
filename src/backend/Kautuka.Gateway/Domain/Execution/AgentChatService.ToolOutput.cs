@@ -82,27 +82,28 @@ internal sealed partial class AgentChatService
         if (!failed && toolName == BuiltInToolProvider.Send && result.ResultJson is { } json
             && JsonNode.Parse(json) is JsonObject sent && sent["assetId"]?.ToString() is { } assetId)
         {
-            if (assetStore.ListSessionAssets(io.SessionId, io.UserId, [assetId]) is [var copy]
-                && copy.Origin == "agentOutput" && copy.FileName == sent["sent"]?.ToString())
+            if (assetStore.ListSessionAssets(io.SessionId, io.UserId, [assetId]) is [var reference]
+                && reference.Origin == "agentOutput" && reference.FileName == sent["sent"]?.ToString())
             {
-                shared = copy;
-                if (!io.GeneratedAssets.Any(item => item.Id == copy.Id))
+                shared = reference;
+                if (!io.GeneratedAssets.Any(item => item.Id == reference.Id))
                 {
-                    io.GeneratedAssets.Add(copy);
-                    io.CheckpointGeneratedAssets.Add(copy);
+                    io.GeneratedAssets.Add(reference);
+                    io.CheckpointGeneratedAssets.Add(reference);
                 }
                 result = result with
                 {
                     View = new JsonObject
                     {
-                        ["title"] = copy.FileName,
+                        ["title"] = reference.FileName,
                         ["blocks"] = new JsonArray(new JsonObject
                         {
                             ["type"] = "file",
-                            ["name"] = copy.FileName,
-                            ["assetId"] = copy.Id,
-                            ["contentType"] = copy.ContentType,
-                            ["sizeBytes"] = copy.SizeBytes,
+                            ["role"] = "primary",
+                            ["name"] = reference.FileName,
+                            ["assetId"] = reference.Id,
+                            ["contentType"] = reference.ContentType,
+                            ["sizeBytes"] = reference.SizeBytes,
                         }),
                     }
                 };

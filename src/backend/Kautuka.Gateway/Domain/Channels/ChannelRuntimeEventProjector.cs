@@ -444,7 +444,8 @@ internal sealed partial class ChannelRuntimeEventProjector(
                     {
                         lines.Add(ChannelFileDelivery.FailureNotice);
                     }
-                    else if (ReadBlockString(block, "path").StartsWith("view-files/", StringComparison.Ordinal))
+                    else if (ReadBlockString(block, "path").StartsWith("view-files/", StringComparison.Ordinal)
+                        || (ReadBlockString(block, "role") == "primary" && !string.IsNullOrEmpty(ReadBlockString(block, "assetId"))))
                     {
                         string assetId = ReadBlockString(block, "assetId");
                         if (!string.IsNullOrWhiteSpace(assetId)) files.Add(assetId);

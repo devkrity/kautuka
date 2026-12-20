@@ -17,7 +17,7 @@ internal sealed class BuiltInToolProvider(ConversationAssetStore assets, IPlatfo
     internal static readonly IReadOnlyList<BuiltInToolInfo> Catalog =
     [
         new(ListFiles, "List conversation files", "Find attachments already shared in this chat."),
-        new(Send, "Send files to chat", "Share a copy of a working file with this chat and its linked channels."),
+        new(Send, "Send files to chat", "Link a working file in chat. Linked channels receive the file when sent."),
     ];
 
     public string SurfaceSource => "conversation";
@@ -68,7 +68,7 @@ internal sealed class BuiltInToolProvider(ConversationAssetStore assets, IPlatfo
             var asset = await assets.SendWorkingFileAsync(context.SessionId, context.AgentId, context.UserId,
                 filename, cancellationToken).ConfigureAwait(false);
             return new JsonObject { ["sent"] = asset.FileName, ["assetId"] = asset.Id };
-        }, Send, "Send a snapshot of an existing working file to this chat and its linked channels. Use the exact filename returned by the tool that saved it. Saving a file alone does not send it.");
+        }, Send, "Link an existing working file in chat. The link follows changes. Linked channels receive the file when sent. Use the exact filename returned by the tool that saved it. Saving a file alone does not send it.");
 
         AIFunction[] tools = [list, send];
         return ValueTask.FromResult(McpAgentToolProvider.ApplyApprovalPolicy(

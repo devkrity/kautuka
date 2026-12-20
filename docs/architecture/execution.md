@@ -134,7 +134,7 @@ Manager runs each container connector separately. Only skills select between the
 | Can read | Read-only | Read-only |
 | Can edit | Read and write | Read-only |
 
-Manager masks the internal `.kautuka` directory. An edit grant requires an enabled connector scoped to the caller and the exact agent workspace in desired state. Manager verifies the mounts and rechecks running writers on revocation and restart. Gateway pins file permissions to the run and rejects changes during approval. An old sandbox selection migrates to no access with an owner notice.
+See [agent run decisions and regression checks](agent-run-decisions.md) for the full file lifecycle. Manager masks the internal `.kautuka` directory. An edit grant requires an enabled connector scoped to the caller and the exact agent workspace in desired state. Manager verifies the mounts and rechecks running writers on revocation and restart. Gateway pins file permissions to the run and rejects changes during approval. An old sandbox selection migrates to no access with an owner notice.
 
 Gmail and Outlook message listings support an inclusive `receivedAfter` and an exclusive `receivedBefore`. Both bounds accept ISO 8601 timestamps with an offset. The connector rejects invalid windows before contacting the provider.
 

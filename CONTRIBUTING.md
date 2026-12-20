@@ -20,6 +20,7 @@ Kautuka is released software. Changes must preserve backward compatibility for s
 - Preserve cancellation, durability, access control, and audit behavior across failure and restart paths.
 - Keep changes focused and make operational consequences reviewable.
 - Update architecture and user documentation when responsibilities or observable behavior change.
+- For changes to agent runs, mobile, connectors or delivery, check the [agent run decisions and regression checks](docs/architecture/agent-run-decisions.md). Update the affected decision and test in the same commit when the behaviour changes.
 
 ## DCO sign-off
 

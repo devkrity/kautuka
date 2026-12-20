@@ -698,7 +698,7 @@ export function Preference({
               {fields.some((f) => !f.connector && f.id.startsWith('["@built-in",')) && (
                 <>
                   <Text style={s.heading}>Built-in tools</Text>
-                  <Text style={s.small}>Sending a copy to chat can also share it with linked channels.</Text>
+                  <Text style={s.small}>Chat links follow edits. Linked channels receive the file when sent.</Text>
                 </>
               )}
             </>

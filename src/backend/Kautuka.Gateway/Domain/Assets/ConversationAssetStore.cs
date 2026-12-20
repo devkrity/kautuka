@@ -410,14 +410,41 @@ internal sealed class ConversationAssetStore(
             throw new InvalidOperationException("Use the exact working filename without a folder.");
         string type = WorkspaceAttachmentUploadPolicy.NormalizeContentType(
             WorkspaceAttachmentUploadPolicy.InferContentType(filename), filename, enforceBlockedUploadPolicy: true);
-        string root = workspaceTool.DescribeAgentWorkspace(agentId, userId).HostWorkspacePath;
         cancellationToken.ThrowIfCancellationRequested();
-        if (!WorkspaceFile.TryReadUnderRoot(root, filename, maxAssetBytes, out byte[]? bytes, out _) || bytes is null)
-            throw new InvalidOperationException("Working file unavailable. Check its exact name and size (1 byte to 15 MiB).");
-        using var content = new MemoryStream(bytes, writable: false);
-        return await CreateUploadAsync(sessionId, userId,
-            new AssetUploadCommand(filename, type, bytes.Length, "agentOutput", "download", content),
-            cancellationToken).ConfigureAwait(false);
+        using var file = OpenWorkingFile(sessionId, userId, filename)
+            ?? throw new InvalidOperationException("Working file unavailable. Check its exact name and size (1 byte to 15 MiB).");
+        string id = $"asset-{Guid.NewGuid():N}";
+        string createdAt = DateTimeOffset.UtcNow.ToString("O");
+        long size = file.Length;
+        // The conversation owns the reference only. Keep the workspace file in place.
+        await CommitUploadAsync(id, sessionId, userId, new AssetStorageLocation(filename, filename, file.Name),
+            type, size, "agentOutput", "download", createdAt, cancellationToken).ConfigureAwait(false);
+        return ToPublicAsset(new ConversationAssetRecord(id, sessionId, filename, type, size, "agentOutput", "download", createdAt));
+    }
+
+    private FileStream? OpenWorkingFile(string sessionId, string? userId, string filename)
+    {
+        if (string.IsNullOrWhiteSpace(userId) || !state.Sessions.TryGetValue(sessionId, out var session)
+            || session.TargetType != "agent" || session.OwnerUserId != userId
+            || !state.Agents.TryGetValue(session.TargetId, out var agent) || !agent.Enabled
+            || !GatewayOwnershipAccess.CallerCanUse(userId, agent.Scope, agent.OwnerUserId)
+            || string.IsNullOrWhiteSpace(filename) || filename.StartsWith('.')
+            || filename.AsSpan().ContainsAny('/', '\\', ':'))
+            return null;
+
+        try
+        {
+            string root = workspaceTool.DescribeAgentWorkspace(session.TargetId, userId).HostWorkspacePath;
+            if (!WorkspaceFile.TryResolveUnderRoot(root, filename, out var path)) return null;
+            var file = WorkspaceFile.OpenRead(path);
+            if (file.Length is > 0 and <= maxAssetBytes) return file;
+            file.Dispose();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return null;
+        }
+        return null;
     }
 
     // An upload still in the composer is not part of the conversation.
@@ -779,6 +806,22 @@ internal sealed class ConversationAssetStore(
         {
             result = null;
             return false;
+        }
+
+        if (asset.StoragePath == asset.Public.FileName && asset.Public.Origin == "agentOutput")
+        {
+            FileStream? file = null;
+            try
+            {
+                file = OpenWorkingFile(sessionId, userId, asset.StoragePath);
+                result = file is null ? null : new AssetDownloadResult(asset.Public.FileName, asset.Public.ContentType, file, true);
+                file = null;
+                return result is not null;
+            }
+            finally
+            {
+                file?.Dispose();
+            }
         }
 
         string fullPath = ResolveStoredAssetFullPath(asset);

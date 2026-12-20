@@ -5068,6 +5068,8 @@ public sealed partial class ChannelIngressServiceHardeningTests
         public ValueTask<SendOutboundMessageResponse> SendOutboundMessageAsync(SendOutboundMessageRequest request, CancellationToken cancellationToken = default)
         {
             Sent.Add(request.Clone());
+            if (Kautuka.ChannelHost.Grpc.ChannelHostGrpcService.RequestsSessionFile(request))
+                return ValueTask.FromResult(new SendOutboundMessageResponse { RequestFile = true });
             if (request.Content.ActionType == "send_file" && FileReply is not null) return ValueTask.FromResult(FileReply);
             if (SendRpcException is not null) throw SendRpcException;
             if (request.Content.ActionType == "send_semantic_message" && SendFailure is not null)

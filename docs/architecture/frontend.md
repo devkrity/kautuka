@@ -56,7 +56,7 @@ Forbidden: skipping attach because this browser "started" the root. Allowed: def
 
 The frontend does not reconstruct transcript order, approval state, or nested execution from raw runtime records.
 
-Conversation file bytes do not travel in Narad Protocol events. Workspace uploads and lists them with `POST`/`GET /api/sessions/{sessionId}/assets` and downloads with `GET /api/sessions/{sessionId}/assets/{assetId}`. Transcript chips and hydrate use `attachmentIds` on `message.user.recorded` and `messages.snapshot` only; Kautuka does not emit Narad `attachment.*` lifecycle events.
+Conversation file bytes do not travel in Narad Protocol events. Workspace uploads and lists them with `POST`/`GET /api/sessions/{sessionId}/assets` and downloads with `GET /api/sessions/{sessionId}/assets/{assetId}`. Transcript chips use message attachment IDs. A [shared working file](agent-run-decisions.md) can also arrive through a Narad view block with a Gateway-bound asset ID. Use the same session download endpoint for that block. Kautuka does not emit Narad `attachment.*` lifecycle events.
 
 Agent create/edit catalog still lives on Settings. Workspace **Configure Agent** opens the same `AgentConfigurationDialog` modal used for that editor (its own `useAgentsTab` draft). **New Agent** continues to route to Settings.
 

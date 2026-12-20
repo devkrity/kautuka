@@ -1,6 +1,6 @@
 # Kautuka Office
 
-Ask a helper for a Word document, Excel workbook, PowerPoint presentation or PDF. To revise a file, attach it and describe the change. Ask the helper to send a copy to chat when you want to download it. Office saves a new working file using the requested filename. If that name is taken, Office adds a number such as `Plan (1).docx`. The supplied document stays intact.
+Ask a helper for a Word document, Excel workbook, PowerPoint presentation or PDF. To revise a file, attach it and describe the change. Ask the helper to link the file in chat when you want to download it. Office saves a new working file using the requested filename. If that name is taken, Office adds a number such as `Plan (1).docx`. The supplied document stays intact.
 
 Examples of ordinary requests include “Turn these notes into a committee briefing”, “Add the new figures to the attached workbook and update its chart”, and “Move the appendix to the end of this PDF”. Include any facts or figures the helper needs. Attach the previous download to continue in a fresh conversation.
 
@@ -37,7 +37,7 @@ A PDF page has fixed geometry. Replacing a phrase cannot make surrounding paragr
 
 The server runs locally over stdio. It exposes one inspection tool and a write tool per format, and loads each format engine on first use. Word uses python-docx, presentations use python-pptx, and spreadsheet creation uses XlsxWriter. Spreadsheet changes update specific OOXML parts using lxml. PDF objects and form fields use pypdf, with Pillow for image replacement. Runtime requests require no outbound network connection.
 
-Select **Can read** to inspect or render existing files. **Can edit** also lets Office save new working files and revisions. Chat attachments stay read-only. Office returns the actual saved name, change summary and a small preview produced from the saved document. If rendering fails, the result reports the failure separately. To share a copy in the conversation, the agent calls the built-in `send_file_to_chat` tool with that name. The agent’s normal tool permissions apply. [Upstream licenses and notices](THIRD_PARTY.md)
+Select **Can read** to inspect or render existing files. **Can edit** also lets Office save new working files and revisions. Chat attachments stay read-only. Office returns the actual saved name, change summary and a small preview produced from the saved document. If rendering fails, the result reports the failure separately. To link the working file in the conversation, the agent calls the built-in `send_file_to_chat` tool with that name. The agent’s normal tool permissions apply. [Upstream licenses and notices](THIRD_PARTY.md)
 
 ## Verification
 
