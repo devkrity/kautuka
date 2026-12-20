@@ -137,13 +137,9 @@ public sealed class McpAgentToolProviderTests
             new ToolExecutionPolicyService(), NullLogger<McpAgentToolProvider>.Instance, connectorOAuth: oauth);
         AgentToolContext context = CreateContainerToolContext(agent, "user-alpha");
         AgentToolSurfaceContribution result = await provider.ContributeAsync(context, TestContext.Current.CancellationToken);
-        AgentToolSurfaceEntry tool = Assert.Single(result.Entries);
-        Assert.Equal("fetch", tool.Name);
-        Assert.Equal("{\"type\":\"object\"}", tool.JsonSchema);
+        Assert.Empty(result.Entries);
         Assert.Equal(0, grpc.ListToolsCallCount);
-        var executable = Assert.Single(await provider.HydrateAsync(context, result.Entries, TestContext.Current.CancellationToken));
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => executable.InvokeAsync(new Microsoft.Extensions.AI.AIFunctionArguments(), TestContext.Current.CancellationToken).AsTask());
-        Assert.Contains("isolated execution", error.Message, StringComparison.Ordinal);
+        Assert.Empty(await provider.HydrateAsync(context, result.Entries, TestContext.Current.CancellationToken));
         Assert.Null(grpc.LastCall);
     }
 
@@ -274,8 +270,7 @@ public sealed class McpAgentToolProviderTests
 
     [Theory]
     [InlineData("OwnContextWithAgentFiles", WorkspaceMcpExecutionContext.IsolatedWithAgentFiles)]
-    [InlineData("AgentContext", WorkspaceMcpExecutionContext.AgentSandbox)]
-    [InlineData("OwnContextWithEditableAgentFiles", WorkspaceMcpExecutionContext.Isolated)]
+    [InlineData("OwnContextWithEditableAgentFiles", WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles)]
     public async Task SavedConnectorToolUsesConfiguredExecutionContext(string binding, WorkspaceMcpExecutionContext expected)
     {
         var grpc = new CapturingWorkspaceGrpcService { RecordCalls = true };
@@ -285,6 +280,19 @@ public sealed class McpAgentToolProviderTests
         var tool = Assert.Single(await provider.BuildToolsAsync(CreateContainerToolContext(agent, "user-1"), CancellationToken.None));
         _ = await tool.InvokeAsync(new Microsoft.Extensions.AI.AIFunctionArguments(), CancellationToken.None);
         Assert.Equal(expected, grpc.LastCall?.ExecutionContext);
+        if (expected == WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles)
+        {
+            Assert.Contains("Working files are writable", tool.Description, StringComparison.Ordinal);
+            var context = CreateContainerToolContext(agent, "user-1");
+            var prior = await provider.ContributeAsync(context, TestContext.Current.CancellationToken);
+            var stale = Assert.Single(prior.Entries).Copy();
+            stale.AgentFileAccess = WorkspaceMcpExecutionContext.IsolatedWithAgentFiles.ToString();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                provider.HydrateAsync(context, [stale], TestContext.Current.CancellationToken).AsTask());
+            stale.AgentFileAccess = null;
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                provider.HydrateAsync(context, [stale], TestContext.Current.CancellationToken).AsTask());
+        }
         if (expected == WorkspaceMcpExecutionContext.Isolated)
             Assert.Contains("Agent Files unavailable", tool.Description, StringComparison.Ordinal);
         if (expected == WorkspaceMcpExecutionContext.IsolatedWithAgentFiles)

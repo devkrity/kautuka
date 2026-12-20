@@ -84,8 +84,8 @@ function createBundleConnector(id: string, name: string, envKeys: string[]): Con
   };
 }
 
-describe('AgentConnectorsEditor credentialed connector execution context', () => {
-  it('shows owner safety notices and omits Within Agent Sandbox for credentialed connectors while keeping it for plain bundles', () => {
+describe('AgentConnectorsEditor connector file access', () => {
+  it('offers the same three file permissions for plain and credentialed connectors', () => {
     const agent = createAgent();
     const onPatch = vi.fn<(updater: (previous: AgentSettingsEntry) => AgentSettingsEntry) => void>();
     const connectors = [
@@ -122,17 +122,12 @@ describe('AgentConnectorsEditor credentialed connector execution context', () =>
         "Connector Secret Bundle now runs separately for safety. It can still read the agent's files but can't change them."
       )
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/This connector uses sign-in or secret keys, so it runs separately for safety/i)
-    ).toBeInTheDocument();
-
-    expect(screen.getByText(/old edit setting no longer grants access/)).toBeInTheDocument();
+    expect(screen.getByText(/Can edit or delete working files/)).toBeInTheDocument();
     expect(onPatch).not.toHaveBeenCalled();
-    // Only the plain bundle offers "Within Agent Sandbox"; the credentialed bundle omits it.
-    expect(screen.getAllByRole('button', { name: 'Within Agent Sandbox' })).toHaveLength(1);
-    expect(
-      screen.getAllByRole('button', { name: 'Isolated with access to Agent Files' })
-    ).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Within Agent Sandbox' })).toBeNull();
+    for (const name of ['No access', 'Can read', 'Can edit']) {
+      expect(screen.getAllByRole('button', { name })).toHaveLength(2);
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss after saving' }));
     const acknowledged = onPatch.mock.calls[0]?.[0](agent);
     expect(acknowledged?.acknowledgedNotices).toEqual(agent.notices);

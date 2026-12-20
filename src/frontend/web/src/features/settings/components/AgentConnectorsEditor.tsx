@@ -6,21 +6,12 @@ import type { Connector } from '@/features/connectors';
 import type { AgentToolMode } from '../hooks/useAgentsTab';
 import type { AgentSettingsEntry } from '../types/settingsTypes';
 import { McpPanel } from './shared/McpPanel';
-import { executionContextOptions } from './shared/executionContextOptions';
 
-const agentSandboxExecutionContext = 'AgentContext';
-const isolatedWithAgentFilesExecutionContext = 'OwnContextWithAgentFiles';
-const defaultBundleExecutionContext = 'OwnContext';
-
-export function connectorUsesCredentials(connector: Connector): boolean {
-  return Boolean(
-    connector.usesCredentials ||
-      connector.envKeys.length > 0 ||
-      (connector.credentials?.length ?? 0) > 0 ||
-      connector.requiresCredentialReentry ||
-      connector.httpHeaders?.some((header) => Boolean(header.credentialKey))
-  );
-}
+const fileAccess = [
+  { value: 'OwnContext', label: 'No access' },
+  { value: 'OwnContextWithAgentFiles', label: 'Can read' },
+  { value: 'OwnContextWithEditableAgentFiles', label: 'Can edit' },
+];
 
 interface AgentConnectorsEditorProps {
   agent: AgentSettingsEntry;
@@ -61,7 +52,7 @@ export function AgentConnectorsEditor({
   const groups = {
     remote: connectors.filter((connector) => connector.transport === 'http'),
     bundles: connectors.filter((connector) =>
-      Boolean(connector.bundlePath || connector.serverType)
+      connector.transport !== 'http' && Boolean(connector.bundlePath || connector.serverType)
     ),
     containers: connectors.filter(
       (connector) =>
@@ -71,20 +62,6 @@ export function AgentConnectorsEditor({
 
   const getBinding = (connectorId: string) =>
     agent.mcpBindings.find((binding) => binding.connectorId === connectorId) ?? null;
-  const getBundleExecutionContext = (connector: Connector): string => {
-    const connectorId = String(connector.id);
-    const current = getBinding(connectorId)?.context;
-    if (current === agentSandboxExecutionContext) {
-      if (connectorUsesCredentials(connector)) {
-        return sandboxEnabled ? isolatedWithAgentFilesExecutionContext : defaultBundleExecutionContext;
-      }
-      if (!sandboxEnabled) {
-        return defaultBundleExecutionContext;
-      }
-    }
-    return current === 'OwnContextWithEditableAgentFiles' ? defaultBundleExecutionContext : current ?? defaultBundleExecutionContext;
-  };
-
   const upsertBinding = (connectorId: string, context: string) => {
     onPatch((previous) => {
       const bindings = previous.mcpBindings
@@ -103,6 +80,29 @@ export function AgentConnectorsEditor({
         mcpBindings: nextBindings,
       };
     });
+  };
+
+  const renderFileAccess = (connector: Connector) => {
+    const id = String(connector.id);
+    const context = getBinding(id)?.context ?? 'OwnContext';
+    const known = fileAccess.some((option) => option.value === context);
+    return (
+      <div className="space-y-2">
+        <div className="text-sm font-medium">Agent Files</div>
+        <SegmentedControl
+          value={known ? context : 'OwnContext'}
+          disabled={!selectionEnabled || getConnectorMode(id) === 'off'}
+          onChange={(next) => upsertBinding(id, next)}
+          options={fileAccess}
+        />
+        {!known && <p className="text-xs text-muted-foreground">Review this connector’s previous file setting.</p>}
+        {context === 'OwnContextWithEditableAgentFiles' && (
+          <p className="text-xs text-muted-foreground">
+            Can edit or delete working files across this agent’s chats. Chat attachments stay read-only.
+          </p>
+        )}
+      </div>
+    );
   };
 
   const renderSection = (
@@ -201,53 +201,15 @@ export function AgentConnectorsEditor({
           )}
           {renderSection(
             'MCP Bundles',
-            'Imported MCP bundles can run in different execution contexts. The default is isolated execution.',
+            'Choose which files each installed connector can access.',
             groups.bundles,
-            (connector) => {
-              const connectorId = String(connector.id);
-              const usesCredentials = connectorUsesCredentials(connector);
-              const selectedContext = getBundleExecutionContext(connector);
-              const availableOptions = usesCredentials
-                ? executionContextOptions.filter(
-                    (option) => option.value !== agentSandboxExecutionContext
-                  )
-                : executionContextOptions;
-              return (
-                <div className="space-y-2">
-                  <div className="text-sm font-medium">Execution Context</div>
-                  {getBinding(connectorId)?.context === 'OwnContextWithEditableAgentFiles' && (
-                    <p className="text-sm text-muted-foreground">
-                      The old edit setting no longer grants access. This connector is isolated. To revise copies,
-                      allow it to read Agent Files across this helper’s chats.
-                    </p>
-                  )}
-                  <SegmentedControl
-                    value={selectedContext}
-                    onChange={(next) => upsertBinding(connectorId, next)}
-                    options={availableOptions.map((option) => ({
-                      value: option.value,
-                      label: option.label,
-                      disabled:
-                        (option.value === agentSandboxExecutionContext && !sandboxEnabled) ||
-                        getConnectorMode(connectorId) === 'off' ||
-                        !selectionEnabled,
-                    }))}
-                  />
-                  {usesCredentials ? (
-                    <p className="text-xs text-muted-foreground">
-                      This connector uses sign-in or secret keys, so it runs separately for safety.
-                      Choose Isolated with access to Agent Files if it needs to read your
-                      agent&apos;s files.
-                    </p>
-                  ) : null}
-                </div>
-              );
-            }
+            renderFileAccess
           )}
           {renderSection(
             'Container MCPs',
             'Containerized connectors use the standard connector permission controls.',
-            groups.containers
+            groups.containers,
+            renderFileAccess
           )}
         </div>
       ) : (

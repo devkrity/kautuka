@@ -596,18 +596,17 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
       const id = binding.connectorId;
       const connector = visible.find((entry) => entry.id === id);
       if (!connector) continue;
-      const choices = [
+      const choices = connector.transport === 'http' ? [] : [
         { id: 'OwnContext', label: 'No access' },
         { id: 'OwnContextWithAgentFiles', label: 'Can read' },
+        { id: 'OwnContextWithEditableAgentFiles', label: 'Can edit' },
       ];
-      if (binding.context === 'AgentContext')
-        choices.push({ id: 'AgentContext', label: 'Within agent sandbox' });
       permissions.push({
         connector: id,
         id: JSON.stringify([id]),
         section: 'Connectors',
         label: connector.name + ' · Agent Files',
-        legacyFileAccess: binding.context === 'OwnContextWithEditableAgentFiles',
+        remoteConnector: connector.transport === 'http',
         value: choices.some((choice) => choice.id === binding.context) ? binding.context : 'OwnContext',
         choices,
       });

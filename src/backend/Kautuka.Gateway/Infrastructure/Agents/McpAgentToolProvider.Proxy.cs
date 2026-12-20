@@ -68,7 +68,15 @@ internal sealed partial class McpAgentToolProvider
                 continue;
             }
 
-            entries.AddRange(listed);
+            var active = activeDefs.First(item => item.Definition.Id == id);
+            foreach (var definition in listed)
+            {
+                // Discovery results may be shared. A file grant belongs only to this agent's run.
+                var entry = definition.Copy();
+                if (active.Definition.Transport == McpTransport.Container)
+                    entry.AgentFileAccess = active.Binding.ExecutionContext.ToString();
+                entries.Add(entry);
+            }
         }
 
         McpAgentToolProviderLog.TotalToolsAvailable(logger, context.AgentId, entries.Count);
@@ -114,6 +122,11 @@ internal sealed partial class McpAgentToolProvider
             var tools = new List<AIFunction>();
             foreach (AgentToolSurfaceEntry entry in group)
             {
+                if (server.Transport == McpTransport.Container
+                    && (entry.AgentFileAccess is null
+                        ? binding.ExecutionContext == WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles
+                        : entry.AgentFileAccess != binding.ExecutionContext.ToString()))
+                    throw new InvalidOperationException("Connector file permission changed. Start a new run.");
                 tools.Add(CreateBoundProxy(
                     group.Key,
                     binding,
@@ -121,7 +134,8 @@ internal sealed partial class McpAgentToolProvider
                     server.Transport != McpTransport.Container ? entry.Description : binding.ExecutionContext switch
                     {
                         WorkspaceMcpExecutionContext.Isolated => entry.Description + " Agent Files unavailable in isolation, even if listed in chat.",
-                        WorkspaceMcpExecutionContext.IsolatedWithAgentFiles => entry.Description + " Agent Files mounted read-only. Revisions return as separate files.",
+                        WorkspaceMcpExecutionContext.IsolatedWithAgentFiles => entry.Description + " Agent Files mounted read-only.",
+                        WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles => entry.Description + " Working files are writable. Chat attachments are read-only.",
                         _ => entry.Description,
                     },
                     McpToolInvocationCodec.ParseToolJsonSchema(entry.JsonSchema),

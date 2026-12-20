@@ -231,7 +231,7 @@ public sealed class ConnectorContainerSpecBuilderTests
         }
 
         const WorkspaceMcpExecutionContext files = WorkspaceMcpExecutionContext.IsolatedWithAgentFiles;
-        Assert.DoesNotContain("--group-add=0", Run(files, null));
+        Assert.Throws<ArgumentNullException>(() => Run(files, null));
         List<string> authorized = Run(files, context);
         AssertOption(authorized, "--user", "65532:65532");
         AssertOption(authorized, "--cap-drop", "ALL");
@@ -361,6 +361,24 @@ public sealed class ConnectorContainerSpecBuilderTests
 
         AssertOption(arguments, "--network", $"{ConnectorContainerSpecBuilder.WorkloadNetworkName}:ip=10.247.1.1");
         Assert.Contains("/srv/kautuka/alpha:/workspace:ro", arguments);
+        Assert.Contains(arguments, arg => arg.EndsWith(":/workspace/.kautuka:ro", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void EditableConnectorPreservesNetworkIdentityAndProtectsChatAttachments()
+    {
+        var workspace = CreateWorkspaceContext() with { AgentId = "alpha" };
+        var connector = CreateConnector() with { ConnectorId = "user-alpha::notes" };
+        var read = ConnectorContainerSpecBuilder.BuildRun(connector, "reader", WorkspaceMcpExecutionContext.IsolatedWithAgentFiles,
+            workspace, persistent: true, allocatedIp: "10.247.1.1", isBraked: false);
+        var edit = ConnectorContainerSpecBuilder.BuildRun(connector, "writer", WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles,
+            workspace, persistent: true, allocatedIp: "10.247.1.1", isBraked: false);
+        Assert.Contains("io.kautuka.exec-context=isolated-with-agent-files", read);
+        Assert.Contains("io.kautuka.exec-context=isolated-with-agent-files", edit);
+        Assert.Contains(ConnectorFileAccess.Label + "=" + ConnectorFileAccess.GrantId(workspace, connector.ConnectorId), edit);
+        Assert.DoesNotContain(read, a => a.StartsWith(ConnectorFileAccess.Label, StringComparison.Ordinal));
+        foreach (var mount in ConnectorFileAccess.Mounts(workspace))
+            Assert.Contains(new WorkloadMount(mount.HostPath, mount.ContainerPath, mount.ReadOnly).ToString(), edit);
     }
 
     [Fact]

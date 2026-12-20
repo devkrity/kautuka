@@ -1,4 +1,3 @@
-using Kautuka.Gateway.Domain.Connectors;
 using System.Collections.Concurrent;
 
 using Kautuka.Gateway.Domain.Memory;
@@ -124,14 +123,14 @@ internal sealed partial class GatewayState
         IGatewayMemoryStore memoryStore) =>
         new(database, logger, agentDefinitionStore, agentRuntimeSessionRepository, agentRuntimeRunRepository, agentMemoryFactRepository, memoryStore);
 
-    internal static void HydrateFromDatabase(SqliteConnection connection, GatewayState state, IWorkspaceRuntimeTool workspaceTool, IConfiguration configuration, IAgentDefinitionStore agentDefinitionStore, ConnectorAuthCatalog? authCatalog)
+    internal static void HydrateFromDatabase(SqliteConnection connection, GatewayState state, IWorkspaceRuntimeTool workspaceTool, IConfiguration configuration, IAgentDefinitionStore agentDefinitionStore)
     {
         CheckSandboxEnvironment(connection, state);
         LoadProviders(connection, state);
         LoadModels(connection, state);
         LoadMcpServers(connection, state);
         LoadSkills(connection, state);
-        LoadAgents(connection, state, agentDefinitionStore, authCatalog);
+        LoadAgents(connection, state, agentDefinitionStore);
 
         state.SystemSettings = LoadSettings(connection, configuration);
         state.OrganizationSettings = LoadOrganizationSettings(connection);
@@ -163,9 +162,9 @@ internal sealed partial class GatewayState
         IGatewayMemoryStore memoryStore,
         IAgentDefinitionStore agentDefinitionStore,
         IConfiguration configuration,
-        IWorkspaceRuntimeTool workspaceTool, ConnectorAuthCatalog? authCatalog = null)
+        IWorkspaceRuntimeTool workspaceTool)
     {
-        return GatewayStateFactory.FromDatabase(database, logger, memoryStore, agentDefinitionStore, configuration, workspaceTool, authCatalog);
+        return GatewayStateFactory.FromDatabase(database, logger, memoryStore, agentDefinitionStore, configuration, workspaceTool);
     }
 
     internal void EnsureRuntimeStateLoaded()

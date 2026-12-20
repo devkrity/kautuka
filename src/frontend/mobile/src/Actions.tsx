@@ -670,7 +670,7 @@ export function Preference({
                   >
                     <View style={s.fill}>
                       <Text style={s.strong}>{label}</Text>
-                      {field.legacyFileAccess && <Text style={s.small}>Old file setting · No access</Text>}
+                      {field.remoteConnector && <Text style={s.small}>Remote connector · No mounted files</Text>}
                     </View>
                     <Text style={s.small}>
                       {count > 0 ? count + (count === 1 ? ' tool' : ' tools') : 'Files'}
@@ -679,9 +679,9 @@ export function Preference({
                   </Pressable>
                 );
               })}
-              {!!panel && (
+              {bound.some((field) => field.connector === panel && !field.remoteConnector) && (
                 <Text style={s.small}>
-                  Can read lets a connector read Agent Files across this agent’s chats. Office returns revisions as new files.
+                  Access applies across this agent’s chats. Can edit allows changing or deleting working files. Chat attachments stay read-only.
                 </Text>
               )}
               {panel && fields.filter((f) => f.connector === panel).length > 6 ? (
@@ -719,7 +719,7 @@ export function Preference({
           .filter(
             (field) =>
               !agent ||
-              (!field.agentTool &&
+              (!field.agentTool && !field.remoteConnector &&
                 field.section !== 'Skills' &&
                 (field.section !== 'Runtime' ||
                   ['sandbox', 'history', 'summaries', 'memory'].includes(field.id) ||

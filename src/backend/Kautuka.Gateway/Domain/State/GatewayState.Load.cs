@@ -79,7 +79,7 @@ internal sealed partial class GatewayState
     [LoggerMessage(Level = LogLevel.Warning, Message = "Connector {ConnectorId} declares unsupported setting {SettingName}: {Reason}")]
     private static partial void LogUnsupportedConnectorSetting(ILogger logger, string connectorId, string settingName, string reason);
 
-    private static void LoadAgents(SqliteConnection connection, GatewayState state, IAgentDefinitionStore agentDefinitionStore, ConnectorAuthCatalog? authCatalog)
+    private static void LoadAgents(SqliteConnection connection, GatewayState state, IAgentDefinitionStore agentDefinitionStore)
     {
         foreach (DbAgent row in connection.Query<DbAgent>(
             """
@@ -120,23 +120,17 @@ internal sealed partial class GatewayState
             }
 
             List<string> persistedNotices = DeserializeStringList(ReadSetting(connection, GetAgentOwnerNoticesSettingKey(row.Id))) ?? [];
-            var migrated = new List<(string ConnectorId, bool KeepsAgentFiles, string Notice)>();
+            var migrated = new List<(string ConnectorId, string Notice)>();
             var bindings = definition.McpBindings.Select(binding =>
             {
-                if (McpAgentToolProvider.NormalizeBindingContext(binding.Context) != Kautuka.Manager.Protos.WorkspaceMcpExecutionContext.AgentSandbox
-                    || !state.McpServers.TryGetValue(binding.ConnectorId, out var server)
-                    || !GatewayCatalogStore.ToDefinition(server).RequiresIsolation(authCatalog))
+                if (McpAgentToolProvider.NormalizeBindingContext(binding.Context) != Kautuka.Manager.Protos.WorkspaceMcpExecutionContext.AgentSandbox)
                     return binding;
 
-                bool keepsAgentFiles = definition.Sandbox.Enabled
-                    && !string.Equals(server.Transport, "http", StringComparison.OrdinalIgnoreCase);
-                string targetContext = keepsAgentFiles ? "OwnContextWithAgentFiles" : "OwnContext";
-                string displayName = string.IsNullOrWhiteSpace(server.Name) ? server.Id : server.Name;
-                string ownerNotice = keepsAgentFiles
-                    ? $"Connector {displayName} now runs separately for safety. It can still read the agent's files but can't change them."
-                    : $"Connector {displayName} now runs separately for safety.";
-                migrated.Add((binding.ConnectorId, keepsAgentFiles, ownerNotice));
-                return new AgentMcpBindingDefinition { ConnectorId = binding.ConnectorId, Context = targetContext };
+                state.McpServers.TryGetValue(binding.ConnectorId, out var server);
+                string displayName = string.IsNullOrWhiteSpace(server?.Name) ? binding.ConnectorId : server.Name;
+                string ownerNotice = $"Connector {displayName} now runs separately for safety. Review Agent Files to allow access.";
+                migrated.Add((binding.ConnectorId, ownerNotice));
+                return new AgentMcpBindingDefinition { ConnectorId = binding.ConnectorId, Context = "OwnContext" };
             }).ToArray();
             definition = ApplyRegistryMetadata(definition, row.Scope, row.Enabled != 0, bindings);
             if (migrated.Count > 0)
@@ -148,11 +142,10 @@ internal sealed partial class GatewayState
                     state.McpServers.ToDictionary(static pair => pair.Key, static pair => pair.Value.Name, StringComparer.Ordinal),
                     state.Skills.ToDictionary(static pair => pair.Key, static pair => pair.Value.Name, StringComparer.Ordinal));
                 revision = agentDefinitionStore.SaveDefinition(row.StorageLocatorKey, definition, snapshotMetadata);
-                foreach ((string connectorId, bool keepsAgentFiles, string ownerNotice) in migrated)
+                foreach ((string connectorId, string ownerNotice) in migrated)
                 {
                     LogIsolatedBindings(state.Logger, row.Id, revision, connectorId);
-                    string targetDescription = keepsAgentFiles ? "isolated execution with agent files" : "isolated execution";
-                    state.StartupDriftNotes.Add($"Agent '{row.Id}' connector '{connectorId}' binding moved from agent sandbox to {targetDescription} at revision {revision}.");
+                    state.StartupDriftNotes.Add($"Agent '{row.Id}' connector '{connectorId}' binding moved from agent sandbox to isolated execution at revision {revision}.");
                     if (!persistedNotices.Contains(ownerNotice, StringComparer.Ordinal))
                     {
                         persistedNotices.Add(ownerNotice);

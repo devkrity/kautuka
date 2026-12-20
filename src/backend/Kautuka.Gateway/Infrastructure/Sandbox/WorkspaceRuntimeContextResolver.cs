@@ -15,7 +15,7 @@ internal sealed class WorkspaceRuntimeContextResolver(
     IPlatformConfigurationProvider configurationProvider,
     IConfiguration configuration,
     KautukaDatabase database,
-    ConnectorUserEnablement? connectorEnablement = null, ConnectorAuthCatalog? authCatalog = null)
+    ConnectorUserEnablement? connectorEnablement = null)
 {
     private static readonly EffectiveSkillManifestResolver skillResolver = new();
     private const string managerProxyModeKey = "ManagerProxy:Mode";
@@ -118,7 +118,7 @@ internal sealed class WorkspaceRuntimeContextResolver(
                     server.McpProtocolVersion,
                     server.Scope)))];
         WorkspaceSandboxConnectorBindingsPayload[] sandboxConnectorBindings = [.. platformConfiguration.Agents
-            .Select(agent => ResolveSandboxConnectorBindings(platformConfiguration, agent, workspaceByAgentId[agent.Id], activeUserIds))];
+            .Select(agent => ResolveSandboxConnectorBindings(platformConfiguration, agent, workspaceByAgentId[agent.Id], activeUserIds, workspaces))];
 
         return new WorkspaceDesiredStatePayload(runtimeSettings, workspaces, containerConnectors, sandboxConnectorBindings);
     }
@@ -148,77 +148,28 @@ internal sealed class WorkspaceRuntimeContextResolver(
         PlatformConfiguration configuration,
         AgentDefinition agent,
         WorkspaceRuntimeContext workspace,
-        IReadOnlyList<string> activeUserIds)
+        IReadOnlyList<string> activeUserIds, IReadOnlyList<WorkspaceRuntimeContext> workspaces)
     {
         Dictionary<string, McpServerDefinition> connectorsById = configuration.McpServers
             .ToDictionary(static server => server.Id, StringComparer.Ordinal);
 
-        string[] connectorIds = [.. ResolveSandboxConnectorIds(agent)
-            .SelectMany(connectorId =>
-            {
-                if (!connectorsById.TryGetValue(connectorId, out McpServerDefinition? server))
-                {
-                    return [];
-                }
-
-                if (!GatewayOwnershipAccess.CallerCanUse(agent.OwnerUserId, server.Scope, server.OwnerUserId))
-                {
-                    return [];
-                }
-
-                if (string.IsNullOrWhiteSpace(server.BundlePath) || server.RequiresIsolation(authCatalog))
-                {
-                    return [];
-                }
-
-                return ResolveConnectorScopeUserIds(server, activeUserIds)
-                    .Where(userId => IsConnectorEnabled(server, userId))
-                    .Select(userId => WorkspaceMcpConnectorIdentity.BuildScopedConnectorId(userId, server.Id));
-            })
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(static connectorId => connectorId, StringComparer.Ordinal)];
-
         return new WorkspaceSandboxConnectorBindingsPayload(
             workspace.ScopeType,
             workspace.ScopeId,
-            connectorIds);
-    }
-
-    private static IEnumerable<string> ResolveSandboxConnectorIds(AgentDefinition agent)
-    {
-        if (!(agent.Sandbox?.Enabled ?? true))
-        {
-            return [];
-        }
-
-        IReadOnlyList<AgentMcpBindingDefinition> bindings = agent.McpBindings ?? [];
-
-        if (bindings.Count > 0)
-        {
-            return bindings
-                .Where(static binding => !string.IsNullOrWhiteSpace(binding.ConnectorId)
-                    && NormalizeBindingContext(binding.Context) == WorkspaceMcpExecutionContext.AgentSandbox)
-                .Select(static binding => binding.ConnectorId)
-                .Distinct(StringComparer.Ordinal);
-        }
-
-        return [];
-    }
-
-    private static WorkspaceMcpExecutionContext NormalizeBindingContext(string? context)
-    {
-        if (string.Equals(context, "AgentContext", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(context, "agent", StringComparison.OrdinalIgnoreCase))
-        {
-            return WorkspaceMcpExecutionContext.AgentSandbox;
-        }
-
-        if (string.Equals(context, "OwnContextWithAgentFiles", StringComparison.OrdinalIgnoreCase))
-        {
-            return WorkspaceMcpExecutionContext.IsolatedWithAgentFiles;
-        }
-
-        return WorkspaceMcpExecutionContext.Isolated;
+            [],
+            [.. workspaces.Where(w => w.ScopeType == "agent" && w.ScopeId == workspace.ScopeId && !string.IsNullOrEmpty(w.UserId))
+                .SelectMany(w => (agent.McpBindings ?? [])
+                    .GroupBy(binding => binding.ConnectorId, StringComparer.Ordinal)
+                    .Select(group => group.First())
+                    .Where(binding => agent.Enabled
+                        && McpAgentToolProvider.NormalizeBindingContext(binding.Context) == WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles
+                        && connectorsById.TryGetValue(binding.ConnectorId, out var server)
+                        && server.Transport == McpTransport.Container
+                        && GatewayOwnershipAccess.CallerCanUse(w.UserId, server.Scope, server.OwnerUserId)
+                        && IsConnectorEnabled(server, w.UserId)
+                        && ResolveConnectorScopeUserIds(server, activeUserIds).Contains(w.UserId, StringComparer.Ordinal))
+                    .Select(binding => WorkspaceMcpConnectorIdentity.BuildScopedConnectorId(w.UserId, binding.ConnectorId)))
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]);
     }
 
     private static string[] LoadActiveUserIds(KautukaDatabase database)
@@ -594,4 +545,5 @@ internal sealed record WorkspaceDesiredStatePayload(
 internal sealed record WorkspaceSandboxConnectorBindingsPayload(
     string ScopeType,
     string ScopeId,
-    IReadOnlyList<string> ConnectorIds);
+    IReadOnlyList<string> ConnectorIds,
+    IReadOnlyList<string>? EditableConnectorIds = null);

@@ -399,8 +399,7 @@ internal static class GatewayOperationsModule
             provider.GetRequiredService<IGatewayMemoryStore>(),
             provider.GetRequiredService<IAgentDefinitionStore>(),
             provider.GetRequiredService<IConfiguration>(),
-            provider.GetRequiredService<IWorkspaceRuntimeTool>(),
-            provider.GetRequiredService<ConnectorAuthCatalog>()));
+            provider.GetRequiredService<IWorkspaceRuntimeTool>()));
     }
 
     public static void MapEndpoints(WebApplication app)

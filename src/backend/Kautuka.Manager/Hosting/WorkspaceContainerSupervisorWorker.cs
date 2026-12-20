@@ -194,6 +194,8 @@ internal sealed partial class WorkspaceContainerSupervisorWorker(
             return;
         }
 
+        await connectorExecutionService.RevokeRemovedFileGrantsAsync(cancellationToken).ConfigureAwait(false);
+
         // Ensure Podman sandbox network exists before any container operations
         await runtimeAdapter.EnsureNetworkAsync("kautuka-sandbox", cancellationToken).ConfigureAwait(false);
 
@@ -301,11 +303,6 @@ internal sealed partial class WorkspaceContainerSupervisorWorker(
         }
 
         int sandboxMaxParallelism = startupOptions.GetEffectiveSandboxMaxConcurrency();
-        Dictionary<string, IReadOnlyList<string>> sandboxConnectorIdsByWorkspace = snapshot.DesiredSandboxConnectorBindings
-            .ToDictionary(
-                static binding => BuildWorkspaceKey(binding.ScopeType, binding.ScopeId),
-                static binding => (IReadOnlyList<string>)binding.ConnectorIds,
-                StringComparer.OrdinalIgnoreCase);
         Stopwatch sandboxStartupStopwatch = Stopwatch.StartNew();
         var sandboxFailures = new ConcurrentQueue<string>();
         await Parallel.ForEachAsync(
@@ -322,16 +319,14 @@ internal sealed partial class WorkspaceContainerSupervisorWorker(
                     string sandboxImage = runtimeAdapter.ResolveSandboxImage(desiredWorkspace.Image);
                     LogEnsuringAgentSandbox(logger, desiredWorkspace.ScopeId, sandboxImage, desiredWorkspace.HostWorkspacePath);
 
-                    sandboxConnectorIdsByWorkspace.TryGetValue(BuildWorkspaceKey(desiredWorkspace.ScopeType, desiredWorkspace.ScopeId), out IReadOnlyList<string>? connectorIds);
-                    connectorIds ??= [];
                     ContainerContext resolvedWorkspace = desiredWorkspace with { Image = sandboxImage };
                     ContainerContext versionedWorkspace = resolvedWorkspace with
                     {
                         DesiredStateVersion = snapshot.AcceptedVersion,
-                        SpecFingerprint = WorkspaceContainerSpecFingerprint.Compute(resolvedWorkspace, connectorIds),
+                        SpecFingerprint = WorkspaceContainerSpecFingerprint.Compute(resolvedWorkspace, []),
                     };
                     var session = await connectorExecutionService
-                        .EnsureAgentSandboxProvisionedAsync(versionedWorkspace, connectorIds, ct)
+                        .EnsureAgentSandboxProvisionedAsync(versionedWorkspace, ct)
                         .ConfigureAwait(false);
                     trackedContainers.TryAdd(session.ContainerName, 0);
                     LogAgentSandboxEnsured(logger, desiredWorkspace.ScopeId, session.ContainerName, session.Running);
@@ -465,7 +460,4 @@ internal sealed partial class WorkspaceContainerSupervisorWorker(
             }
         }
     }
-
-    private static string BuildWorkspaceKey(string scopeType, string scopeId)
-        => string.Join('|', scopeType, scopeId);
 }

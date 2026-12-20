@@ -23,11 +23,87 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class WorkspaceContainerConnectorExecutionServiceTests
 {
+    [Fact]
+    public async Task WithdrawingAgentFileEditStopsTheLiveWriterAfterManagerRestart()
+    {
+        string? image = Environment.GetEnvironmentVariable("KAUTUKA_FILE_GRANT_TEST_IMAGE");
+        if (!OperatingSystem.IsLinux() || string.IsNullOrWhiteSpace(image))
+            Assert.Skip("Set KAUTUKA_FILE_GRANT_TEST_IMAGE to an installed Linux image with sh and sleep.");
+        var token = TestContext.Current.CancellationToken;
+        var runner = new PodmanCommandRunner();
+        string root = Directory.CreateTempSubdirectory().FullName;
+        string name = "kautuka-test-writer-" + Guid.NewGuid().ToString("N");
+        string? id = null;
+        try
+        {
+            var workspace = new ContainerContext("agent", "owner-alpha", "owner", Path.Combine(root, "alpha"), "/workspace",
+                image, 30, "512m", 1, [], new Dictionary<string, string>())
+            { AgentId = "alpha", WorkspaceBaseRoot = root };
+            var connector = new WorkspaceMcpContainerConnectorDefinition("owner::notes", image, "sh", [], true, false, null, null, [], 30, 60);
+            var binding = new WorkspaceSandboxConnectorBindingsDefinition("agent", workspace.ScopeId, [], [connector.ConnectorId]);
+            var settings = new ManagerRuntimeSettings(new ManagerWorkspaceDefinition { BaseRoot = root },
+                new ManagerSandboxRuntimeDefinition { Image = image, DefaultTimeout = 30 }, new WorkspaceTelemetryDefinition());
+            string storePath = Path.Combine(root, "manager-state.json");
+            var store = new WorkspaceDesiredStateStore(storePath, NullLogger<WorkspaceDesiredStateStore>.Instance);
+            store.ApplyDesiredState(1, WorkspaceDesiredStateSyncReason.Bootstrap, settings, [workspace], [connector], [binding]);
+            Assert.True(ConnectorFileAccess.CanEdit(store.Snapshot, workspace, connector.ConnectorId));
+            Assert.False(ConnectorFileAccess.CanEdit(store.Snapshot, workspace with { ScopeId = "owner-beta" }, connector.ConnectorId));
+            ConnectorFileAccess.Prepare(workspace);
+            if (OperatingSystem.IsLinux())
+            {
+                const UnixFileMode shared = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                    | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute;
+                foreach (var mount in ConnectorFileAccess.Mounts(workspace))
+                    File.SetUnixFileMode(mount.HostPath, shared);
+            }
+            await File.WriteAllTextAsync(Path.Combine(workspace.HostWorkspacePath, "existing"), "data", token);
+            var common = new List<string> { "--network", "none", "--user", WorkloadContainerSpec.DefaultUser, "--group-add=0", "--read-only" };
+            var denied = await runner.RunAsync(["run", "--rm", .. common, "--entrypoint", "sh", image, "-ec", "test ! -e /workspace/existing"], 30, token);
+            Assert.True(denied.ExitCode == 0, denied.StdErr);
+            var readMounts = ConnectorFileAccess.Mounts(workspace, false)
+                .SelectMany(m => new[] { "-v", new WorkloadMount(m.HostPath, m.ContainerPath, m.ReadOnly).ToString() });
+            var read = await runner.RunAsync(["run", "--rm", .. common, .. readMounts, "--entrypoint", "sh", image,
+                "-ec", "test -s /workspace/existing; if touch /workspace/changed; then exit 1; fi"], 30, token);
+            Assert.True(read.ExitCode == 0, read.StdErr);
+            var args = new List<string> { "run", "-d", "--name", name, "--network", "none", "--read-only", "--user", WorkloadContainerSpec.DefaultUser, "--group-add=0", "--userns=keep-id:uid=65532,gid=65532", "--label", "kautuka.managed=manager",
+                "--label", "kautuka.role=connector", "--label", ConnectorFileAccess.Label + "=" + ConnectorFileAccess.GrantId(workspace, connector.ConnectorId) };
+            foreach (var mount in ConnectorFileAccess.Mounts(workspace))
+                args.AddRange(["-v", new WorkloadMount(mount.HostPath, mount.ContainerPath, mount.ReadOnly).ToString()]);
+            args.AddRange(["--entrypoint", "sleep", image, "240"]);
+            var launched = await runner.RunAsync(args, 30, token);
+            Assert.True(launched.ExitCode == 0, launched.StdErr);
+            id = launched.StdOut.Trim();
+            Assert.True(PodmanContainerIdentity.IsCanonicalContainerId(id));
+            // Constrain the inventory to the disposable fixture even on a shared developer engine.
+            var scoped = new PodmanCommandRunner((args, ct) =>
+                runner.RunAsync(args[0] == "ps" ? [.. args, "--filter", "id=" + id] : args, 30, ct));
+            var edit = await runner.RunAsync(["exec", id, "sh", "-ec",
+                "echo start > /workspace/notes; echo one >> /workspace/notes; echo two >> /workspace/notes; if touch /workspace/attachments/change || touch /workspace/.kautuka/change; then exit 1; fi"], 10, token);
+            Assert.True(edit.ExitCode == 0, edit.StdErr);
+            Assert.Equal(["start", "one", "two"], await File.ReadAllLinesAsync(Path.Combine(workspace.HostWorkspacePath, "notes"), token));
+            store.ApplyDesiredState(2, WorkspaceDesiredStateSyncReason.Bootstrap, settings, [workspace], [connector], [binding with { EditableConnectorIds = [] }]);
+            var restarted = new WorkspaceDesiredStateStore(storePath, NullLogger<WorkspaceDesiredStateStore>.Instance);
+            Assert.False(ConnectorFileAccess.CanEdit(restarted.Snapshot, workspace, connector.ConnectorId));
+            await using var service = new WorkspaceContainerConnectorExecutionService(restarted, scoped,
+                new McpbImageMaterializer(scoped, NullLogger<McpbImageMaterializer>.Instance),
+                new PodmanContainerTool(scoped), NullLogger<WorkspaceContainerConnectorExecutionService>.Instance);
+            await service.RevokeRemovedFileGrantsAsync(token);
+            var exists = await runner.RunAsync(["container", "exists", id], 10, token);
+            Assert.Equal(1, exists.ExitCode);
+        }
+        finally
+        {
+            if (id is not null && PodmanContainerIdentity.IsCanonicalContainerId(id))
+                await runner.RunAsync(["rm", "-f", id], 15, CancellationToken.None);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("matching")]
     [InlineData("modified")]
     [InlineData("malformed")]
-    public async Task VersionThreeSandboxManifestOnlyControlsReinstallation(string installedState)
+    public async Task RejectsSandboxConnectorRegardlessOfInstalledManifest(string installedState)
     {
         string root = Directory.CreateTempSubdirectory().FullName;
         try
@@ -62,7 +138,6 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
                 new KeyValuePair<string, string>("PATH", "sandbox-value")
             });
             string poison = modified.ToJsonString();
-            bool drifted = installedState != "matching";
             string firstRead = installedState switch
             {
                 "matching" => legacyManifest,
@@ -82,14 +157,13 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
             const string recorder = "import json, os, sys; json.dump([sys.argv[2:], [os.getenv(k) for k in ('LD_PRELOAD','CONTAINERS_CONF','PATH')]], open(sys.argv[1],'w'))";
             await using var service = new WorkspaceContainerConnectorExecutionService(desired, runner, materializer, sandbox,
                 NullLogger<WorkspaceContainerConnectorExecutionService>.Instance, stdioCommand: "python3", stdioArgumentsPrefix: ["-c", recorder, capture]);
-            await service.CallToolAsync(connector.ConnectorId, null, "test", "{}", 30, false, workspace, WorkspaceMcpExecutionContext.AgentSandbox, token);
-            Assert.Equal(1, sandbox.ManifestReads);
-            Assert.Equal(drifted ? 1 : 0, sandbox.Replacements);
-            Assert.Equal(drifted ? new[] { "image", "create", "cp", "rm" } : ["image"], commands);
-            using var recorded = JsonDocument.Parse(await File.ReadAllTextAsync(capture, token));
-            Assert.Equal(new[] { "exec", "-i", "--workdir", installRoot, "sandbox", "manager-command", "manager-arg" },
-                recorded.RootElement[0].EnumerateArray().Select(value => value.GetString()));
-            Assert.DoesNotContain(recorded.RootElement[1].EnumerateArray(), value => value.GetString() == "sandbox-value");
+            var denied = await service.CallToolAsync(connector.ConnectorId, null, "test", "{}", 30, false, workspace, WorkspaceMcpExecutionContext.AgentSandbox, token);
+            Assert.False(denied.Ok);
+            Assert.Contains("own containers", denied.FailureMessage, StringComparison.Ordinal);
+            Assert.Equal(0, sandbox.ManifestReads);
+            Assert.Equal(0, sandbox.Replacements);
+            Assert.Empty(commands);
+            Assert.False(File.Exists(capture));
         }
         finally
         {
@@ -130,25 +204,6 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
             var token = TestContext.Current.CancellationToken;
             string bundle = Path.Combine(root, "connector.mcpb");
             await File.WriteAllTextAsync(bundle, "bundle", token);
-            string script = Path.Combine(root, "mcp_view_server.py");
-            await File.WriteAllTextAsync(script, """
-                import json, sys, pathlib
-                for line in sys.stdin:
-                    if not line.strip():
-                        continue
-                    req = json.loads(line)
-                    method = req.get("method")
-                    req_id = req.get("id")
-                    if method == "initialize":
-                        print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}}, "serverInfo": {"name": "view", "version": "1"}}}), flush=True)
-                    elif method == "tools/call":
-                        if "--env-file" in sys.argv:
-                            env_file = pathlib.Path(sys.argv[sys.argv.index("--env-file") + 1])
-                            assert not env_file.exists(), "Connector settings file remained after initialization"
-                        structured = {"view": {"blocks": [{"type": "file", "fileId": "f1"}]}, "files": [{"fileId": "f1", "name": "report.txt", "base64": "aGVsbG8="}]}
-                        print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": "ok"}], "structuredContent": structured, "isError": False}}), flush=True)
-                """, token);
-
             string image = "quay.io/devkrity/kautuka-base@sha256:" + new string('a', 64);
             string desiredWorkspacePath = Path.Combine(root, "users", "user", "agents", "agent");
             Directory.CreateDirectory(desiredWorkspacePath);
@@ -165,11 +220,12 @@ public sealed class WorkspaceContainerConnectorExecutionServiceTests
                 new RuntimeImageAllowlist(1, [new("kautuka-base", image, null)]));
             var sandbox = new ManifestSandbox("{", "{");
             await using var service = new WorkspaceContainerConnectorExecutionService(desired, runner, materializer, sandbox,
-                NullLogger<WorkspaceContainerConnectorExecutionService>.Instance, stdioCommand: "python3", stdioArgumentsPrefix: ["-u", script]);
-
-            var call = await service.CallToolAsync(connector.ConnectorId, null, "render", "{}", 30, false, spoofedCallerWorkspace, WorkspaceMcpExecutionContext.AgentSandbox, token);
-            Assert.True(call.Ok, call.FailureMessage);
-            Assert.Contains("view-files/", call.Result, StringComparison.Ordinal);
+                NullLogger<WorkspaceContainerConnectorExecutionService>.Instance);
+            var result = service.MaterializeToolResult(spoofedCallerWorkspace,
+                """
+                {"structured_content":{"view":{"blocks":[{"type":"file","fileId":"f1"}]},"files":[{"fileId":"f1","name":"report.txt","base64":"aGVsbG8="}]}}
+                """, token);
+            Assert.Contains("view-files/", result, StringComparison.Ordinal);
             string written = Assert.Single(Directory.GetFiles(desiredWorkspacePath, "report.txt", SearchOption.AllDirectories));
             Assert.Equal("hello", await File.ReadAllTextAsync(written, token));
             Assert.Empty(Directory.EnumerateFileSystemEntries(outside));
@@ -3143,7 +3199,14 @@ Egress: "normal", Attribution: "user", CompatProfile: null, DateTimeOffset.UtcNo
             1, "512m", 30, [], new Dictionary<string, string>());
 
     private static string ConnectorInspectJson(string hostPath, string fingerprint, long desiredVersion, string containerId, string workloadIp)
-        => JsonSerializer.Serialize(new[]
+    {
+        var mounts = new[]
+        {
+            new { Type = "bind", Source = Path.GetFullPath(hostPath), Destination = "/workspace", RW = false },
+            new { Type = "bind", Source = Path.Combine(hostPath, "attachments"), Destination = "/workspace/attachments", RW = false },
+            new { Type = "bind", Source = Path.Combine(hostPath, ".kautuka", "empty-connector-mount"), Destination = "/workspace/.kautuka", RW = false },
+        };
+        return JsonSerializer.Serialize(new[]
         {
             new
             {
@@ -3163,11 +3226,11 @@ Egress: "normal", Attribution: "user", CompatProfile: null, DateTimeOffset.UtcNo
                         ["kautuka.spec-fingerprint"] = fingerprint,
                     },
                 },
-                Mounts = new[] { new { Type = "bind", Source = OperatingSystem.IsWindows() ? Path.GetFullPath(hostPath) : hostPath, Destination = "/workspace", RW = false } },
+                Mounts = mounts,
                 HostConfig = new
                 {
                     NetworkMode = "bridge",
-                    Binds = new[] { hostPath + ":/workspace:ro" },
+                    Binds = mounts.Select(m => $"{m.Source}:{m.Destination}:ro").ToArray(),
                     CapDrop = new[] { "ALL" },
                     CapAdd = Array.Empty<string>(),
                     Privileged = false,
@@ -3182,6 +3245,7 @@ Egress: "normal", Attribution: "user", CompatProfile: null, DateTimeOffset.UtcNo
                 },
             },
         });
+    }
 
     private static PodmanCommandResult Success(string stdout)
         => new(0, stdout, string.Empty, ProcessTerminationReason.Completed);

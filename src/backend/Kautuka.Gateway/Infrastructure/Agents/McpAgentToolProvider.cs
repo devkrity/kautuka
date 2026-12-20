@@ -62,6 +62,9 @@ internal sealed partial class McpAgentToolProvider(
             return WorkspaceMcpExecutionContext.AgentSandbox;
         }
 
+        if (string.Equals(context, "OwnContextWithEditableAgentFiles", StringComparison.OrdinalIgnoreCase))
+            return WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles;
+
         if (string.Equals(context, "OwnContextWithAgentFiles", StringComparison.OrdinalIgnoreCase))
         {
             return WorkspaceMcpExecutionContext.IsolatedWithAgentFiles;

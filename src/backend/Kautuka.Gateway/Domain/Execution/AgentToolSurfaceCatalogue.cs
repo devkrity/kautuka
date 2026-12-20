@@ -31,6 +31,9 @@ internal sealed class AgentToolSurfaceEntry
 
     public string JsonSchema { get; set; } = "{}";
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public string? AgentFileAccess { get; set; }
+
     public string? ArtifactDigest { get; set; }
 
     public string? ImageDigest { get; set; }

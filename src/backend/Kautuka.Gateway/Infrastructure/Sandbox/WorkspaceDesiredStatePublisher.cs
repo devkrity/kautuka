@@ -241,6 +241,9 @@ internal sealed class WorkspaceDesiredStatePublisher(
             Append(builder, binding.ScopeType);
             Append(builder, binding.ScopeId);
 
+            foreach (string editor in (binding.EditableConnectorIds ?? []).Order(StringComparer.Ordinal))
+                Append(builder, "edit:" + editor);
+
             foreach (string connectorId in binding.ConnectorIds.OrderBy(static connectorId => connectorId, StringComparer.Ordinal))
             {
                 Append(builder, connectorId);

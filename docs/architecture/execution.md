@@ -120,6 +120,18 @@ A failed tool does not imply that the provider has stopped working. Continue str
 
 MEAI can return a missing-function diagnostic as a string. Classify it as a failed call only when the exact diagnostic names the attempted function and that function is absent from the current request. Do not infer failure from arbitrary text or change what the provider receives.
 
+### Connector file permissions
+
+Manager runs each container connector separately. Only skills select between their own execution environment and the agent sandbox. Remote HTTP connectors have no local mounts.
+
+| Agent Files | Working files | Chat attachments |
+| --- | --- | --- |
+| No access | No mount | No mount |
+| Can read | Read-only | Read-only |
+| Can edit | Read and write | Read-only |
+
+Manager masks the internal `.kautuka` directory. An edit grant requires an enabled connector scoped to the caller and the exact agent workspace in desired state. Manager verifies the mounts and rechecks running writers on revocation and restart. Gateway pins file permissions to the run and rejects changes during approval. An old sandbox selection migrates to no access with an owner notice.
+
 ### Connector launch and reconciliation
 
 A persistent connector can appear in Podman before its initial probe has completed and before an import has entered desired state. Manager reserves its container name before launch. Orphan cleanup respects that reservation while startup and verification run. A verified container becomes tracked under its runtime key before the reservation is released. Failure releases the temporary reservation without granting network access or discarding quarantine.

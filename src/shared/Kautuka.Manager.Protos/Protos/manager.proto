@@ -100,6 +100,7 @@ message WorkspaceSandboxConnectorBindingsMessage {
   string scope_type = 1;
   string scope_id = 2;
   repeated string connector_ids = 3;
+  repeated string editable_connector_ids = 4;
 }
 
 enum WorkspaceDesiredStateSyncReason {
@@ -391,6 +392,7 @@ enum WorkspaceMcpExecutionContext {
   ISOLATED = 1;
   ISOLATED_WITH_AGENT_FILES = 2;
   AGENT_SANDBOX = 3;
+  ISOLATED_WITH_EDITABLE_AGENT_FILES = 4;
 }
 
 message WorkspaceMcpContainerListToolsResponse {

@@ -682,7 +682,8 @@ public sealed partial class WorkspaceGrpcService(
                 new WorkspaceSandboxConnectorBindingsDefinition(
                     binding.ScopeType,
                     binding.ScopeId,
-                    [.. binding.ConnectorIds.Where(static connectorId => !string.IsNullOrWhiteSpace(connectorId)).Distinct(StringComparer.Ordinal)]))];
+                    [.. binding.ConnectorIds.Where(static connectorId => !string.IsNullOrWhiteSpace(connectorId)).Distinct(StringComparer.Ordinal)],
+                    [.. binding.EditableConnectorIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]))];
 
             if (this.logger.IsEnabled(LogLevel.Information))
             {
@@ -694,6 +695,7 @@ public sealed partial class WorkspaceGrpcService(
                     desiredConnectors.Count);
             }
 
+            bool hadFileWriters = this.desiredStateStore.Snapshot.DesiredSandboxConnectorBindings.Any(b => b.EditableConnectorIds is { Count: > 0 });
             WorkspaceDesiredStateApplyResult applyResult = this.desiredStateStore.ApplyDesiredState(
                 request.DesiredStateVersion,
                 request.SyncReason,
@@ -706,6 +708,11 @@ public sealed partial class WorkspaceGrpcService(
             // Gateway must be able to republish the durable desired state while the
             // appliance is fenced after recovery. Persist that source of truth, but
             // never reconcile containers or connector side effects in maintenance.
+            if (!KautukaMaintenanceMode.IsActive && !applyResult.IsStale
+                && ((hadFileWriters && applyResult.RequiresReconciliation) || this.connectorExecutionService.FileGrantAuditPending))
+            {
+                await this.connectorExecutionService.RevokeRemovedFileGrantsAsync(context.CancellationToken).ConfigureAwait(false);
+            }
             if (KautukaMaintenanceMode.ShouldRunDesiredStateSideEffects(applyResult.RequiresReconciliation, KautukaMaintenanceMode.IsActive))
             {
                 await this.connectorExecutionService
