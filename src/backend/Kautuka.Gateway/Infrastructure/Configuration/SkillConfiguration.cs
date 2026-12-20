@@ -50,14 +50,21 @@ internal sealed class AgentSkillAttachmentDefinition
     {
         get => context;
         // Older saved attachments can omit context. Use the same isolated default as Settings.
-        init => context = value ?? SkillExecutionContext.Isolated;
+        init => context = value switch
+        {
+            null => SkillExecutionContext.Isolated,
+            // The original skill file grant migrates to edit. Connector grants are independent.
+            "OwnContextWithAgentFiles" => SkillExecutionContext.WithEditableAgentFiles,
+            _ => value,
+        };
     }
 }
 
 internal static class SkillExecutionContext
 {
     internal const string Isolated = "OwnContext";
-    internal const string WithAgentFiles = "OwnContextWithAgentFiles";
+    internal const string WithAgentFiles = "OwnContextWithReadOnlyAgentFiles";
+    internal const string WithEditableAgentFiles = "OwnContextWithEditableAgentFiles";
     internal const string AgentSandbox = "AgentContext";
 }
 

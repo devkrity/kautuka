@@ -248,6 +248,14 @@ public sealed class WorkloadPostStartVerifier
             string? workloadName = container.TryGetProperty("Name", out JsonElement nameElement)
                 ? nameElement.GetString()?.TrimStart('/') : null;
             IReadOnlyList<string> allowedMountRoots = ResolveAllowedWorkspaceRoots(workloadIdentity, workloadName);
+            if (workloadName?.StartsWith("kautuka-skill-edit-agent-files-", StringComparison.Ordinal) == true)
+            {
+                var skill = desiredStateStore?.Snapshot.DesiredWorkspaces.SingleOrDefault(w => w.CanEditAgentFiles()
+                    && w.AgentId == workloadIdentity?.AgentId && w.UserId == workloadIdentity?.UserId
+                    && PodmanContainerTool.BuildContainerName(w) == workloadName);
+                if (skill is null || !ConnectorFileAccess.Matches(mountsElem, ConnectorFileAccess.Mounts(skill)))
+                    throw new InvalidOperationException("Mount check failed: skill edit access does not match the agent workspace.");
+            }
             if (workloadIdentity is { Kind: "connector", ExecContext: "isolated-with-agent-files" })
             {
                 bool writable = mountsElem.EnumerateArray().Any(m => m.GetProperty("Type").GetString() == "bind"

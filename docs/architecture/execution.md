@@ -126,7 +126,7 @@ MEAI can return a missing-function diagnostic as a string. Classify it as a fail
 
 ### Connector file permissions
 
-Manager runs each container connector separately. Only skills select between their own execution environment and the agent sandbox. Remote HTTP connectors have no local mounts.
+Manager runs each container connector separately. Skills choose between isolation and the agent sandbox. Only isolated skills have an independent file grant. Existing explicit isolated skill file grants migrate to edit. Connector read grants stay read-only. Remote HTTP connectors have no local mounts.
 
 | Agent Files | Working files | Chat attachments |
 | --- | --- | --- |

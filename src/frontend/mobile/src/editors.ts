@@ -5,6 +5,7 @@ import {
   skillFields,
   skillModes,
   skillContexts,
+  skillFileAccess,
   modeOf,
   type Skill,
 } from './agentOptions';
@@ -173,17 +174,21 @@ async function applySkills(
   const configured = new Map(
     (current.skillAttachments ?? []).map((a) => [a.skillId, { ...a, mode: modeOf(a.mode) }]),
   );
-  const touched = Object.keys(fields).filter((k) => k.startsWith('skill:') || k.startsWith('context:'));
+  const touched = Object.keys(fields).filter((k) => k.startsWith('skill:') || k.startsWith('context:') || k.startsWith('skillFiles:'));
   const ids = new Set(touched.map((k) => k.slice(k.indexOf(':') + 1)));
   if (ids.size) {
     const latest = (await getSkills()).skills;
     for (const id of ids) {
       const existing = configured.get(id);
       const mode = fields['skill:' + id] ?? existing?.mode ?? 'disabled';
-      const context = fields['context:' + id] ?? existing?.context ?? 'OwnContext';
+      const previous = existing?.context ?? 'OwnContext';
+      const placement = fields['context:' + id] ?? (previous === 'AgentContext' ? 'AgentContext' : 'OwnContext');
+      const access = fields['skillFiles:' + id] ?? (previous === 'AgentContext' ? 'OwnContext' : previous);
+      const context = placement === 'AgentContext' ? placement : access;
       const before = catalog?.find((s) => s.id === id);
       const now = latest.find((s) => s.id === id);
-      if (!skillModes.some((c) => c.id === mode) || !skillContexts.some((c) => c.id === context))
+      if (!skillModes.some((c) => c.id === mode) || !skillContexts.some((c) => c.id === placement) ||
+          !skillFileAccess.some((c) => c.id === access))
         throw new InputError('Choose a valid skill permission.');
       if (
         mode !== 'disabled' &&

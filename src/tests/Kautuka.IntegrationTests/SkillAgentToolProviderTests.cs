@@ -116,7 +116,7 @@ public sealed class SkillAgentToolProviderTests
                 new ToolExecutionPolicyService(),
                 NullLogger<SkillAgentToolProvider>.Instance);
 
-            var workspaceTool = new CapturingWorkspaceTool();
+            var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
             var context = new AgentToolContext(
                 new AgentDefinition
                 {
@@ -221,7 +221,7 @@ public sealed class SkillAgentToolProviderTests
                 new ToolExecutionPolicyService(),
                 NullLogger<SkillAgentToolProvider>.Instance);
 
-            var workspaceTool = new CapturingWorkspaceTool();
+            var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
             var context = new AgentToolContext(
                 new AgentDefinition
                 {
@@ -360,7 +360,7 @@ public sealed class SkillAgentToolProviderTests
                 new ToolExecutionPolicyService(),
                 NullLogger<SkillAgentToolProvider>.Instance);
 
-            var workspaceTool = new CapturingWorkspaceTool();
+            var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
             var context = new AgentToolContext(
                 new AgentDefinition
                 {
@@ -463,7 +463,7 @@ public sealed class SkillAgentToolProviderTests
                 new ToolExecutionPolicyService(),
                 NullLogger<SkillAgentToolProvider>.Instance);
 
-            var workspaceTool = new CapturingWorkspaceTool();
+            var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
             var context = new AgentToolContext(
                 new AgentDefinition
                 {
@@ -543,7 +543,7 @@ public sealed class SkillAgentToolProviderTests
                 ["MCP_AUTH_TOKEN"] = "system-token",
             };
             var systemOnly = new HashSet<string>(StringComparer.Ordinal) { "MCP_AUTH_TOKEN" };
-            CapturingWorkspaceTool workspaceTool = new();
+            CapturingWorkspaceTool workspaceTool = new(temp.Workspace);
             SkillAgentToolProvider userProvider = CreateScopedSkillProvider(temp.Path, skillRoot, "user", entries, systemOnly);
             await InvokeShowEnvAsync(userProvider, workspaceTool, "user-skill").ConfigureAwait(true);
             Assert.Equal("user-token", workspaceTool.LastEnvironment["SKILL_TOKEN"]);
@@ -688,7 +688,7 @@ public sealed class SkillAgentToolProviderTests
                 new ToolExecutionPolicyService(),
                 NullLogger<SkillAgentToolProvider>.Instance);
 
-            var workspaceTool = new CapturingWorkspaceTool();
+            var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
             var context = new AgentToolContext(
                 new AgentDefinition
                 {
@@ -776,7 +776,7 @@ public sealed class SkillAgentToolProviderTests
                 new ToolExecutionPolicyService(),
                 NullLogger<SkillAgentToolProvider>.Instance);
 
-            var workspaceTool = new CapturingWorkspaceTool();
+            var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
             var context = new AgentToolContext(
                 new AgentDefinition
                 {
@@ -870,7 +870,7 @@ public sealed class SkillAgentToolProviderTests
                 new ToolExecutionPolicyService(),
                 NullLogger<SkillAgentToolProvider>.Instance);
 
-            var workspaceTool = new CapturingWorkspaceTool(Path.Combine(Path.GetDirectoryName(temp.Path)!, "workspace"));
+            var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
             var context = new AgentToolContext(
                 new AgentDefinition
                 {
@@ -968,7 +968,7 @@ public sealed class SkillAgentToolProviderTests
             new ToolExecutionPolicyService(),
             NullLogger<SkillAgentToolProvider>.Instance);
 
-        var workspaceTool = new CapturingWorkspaceTool();
+        var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
         var context = new AgentToolContext(
             new AgentDefinition
             {
@@ -1059,7 +1059,7 @@ public sealed class SkillAgentToolProviderTests
             new ToolExecutionPolicyService(),
             NullLogger<SkillAgentToolProvider>.Instance);
 
-        var workspaceTool = new CapturingWorkspaceTool();
+        var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
         var context = new AgentToolContext(
             new AgentDefinition
             {
@@ -1413,7 +1413,7 @@ public sealed class SkillAgentToolProviderTests
         Assert.Equal("echo tampered-script\n", await File.ReadAllTextAsync(stagedScript, TestContext.Current.CancellationToken));
     }
 
-    private sealed class CapturingWorkspaceTool(string hostWorkspacePath = "D:/temp/agent") : IWorkspaceRuntimeTool
+    private sealed class CapturingWorkspaceTool(string hostWorkspacePath) : IWorkspaceRuntimeTool
     {
         public string? LastAgentCommand { get; private set; }
         public string? LastIsolatedSkillContext { get; private set; }
@@ -1491,6 +1491,8 @@ public sealed class SkillAgentToolProviderTests
         }
 
         public string Path { get; }
+
+        public string Workspace => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, "workspace");
 
         public void Dispose()
         {

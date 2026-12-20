@@ -34,7 +34,10 @@ internal static class LiveContainerSpec
             PidsLimit: 256,
             ["/tmp", "/home/node"],
             env,
-            currentImageId);
+            currentImageId)
+        {
+            ConnectorMounts = context.CanEditAgentFiles() ? Hosting.ConnectorFileAccess.Mounts(context) : null,
+        };
     }
 
     internal static LiveContainerExpectation ForConnector(

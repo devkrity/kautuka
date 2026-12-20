@@ -57,6 +57,10 @@ In More → Agents, open the agent that will do the work. Under Main, turn on Ex
 
 The Android settings editor uses the existing Gateway settings API. It reads both agentToolIds and approvalRequiredAgentToolIds, rechecks the caller and target before a grant, and preserves unrelated permissions. In the offline fixture check My Assistant → Connectors → Roller in both themes, inspect the confirmation when changing Ask first to Trusted, and check the delegation restriction in Roller’s own settings.
 
+## Preview 0.0.31
+
+Choose **Isolated** or **In agent sandbox** for skills. Isolated skills offer **No access**, **Can read** and **Can edit** separately from approvals. The matching Gateway migrates older isolated skill file grants to **Can edit**. Shared chat links follow edits.
+
 ## Preview 0.0.30
 
 Agent settings expose built-in tool permissions and separate read and edit access for connector files.

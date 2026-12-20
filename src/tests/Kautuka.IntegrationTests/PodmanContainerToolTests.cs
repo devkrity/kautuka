@@ -96,7 +96,51 @@ public sealed class PodmanContainerToolTests
     }
 
     [Fact]
-    public void SkillSandboxesUseSeparateNamesAndOnlyTheFilesModeHasAReadOnlyBind()
+    public async Task IsolatedSkillFileGrantsEnforceWorkspaceAndProtectedDirectories()
+    {
+        string? image = Environment.GetEnvironmentVariable("KAUTUKA_FILE_GRANT_TEST_IMAGE");
+        if (!OperatingSystem.IsLinux() || string.IsNullOrWhiteSpace(image))
+            Assert.Skip("Set KAUTUKA_FILE_GRANT_TEST_IMAGE to a Linux image with sh and touch.");
+        var token = TestContext.Current.CancellationToken;
+        var runner = new PodmanCommandRunner();
+        string root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var editable = CreateLaunchContext("user-a", "skill-a", Path.Combine(root, "agent")) with
+            {
+                ScopeType = "skill-edit-agent-files",
+                AgentId = "agent-a",
+            };
+            ConnectorFileAccess.Prepare(editable);
+            string own = Directory.CreateDirectory(Path.Combine(root, "own")).FullName;
+            foreach (string path in ConnectorFileAccess.Mounts(editable).Select(m => m.HostPath).Append(own))
+                if (OperatingSystem.IsLinux()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                    | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute);
+            await File.WriteAllTextAsync(Path.Combine(editable.HostWorkspacePath, "marker"), "agent", token);
+
+            async Task Check(ContainerContext workspace, string command)
+            {
+                var args = InvokeBuildRunArguments(workspace, PodmanContainerTool.BuildContainerName(workspace));
+                var volumes = args.SelectMany((arg, i) => arg == "--volume" ? new[] { arg, args[i + 1] } : []);
+                var result = await runner.RunAsync(["run", "--rm", "--network", "none", "--read-only",
+                    "--user", WorkloadContainerSpec.DefaultUser, "--group-add=0", .. volumes,
+                    "--entrypoint", "sh", image, "-ec", "cd /workspace; " + command], 30, token);
+                Assert.True(result.ExitCode == 0, result.StdErr);
+            }
+            await Check(editable with { ScopeType = "skill", HostWorkspacePath = own }, "test ! -e marker; touch own");
+            await Check(editable, "test -s marker; echo changed > file; if touch attachments/leak || touch .kautuka/leak; then exit 1; fi");
+            await Check(editable with { ScopeType = "skill-with-agent-files" }, "test -s file; if touch blocked; then exit 1; fi");
+            Assert.True(File.Exists(Path.Combine(own, "own")));
+            Assert.False(File.Exists(Path.Combine(editable.HostWorkspacePath, "own")));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SkillSandboxesUseSeparateNamesAndScopedMounts()
     {
         string root = Path.Combine(Path.GetTempPath(), "skill-workspace");
         ContainerContext shared = CreateLaunchContext("user-a", "agent-a", Path.Combine(root, "agent"));
@@ -117,6 +161,12 @@ public sealed class PodmanContainerToolTests
         Assert.DoesNotContain(ownArguments, item => item.StartsWith(shared.HostWorkspacePath + ":", StringComparison.Ordinal));
         Assert.Contains(filesArguments, item => item.StartsWith(shared.HostWorkspacePath + ":", StringComparison.Ordinal)
             && item.EndsWith(":ro", StringComparison.Ordinal));
+        var editable = withFiles with { ScopeType = "skill-edit-agent-files" };
+        Assert.NotEqual(PodmanContainerTool.BuildContainerName(withFiles), PodmanContainerTool.BuildContainerName(editable));
+        var editArguments = InvokeBuildRunArguments(editable, "skill-edit");
+        Assert.Contains(shared.HostWorkspacePath + ":" + shared.ContainerWorkspacePath, editArguments);
+        foreach (var folder in new[] { "attachments", ".kautuka" })
+            Assert.Contains(Path.Combine(shared.HostWorkspacePath, folder) + ":" + shared.ContainerWorkspacePath + "/" + folder + ":ro", editArguments);
         RegistryEntry entry = PodmanContainerTool.BuildSandboxRegistryEntry(withFiles, "10.247.1.202", "skill-files");
         Assert.Equal("agent-a", entry.AgentId);
         Assert.Equal("user-a", entry.UserId);

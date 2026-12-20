@@ -343,6 +343,9 @@ export function Preference({
       const value = choices[index]!.id;
       setValues((previous) => ({
         ...previous,
+        ...(field.id.startsWith('context:') && value === 'AgentContext'
+          ? { ['skillFiles:' + field.id.slice(8)]: 'OwnContext' }
+          : {}),
         ...(field.id === 'auth' ? { token: '' } : {}),
         ...(reasoning && (field.id === 'provider' || field.id === 'model') && value !== read(field)
           ? { reasoning: '' }
@@ -517,6 +520,7 @@ export function Preference({
                   const skill = f.skill!;
                   const mode = read(f);
                   const context = fields.find((other) => other.id === 'context:' + f.id.slice(6))!;
+                  const access = fields.find((other) => other.id === 'skillFiles:' + f.id.slice(6));
                   return (
                     <View key={f.id} style={ui.agentTool}>
                       <Pressable
@@ -563,18 +567,33 @@ export function Preference({
                             })}
                           </View>
                           {mode !== 'disabled' && skill.available && (
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={context.label}
-                              disabled={busy || !sandbox}
-                              onPress={() => choose(context)}
-                              style={ui.choice}
-                            >
-                              <Text style={[s.body, s.fill]}>
-                                {context.choices?.find((opt) => opt.id === read(context))?.label}
-                              </Text>
-                              <Icon name="down" />
-                            </Pressable>
+                            <>
+                              <Text style={s.small}>Where it runs</Text>
+                              <Pressable accessibilityRole="button" accessibilityLabel={context.label}
+                                disabled={busy || !sandbox} onPress={() => choose(context)} style={ui.choice}>
+                                <Text style={[s.body, s.fill]}>
+                                  {context.choices?.find((opt) => opt.id === read(context))?.label}
+                                </Text>
+                                <Icon name="down" />
+                              </Pressable>
+                              {read(context) === 'AgentContext' ? (
+                                <Text style={s.small}>Shares the agent sandbox. Can change or delete files, including chat attachments.</Text>
+                              ) : access && (
+                                <>
+                                  <Text style={s.small}>Agent Files</Text>
+                                  <Pressable accessibilityRole="button" accessibilityLabel={access.label}
+                                    disabled={busy || !sandbox} onPress={() => choose(access)} style={ui.choice}>
+                                    <Text style={[s.body, s.fill]}>
+                                      {access.choices?.find((opt) => opt.id === read(access))?.label}
+                                    </Text>
+                                    <Icon name="down" />
+                                  </Pressable>
+                                  {read(access) === 'OwnContextWithEditableAgentFiles' && (
+                                    <Text style={s.small}>Can change or delete working files across this agent’s chats. Chat attachments stay read-only.</Text>
+                                  )}
+                                </>
+                              )}
+                            </>
                           )}
                         </>
                       )}

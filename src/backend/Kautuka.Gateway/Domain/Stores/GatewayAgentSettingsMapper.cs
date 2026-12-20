@@ -337,7 +337,7 @@ internal static class GatewayAgentSettingsMapper
                 ? requested
                 : current?.FirstOrDefault(attachment => string.Equals(attachment.SkillId, skillId, StringComparison.OrdinalIgnoreCase))?.Context
                     ?? SkillExecutionContext.Isolated;
-            if (context is not (SkillExecutionContext.Isolated or SkillExecutionContext.WithAgentFiles or SkillExecutionContext.AgentSandbox))
+            if (context is not (SkillExecutionContext.Isolated or SkillExecutionContext.WithAgentFiles or SkillExecutionContext.WithEditableAgentFiles or SkillExecutionContext.AgentSandbox))
             {
                 throw new ArgumentException("Invalid skill execution context.");
             }

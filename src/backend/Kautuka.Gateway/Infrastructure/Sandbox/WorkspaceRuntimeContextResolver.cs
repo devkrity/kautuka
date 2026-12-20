@@ -75,11 +75,12 @@ internal sealed class WorkspaceRuntimeContextResolver(
         {
             SkillExecutionContext.Isolated => "skill",
             SkillExecutionContext.WithAgentFiles => "skill-with-agent-files",
+            SkillExecutionContext.WithEditableAgentFiles => "skill-edit-agent-files",
             _ => throw new InvalidOperationException("Invalid skill execution context."),
         };
         string identity = string.Join('\n', agent.ScopeId, agent.UserId, skillId);
         string scopeId = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
-        string hostPath = executionContext == SkillExecutionContext.WithAgentFiles
+        string hostPath = executionContext is SkillExecutionContext.WithAgentFiles or SkillExecutionContext.WithEditableAgentFiles
             ? agent.HostWorkspacePath
             : Path.Combine(root, "skills", scopeId);
         return agent with { ScopeType = scope, ScopeId = scopeId, HostWorkspacePath = hostPath, RuntimeHostWorkspacePath = hostPath };

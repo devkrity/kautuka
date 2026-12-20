@@ -1038,7 +1038,7 @@ async function withSkills(enabled = true) {
       {
         ...agent,
         sandbox: { enabled, maxTimeout: 40 },
-        skillAttachments: [{ skillId: 'plan', mode: enabled ? 2 : 0, context: 'OwnContextWithAgentFiles' }],
+        skillAttachments: [{ skillId: 'plan', mode: enabled ? 2 : 0, context: 'OwnContextWithEditableAgentFiles' }],
         session: { maxHistoryRuns: 4, summaryModelId: 'private' },
       },
     ],
@@ -1046,12 +1046,44 @@ async function withSkills(enabled = true) {
   await client.refresh();
   return client.getSnapshot().settings.find((row) => row.agent)!;
 }
+it('shows two skill placements and separate isolated file grants', async () => {
+  const item = await withSkills();
+  expect(item.fields?.find((field) => field.id === 'context:plan')).toMatchObject({
+    value: 'OwnContext',
+    choices: [
+      { id: 'OwnContext', label: 'Isolated' },
+      { id: 'AgentContext', label: 'In agent sandbox' },
+    ],
+  });
+  expect(item.fields?.find((field) => field.id === 'skillFiles:plan')).toMatchObject({
+    value: 'OwnContextWithEditableAgentFiles',
+    choices: [
+      { id: 'OwnContext', label: 'No access' },
+      { id: 'OwnContextWithReadOnlyAgentFiles', label: 'Can read' },
+      { id: 'OwnContextWithEditableAgentFiles', label: 'Can edit' },
+    ],
+  });
+});
+
+it.each(['OwnContext', 'OwnContextWithReadOnlyAgentFiles', 'OwnContextWithEditableAgentFiles', 'AgentContext'])(
+  'saves skill access %s independently of approval',
+  async (context) => {
+    const item = await withSkills();
+    await client.configure(item, 'save', {
+      'context:plan': context === 'AgentContext' ? context : 'OwnContext',
+      'skillFiles:plan': context === 'AgentContext' ? 'OwnContextWithEditableAgentFiles' : context,
+    });
+    expect(JSON.parse(wire.request.mock.calls.find(([method]) => method === 'PUT')![2]).skillAttachments)
+      .toEqual([{ skillId: 'plan', mode: 'require_approval', context }]);
+  },
+);
+
 it('keeps numeric skill permissions, context and history settings when editing persona', async () => {
   const item = await withSkills();
   expect(item.fields?.find((f) => f.id === 'skill:plan')?.value).toBe('require_approval');
   await client.configure(item, 'save', { icon: '🧭', color: '#2563EB', memory: 'no' });
   expect(JSON.parse(wire.request.mock.calls.find(([method]) => method === 'PUT')![2])).toMatchObject({
-    skillAttachments: [{ skillId: 'plan', mode: 'require_approval', context: 'OwnContextWithAgentFiles' }],
+    skillAttachments: [{ skillId: 'plan', mode: 'require_approval', context: 'OwnContextWithEditableAgentFiles' }],
     persona: { icon: '🧭', color: '#2563EB' },
     session: { memoryFactExtractionEnabled: false, maxHistoryRuns: 4, summaryModelId: 'private' },
   });
@@ -1068,6 +1100,7 @@ it('requires a sandbox and preserves its resource limits when setting up a skill
   await client.configure(item, 'save', {
     'skill:plan': 'require_approval',
     'context:plan': 'OwnContext',
+    'skillFiles:plan': 'OwnContext',
     sandbox: 'yes',
   });
   const write = JSON.parse(wire.request.mock.calls.find(([method]) => method === 'PUT')![2]);

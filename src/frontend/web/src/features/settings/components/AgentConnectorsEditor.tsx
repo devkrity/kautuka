@@ -87,7 +87,7 @@ export function AgentConnectorsEditor({
     const context = getBinding(id)?.context ?? 'OwnContext';
     const known = fileAccess.some((option) => option.value === context);
     return (
-      <div className="space-y-2">
+      <div className="space-y-2" role="group" aria-label={connector.name + ' · Agent Files'}>
         <div className="text-sm font-medium">Agent Files</div>
         <SegmentedControl
           value={known ? context : 'OwnContext'}

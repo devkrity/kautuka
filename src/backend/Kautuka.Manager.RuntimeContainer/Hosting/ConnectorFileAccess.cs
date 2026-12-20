@@ -33,7 +33,8 @@ internal static class ConnectorFileAccess
         return [
             new(root, target, !editable),
             new(Path.Combine(root, "attachments"), target + "/attachments", true),
-            new(Path.Combine(root, ".kautuka", "empty-connector-mount"), target + "/.kautuka", true),
+            new(workspace.CanEditAgentFiles() ? Path.Combine(root, ".kautuka")
+                : Path.Combine(root, ".kautuka", "empty-connector-mount"), target + "/.kautuka", true),
         ];
     }
 
@@ -46,11 +47,11 @@ internal static class ConnectorFileAccess
             for (var parent = new DirectoryInfo(dir); parent is not null && parent.FullName != root; parent = parent.Parent)
             {
                 if (parent.LinkTarget is not null)
-                    throw new InvalidOperationException("Connector mounts require real workspace directories.");
+                    throw new InvalidOperationException("File mounts require real workspace directories.");
             }
             Directory.CreateDirectory(dir);
         }
-        if (Directory.EnumerateFileSystemEntries(Mounts(workspace)[2].HostPath).Any())
+        if (!workspace.CanEditAgentFiles() && Directory.EnumerateFileSystemEntries(Mounts(workspace)[2].HostPath).Any())
             throw new InvalidOperationException("The connector's internal directory mask must be empty.");
     }
 

@@ -35,6 +35,9 @@ public sealed class AgentToolingFingerprintTests
     [InlineData("""[{"skillId":"roll-dice","mode":2}]""", SkillExecutionContext.Isolated)]
     [InlineData("""[{"skillId":"roll-dice","mode":2,"context":null}]""", SkillExecutionContext.Isolated)]
     [InlineData("""[{"skillId":"roll-dice","mode":2,"context":"AgentContext"}]""", SkillExecutionContext.AgentSandbox)]
+    [InlineData("""[{"skillId":"roll-dice","mode":2,"context":"OwnContextWithAgentFiles"}]""", SkillExecutionContext.WithEditableAgentFiles)]
+    [InlineData("""[{"skillId":"roll-dice","mode":2,"context":"OwnContextWithReadOnlyAgentFiles"}]""", SkillExecutionContext.WithAgentFiles)]
+    [InlineData("""[{"skillId":"roll-dice","mode":2,"context":"OwnContextWithEditableAgentFiles"}]""", SkillExecutionContext.WithEditableAgentFiles)]
     public void SavedSkillUsesItsExplicitContextOrTheIsolatedDefault(string attachmentJson, string expectedContext)
     {
         var agent = new AgentDefinition { Id = "agent-alpha", Name = "Agent Alpha" };

@@ -2243,6 +2243,7 @@ public sealed class WorkspaceDesiredStatePublicationTests
                         new AgentSkillAttachmentDefinition { SkillId = "legacy", Mode = SkillAttachmentMode.Trusted },
                         new AgentSkillAttachmentDefinition { SkillId = "own", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.Isolated },
                         new AgentSkillAttachmentDefinition { SkillId = "files", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.WithAgentFiles },
+                        new AgentSkillAttachmentDefinition { SkillId = "edit", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.WithEditableAgentFiles },
                         new AgentSkillAttachmentDefinition { SkillId = "private", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.Isolated },
                     ],
                 },
@@ -2252,6 +2253,7 @@ public sealed class WorkspaceDesiredStatePublicationTests
                 new SkillDefinition { SkillId = "legacy" },
                 new SkillDefinition { SkillId = "own" },
                 new SkillDefinition { SkillId = "files" },
+                new SkillDefinition { SkillId = "edit" },
                 new SkillDefinition { SkillId = "private", Scope = "user", OwnerUserId = "user-b" },
             ],
         };
@@ -2261,7 +2263,10 @@ public sealed class WorkspaceDesiredStatePublicationTests
         WorkspaceRuntimeContext agent = Assert.Single(desired.Workspaces, item => item.ScopeType == "agent");
         WorkspaceRuntimeContext isolated = Assert.Single(desired.Workspaces, item => item.ScopeType == "skill");
         WorkspaceRuntimeContext withFiles = Assert.Single(desired.Workspaces, item => item.ScopeType == "skill-with-agent-files");
-        Assert.Equal(3, desired.Workspaces.Count);
+        Assert.Equal(4, desired.Workspaces.Count);
+        var editable = Assert.Single(desired.Workspaces, item => item.ScopeType == "skill-edit-agent-files");
+        Assert.Equal(agent.HostWorkspacePath, editable.HostWorkspacePath);
+        Assert.Throws<InvalidOperationException>(() => resolver.ResolveSkillWorkspace("notes", "user-a", "files", SkillExecutionContext.WithEditableAgentFiles));
         Assert.Equal(agent.HostWorkspacePath, withFiles.HostWorkspacePath);
         Assert.NotEqual(agent.HostWorkspacePath, isolated.HostWorkspacePath);
         Assert.Throws<InvalidOperationException>(() => resolver.ResolveSkillWorkspace("notes", "user-b", "own", SkillExecutionContext.Isolated));

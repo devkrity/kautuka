@@ -16,7 +16,11 @@ public sealed record ContainerContext(
     IReadOnlyList<string> BaseCapabilities,
     IReadOnlyDictionary<string, string> ContainerEnvironment)
 {
-    public bool IsSkillScope() => ScopeType is "skill" or "skill-with-agent-files";
+    public bool IsSkillScope() => ScopeType == "skill" || UsesAgentFiles();
+
+    public bool UsesAgentFiles() => ScopeType is "skill-with-agent-files" or "skill-edit-agent-files";
+
+    public bool CanEditAgentFiles() => ScopeType == "skill-edit-agent-files";
 
     public bool HasReadOnlyWorkspace() => ScopeType == "skill-with-agent-files";
 

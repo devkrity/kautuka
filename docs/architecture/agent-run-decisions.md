@@ -29,6 +29,21 @@ The shared session URL works without enabling the skill sandbox. It grants acces
 
 The previous snapshot implementation reused the upload writer because channel delivery needed bytes. That coupled storage to presentation and could give a second filename to the same document. The previous browser selector discarded the asset ID and projection assumed a materialised view path. Test the event, download and provider transfer together.
 
+## Skill placement and file access
+
+Use **Where it runs** to select **Isolated** or **In agent sandbox**. Only the isolated choice shows **Agent Files**. Disabled, Ask first and Trusted remain independent. Skills still require sandbox capability to be enabled.
+
+| Placement | Agent Files | Effective workspace |
+| --- | --- | --- |
+| Isolated | No access | Private writable workspace for the user, agent and skill |
+| Isolated | Can read | Agent workspace mounted read-only |
+| Isolated | Can edit | Writable working files, with read-only mounts for attachments and the internal directory containing staged skill packages |
+| In agent sandbox | Inherited | Existing agent workspace and its permissions, including writable attachments |
+
+Keep the single saved skill context. The original **Isolated with access to Agent Files** mode introduced in `04177c75` was read-only. The owner requested a migration to **Can edit** for those legacy skill grants. Decode the old skill value `OwnContextWithAgentFiles` as `OwnContextWithEditableAgentFiles`. New read-only grants use `OwnContextWithReadOnlyAgentFiles` so future loads preserve them. Missing or null saved context stays isolated without agent files. Explicit sandbox placement stays in the sandbox. The same legacy string on a **connector** continues to mean read-only.
+
+Read and edit containers have different identities. Reject stale execution contexts, retire containers outside desired state and never let skill cleanup rebuild or delete the shared workspace. Check [skill settings](../../src/frontend/web/src/test/AgentForm.skills.test.tsx), [saved context migration](../../src/tests/Kautuka.IntegrationTests/AgentToolingFingerprintTests.cs) and [Podman mounts](../../src/tests/Kautuka.IntegrationTests/PodmanContainerToolTests.cs) when changing placement.
+
 ## Office and provider feedback
 
 Use progressive discovery for DOCX, XLSX, PPTX and PDF. Preserve unaffected content and styling in targeted edits. Respect configured font and colour policies. Keep implementation utilities such as OfficeCLI out of the public tools. The connector returns compact structure, create or revise status, relevant changes and a bounded low-resolution preview rendered offline from final bytes. Report rendering errors separately from save errors. Allow selective page, slide and sheet rendering.

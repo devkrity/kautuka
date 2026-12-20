@@ -45,8 +45,12 @@ export const skillModes = [
 ];
 export const skillContexts = [
   { id: 'OwnContext', label: 'Isolated' },
-  { id: 'OwnContextWithAgentFiles', label: 'Isolated with agent files' },
-  { id: 'AgentContext', label: 'Inside agent sandbox' },
+  { id: 'AgentContext', label: 'In agent sandbox' },
+];
+export const skillFileAccess = [
+  { id: 'OwnContext', label: 'No access' },
+  { id: 'OwnContextWithReadOnlyAgentFiles', label: 'Can read' },
+  { id: 'OwnContextWithEditableAgentFiles', label: 'Can edit' },
 ];
 export function skillFields(agent: Agent, catalog: Skill[]): SettingField[] {
   const attached = new Map(agent.skillAttachments?.map((a) => [a.skillId, a]));
@@ -57,7 +61,7 @@ export function skillFields(agent: Agent, catalog: Skill[]): SettingField[] {
     const name = skill?.name || id;
     const mode = modeOf(current?.mode ?? 'disabled');
     const context = current?.context ?? 'OwnContext';
-    const usable = !!skill?.enabled && mode !== 'unknown' && skillContexts.some((c) => c.id === context);
+    const usable = !!skill?.enabled && mode !== 'unknown' && (context === 'AgentContext' || skillFileAccess.some((c) => c.id === context));
     return [
       {
         id: 'skill:' + id,
@@ -70,9 +74,16 @@ export function skillFields(agent: Agent, catalog: Skill[]): SettingField[] {
       {
         id: 'context:' + id,
         section: 'Skills',
-        label: name + ' · Access',
-        value: context,
+        label: name + ' · Where it runs',
+        value: context === 'AgentContext' ? 'AgentContext' : 'OwnContext',
         choices: skillContexts,
+      },
+      {
+        id: 'skillFiles:' + id,
+        section: 'Skills',
+        label: name + ' · Agent Files',
+        value: context === 'AgentContext' ? 'OwnContext' : context,
+        choices: skillFileAccess,
       },
     ] as SettingField[];
   });

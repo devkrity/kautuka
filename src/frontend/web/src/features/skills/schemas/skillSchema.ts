@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ownershipScopeSchema } from '@/features/connectors';
 
 export const skillAttachmentModeSchema = z.enum(['disabled', 'trusted', 'require_approval']);
-export const skillExecutionContextSchema = z.enum(['OwnContext', 'OwnContextWithAgentFiles', 'AgentContext']);
+export const skillExecutionContextSchema = z.enum(['OwnContext', 'OwnContextWithReadOnlyAgentFiles', 'OwnContextWithEditableAgentFiles', 'AgentContext']);
 
 const defaultSkillExecutionContext = 'OwnContext';
 
