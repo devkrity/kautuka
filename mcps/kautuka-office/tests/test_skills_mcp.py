@@ -68,11 +68,30 @@ c.save()
 """)]:
                 response = await client.call_tool("office_run_code", {"language": language, "code": code})
                 assert not response.is_error, response
-            for name, marker, language in (("docx", "python", "python"), ("pptx", "js", "javascript")):
-                instructions = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
-                code = instructions.split("```" + marker + "\n", 1)[1].split("```", 1)[0]
-                response = await client.call_tool("office_run_code", {"language": language, "code": code})
-                assert not response.is_error, response
+            for skill in result.skills:
+                assert b"```" not in (await skills.read_file(skill)).content
+                for section in ("create", "edit", "check"):
+                    path = section + ".md"
+                    sample = (await skills.read_file(skill, path)).content.decode()
+                    assert sample.count("```") == 2
+                    language, code = sample.split("```")[1].split("\n", 1)
+                    if section == "check" and skill.frontmatter["name"] in ("xlsx", "pdf"):
+                        continue  # Native tools are exercised inside the Fedora image.
+                    response = await client.call_tool("office_run_code", {
+                        "language": {"js": "javascript", "python": "python"}[language], "code": code})
+                    assert not response.is_error, response
+            preview = await client.call_tool("office_run_code", {"language": "python", "code": """
+from PIL import Image
+import os
+Image.new("RGB", (40, 40), "blue").save(os.environ["OFFICE_PREVIEW"])
+print("ok")
+"""})
+            assert preview.content[0].text.strip() == "ok"
+            assert preview.content[1].mime_type == "image/png"
+            for data in ["b'bad'", "b'x' * 245761"]:
+                invalid = await client.call_tool("office_run_code", {"language": "python",
+                    "code": f"import os; open(os.environ['OFFICE_PREVIEW'], 'wb').write({data})"})
+                assert len(invalid.content) == 2 and "Preview unavailable" in invalid.content[1].text
             error = await client.call_tool("office_run_code", {"language": "python", "code": "raise ValueError('bad input')"})
             assert error.is_error and "ValueError: bad input" in error.content[0].text
 
@@ -81,5 +100,5 @@ c.save()
     assert Presentation(workspace / "test.pptx").slides[0].shapes[0].text == "Test"
     assert load_workbook(workspace / "test.xlsx").active["A1"].value == "Test"
     assert PdfReader(workspace / "test.pdf").pages[0].extract_text().strip() == "Test"
-    assert Document(workspace / "Report.docx").tables[0].cell(1, 0).text == "Example"
-    assert Presentation(workspace / "Deck.pptx").slides[0].shapes[0].text == "Title"
+    assert Document(workspace / "Report.docx").paragraphs[0].text == "Summary"
+    assert Presentation(workspace / "Deck.pptx").slides[0].shapes[0].text == "Summary"

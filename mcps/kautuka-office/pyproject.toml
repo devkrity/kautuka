@@ -1,6 +1,6 @@
 [project]
 name = "kautuka-office"
-version = "3.0.3"
+version = "3.0.4"
 description = "Create, inspect and revise Office documents and PDFs through Kautuka."
 license = "Apache-2.0"
 requires-python = ">=3.14,<3.15"

@@ -10,9 +10,23 @@ podman run --rm -i --read-only --network none --cap-drop all \
   --tmpfs /tmp:rw,noexec,nosuid,nodev localhost/office-base:study sh -s < image/check.sh
 ```
 
-## Integration boundary
+## Packaging
 
-The current Manager materializes uv bundles on the released Kautuka base. Importing the MCPB by itself does **not** select this image. Do not retag the shared base or replace it on an existing installation. For acceptance use a disposable Office-only Fedora deployment. Pin its test runtime manifest to the actual built image digest for the test base in both Manager and Gateway before starting the services. Import the Office bundle and confirm the recorded source digest matches the archive.
+For a uv MCPB, Manager uses the optional `office-base` entry in its runtime image manifest. Without it the bundle uses the shared image, which may lack native programs. Do not retag or replace the shared image. See [release operations](../../../docs/operations/releases.md).
+
+To build a complete prepackaged MCP server, use the Office base digest and the reviewed Office MCPB. From this connector directory run
+
+```sh
+python -I build_mcpb.py
+build_dir="$(mktemp -d)"
+cp image/Containerfile.connector "$build_dir/Containerfile"
+cp artifacts/kautuka-office-3.0.4.mcpb "$build_dir/office.mcpb"
+podman build --build-arg OFFICE_BASE="${OFFICE_BASE:?}" -t localhost/office-skills:study "$build_dir"
+```
+
+The image uses command `/opt/kautuka/mcpb/.venv/bin/python`, arguments `-m` and `kautuka_office.skills_server`, and MCP protocol `2026-07-28`. Select the immutable image digest. Confirm discovery of all four skills in addition to the single tool.
+
+## Offline verification
 
 Identify the materialized Office image in the test deployment and run the following from the Office connector directory with OFFICE_IMAGE set to its image ID.
 
