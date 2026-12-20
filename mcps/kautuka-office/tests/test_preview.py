@@ -22,7 +22,7 @@ def write(tmp_path, ext, ops, **kwargs):
     assert len(raw) <= 120*1024
     assert max(Image.open(BytesIO(raw)).size) <= 960
     Image.open(BytesIO(raw)).verify()
-    return BytesIO(b64decode(result.structuredContent["files"][0]["base64"]))
+    return BytesIO((tmp_path / result.structuredContent["documents"][0]["name"]).read_bytes())
 
 
 def test_word_styles_and_revision(tmp_path):
@@ -74,7 +74,7 @@ def test_failure_keeps_download(tmp_path,monkeypatch):
     result = server.execute("write_pdf",dict(filename="File.pdf",operations=[{"op":"page","title":"Safe"}]),tmp_path,{},False)
     assert result.structuredContent["feedback"]["previewError"]
     assert not result.isError and len(result.content)==1
-    assert b64decode(result.structuredContent["files"][0]["base64"]).startswith(b"%PDF")
+    assert (tmp_path / result.structuredContent["documents"][0]["name"]).read_bytes().startswith(b"%PDF")
 
 
 @pytest.mark.parametrize("ext", ["pptx", "xlsx"])

@@ -56,12 +56,11 @@ def test_field_paths_and_repair_over_stdio(tmp_path):
                 ],
             })
             assert not repaired.isError, repaired.content[0].text
-            assert repaired.structuredContent["files"][0]["name"].endswith(".pptx")
+            assert repaired.structuredContent["documents"][0]["name"].endswith(".pptx")
 
     asyncio.run(scenario())
 
 def test_slide_layout_compatibility_over_mcp(tmp_path):
-    from base64 import b64decode
     from io import BytesIO
     from pptx import Presentation
 
@@ -81,7 +80,7 @@ def test_slide_layout_compatibility_over_mcp(tmp_path):
             result = await client.call_tool("write_pptx", {
                 "filename": "Collection.pptx", "operations": [chart]})
             assert not result.isError
-            buffer = BytesIO(b64decode(result.structuredContent["files"][0]["base64"]))
+            buffer = BytesIO((tmp_path / result.structuredContent["documents"][0]["name"]).read_bytes())
             slide = Presentation(buffer).slides[0]
             native = next(shape.chart for shape in slide.shapes if shape.has_chart)
             assert [category.label for category in native.plots[0].categories] == ["May", "June"]
@@ -91,7 +90,6 @@ def test_slide_layout_compatibility_over_mcp(tmp_path):
     asyncio.run(exercise())
 
 def test_powerpoint_replace_text_in_specific_native_shape(tmp_path):
-    from base64 import b64decode
     from io import BytesIO
     from pptx import Presentation
     from pptx.util import Inches
@@ -124,7 +122,7 @@ def test_powerpoint_replace_text_in_specific_native_shape(tmp_path):
                 assert failed.isError and not failed.structuredContent
             r = await replace({"shape": second})
             assert not r.isError
-            data = b64decode(r.structuredContent["files"][0]["base64"])
+            data = (tmp_path / r.structuredContent["documents"][0]["name"]).read_bytes()
             edited = Presentation(BytesIO(data)).slides[0]
             assert {s.shape_id: s.text for s in edited.shapes} == {
                 first: "Meet at North Pier", second: "Meet at East Pier", third: "North Pier / North Pier"}
@@ -132,7 +130,6 @@ def test_powerpoint_replace_text_in_specific_native_shape(tmp_path):
     asyncio.run(exercise())
 
 def test_pdf_labelled_fields_preserve_literal_and_multiline_text(tmp_path):
-    from base64 import b64decode
     from io import BytesIO
     from pypdf import PdfReader
 
@@ -145,7 +142,7 @@ def test_pdf_labelled_fields_preserve_literal_and_multiline_text(tmp_path):
                 return await client.call_tool("write_pdf", {"filename": "Flyer.pdf", "operations": ops, **extras})
             def contents(result):
                 assert not result.isError
-                return b64decode(result.structuredContent["files"][0]["base64"])
+                return (tmp_path / result.structuredContent["documents"][0]["name"]).read_bytes()
 
             literal = r"Location: North Pier\nTime: 9 am"
             body = {"heading": "Logistics", "text": literal}

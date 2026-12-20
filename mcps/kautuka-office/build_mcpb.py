@@ -18,7 +18,7 @@ def build(destination, filename=None):
         "manifest.json", "pyproject.toml", "uv.lock", "README.md", "INSTALL.md", "tests/acceptance/README.md",
         "THIRD_PARTY.md", "THIRD_PARTY_NOTICES.txt",
         *(f"src/kautuka_office/{name}.py" for name in
-          ("__init__", "attachments", "diagnostics", "sheet_recovery",
+          ("__init__", "attachments", "working", "diagnostics", "sheet_recovery",
            "preview", "preview_worker", "frames", "operations", "text_runs", "themes", "specs", "server", "word_fields", "word", "slides", "sheets", "pdf")),
     ]
     contents = {name: (ROOT / name).read_bytes() for name in sources}

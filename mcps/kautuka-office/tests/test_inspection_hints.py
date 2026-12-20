@@ -2,7 +2,6 @@
 import asyncio
 import json
 import sys
-from base64 import b64decode
 from pathlib import Path
 
 import pytest
@@ -18,7 +17,7 @@ def attach(root, ext, operations):
     folder.mkdir()
     create = server.execute(f"write_{ext}", {"filename": name, "operations": operations}, root, {}, False)
     assert [item.type for item in create.content] == ["text", "image"] and not create.isError
-    data = b64decode(create.structuredContent["files"][0]["base64"])
+    data = (root / create.structuredContent["documents"][0]["name"]).read_bytes()
     (folder / name).write_bytes(data)
     return "attachments/" + name, data
 

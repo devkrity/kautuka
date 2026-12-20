@@ -1,4 +1,4 @@
-"""Read bounded files from the helper's read-only attachments mount."""
+"""Read bounded files from working storage or the read-only attachments mount."""
 
 import os
 import re
@@ -44,12 +44,18 @@ class Attachments:
     def read(self, source: str, extensions, limit=MAX_FILE) -> bytes:
         if not isinstance(source, str):
             raise ValueError("Use a filename to identify an attachment.")
-        name = leaf(source.removeprefix("/workspace/").removeprefix("attachments/"))
+        identifier = source.removeprefix("/workspace/")
+        name = leaf(identifier.removeprefix("attachments/"))
+        # Explicit attachment references must never fall through to working storage.
+        folder = self.folder
+        if not identifier.startswith("attachments/") and (
+                source.startswith("/workspace/") or not os.path.lexists(folder / name)):
+            folder = self.folder.parent
         ext = name.rpartition(".")[2].lower()
         if "." not in name or ext not in extensions:
             raise ValueError("Expected a file ending in " + ", ".join(sorted(extensions)))
         try:
-            with os.fdopen(_open(self.folder, name), "rb") as stream:
+            with os.fdopen(_open(folder, name), "rb") as stream:
                 info = os.fstat(stream.fileno())
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                     raise ValueError("Only regular attachments without links are supported.")

@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import sys
-from base64 import b64decode
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
@@ -30,14 +29,12 @@ def run(root, ext="docx", operations=None, admin=None, enforced=False, **kwargs)
     )
     assert result.isError is False
     payload = result.structuredContent
-    block, = payload["view"]["blocks"]
-    item, = payload["files"]
-    assert item["fileId"] == block["fileId"]
-    assert payload["fileReceipt"] is True
-    assert item["name"] == block["name"] == payload["view"]["title"] == "Plan." + ext
+    item, = payload["documents"]
+    assert "files" not in payload and "view" not in payload
+    assert item["name"].endswith("." + ext)
     assert item["name"] in result.content[0].text
-    assert "base64" not in block
-    return item["name"], b64decode(item["base64"], validate=True)
+    assert "base64" not in item
+    return item["name"], (root / item["name"]).read_bytes()
 
 
 @pytest.mark.parametrize("ext, operation", [
@@ -76,7 +73,7 @@ def test_admin_default_override_and_enforcement(tmp_path):
         run(tmp_path, admin=ADMIN, enforced=True, theme="brand.json")
 
 
-def test_parallel_revisions_keep_requested_name_but_isolate_workspaces_and_file_ids(tmp_path):
+def test_parallel_revisions_isolate_workspaces_and_never_overwrite(tmp_path):
     roots = [tmp_path / "helper" / user for user in ("a", "b")]
     for root in roots:
         (root / "attachments").mkdir(parents=True)
@@ -88,13 +85,13 @@ def test_parallel_revisions_keep_requested_name_but_isolate_workspaces_and_file_
             "filename": "Plan.docx", "source": "Shared.docx",
             "operations": [{"op": "paragraph", "text": "Summary"}],
         }, root, {}, False)
-        item, = result.structuredContent["files"]
-        assert item["name"] == "Plan.docx"
-        revision = b64decode(item["base64"], validate=True)
+        item, = result.structuredContent["documents"]
+        assert item["name"] != "Plan.docx"
+        revision = (root / item["name"]).read_bytes()
         with ZipFile(BytesIO(revision)) as archive:
             text = archive.read("word/document.xml").decode()
             assert "Private " + root.name in text and text.count("Private ") == 1
-        return item["fileId"]
+        return root / item["name"]
 
     with ThreadPoolExecutor(4) as pool:
         assert len(set(pool.map(revise, roots * 3))) == 6
@@ -160,7 +157,7 @@ def test_stdio_discovery_and_failed_calls_no_success_artifact(tmp_path):
                 assert failed.isError and not failed.structuredContent
             result = await client.call_tool("write_docx", args)
             assert not result.isError
-            assert result.structuredContent["files"][0]["name"].endswith(".docx")
+            assert result.structuredContent["documents"][0]["name"].endswith(".docx")
 
     asyncio.run(scenario())
 

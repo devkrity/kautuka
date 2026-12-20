@@ -1,6 +1,5 @@
 """Word literal replacement across defined native story parts."""
 
-from base64 import b64decode
 from io import BytesIO
 from zipfile import ZipFile
 
@@ -62,7 +61,7 @@ def test_defined_stories_keep_links_styles_and_repeated_matches(tmp_path):
     result = execute("write_docx", dict(filename="Revision.docx", source=source.name, operations=[
         dict(op="replace_all", old="North Pier", new="East Pier")
     ]), tmp_path, {}, False)
-    fresh = b64decode(result.structuredContent["files"][0]["base64"])
+    fresh = (tmp_path / result.structuredContent["documents"][0]["name"]).read_bytes()
     revised = Document(BytesIO(fresh))
     runs = revised.paragraphs[0].runs
     assert runs[0].bold and runs[0].text == "Meet at East"

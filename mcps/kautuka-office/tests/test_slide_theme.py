@@ -3,7 +3,6 @@
 import os
 import subprocess
 import sys
-from base64 import b64decode
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
@@ -42,10 +41,8 @@ def versions(root):
 
     def write(args):
         result = execute("write_pptx", args, root, {}, False)
-        file, = result.structuredContent["files"]
-        path = folder / file["name"]
-        path.write_bytes(b64decode(file["base64"]))
-        return path
+        file, = result.structuredContent["documents"]
+        return root / file["name"]
 
     original = write(dict(filename="Field.pptx", theme=BEFORE, operations=operations))
     content = original.read_bytes()

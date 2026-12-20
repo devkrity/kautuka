@@ -1,6 +1,6 @@
 # Kautuka Office
 
-Ask a helper for a Word document, Excel workbook, PowerPoint presentation or PDF. To revise a file, attach it and describe the change. A successful write produces a new download using the requested filename. If that name is taken, Kautuka adds a number such as `Plan (1).docx`. The supplied document stays intact.
+Ask a helper for a Word document, Excel workbook, PowerPoint presentation or PDF. To revise a file, attach it and describe the change. Ask the helper to send a copy to chat when you want to download it. Office saves a new working file using the requested filename. If that name is taken, Office adds a number such as `Plan (1).docx`. The supplied document stays intact.
 
 Examples of ordinary requests include “Turn these notes into a committee briefing”, “Add the new figures to the attached workbook and update its chart”, and “Move the appendix to the end of this PDF”. Include any facts or figures the helper needs. Attach the previous download to continue in a fresh conversation.
 
@@ -8,7 +8,7 @@ Administrators install and bind one MCP bundle. They can leave the design open, 
 
 ## Preview and formatting
 
-Each write returns a file and a compact description of the operation and final structure. The connector renders a low-resolution JPEG from the output bytes in a disposable offline worker. For targeted slide and PDF edits the preview focuses on changed pages when their positions remain stable. The preview shows up to six numbered pages from the first output, at most 960 pixels per side and 120 KiB before MCP encoding. Layout and font substitutions can differ from the desktop application. A failed preview leaves the download available and reports the failure. Models without image support can use the text result.
+Each write returns the saved filename and a compact description of the operation and final structure. The connector renders a low-resolution JPEG from the output bytes in a disposable offline worker. For targeted slide and PDF edits the preview focuses on changed pages when their positions remain stable. The preview shows up to six numbered pages from the first output, at most 960 pixels per side and 120 KiB before MCP encoding. Layout and font substitutions can differ from the desktop application. A failed preview leaves the working file available and reports the failure. Models without image support can use the text result.
 
 Use `render_document` with an exact source and optional one-based page numbers, including for slides. For a workbook, select a visible sheet and optionally an A1 range. The range view shows cell content only. A preview can include sensitive content anywhere on a selected page and goes to the configured model.
 
@@ -37,7 +37,7 @@ A PDF page has fixed geometry. Replacing a phrase cannot make surrounding paragr
 
 The server runs locally over stdio. It exposes one inspection tool and a write tool per format, and loads each format engine on first use. Word uses python-docx, presentations use python-pptx, and spreadsheet creation uses XlsxWriter. Spreadsheet changes update specific OOXML parts using lxml. PDF objects and form fields use pypdf, with Pillow for image replacement. Runtime requests require no outbound network connection.
 
-The server reads named attachments through the helper’s standard Agent Files permission. File results use Kautuka’s view-file materializer and chat asset delivery. The format engines consume and return bytes, so failed edits do not overwrite originals. [Upstream licenses and notices](THIRD_PARTY.md)
+Select **Can read** to inspect or render existing files. **Can edit** also lets Office save new working files and revisions. Chat attachments stay read-only. Office returns the actual saved name, change summary and a small preview produced from the saved document. If rendering fails, the result reports the failure separately. To share a copy in the conversation, the agent calls the built-in `send_file_to_chat` tool with that name. The agent’s normal tool permissions apply. [Upstream licenses and notices](THIRD_PARTY.md)
 
 ## Verification
 
