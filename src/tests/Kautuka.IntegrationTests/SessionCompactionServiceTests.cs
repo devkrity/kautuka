@@ -18,6 +18,24 @@ namespace Kautuka.IntegrationTests;
 
 public sealed partial class NativeToolApprovalTests
 {
+    [Fact]
+    public void OversizedRecentExchangesKeepLastRequestAndProtectPendingTools()
+    {
+        var settings = new MemorySettings { CompactionRecentExchanges = 4 };
+        ChatMessage[] history =
+        [
+            new(ChatRole.User, "First request"),
+            new(ChatRole.Assistant, new string('a', 2000)),
+            new(ChatRole.User, "Keep my last request"),
+            new(ChatRole.Assistant, "Short reply"),
+        ];
+        Assert.Equal((2, (int?)null), SessionCompactionService.FindProtectedTail(history, settings, 120));
+        history[3] = new(ChatRole.Assistant, new string('b', 2000));
+        Assert.Equal((4, (int?)2), SessionCompactionService.FindProtectedTail(history, settings, 120));
+        history[3] = new(ChatRole.Assistant, [new FunctionCallContent("pending", "calculator")]);
+        Assert.Equal((0, (int?)null), SessionCompactionService.FindProtectedTail(history, settings, 120));
+    }
+
     private sealed class CompactionConfiguration : IPlatformConfigurationProvider
     {
         public int Window { get; set; } = 100_000;

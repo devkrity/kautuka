@@ -113,7 +113,8 @@ internal sealed class SessionCompactionService(
         deadline.CancelAfter(TimeSpan.FromSeconds(settings.CompactionAutoTimeoutSeconds));
         try
         {
-            result = await CompactAsync(session, "auto-threshold", deadline.Token, settings.CompactionAutoRequestLimit).ConfigureAwait(false);
+            result = await CompactAsync(session, "auto-threshold", deadline.Token, settings.CompactionAutoRequestLimit,
+                Math.Max(1, threshold - upcomingTokens - settings.CompactionSummaryTokens)).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -150,7 +151,8 @@ internal sealed class SessionCompactionService(
     private const string CompactionFailure = "Could not compact the conversation. Try a different compaction model in Advanced settings or start a new conversation.";
     private const string RecentOnly = "Only recent exchanges remain. Start a new conversation if you need more context room now.";
 
-    private async ValueTask<SessionCompactionResult> CompactAsync(GatewaySession session, string reason, CancellationToken cancellationToken, int requestLimit = int.MaxValue)
+    private async ValueTask<SessionCompactionResult> CompactAsync(GatewaySession session, string reason, CancellationToken cancellationToken,
+        int requestLimit = int.MaxValue, int protectedBudget = int.MaxValue)
     {
         JsonElement? saved = await mafSessionStore.LoadAsync(session.Id, cancellationToken).ConfigureAwait(false);
         PlatformConfiguration config = configProvider.GetCurrent();
@@ -159,9 +161,7 @@ internal sealed class SessionCompactionService(
 
         ChatMessage[] messages = history.Deserialize(KautukaJsonContext.Default.ChatMessageArray)!;
         // An exchange begins at a user message. Its assistant/tool loop can contain any number of messages.
-        int boundary = messages.Select((message, index) => (message, index))
-            .Where(pair => pair.message.Role == ChatRole.User)
-            .TakeLast(config.Memory.CompactionRecentExchanges).Select(pair => pair.index).FirstOrDefault();
+        var (boundary, preserveOwnerAt) = FindProtectedTail(messages, config.Memory, protectedBudget);
         ChatMessage[] older = messages[..boundary];
         if (!older.Any(message => message.Role != ChatRole.System && !HelperSessionHistory.IsSummary(message)))
             return new(CompactionStatus.Unchanged, RecentOnly, session);
@@ -220,6 +220,7 @@ internal sealed class SessionCompactionService(
             if (messages[i].Role == ChatRole.System) replacement.Add(JsonNode.Parse(history[i].GetRawText()));
             else if (!inserted)
             {
+                if (preserveOwnerAt is int owner) replacement.Add(JsonNode.Parse(history[owner].GetRawText()));
                 replacement.Add(JsonSerializer.SerializeToNode(summary, KautukaJsonContext.Default.ChatMessage));
                 inserted = true;
             }
@@ -229,7 +230,7 @@ internal sealed class SessionCompactionService(
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!await mafSessionStore.ReplaceHistoryAsync(session.Id, replacement,
-                    SessionContextEstimator.Measure(older.Where(message => message.Role == ChatRole.System).Append(summary).Concat(messages.Skip(boundary))),
+                    SessionContextEstimator.Measure(replacement.Deserialize(KautukaJsonContext.Default.ChatMessageArray)!),
                     cancellationToken).ConfigureAwait(false))
                 return new(CompactionStatus.Missing, "Session not found.");
         }
@@ -249,7 +250,22 @@ internal sealed class SessionCompactionService(
             GatewayFailureDiagnostics.Record(logger, "compaction.metadata", ex, session.Id);
             compacted = session with { Compacted = true, CompactSummary = displaySummary };
         }
-        return new(CompactionStatus.Applied, "Session compacted. Recent exchanges were kept in full.", compacted);
+        return new(CompactionStatus.Applied, preserveOwnerAt.HasValue
+            ? "Session compacted. The last request was kept in full and its lengthy response was summarized."
+            : "Session compacted. Recent exchanges were kept in full.", compacted);
+    }
+
+    internal static (int Boundary, int? PreserveOwnerAt) FindProtectedTail(ChatMessage[] messages, MemorySettings settings, int budget)
+    {
+        var starts = Enumerable.Range(0, messages.Length).Where(i => messages[i].Role == ChatRole.User)
+            .TakeLast(settings.CompactionRecentExchanges).ToArray();
+        if (starts.Length == 0 || AgentChatService.ReadOpenToolCallIds(messages).Count != 0) return (0, null);
+        foreach (int start in starts)
+        {
+            if (budget == int.MaxValue || SessionContextEstimator.Measure(messages.Skip(start)).Estimate(settings) <= budget)
+                return (start, null);
+        }
+        return (messages.Length, starts[^1]);
     }
 
     internal static bool IsCommand(string text)

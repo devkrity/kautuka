@@ -14,6 +14,57 @@ public sealed class GoogleMailConnectorTests
     private const string googleClientId = "123456789012-abcdef.apps.googleusercontent.com";
     private const string googleClientSecret = "google-client-secret-value";
 
+    [Theory]
+    [InlineData("1970-01-02T10:00:00.100+10:00", "1970-01-02T10:00:00.102+10:00", "start,inside")]
+    [InlineData("1970-01-02T00:00:00.1001Z", "1970-01-02T00:00:00.1021Z", "inside,end")]
+    [InlineData("1970-01-02T00:00:00.102Z", null, "end")]
+    [InlineData(null, "1970-01-02T00:00:00.100Z", "early")]
+    public async Task ListHonoursExactReceiptWindow(string? start, string? end, string expectedIds)
+    {
+        var handler = new ScriptedHandler
+        {
+            Respond = request =>
+            {
+                string path = request.RequestUri!.AbsolutePath;
+                if (path.EndsWith("/messages", StringComparison.Ordinal))
+                {
+                    string query = Uri.UnescapeDataString(request.RequestUri.Query);
+                    Assert.Contains("q=invoice", query, StringComparison.Ordinal);
+                    Assert.Equal(start is not null, query.Contains(" after:", StringComparison.Ordinal));
+                    Assert.Equal(end is not null, query.Contains(" before:", StringComparison.Ordinal));
+                    if (start is not null) Assert.Contains(" after:86400", query, StringComparison.Ordinal);
+                    if (end is not null) Assert.Contains(" before:86401", query, StringComparison.Ordinal);
+                    return JsonResponse("""{"messages":[{"id":"early"},{"id":"start"},{"id":"inside"},{"id":"end"},{"id":"invalid"},{"id":"missing"}]}""");
+                }
+                string id = path.Split('/')[^1];
+                string? milliseconds = id switch
+                {
+                    "early" => "86400099",
+                    "start" => "86400100",
+                    "inside" => "86400101",
+                    "end" => "86400102",
+                    "invalid" => "bad",
+                    _ => null
+                };
+                return JsonResponse($$"""{"id":"{{id}}","internalDate":"{{milliseconds}}"}""");
+            },
+        };
+        using var client = new GmailClient("fixture", handler);
+        var items = await client.ListAsync("invoice", start, end, 10, TestContext.Current.CancellationToken);
+        Assert.Equal(expectedIds, string.Join(',', items.Select(item => item!["id"]!.GetValue<string>())));
+    }
+
+    [Theory]
+    [InlineData("2026-05-01T00:00:00", null)]
+    [InlineData(null, "05/01/2026")]
+    [InlineData("2026-05-01T00:00:00Z", "2026-05-01T10:00:00+10:00")]
+    public async Task InvalidReceiptWindowMakesNoRequest(string? start, string? end)
+    {
+        var handler = new ScriptedHandler { Respond = static _ => throw new InvalidOperationException("Unexpected HTTP request.") };
+        using var client = new GmailClient("fixture", handler);
+        await Assert.ThrowsAsync<MailToolInputException>(() => client.ListAsync(null, start, end, 10, TestContext.Current.CancellationToken));
+    }
+
     [Fact]
     public async Task ToolFailurePreservesExceptionDetailWithoutAccessToken()
     {

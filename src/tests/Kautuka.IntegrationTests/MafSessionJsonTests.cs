@@ -13,6 +13,35 @@ namespace Kautuka.IntegrationTests;
 public sealed class MafSessionJsonTests
 {
     [Fact]
+    public void ReplayKeepsOwnerMessagesAndToolPairsButRemovesDuplicateDeliveryBytesAndDiagnosticEcho()
+    {
+        using var original = JsonDocument.Parse("""
+            {"stateBag":{"other":{"data":"retained"},"InMemoryChatHistoryProvider":{"messages":[
+             {"role":"user","contents":[{"$type":"text","text":"same request"}]},
+             {"role":"assistant","messageId":"call-1","contents":[{"$type":"functionCall","callId":"C","name":"example"}]},
+             {"role":"tool","contents":[{"$type":"functionResult","callId":"C","result":{"content":[{"type":"resource","fileName":"example.dat","contentBase64":"QUJD"}]}}]},
+             {"role":"assistant","messageId":"call-1","contents":[{"$type":"functionCall","callId":"C","name":"example"}]},
+             {"role":"assistant","contents":[{"$type":"reasoning","text":"synthetic diagnostic"},{"$type":"text","text":"synthetic\ndiagnostic"}]},
+             {"role":"assistant","contents":[{"$type":"text","text":"Actual answer."}]},
+             {"role":"user","contents":[{"$type":"text","text":"same request"}]},
+             {"role":"assistant","contents":[{"$type":"reasoning","text":"signed","protectedData":"preserve"},{"$type":"functionCall","callId":"pending","name":"another"}]}
+            ]}}}
+            """);
+        JsonElement replay = MafSessionJson.PrepareHistoryForReplay(original.RootElement);
+        Assert.True(MafSessionStore.TryGetHistory(replay, out var messages));
+        Assert.Equal(6, messages.GetArrayLength());
+        Assert.Equal("user", messages[0].GetProperty("role").GetString());
+        Assert.Equal("user", messages[4].GetProperty("role").GetString());
+        Assert.Contains("Actual answer.", replay.GetRawText(), StringComparison.Ordinal);
+        Assert.Contains("example.dat", replay.GetRawText(), StringComparison.Ordinal);
+        Assert.Contains("protectedData", replay.GetRawText(), StringComparison.Ordinal);
+        Assert.Contains("pending", replay.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("contentBase64", replay.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("diagnostic", replay.GetRawText(), StringComparison.Ordinal);
+        Assert.Contains("contentBase64", original.RootElement.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void MafHistorySerializerOnlyResolvesAttributionThroughReflection()
     {
         JsonSerializerOptions options = AgentAbstractionsJsonUtilities.DefaultOptions;

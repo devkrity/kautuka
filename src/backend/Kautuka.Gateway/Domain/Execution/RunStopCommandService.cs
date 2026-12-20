@@ -127,6 +127,7 @@ internal sealed class RunStopCommandService(
                 // reserved envelope keys in the body fail NaradJournalValidation and block stop.
                 JsonSerializer.SerializeToElement(new JsonObject
                 {
+                    ["targetRunId"] = command.RootRunId,
                     ["threadId"] = command.ThreadId,
                     ["agentId"] = command.AgentId,
                     ["requestedByUserId"] = command.UserId,

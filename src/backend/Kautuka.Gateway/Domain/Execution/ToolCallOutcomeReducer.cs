@@ -38,7 +38,7 @@ internal static class ToolCallOutcomeReducer
     }
 
     public static bool RecordResult(List<GatewayToolCall> toolCalls, string toolCallId, string? resultJson)
-        => RecordTerminal(toolCalls, toolCallId, resultJson, "done");
+        => RecordTerminal(toolCalls, toolCallId, resultJson, ToolResultInspection.IsFailureJson(resultJson) ? "failed" : "done");
 
     public static bool RecordFailure(List<GatewayToolCall> toolCalls, string toolCallId, string failureJson)
         => RecordTerminal(toolCalls, toolCallId, failureJson, "failed");

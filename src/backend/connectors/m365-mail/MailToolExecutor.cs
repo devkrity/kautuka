@@ -49,6 +49,7 @@ internal static class MailToolExecutor
                 JsonArray messages = await client.ListAsync(
                     ReadOptionalText(arguments, "search"),
                     ReadOptionalText(arguments, "receivedAfter"),
+                    ReadOptionalText(arguments, "receivedBefore"),
                     ReadMaxResults(arguments),
                     cancellationToken).ConfigureAwait(false);
                 return MailView.FromList(messages);

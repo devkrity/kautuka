@@ -18,6 +18,10 @@ internal static class ToolResultInspection
         }
     }
 
+    internal static bool IsFailureJson(string? json)
+        => !string.IsNullOrWhiteSpace(json) && json.AsSpan().TrimStart().StartsWith("{", StringComparison.Ordinal)
+            && IsReportedFailure(ReadSavedResult(json));
+
     internal static bool IsReportedFailure(object? raw)
     {
         if (raw is JsonElement element && element.ValueKind == JsonValueKind.Object)

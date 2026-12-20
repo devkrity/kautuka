@@ -89,6 +89,10 @@ Gateway retries a temporary staging interruption once. After a confirmed tempora
 
 ## Narad projection
 
+Stop requests identify the target run explicitly. When reading older journals, the public projection can recover a missing stop target from the run envelope and map the internal failed tool status to an error. The stored journal remains unchanged.
+
+History replay removes exact duplicate assistant messages with the same ID, plaintext reasoning echoes and embedded file bytes. Automatic compaction accounts for the upcoming input and summary budget. It preserves the latest user request when the response alone exceeds the remaining space and avoids splitting open tool calls.
+
 Gateway exposes capabilities, session watch/stream/history, workspace watch, run intents, and thread commands under `/api/narad/v1`.
 
 `GET /api/narad/v1/workspace/watch` and session watch are peer projectors of the same canonical journal plus durable session messages. They preserve contiguous `rootRunId` boundaries in session-history order. `rootRuntimeSequence` orders events only inside one root; it must never be used as a session-wide sort key, because each subsequent root restarts that counter at 1. Pending approvals and interrupts are scoped to their owning root so a finished root cannot hide or block a newer live root on the same session.
@@ -131,6 +135,8 @@ Manager runs each container connector separately. Only skills select between the
 | Can edit | Read and write | Read-only |
 
 Manager masks the internal `.kautuka` directory. An edit grant requires an enabled connector scoped to the caller and the exact agent workspace in desired state. Manager verifies the mounts and rechecks running writers on revocation and restart. Gateway pins file permissions to the run and rejects changes during approval. An old sandbox selection migrates to no access with an owner notice.
+
+Gmail and Outlook message listings support an inclusive `receivedAfter` and an exclusive `receivedBefore`. Both bounds accept ISO 8601 timestamps with an offset. The connector rejects invalid windows before contacting the provider.
 
 ### Connector launch and reconciliation
 

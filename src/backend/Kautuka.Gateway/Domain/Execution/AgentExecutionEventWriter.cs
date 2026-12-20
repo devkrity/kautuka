@@ -143,7 +143,7 @@ internal sealed class AgentExecutionEventWriter(IRuntimeEventPublisher runtimeEv
                     NaradEventTypes.ToolCallFinished,
                     AgentExecutionNaradToolBodies.ToolCallFinished(
                         toolResult.ToolCallId,
-                        outcome: "success",
+                        outcome: ToolResultInspection.IsFailureJson(toolResult.ResultJson) ? "error" : "success",
                         resultJson: toolResult.ResultJson, fileDelivered: toolResult.FileDelivered)).ConfigureAwait(false);
                 break;
             case GatewayChatToolFailure toolFailure:
