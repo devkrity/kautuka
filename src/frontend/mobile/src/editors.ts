@@ -592,6 +592,20 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
     const bindings = agent.mcpBindings ?? [];
     const permissions: SettingField[] = [];
     const policy = agent.approvalConfig;
+    for (const { group, name, label } of agent.builtInTools ?? []) {
+      permissions.push({
+        id: JSON.stringify([group, name]),
+        section: 'Connectors',
+        label,
+        value: policy?.disabledMcpFunctions?.[group]?.includes(name) ? 'off'
+          : policy?.requireMcpFunctionFilters?.[group]?.includes(name) ? 'ask' : 'on',
+        choices: [
+          { id: 'off', label: 'Disabled' },
+          { id: 'ask', label: 'Ask me first' },
+          { id: 'on', label: 'Trusted' },
+        ],
+      });
+    }
     for (const binding of bindings) {
       const id = binding.connectorId;
       const connector = visible.find((entry) => entry.id === id);
@@ -789,7 +803,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
               config[key] = map;
             }
             const ids = (config.requireMcpIds ?? []).filter((x) => x !== id);
-            if (config.requireMcpFunctionFilters?.[id]?.length) ids.push(id);
+            if (field.connector && config.requireMcpFunctionFilters?.[id]?.length) ids.push(id);
             config.requireMcpIds = ids;
             changes.approvalConfig = config;
           }

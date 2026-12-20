@@ -87,6 +87,8 @@ function createBundleConnector(id: string, name: string, envKeys: string[]): Con
 describe('AgentConnectorsEditor connector file access', () => {
   it('offers the same three file permissions for plain and credentialed connectors', () => {
     const agent = createAgent();
+    agent.builtInTools = [{ group: '@built-in', name: 'send_file_to_chat', label: 'Send files', description: 'Share a copy' }];
+    const changeTool = vi.fn();
     const onPatch = vi.fn<(updater: (previous: AgentSettingsEntry) => AgentSettingsEntry) => void>();
     const connectors = [
       createBundleConnector('secret-bundle', 'Secret Bundle', ['API_TOKEN']),
@@ -110,13 +112,15 @@ describe('AgentConnectorsEditor connector file access', () => {
             onPatch={onPatch}
             onModeChange={vi.fn()}
             onTogglePanel={vi.fn()}
-            onToolModeChange={vi.fn()}
+            onToolModeChange={changeTool}
             onAgentToolModeChange={vi.fn()}
           />
         </Tabs>
       </QueryClientProvider>
     );
 
+    screen.getByText('Ask me first').click();
+    expect(changeTool).toHaveBeenCalledWith('@built-in', 'send_file_to_chat', 'ask');
     expect(
       screen.getByText(
         "Connector Secret Bundle now runs separately for safety. It can still read the agent's files but can't change them."

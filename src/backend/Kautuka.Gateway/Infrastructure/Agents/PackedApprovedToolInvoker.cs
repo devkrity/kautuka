@@ -35,7 +35,7 @@ internal sealed class PackedApprovedToolInvoker(
 
     public async ValueTask<string> InvokePinnedAsync(
         string agentId, string sessionId, string? userId, string toolName, string? argumentsJson,
-        EffectiveToolingSnapshot? snapshot, CancellationToken cancellationToken, string? connectorId = null)
+        EffectiveToolingSnapshot? snapshot, CancellationToken cancellationToken, string? connectorId = null, string? approvalId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
@@ -84,6 +84,8 @@ internal sealed class PackedApprovedToolInvoker(
         try
         {
             object? result = await executable.InvokeAsync(arguments, cancellationToken).ConfigureAwait(false);
+            if (approvalId is not null && result is JsonObject payload)
+                Domain.Assets.ConnectorImageHandoff.HoldForApproval(payload, sessionId, userId, approvalId);
             return SerializeResult(result);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

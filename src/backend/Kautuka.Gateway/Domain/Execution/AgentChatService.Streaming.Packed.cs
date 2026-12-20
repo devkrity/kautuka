@@ -106,7 +106,7 @@ internal sealed partial class AgentChatService
                 item.ToolName,
                 item.ArgumentsJson,
                 io.Runtime.EffectiveBehavior.Tooling,
-                ct, approvalStore.GetById(item.RequestId)?.McpServerId).AsTask(), ct);
+                ct, approvalStore.GetById(item.RequestId)?.McpServerId, item.RequestId).AsTask(), ct);
         for (int index = 0; index < pack.Count; index++)
         {
             ToolApprovalResponseInfo current = pack[index];
@@ -507,7 +507,7 @@ internal sealed partial class AgentChatService
                         autoResponse.ToolName,
                         autoResponse.ArgumentsJson,
                         io.Runtime.EffectiveBehavior.Tooling,
-                        io.CancellationToken, approvalStore.GetById(autoResponse.RequestId)?.McpServerId).AsTask(), io.CancellationToken).ConfigureAwait(false);
+                        io.CancellationToken, approvalStore.GetById(autoResponse.RequestId)?.McpServerId, autoResponse.RequestId).AsTask(), io.CancellationToken).ConfigureAwait(false);
                     string? modelResultOverride = await PublishToolOutputAsync(io, autoResponse.ToolCallId, autoResponse.ToolName,
                         ToolResultInspection.ReadSavedResult(executed), autoResponse.RequestId).ConfigureAwait(false);
                     if (wait is not null)

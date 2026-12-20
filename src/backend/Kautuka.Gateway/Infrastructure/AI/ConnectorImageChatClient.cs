@@ -1,5 +1,6 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
+
+using Kautuka.Gateway.Domain.Assets;
 
 using Microsoft.Extensions.AI;
 
@@ -9,18 +10,17 @@ namespace Kautuka.Gateway.Infrastructure.AI;
 /// owns the handoff, so even identical call IDs across concurrent runs cannot share images.</summary>
 internal sealed class ConnectorImageChatClient(IChatClient inner, bool acceptsImages) : DelegatingChatClient(inner)
 {
-    private static readonly ConditionalWeakTable<JsonObject, DataContent> Pictures = new();
-
     internal static JsonNode? Extract(JsonNode? node)
     {
         if (node is not JsonObject payload || payload["content"] is not JsonArray blocks)
             return node;
 
+        bool taken = false;
         foreach (JsonObject block in blocks.OfType<JsonObject>().ToArray())
         {
             if (block["type"]?.ToString() != "image") continue;
             blocks.Remove(block);
-            if (Pictures.TryGetValue(payload, out _) ||
+            if (taken ||
                 block["data_base64"] is not JsonValue value || !value.TryGetValue(out string? encoded)
                 || encoded is null or { Length: > 327680 }) continue;
 
@@ -30,7 +30,8 @@ internal sealed class ConnectorImageChatClient(IChatClient inner, bool acceptsIm
             if (!Convert.TryFromBase64String(encoded, buffer, out int size) || size is < 8 or > 245760) continue;
             if (mime == "image/jpeg" ? !buffer.AsSpan().StartsWith((ReadOnlySpan<byte>)[255, 216, 255])
                 : !buffer.AsSpan().StartsWith((ReadOnlySpan<byte>)[137, 80, 78, 71, 13, 10, 26, 10])) continue;
-            Pictures.Add(payload, new DataContent(buffer.AsMemory(0, size), mime));
+            ConnectorImageHandoff.Put(payload, new DataContent(buffer.AsMemory(0, size), mime));
+            taken = true;
         }
         return node;
     }
@@ -53,8 +54,8 @@ internal sealed class ConnectorImageChatClient(IChatClient inner, bool acceptsIm
         List<AIContent> pictures = [];
         foreach (FunctionResultContent result in list.SelectMany(m => m.Contents).OfType<FunctionResultContent>())
         {
-            if (result.Result is JsonObject payload && Pictures.TryGetValue(payload, out DataContent? picture)
-                && Pictures.Remove(payload) && enabled && pictures.Count < 4)
+            object key = result.Result is JsonObject payload ? payload : result;
+            if (ConnectorImageHandoff.TryTake(key, out DataContent? picture) && enabled && pictures.Count < 4)
             {
                 pictures.Add(picture);
             }

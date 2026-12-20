@@ -503,6 +503,13 @@ internal static class ChatToolResultProcessor
         bytes = null;
         fileName = null;
 
+        // Only Manager materialized view files can be delivered by path. Arbitrary
+        // workspace paths must go through the agent's send_file_to_chat policy.
+        if (rawPath.Split('/') is not ["view-files", var folder, var name]
+            || folder is "" or "." or ".." || name is "" or "." or ".."
+            || rawPath.Contains('\\', StringComparison.Ordinal) || rawPath.Contains(':', StringComparison.Ordinal))
+            return false;
+
         if (!WorkspaceFile.TryReadUnderRoot(allowedReadRoot, rawPath, maxToolArtifactBytes, out bytes, out fileName) || bytes is null)
         {
             return false;

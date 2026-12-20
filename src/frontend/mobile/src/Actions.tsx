@@ -695,6 +695,12 @@ export function Preference({
                 />
               ) : null}
               {dirty && <Text style={s.small}>Save changes before adding or removing connectors.</Text>}
+              {fields.some((f) => !f.connector && f.id.startsWith('["@built-in",')) && (
+                <>
+                  <Text style={s.heading}>Built-in tools</Text>
+                  <Text style={s.small}>Sending a copy to chat can also share it with linked channels.</Text>
+                </>
+              )}
             </>
           )}
         </>

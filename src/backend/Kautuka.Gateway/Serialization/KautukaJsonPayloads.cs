@@ -602,6 +602,8 @@ internal sealed class GatewayConnectorTestRequest
     public bool AllowPrivateDestination { get; init; }
 }
 
+internal sealed record BuiltInToolInfo(string Name, string Label, string Description, string Group = BuiltInToolProvider.Group);
+
 internal sealed record GatewayAgentListItem(
     string Id,
     string Scope,
@@ -623,7 +625,10 @@ internal sealed record GatewayAgentListItem(
     GatewayAgentRuntimePayload? Runtime = null,
     string[]? CallerAgentIds = null,
     long Revision = 0,
-    string[]? Notices = null, bool CanAcknowledgeNotices = false);
+    string[]? Notices = null, bool CanAcknowledgeNotices = false)
+{
+    public IReadOnlyList<BuiltInToolInfo> BuiltInTools { get; } = BuiltInToolProvider.Catalog;
+}
 
 internal sealed record GatewayAgentsResponse(GatewayAgentListItem[] Agents);
 

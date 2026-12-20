@@ -78,13 +78,46 @@ internal sealed partial class AgentChatService
             }
         }
 
+        GatewayConversationAsset? shared = null;
+        if (!failed && toolName == BuiltInToolProvider.Send && result.ResultJson is { } json
+            && JsonNode.Parse(json) is JsonObject sent && sent["assetId"]?.ToString() is { } assetId)
+        {
+            if (assetStore.ListSessionAssets(io.SessionId, io.UserId, [assetId]) is [var copy]
+                && copy.Origin == "agentOutput" && copy.FileName == sent["sent"]?.ToString())
+            {
+                shared = copy;
+                if (!io.GeneratedAssets.Any(item => item.Id == copy.Id))
+                {
+                    io.GeneratedAssets.Add(copy);
+                    io.CheckpointGeneratedAssets.Add(copy);
+                }
+                result = result with
+                {
+                    View = new JsonObject
+                    {
+                        ["title"] = copy.FileName,
+                        ["blocks"] = new JsonArray(new JsonObject
+                        {
+                            ["type"] = "file",
+                            ["name"] = copy.FileName,
+                            ["assetId"] = copy.Id,
+                            ["contentType"] = copy.ContentType,
+                            ["sizeBytes"] = copy.SizeBytes,
+                        }),
+                    }
+                };
+            }
+            else unavailable.Add(sent["sent"]?.ToString() ?? "file");
+        }
+
         string? deliveryError = null;
         string? receipt = null;
         GatewayChatStreamEvent terminal;
         if (unavailable.Count > 0)
         {
             string message = "Chat could not deliver: " + string.Join(", ", unavailable.Distinct(StringComparer.Ordinal)) + ".";
-            deliveryError = PackedToolApproval.CreateOutcomeResultJson(toolName, "error", message);
+            deliveryError = CreateFileReceipt(rawResult, result.View, viewAssets, message)
+                ?? PackedToolApproval.CreateOutcomeResultJson(toolName, "error", message);
             ChatExecutionHelpers.RecordToolCallFailure(io.CompletedToolCalls, callId, deliveryError);
             terminal = new GatewayChatToolFailure(callId, toolName, "asset_delivery_failed", message);
         }
@@ -100,7 +133,7 @@ internal sealed partial class AgentChatService
         {
             receipt = CreateFileReceipt(rawResult, result.View, viewAssets);
             ChatExecutionHelpers.RecordToolCallResult(io.CompletedToolCalls, callId, receipt ?? result.ResultJson);
-            terminal = new GatewayChatToolResult(callId, receipt ?? result.ResultJson, FileDelivered: result.Assets.Count > 0);
+            terminal = new GatewayChatToolResult(callId, receipt ?? result.ResultJson, FileDelivered: shared is not null || result.Assets.Count > 0);
         }
 
         io.SuppressToolFailureAssistantOutput = !ChatExecutionHelpers.CanEmitAssistantOutput(io.CompletedToolCalls);
@@ -127,23 +160,27 @@ internal sealed partial class AgentChatService
         return deliveryError ?? receipt;
     }
 
-    private static string? CreateFileReceipt(object? rawResult, JsonObject? view,
-        Dictionary<string, GatewayConversationAsset> viewAssets)
+    internal static string? CreateFileReceipt(object? rawResult, JsonObject? view,
+        Dictionary<string, GatewayConversationAsset> viewAssets, string? deliveryError = null)
     {
-        // Keep file IDs, view paths and download metadata in the UI. File-only
-        // connectors can request a model receipt using the committed names.
         if (rawResult is not JsonObject payload || payload["structured_content"] is not JsonObject structured
-            || structured["fileReceipt"]?.GetValueKind() != JsonValueKind.True
-            || view?["blocks"] is not JsonArray { Count: > 0 } files || files.Count != viewAssets.Count)
+            || view?["blocks"] is not JsonArray { Count: > 0 } blocks
+            || !blocks.All(block => block is JsonObject file && file["type"]?.ToString() == "file"
+                && file["role"]?.ToString() == "primary"))
             return null;
 
+        // Use view order even when the store renames duplicate files. The UI still owns the
+        // view object. Only the delivery fields are removed from the live model result.
         JsonArray names = [];
-        foreach (GatewayConversationAsset file in viewAssets.Values) names.Add(file.FileName);
-        payload.Clear();
-        payload["savedFiles"] = names;
-        if (structured["feedback"] is JsonObject feedback && feedback.ToJsonString().Length <= 2048)
-            payload["feedback"] = feedback.DeepClone();
-        return payload.ToJsonString();
+        foreach (JsonObject file in blocks.OfType<JsonObject>())
+        {
+            if (file["path"]?.ToString() is { } path && viewAssets.TryGetValue(path, out GatewayConversationAsset? saved))
+                names.Add(saved.FileName);
+        }
+        if (deliveryError is null && names.Count != blocks.Count)
+            return null;
+
+        return ChatToolView.CompleteDelivery(payload, structured, names, deliveryError);
     }
 
     private bool HasPublishedFileReceipt(string rootRunId, string runId)

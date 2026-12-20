@@ -692,7 +692,7 @@ internal sealed class ApprovalContinuationDispatcherService(
                     item.Row.ToolName,
                     item.Row.ArgumentsJson,
                     ReadPinnedTooling(waitState),
-                    ct, item.Row.McpServerId).AsTask()), ct), ct))).ToList(),
+                    ct, item.Row.McpServerId, item.Row.Id).AsTask()), ct), ct))).ToList(),
             maxParallel,
             cancellationToken).ConfigureAwait(false);
 
@@ -860,7 +860,7 @@ internal sealed class ApprovalContinuationDispatcherService(
             approval.ToolName,
             approval.ArgumentsJson,
             ReadPinnedTooling(waitState),
-            cancellationToken, approval.McpServerId).AsTask()), cancellationToken).ConfigureAwait(false);
+            cancellationToken, approval.McpServerId, approval.Id).AsTask()), cancellationToken).ConfigureAwait(false);
         runWaitStateStore.PutPackedToolResult(waitState.WaitId, work.RequestId, executedJson, journaledStart: false);
         ApprovalContinuationDispatcherServiceLog.ExecutedPackedToolBeforeModel(
             logger,

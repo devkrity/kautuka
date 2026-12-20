@@ -177,6 +177,7 @@ export interface AgentSettingsEntry {
   ownerUserId: string;
   systemPrompt: string;
   superExecMode: 'disabled' | 'trusted' | 'ask';
+  builtInTools?: { group: string; name: string; label: string; description: string }[];
   mcpBindings: AgentMcpBindingEntry[];
   skillAttachments: AgentSkillAttachment[];
   approvalConfig?: ApprovalPolicyConfig;

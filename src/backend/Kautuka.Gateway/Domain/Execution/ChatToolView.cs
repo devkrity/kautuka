@@ -5,6 +5,24 @@ namespace Kautuka.Gateway.Domain.Execution;
 
 internal static class ChatToolView
 {
+    // File delivery metadata belongs to the UI. Preserve the connector's text and
+    // structured data in place so normal calls and serialized approvals agree.
+    internal static string CompleteDelivery(JsonObject payload, JsonObject structured, JsonArray saved, string? error)
+    {
+        structured.Remove("view");
+        structured.Remove("files");
+        structured.Remove("fileReceipt");
+        if (structured.Count == 0) payload.Remove("structured_content");
+        payload.Remove("meta");
+        payload["savedFiles"] = saved;
+        if (error is not null)
+        {
+            payload["outcome"] = "error";
+            payload["result"] = error;
+        }
+        return payload.ToJsonString();
+    }
+
     internal static JsonObject? Take(object? rawResult, ref string? resultJson)
     {
         JsonObject? root = rawResult switch

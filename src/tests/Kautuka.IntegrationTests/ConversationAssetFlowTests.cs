@@ -12,6 +12,8 @@ using Kautuka.Gateway.Domain.Sandbox;
 using Kautuka.Gateway.Domain.Stores;
 using Kautuka.Gateway.Infrastructure.Channels;
 
+using Microsoft.Extensions.AI;
+
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
@@ -26,6 +28,47 @@ namespace Kautuka.IntegrationTests;
 [Collection(ProcessEnvironmentTestGroup.Name)]
 public sealed class ConversationAssetFlowTests
 {
+    [Fact]
+    public async Task BuiltInPermissionsAndChatCopiesAreScoped()
+    {
+        await using var fixture = await AssetApiFixture.CreateAsync();
+        await fixture.LoginAsBootstrapAdminAsync();
+        GatewaySession session = fixture.CreateSession();
+        var store = fixture.GetRequiredService<ConversationAssetStore>();
+        string owner = session.OwnerUserId;
+        const string group = BuiltInToolProvider.Group;
+        const string send = BuiltInToolProvider.Send;
+        ApprovalPolicy trusted = new();
+        ApprovalPolicy ask = new() { RequireMcpFunctionFilters = new Dictionary<string, IReadOnlyList<string>> { [group] = [send] } };
+        ApprovalPolicy off = new() { DisabledMcpFunctions = new Dictionary<string, IReadOnlyList<string>> { [group] = [send] } };
+        Assert.True(BuiltInToolProvider.Allowed(trusted, trusted, send));
+        Assert.False(BuiltInToolProvider.Allowed(ask, trusted, send));
+        Assert.False(BuiltInToolProvider.Allowed(off, ask, send));
+        Assert.True(BuiltInToolProvider.Allowed(ask, ask, send));
+        Assert.True(BuiltInToolProvider.Allowed(off, trusted, BuiltInToolProvider.ListFiles));
+        AIFunction sample = AIFunctionFactory.Create(() => true, send);
+        Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(McpAgentToolProvider.ApplyApprovalPolicy([(group, [sample])], ask)));
+        Assert.Empty(McpAgentToolProvider.ApplyApprovalPolicy([(group, [sample])], off));
+        Assert.Same(sample, Assert.Single(McpAgentToolProvider.ApplyApprovalPolicy([(group, [sample])], trusted)));
+
+        string path = fixture.GetWorkspaceFullPath(session.TargetId, "Plan.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "original", TestContext.Current.CancellationToken);
+        Task<GatewayConversationAsset> Send(string name, string user, string agent) =>
+            store.SendWorkingFileAsync(session.Id, agent, user, name, CancellationToken.None);
+        foreach (string bad in new[] { "../Plan.txt", "attachments/Plan.txt", ".secret", "missing.txt" })
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Send(bad, owner, session.TargetId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Send("Plan.txt", "other", session.TargetId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Send("Plan.txt", owner, "other"));
+        var asset = await Send("Plan.txt", owner, session.TargetId);
+        await File.WriteAllTextAsync(path, "changed", TestContext.Current.CancellationToken);
+        Assert.Equal("download", asset.Disposition);
+        Assert.True(store.TryOpenAsset(session.Id, asset.Id, owner, out var file));
+        using var reader = new StreamReader(file!.Content);
+        Assert.Equal("original", await reader.ReadToEndAsync(TestContext.Current.CancellationToken));
+        Assert.Empty(store.ListSessionAssets(fixture.CreateSession().Id, owner, [asset.Id]));
+    }
+
     [Fact]
     public async Task ConversationFileNamesAreScopedAndConcurrentDownloadsKeepTheirBytes()
     {
@@ -139,6 +182,11 @@ public sealed class ConversationAssetFlowTests
                     },
                 },
             };
+            Assert.Empty(ChatToolResultProcessor.ProcessToolResult(allowed, "write_report", root).Assets);
+            string folder = Path.Combine(root, "view-files", "sample");
+            Directory.CreateDirectory(folder);
+            File.Copy(Path.Combine(root, "inside.txt"), Path.Combine(folder, "inside.txt"));
+            allowed["artifacts"]![0]!["path"] = "view-files/sample/inside.txt";
             ChatToolResultProcessor.ProcessedToolResult kept = ChatToolResultProcessor.ProcessToolResult(allowed, "write_report", root);
             ChatToolResultProcessor.PendingConversationAsset asset = Assert.Single(kept.Assets);
             Assert.Equal("inside-marker", Encoding.UTF8.GetString(asset.ContentBytes));

@@ -981,6 +981,20 @@ it('adds approval when enabling an agent with Ask first', async () => {
   ).toMatchObject({ agentToolIds: ['roller'], approvalRequiredAgentToolIds: ['roller'] });
 });
 
+it('uses normal tool permissions for built-ins without adding a connector', async () => {
+  const group = '@built-in';
+  const name = 'send_file_to_chat';
+  const caller = { ...assistant, builtInTools: [{ group, name, label: 'Send files', description: 'Share a copy' }] };
+  const item = await agentEditor(caller);
+  const id = JSON.stringify([group, name]);
+  expect(item.fields?.find(f => f.id === id)?.value).toBe('on');
+  await client.configure(item, 'save', { [id]: 'ask' });
+  const put = JSON.parse(wire.request.mock.calls.find(([method]) => method === 'PUT')![2]);
+  expect(put.approvalConfig.requireMcpFunctionFilters[group]).toEqual([name]);
+  expect(put.approvalConfig.requireMcpIds).not.toContain(group);
+  expect(put.mcpBindings).toEqual(caller.mcpBindings);
+});
+
 it('preserves the live Ask first layout on a connector-only update', async () => {
   const item = await agentEditor();
   await client.configure(item, 'save', { '["docs","read"]': 'off' });

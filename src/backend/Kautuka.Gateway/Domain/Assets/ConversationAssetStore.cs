@@ -398,6 +398,28 @@ internal sealed class ConversationAssetStore(
         return result.ToDictionary(static pair => pair.Key, static pair => (IReadOnlyList<GatewayConversationAsset>)pair.Value, StringComparer.Ordinal);
     }
 
+    internal async Task<GatewayConversationAsset> SendWorkingFileAsync(string sessionId, string agentId, string userId,
+        string filename, CancellationToken cancellationToken)
+    {
+        if (!state.Sessions.TryGetValue(sessionId, out var session) || session.TargetType != "agent"
+            || session.TargetId != agentId || session.OwnerUserId != userId)
+            throw new InvalidOperationException("This conversation is unavailable.");
+        if (string.IsNullOrWhiteSpace(filename) || filename.StartsWith('.') || filename.Contains('/', StringComparison.Ordinal)
+            || filename.Contains('\\', StringComparison.Ordinal) || filename.Contains(':', StringComparison.Ordinal)
+            || WorkspaceAttachmentUploadPolicy.NormalizeLeafFileName(filename) != filename)
+            throw new InvalidOperationException("Use the exact working filename without a folder.");
+        string type = WorkspaceAttachmentUploadPolicy.NormalizeContentType(
+            WorkspaceAttachmentUploadPolicy.InferContentType(filename), filename, enforceBlockedUploadPolicy: true);
+        string root = workspaceTool.DescribeAgentWorkspace(agentId, userId).HostWorkspacePath;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!WorkspaceFile.TryReadUnderRoot(root, filename, maxAssetBytes, out byte[]? bytes, out _) || bytes is null)
+            throw new InvalidOperationException("Working file unavailable. Check its exact name and size (1 byte to 15 MiB).");
+        using var content = new MemoryStream(bytes, writable: false);
+        return await CreateUploadAsync(sessionId, userId,
+            new AssetUploadCommand(filename, type, bytes.Length, "agentOutput", "download", content),
+            cancellationToken).ConfigureAwait(false);
+    }
+
     // An upload still in the composer is not part of the conversation.
     internal IReadOnlyList<string> ListConversationFiles(string sessionId, string agentId, string userId, int offset, int limit)
     {

@@ -100,6 +100,7 @@ export type Agent = {
     requireMcpFunctionFilters?: Record<string, string[]>;
     disabledMcpFunctions?: Record<string, string[]>;
   };
+  builtInTools?: { group: string; name: string; label: string; description: string }[];
   mcpBindings?: { connectorId: string; context: string }[];
 };
 export type Device = {

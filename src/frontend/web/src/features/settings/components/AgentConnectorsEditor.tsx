@@ -155,6 +155,23 @@ export function AgentConnectorsEditor({
       }))} />
       <div className="settings-subpanel-compact">
         <div className="mb-3 text-sm font-medium">Built-in Tools</div>
+        {agent.builtInTools?.map(({ group, name, label, description }) => (
+          <div key={name} className="mb-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/50 bg-card px-4 py-3 shadow-sm">
+            <div className="min-w-48 flex-1">
+              <div className="text-sm font-medium">{label}</div>
+              <div className="mt-0.5 text-xs text-muted-foreground">{description}</div>
+            </div>
+            <SegmentedControl
+              value={getToolMode(group, name)}
+              onChange={(mode) => onToolModeChange(group, name, mode)}
+              options={[
+                { value: 'off', label: 'Disabled', tone: 'neutral' },
+                { value: 'on', label: 'Trusted', tone: 'primary' },
+                { value: 'ask', label: 'Ask me first', tone: 'attention' },
+              ]}
+            />
+          </div>
+        ))}
         <div
           className={[
             'flex items-center justify-between gap-3 rounded-xl border px-4 py-3 shadow-sm transition-opacity',
