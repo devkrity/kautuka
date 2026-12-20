@@ -6,11 +6,23 @@ from kautuka_office.attachments import Attachments
 from kautuka_office.working import save
 
 
+@pytest.mark.parametrize("ext", ["docx", "xlsx", "pptx", "pdf"])
+def test_revision_names(tmp_path, ext):
+    original = f"Report.{ext}"
+    assert save(tmp_path, original, b"one") == original
+    second = save(tmp_path, original, b"two")
+    assert second == f"Report - Rev 2.{ext}"
+    assert save(tmp_path, second, b"three") == f"Report - Rev 3.{ext}"
+    assert save(tmp_path, original, b"four") == f"Report - Rev 4.{ext}"
+    assert (tmp_path / original).read_bytes() == b"one"
+    assert (tmp_path / second).read_bytes() == b"two"
+
+
 def test_parallel_working_copies_are_complete_without_clobbering_uploads(tmp_path):
     folder = tmp_path / "attachments"
     folder.mkdir()
     (folder / "Notes.txt").write_bytes(b"upload")
-    (tmp_path / "Notes (2).txt").write_bytes(b"existing")
+    (tmp_path / "Notes - Rev 2.txt").write_bytes(b"existing")
 
     def publish(n):
         data = str(n).encode() * 8192
@@ -21,7 +33,7 @@ def test_parallel_working_copies_are_complete_without_clobbering_uploads(tmp_pat
     with ThreadPoolExecutor(8) as pool:
         assert len(set(pool.map(publish, range(16)))) == 16
     assert not list(tmp_path.glob(".office-*"))
-    assert (tmp_path / "Notes (2).txt").read_bytes() == b"existing"
+    assert (tmp_path / "Notes - Rev 2.txt").read_bytes() == b"existing"
     assert (folder / "Notes.txt").read_bytes() == b"upload"
 
 

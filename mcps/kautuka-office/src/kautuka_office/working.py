@@ -2,6 +2,7 @@
 
 import errno
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -26,8 +27,12 @@ def save(workspace: Path, filename: str, data: bytes) -> str:
                 temp.unlink(missing_ok=True)
                 raise
         try:
-            for number in range(1, 1001):
-                suffix = f" ({number})" if number > 1 else ""
+            revision = re.fullmatch(r"(.+) - Rev ([0-9]+)", stem)
+            first = int(revision[2]) if revision else 1
+            for number in range(first, first + 1000):
+                if number == first + 1 and revision:
+                    stem = revision[1]
+                suffix = f" - Rev {number}" if number > first else ""
                 while stem and (len((stem + suffix + "." + ext).encode()) > 255
                                 or len((stem + suffix + "." + ext).encode("utf-16-le")) > 256):
                     stem = stem[:-1]
