@@ -1,6 +1,6 @@
 # Kautuka Office 3
 
-This MCPB adapts the four [Anthropic document skills](https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills) for the managed connector runtime. The skill instructions use bundled libraries, direct file checks and the granted workspace. Optional packages are never needed for the standard workflows. Load the relevant skill before calling `office_run_code`. This is the only executable MCP tool. It accepts `language` (python or javascript) and `code`.
+The [prepackaged Office container](image/README.md) adapts the four [Anthropic document skills](https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills) for the managed connector runtime. The skill instructions use bundled libraries, direct file checks and the granted workspace. Optional packages are never needed for the standard workflows. Load the relevant skill before calling `office_run_code`. This is the only executable MCP tool. It accepts `language` (python or javascript) and `code`.
 
 ## Execution boundary
 

@@ -175,29 +175,17 @@ internal sealed partial class GatewayCatalogStore
         {
             ConnectorEnvironmentKeyPolicy.EnsureSupported(envKeysFinal);
         }
-        if (bundlePath is null && state.McpServers.TryGetValue(serverId, out GatewayMcpServer? prevForBundle))
+        // A successfully discovered image replaces the old package under the same connector ID.
+        bool replacingBundle = bundlePath is null && containerImage is not null
+            && request.LocalDiscoveryAttempted && ConnectorImportRequests.IsCanonicalImageDigest(request.LocalImageDigest)
+            && !string.IsNullOrWhiteSpace(existingServer?.BundlePath);
+        if (!replacingBundle && existingServer is not null)
         {
-            bundlePath = prevForBundle.BundlePath;
-        }
-
-        if (serverType is null && state.McpServers.TryGetValue(serverId, out GatewayMcpServer? prevForServerType))
-        {
-            serverType = prevForServerType.ServerType;
-        }
-
-        if (runtimeArtifactType is null && state.McpServers.TryGetValue(serverId, out GatewayMcpServer? prevForArtifactType))
-        {
-            runtimeArtifactType = prevForArtifactType.RuntimeArtifactType;
-        }
-
-        if (runtimeArtifactSourceDigest is null && state.McpServers.TryGetValue(serverId, out GatewayMcpServer? prevForArtifactDigest))
-        {
-            runtimeArtifactSourceDigest = prevForArtifactDigest.RuntimeArtifactSourceDigest;
-        }
-
-        if (runtimeArtifactBuildStatus is null && state.McpServers.TryGetValue(serverId, out GatewayMcpServer? prevForArtifactStatus))
-        {
-            runtimeArtifactBuildStatus = prevForArtifactStatus.RuntimeArtifactBuildStatus;
+            bundlePath ??= existingServer.BundlePath;
+            serverType ??= existingServer.ServerType;
+            runtimeArtifactType ??= existingServer.RuntimeArtifactType;
+            runtimeArtifactSourceDigest ??= existingServer.RuntimeArtifactSourceDigest;
+            runtimeArtifactBuildStatus ??= existingServer.RuntimeArtifactBuildStatus;
         }
         string now = Timestamp();
         string createdAt = state.McpServers.TryGetValue(serverId, out GatewayMcpServer? existing)

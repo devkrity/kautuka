@@ -65,11 +65,11 @@ internal partial class SqliteTopologyConfigurationWriter
                 tool_count         = CASE WHEN json_extract(excluded.remote_config_json, '$.credentialOperationId') IS NOT NULL AND json_extract(excluded.remote_config_json, '$.credentialOperationId') IS NOT json_extract(mcp_servers.remote_config_json, '$.credentialOperationId') THEN excluded.tool_count ELSE COALESCE(excluded.tool_count, mcp_servers.tool_count) END,
                 tool_names_json    = CASE WHEN json_extract(excluded.remote_config_json, '$.credentialOperationId') IS NOT NULL AND json_extract(excluded.remote_config_json, '$.credentialOperationId') IS NOT json_extract(mcp_servers.remote_config_json, '$.credentialOperationId') THEN excluded.tool_names_json ELSE COALESCE(excluded.tool_names_json, mcp_servers.tool_names_json) END,
                 updated_at         = excluded.updated_at,
-                bundle_path        = COALESCE(excluded.bundle_path, mcp_servers.bundle_path),
-                server_type        = COALESCE(excluded.server_type, mcp_servers.server_type),
-                runtime_artifact_type = COALESCE(excluded.runtime_artifact_type, mcp_servers.runtime_artifact_type),
-                runtime_artifact_source_digest = COALESCE(excluded.runtime_artifact_source_digest, mcp_servers.runtime_artifact_source_digest),
-                runtime_artifact_build_status = COALESCE(excluded.runtime_artifact_build_status, mcp_servers.runtime_artifact_build_status)
+                bundle_path        = excluded.bundle_path,
+                server_type        = excluded.server_type,
+                runtime_artifact_type = excluded.runtime_artifact_type,
+                runtime_artifact_source_digest = excluded.runtime_artifact_source_digest,
+                runtime_artifact_build_status = excluded.runtime_artifact_build_status
             """, conn, tx),
             command => BindUpsertMcpServer(command, new UpsertMcpServerParameters(
                 server.Id,

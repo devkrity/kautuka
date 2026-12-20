@@ -24,11 +24,6 @@ const components = [
 ];
 
 const sidecars = validateReleaseRuntimeImages(runtimeImages, components, baseImage);
-const office = { id: 'office-base', image: `ghcr.io/devkrity/kautuka-office-base@sha256:${digest}`, archive: 'kautuka-office-base.tar' };
-assert.deepEqual(validateReleaseRuntimeImages([...runtimeImages, office], components, baseImage), sidecars);
-for (const extras of [[office, office], [{ ...office, image: 'localhost/office:latest' }], [{ ...office, archive: null }]]) {
-  assert.throws(() => validateReleaseRuntimeImages([...runtimeImages, ...extras], components, baseImage), /pinned Office/u);
-}
 assert.deepEqual(sidecars.map((image) => image.id), ['openobserve', 'git-pkgs-proxy', 'egress-boundary', 'envoy', 'coredns'],
   'the pinned base appliance image is tracked separately from cataloged sidecars');
 

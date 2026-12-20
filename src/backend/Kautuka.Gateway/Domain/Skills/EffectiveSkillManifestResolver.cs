@@ -30,7 +30,9 @@ internal sealed class EffectiveSkillManifestResolver(IToolExecutionPolicyService
             var server = configuration.McpServers.FirstOrDefault(s => s.Id == binding.ConnectorId);
             if (server is not { Transport: McpTransport.Container, LocalSkills.Length: > 0 }
                 || !ConnectorImportRequests.IsCanonicalImageDigest(server.LocalImageDigest)
-                || string.IsNullOrEmpty(server.LocalArtifactDigest)
+                // A prebuilt image has no source bundle. Bundled connectors still need both identities.
+                || ((!string.IsNullOrWhiteSpace(server.BundlePath) || server.LocalArtifactDigest is not null)
+                    && !ConnectorImportRequests.IsCanonicalSourceDigest(server.LocalArtifactDigest))
                 || !string.Equals(server.LocalArtifactDigest, server.RuntimeArtifactSourceDigest, StringComparison.OrdinalIgnoreCase)
                 || !(enablement?.IsEnabled(actingUserId, server.Id, server.Enabled) ?? server.Enabled)
                 || !GatewayOwnershipAccess.CallerCanUse(actingUserId, server.Scope, server.OwnerUserId)
@@ -47,7 +49,7 @@ internal sealed class EffectiveSkillManifestResolver(IToolExecutionPolicyService
                     Name = $"{server.Name} / {skill.Name}",
                     Description = skill.Description,
                     Mode = SkillAttachmentMode.Trusted, // Documentation only. Execution always goes through connector policy.
-                    PackageHash = server.LocalArtifactDigest,
+                    PackageHash = server.LocalArtifactDigest ?? server.LocalImageDigest!,
                     HasResources = skill.References.Count > 0,
                     ConnectorSkill = skill,
                 });

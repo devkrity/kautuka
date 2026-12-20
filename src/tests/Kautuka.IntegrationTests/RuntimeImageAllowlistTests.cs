@@ -159,24 +159,6 @@ public sealed class RuntimeImageAllowlistTests
     }
 
     [Fact]
-    public void OnlyBundledOfficeUvUsesThePinnedOfficeImage()
-    {
-        string shared = "ghcr.io/devkrity/kautuka-base@sha256:" + new string('a', 64);
-        string office = "ghcr.io/devkrity/kautuka-office-base@sha256:" + new string('b', 64);
-        var standard = new RuntimeImageEntry("kautuka-base", shared, null);
-        var images = new RuntimeImageAllowlist(1, [standard, new RuntimeImageEntry("office-base", office, null)]);
-        Assert.Equal(office, images.SelectReleasedSandboxImage(shared, "uv", "user::kautuka-office"));
-        Assert.Equal(office, images.SelectReleasedSandboxImage(shared, "uv", "kautuka-office"));
-        Assert.Equal(shared, images.SelectReleasedSandboxImage(shared, "node", "user::kautuka-office"));
-        Assert.Equal(shared, images.SelectReleasedSandboxImage(shared, "uv", "user::other::kautuka-office"));
-        Assert.Equal(shared, images.SelectReleasedSandboxImage(shared, "uv", "user::other"));
-        Assert.Equal(shared, images.SelectReleasedSandboxImage(shared, "uv"));
-        Assert.Equal(shared, new RuntimeImageAllowlist(1, [standard]).SelectReleasedSandboxImage(shared, "uv", "kautuka-office"));
-        var unpinned = new RuntimeImageAllowlist(1, [standard, new RuntimeImageEntry("office-base", "localhost/office:latest", null)]);
-        Assert.Throws<InvalidOperationException>(() => unpinned.SelectReleasedSandboxImage(shared, "uv", "kautuka-office"));
-    }
-
-    [Fact]
     public void ReleasedKautukaBaseDigestReplacesLocalAndFedoraMinimalBases()
     {
         const string released = "ghcr.io/devkrity/kautuka-base@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

@@ -12,7 +12,7 @@ podman run --rm -i --read-only --network none --cap-drop all \
 
 ## Packaging
 
-For a uv MCPB, Manager uses the optional `office-base` entry in its runtime image manifest. Without it the bundle uses the shared image, which may lack native programs. Do not retag or replace the shared image. See [release operations](../../../docs/operations/releases.md).
+Install Office as a prepackaged container connector. The MCPB below is a build input. Register the resulting image by digest in Kautuka. Manager needs no Office-specific image selection. Keep the existing connector ID and grants on upgrade.
 
 To build a complete prepackaged MCP server, use the Office base digest and the reviewed Office MCPB. From this connector directory run
 

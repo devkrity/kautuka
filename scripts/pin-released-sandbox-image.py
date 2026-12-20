@@ -21,16 +21,6 @@ def main() -> None:
     data = json.loads(path.read_text(encoding="utf-8"))
     images = [entry for entry in data.get("images", []) if entry.get("id") != "kautuka-base"]
     images.insert(0, {"id": "kautuka-base", "image": image, "archive": "kautuka-base.tar"})
-    # Office is independently released. Never infer a digest from a mutable tag.
-    selector = Path(__file__).resolve().parents[1] / "mcps/kautuka-office/image/release.json"
-    if selector.is_file():
-        office = json.loads(selector.read_text(encoding="utf-8"))["image"]
-        prefix = "ghcr.io/devkrity/kautuka-office-base@sha256:"
-        digest = office.removeprefix(prefix)
-        if not office.startswith(prefix) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
-            raise SystemExit("invalid Office release image digest")
-        images = [entry for entry in images if entry["id"] != "office-base"]
-        images.append({"id": "office-base", "image": office, "archive": "kautuka-office-base.tar"})
     data["images"] = images
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 

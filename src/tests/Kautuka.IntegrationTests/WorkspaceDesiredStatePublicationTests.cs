@@ -3072,6 +3072,59 @@ public sealed class WorkspaceDesiredStatePublicationTests
     }
 
     [Fact]
+    public async Task VerifiedPrebuiltImageReplacesBundleMetadataAcrossRestart()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        IConfiguration config = CreateConfiguration(temp.SqlitePath);
+        GatewayState state = CreateState(temp.SqlitePath);
+        var definitions = new SqliteAgentDefinitionStore(config);
+        var database = new KautukaDatabase(config);
+        var provider = new SqlitePlatformConfigurationProvider(database, definitions);
+        var catalog = new GatewayCatalogStore(state, definitions, new SqliteTopologyConfigurationWriter(database, provider),
+            new NoOpWorkspaceRuntimeTool(), new NoOpSkillPackageService(), new RecordingDesiredStatePublisher(),
+            new NoOpContinuationStore(), new NoOpConversationAssetStore());
+        string source = new('a', 64);
+        string image = "sha256:" + new string('b', 64);
+        await catalog.SaveMcpServerAsync("documents", new GatewayConnectorUpsertRequest
+        {
+            Name = "Documents",
+            Transport = "container",
+            ContainerImage = "example/base@" + image,
+            BundlePath = "/test/documents.mcpb",
+            ServerType = "uv",
+            RuntimeArtifactType = "oci",
+            RuntimeArtifactSourceDigest = source,
+            RuntimeArtifactBuildStatus = "ready",
+            LocalArtifactDigest = source,
+            LocalImageDigest = image,
+            LocalDiscoveryAttempted = true,
+        }, "user", "owner", TestContext.Current.CancellationToken);
+        Assert.Equal(source, CreateState(temp.SqlitePath).McpServers["documents"].RuntimeArtifactSourceDigest);
+
+        await catalog.SaveMcpServerAsync("documents", new GatewayConnectorUpsertRequest
+        {
+            Name = "Documents",
+            Transport = "container",
+            ContainerImage = "example/docs@" + image,
+            ContainerCommand = "/bin/server",
+            LocalImageDigest = image,
+            LocalDiscoveryAttempted = true,
+            LocalSkills = [new("demo", "Description", "Instructions", new(StringComparer.Ordinal))],
+        }, "user", "owner", TestContext.Current.CancellationToken);
+
+        GatewayMcpServer saved = CreateState(temp.SqlitePath).McpServers["documents"];
+        Assert.Equal("owner", saved.OwnerUserId);
+        Assert.Equal(image, saved.LocalImageDigest);
+        Assert.Single(saved.LocalSkills!);
+        Assert.Null(saved.BundlePath);
+        Assert.Null(saved.ServerType);
+        Assert.Null(saved.RuntimeArtifactType);
+        Assert.Null(saved.RuntimeArtifactBuildStatus);
+        Assert.Null(saved.RuntimeArtifactSourceDigest);
+        Assert.Null(saved.LocalArtifactDigest);
+    }
+
+    [Fact]
     public async Task RemoteSearchPresetsSeedOnceAndPreserveEditsOwnershipAndDeletionAcrossRestart()
     {
         using var temp = new TemporaryGatewayStateDirectory();
