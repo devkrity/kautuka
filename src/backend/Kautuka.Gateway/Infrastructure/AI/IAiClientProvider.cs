@@ -92,6 +92,8 @@ internal static class DiscoveredModelCapabilities
 
 internal interface IAiClientProvider
 {
+    bool SupportsImageInput(string modelName) => false;
+
     string ProviderType { get; }
 
     ProviderTypeInfo Metadata => new(ProviderType, ProviderType, RequiresApiKey: false, RequiresBaseUrl: false, SupportsHttpTimeoutSeconds: false);

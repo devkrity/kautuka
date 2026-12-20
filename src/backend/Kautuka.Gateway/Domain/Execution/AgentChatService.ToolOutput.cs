@@ -141,6 +141,8 @@ internal sealed partial class AgentChatService
         foreach (GatewayConversationAsset file in viewAssets.Values) names.Add(file.FileName);
         payload.Clear();
         payload["savedFiles"] = names;
+        if (structured["feedback"] is JsonObject feedback && feedback.ToJsonString().Length <= 2048)
+            payload["feedback"] = feedback.DeepClone();
         return payload.ToJsonString();
     }
 

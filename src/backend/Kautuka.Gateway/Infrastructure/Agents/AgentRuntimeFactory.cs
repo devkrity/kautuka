@@ -272,6 +272,8 @@ internal sealed class AgentRuntimeFactory(
             };
 
 #pragma warning disable CA2000
+            chatClient = new ConnectorImageChatClient(chatClient,
+                aiClientFactory.SupportsImageInput(providerDef.Type, modelDef));
             if (mailImages is not null)
             {
                 chatClient = new MailImageChatClient(chatClient, mailImages);

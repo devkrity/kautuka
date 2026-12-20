@@ -372,7 +372,7 @@ internal sealed partial class McpAgentToolProvider
 
         try
         {
-            return JsonNode.Parse(resultJson);
+            return Infrastructure.AI.ConnectorImageChatClient.Extract(JsonNode.Parse(resultJson));
         }
         catch (JsonException)
         {

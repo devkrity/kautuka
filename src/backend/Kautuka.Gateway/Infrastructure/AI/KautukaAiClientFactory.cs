@@ -27,6 +27,14 @@ internal sealed class KautukaAiClientFactory(
         .Select(group => group.First())
         .ToDictionary(provider => ProviderTypeCatalogSettings.NormalizeType(provider.ProviderType), provider => provider, StringComparer.OrdinalIgnoreCase);
 
+    internal bool SupportsImageInput(string providerType, ModelDefinition model)
+    {
+        if (model.Settings.TryGetValue("imageInput", out object? configured))
+            return bool.TryParse(configured?.ToString(), out bool enabled) && enabled;
+        return providers.TryGetValue(ProviderTypeCatalogSettings.NormalizeType(providerType), out IAiClientProvider? provider)
+            && provider.SupportsImageInput(model.ModelName);
+    }
+
     /// <summary>
     /// Sync path — extracts api_key directly from settings JSON (validation/test flow).
     /// </summary>

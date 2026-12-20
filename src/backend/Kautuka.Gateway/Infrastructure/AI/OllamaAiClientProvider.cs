@@ -22,6 +22,9 @@ internal sealed class OllamaAiClientProvider(
     INetworkAccessChecker? checker = null,
     Func<INetworkAccessChecker?, HttpMessageHandler>? transportFactory = null) : IAiClientProvider
 {
+    public bool SupportsImageInput(string modelName)
+        => modelName.StartsWith("gemma4:", StringComparison.OrdinalIgnoreCase);
+
     private const string httpTimeoutSettingKey = "http_timeout_seconds";
 
     /// <summary>
