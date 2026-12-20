@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "kautuka-office",
   "display_name": "Kautuka Office",
-  "version": "3.0.2",
+  "version": "3.0.3",
   "description": "Anthropic document skills with Python and Node execution in this connector. Can edit allows code to change or delete working files. Attachments stay read-only.",
   "license": "Apache-2.0",
   "author": {

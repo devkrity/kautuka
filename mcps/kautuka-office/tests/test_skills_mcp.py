@@ -68,6 +68,11 @@ c.save()
 """)]:
                 response = await client.call_tool("office_run_code", {"language": language, "code": code})
                 assert not response.is_error, response
+            for name, marker, language in (("docx", "python", "python"), ("pptx", "js", "javascript")):
+                instructions = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+                code = instructions.split("```" + marker + "\n", 1)[1].split("```", 1)[0]
+                response = await client.call_tool("office_run_code", {"language": language, "code": code})
+                assert not response.is_error, response
             error = await client.call_tool("office_run_code", {"language": "python", "code": "raise ValueError('bad input')"})
             assert error.is_error and "ValueError: bad input" in error.content[0].text
 
@@ -76,3 +81,5 @@ c.save()
     assert Presentation(workspace / "test.pptx").slides[0].shapes[0].text == "Test"
     assert load_workbook(workspace / "test.xlsx").active["A1"].value == "Test"
     assert PdfReader(workspace / "test.pdf").pages[0].extract_text().strip() == "Test"
+    assert Document(workspace / "Report.docx").tables[0].cell(1, 0).text == "Example"
+    assert Presentation(workspace / "Deck.pptx").slides[0].shapes[0].text == "Title"

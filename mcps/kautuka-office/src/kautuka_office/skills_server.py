@@ -27,9 +27,9 @@ def office_run_code(language: Literal["python", "javascript"], code: str) -> str
     """For DOCX, PPTX, XLSX or PDF only. Load the matching skill, then run Python or Node.js (CommonJS) inside Office.
     Working directory is the granted Agent Files mount, with read-only attachments/; without
     a mount only temporary storage is available. The SKILLS_DIR environment variable points to docx/, pptx/, xlsx/ and pdf/
-    and original scripts. Use fresh filenames for edits, preserve originals, and print
-    exact output filenames. Install missing dependencies on demand using npm or uv
-    through the configured package proxy. Use the installed packages in the same call.
+    and original scripts. Use fresh filenames for edits, preserve originals, and check
+    the output. Use the included libraries described by the loaded skill.
+    Print the saved relative path and verification result.
     Each call starts a new interpreter. Limit output to 16 KiB.
     """
     if len(code.encode()) > 262144:
@@ -37,7 +37,7 @@ def office_run_code(language: Literal["python", "javascript"], code: str) -> str
     with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryFile() as output:
         command = [sys.executable, "-I", "-"] if language == "python" else ["node", "-"]
         env = {"PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"], "HOME": temp, "TMPDIR": temp,
-               "SKILLS_DIR": str(ROOT / "skills"), "NODE_PATH": str(ROOT / "modules"),
+               "SKILLS_DIR": str(ROOT / "skills"), "NODE_PATH": os.pathsep.join((str(ROOT / "modules"), "/opt/office/node_modules")),
                "LANG": "C.UTF-8"}
         env.update({key: os.environ[key] for key in PACKAGE_ENV if key in os.environ})
         if os.name == "nt":

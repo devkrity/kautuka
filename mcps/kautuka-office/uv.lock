@@ -362,7 +362,7 @@ wheels = [
 
 [[package]]
 name = "kautuka-office"
-version = "3.0.2"
+version = "3.0.3"
 source = { editable = "." }
 dependencies = [
     { name = "defusedxml" },
@@ -377,6 +377,7 @@ dependencies = [
     { name = "pillow" },
     { name = "pypdf" },
     { name = "pypdfium2" },
+    { name = "python-docx" },
     { name = "python-pptx" },
     { name = "reportlab" },
 ]
@@ -385,7 +386,6 @@ dependencies = [
 dev = [
     { name = "oxidocs" },
     { name = "pytest" },
-    { name = "python-docx" },
     { name = "xlsxwriter" },
 ]
 
@@ -403,6 +403,7 @@ requires-dist = [
     { name = "pillow", specifier = "==13.0.0" },
     { name = "pypdf", specifier = "==7.4.2" },
     { name = "pypdfium2", specifier = "==5.15.2" },
+    { name = "python-docx", specifier = "==1.2.0" },
     { name = "python-pptx", specifier = "==1.0.2" },
     { name = "reportlab" },
 ]
@@ -411,7 +412,6 @@ requires-dist = [
 dev = [
     { name = "oxidocs", specifier = "==0.9.0.post4" },
     { name = "pytest", specifier = "==9.2.0" },
-    { name = "python-docx", specifier = "==1.2.0" },
     { name = "xlsxwriter", specifier = "==3.3.7" },
 ]
 
