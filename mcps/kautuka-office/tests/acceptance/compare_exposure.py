@@ -46,7 +46,7 @@ def invoke(model, thinking, messages, definitions):
 
 
 def trial(model, thinking, case, prompt, mode):
-    definitions = {t.name: function(t.name, t.description, t.inputSchema) for t in tools({}, False)}
+    definitions = {t.name: function(t.name, t.description, t.input_schema) for t in tools({}, False)}
     discover = function("discover_office", "Load Office tools for Word, Excel, PowerPoint or PDF.",
                         {"type": "object", "properties": {"format": {"type": "string",
                          "enum": ["docx", "xlsx", "pptx", "pdf"]}}, "required": ["format"]})

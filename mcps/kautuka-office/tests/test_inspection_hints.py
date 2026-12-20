@@ -16,8 +16,8 @@ def attach(root, ext, operations):
     folder = root / "attachments"
     folder.mkdir()
     create = server.execute(f"write_{ext}", {"filename": name, "operations": operations}, root, {}, False)
-    assert [item.type for item in create.content] == ["text", "image"] and not create.isError
-    data = (root / create.structuredContent["documents"][0]["name"]).read_bytes()
+    assert [item.type for item in create.content] == ["text", "image"] and not create.is_error
+    data = (root / create.structured_content["documents"][0]["name"]).read_bytes()
     (folder / name).write_bytes(data)
     return "attachments/" + name, data
 
@@ -32,7 +32,7 @@ def attach(root, ext, operations):
 def test_report_and_source_unchanged(tmp_path, extension, create):
     source, data = attach(tmp_path, extension, [create])
     result = server.execute("inspect_document", {"source": source}, tmp_path, {}, False)
-    assert not result.structuredContent and not result.isError
+    assert not result.structured_content and not result.is_error
     report, guide = result.content
     assert report.text == json.dumps({"source": source, "theme": server.themes.previous_theme(data, extension),
                                      "document": server.engine(extension).inspect(data)}, ensure_ascii=False)

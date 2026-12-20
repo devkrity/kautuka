@@ -41,7 +41,7 @@ def versions(root):
 
     def write(args):
         result = execute("write_pptx", args, root, {}, False)
-        file, = result.structuredContent["documents"]
+        file, = result.structured_content["documents"]
         return root / file["name"]
 
     original = write(dict(filename="Field.pptx", theme=BEFORE, operations=operations))

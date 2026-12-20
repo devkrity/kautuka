@@ -16,13 +16,13 @@ STYLE = {"font": "Courier New", "color": "#CC3366", "fill": "#EEFFDD", "italic":
 
 def write(tmp_path, ext, ops, **kwargs):
     result = server.execute("write_"+ext, dict(filename="Result."+ext, operations=ops, **kwargs), tmp_path, {}, False)
-    assert result.structuredContent["feedback"]["action"] == ("revise" if kwargs else "create")
+    assert result.structured_content["feedback"]["action"] == ("revise" if kwargs else "create")
     assert len(result.content) == 2, result.content[0].text
     raw = b64decode(result.content[1].data)
     assert len(raw) <= 120*1024
     assert max(Image.open(BytesIO(raw)).size) <= 960
     Image.open(BytesIO(raw)).verify()
-    return BytesIO((tmp_path / result.structuredContent["documents"][0]["name"]).read_bytes())
+    return BytesIO((tmp_path / result.structured_content["documents"][0]["name"]).read_bytes())
 
 
 def test_word_styles_and_revision(tmp_path):
@@ -72,9 +72,9 @@ def test_frame_and_policy(tmp_path,ext,op):
 def test_failure_keeps_download(tmp_path,monkeypatch):
     monkeypatch.setattr(server.preview,"WORKER",tmp_path/"missing.py")
     result = server.execute("write_pdf",dict(filename="File.pdf",operations=[{"op":"page","title":"Safe"}]),tmp_path,{},False)
-    assert result.structuredContent["feedback"]["previewError"]
-    assert not result.isError and len(result.content)==1
-    assert (tmp_path / result.structuredContent["documents"][0]["name"]).read_bytes().startswith(b"%PDF")
+    assert result.structured_content["feedback"]["previewError"]
+    assert not result.is_error and len(result.content)==1
+    assert (tmp_path / result.structured_content["documents"][0]["name"]).read_bytes().startswith(b"%PDF")
 
 
 @pytest.mark.parametrize("ext", ["pptx", "xlsx"])
@@ -100,4 +100,4 @@ def test_revision_focuses_on_selected_page(tmp_path, ext, kind, selector):
     (tmp_path/"attachments"/("Original."+ext)).write_bytes(original.getvalue())
     result = server.execute("write_"+ext, dict(source="Original."+ext,filename="New."+ext,
         operations=[{"op":"replace_text",selector:"Test 4","old":"Test 4","new":"Best 4"}]),tmp_path,{},False)
-    assert result.structuredContent["feedback"]["previewPages"] == [5]
+    assert result.structured_content["feedback"]["previewPages"] == [5]

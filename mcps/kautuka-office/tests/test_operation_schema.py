@@ -50,7 +50,7 @@ def test_workbook_discovery_example_creates_editable_table_total_and_chart():
 
     tool = next(t for t in tools({}, False) if t.name == "write_xlsx")
     args, _ = json.JSONDecoder().raw_decode(tool.description.split("Example: ", 1)[1])
-    Draft202012Validator(tool.inputSchema).validate(args)
+    Draft202012Validator(tool.input_schema).validate(args)
     source = render(None, args["operations"], DEFAULT)
     sheet = load_workbook(BytesIO(source)).active
     assert all(hint in tool.description for hint in ("A5", "A6", "row 3", '{"formula":"=', "=MIN("))
@@ -66,8 +66,8 @@ def test_union_guidance_remains_visible_to_simple_tool_renderers():
     writers = {tool.name: tool for tool in tools({}, False) if tool.name.startswith("write_")}
     for tool in writers.values():
         assert {"accent", "foreground", "background", "font"} <= set(
-            tool.inputSchema["properties"]["theme"]["description"].replace(",", "").replace(".", "").split())
-    fields = writers["write_xlsx"].inputSchema["properties"]["operations"]["items"]["properties"]
+            tool.input_schema["properties"]["theme"]["description"].replace(",", "").replace(".", "").split())
+    fields = writers["write_xlsx"].input_schema["properties"]["operations"]["items"]["properties"]
     assert all("column, bar or line" in fields[key]["description"] for key in ("chart", "charts"))
     assert all("formula" in fields[key]["description"] for key in ("rows", "value"))
 

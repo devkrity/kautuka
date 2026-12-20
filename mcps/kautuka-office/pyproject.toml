@@ -1,30 +1,30 @@
 [project]
 name = "kautuka-office"
-version = "2.2.0"
+version = "2.3.0"
 description = "Create, inspect and revise Office documents and PDFs through Kautuka."
 license = "Apache-2.0"
 requires-python = ">=3.14,<3.15"
 dependencies = [
     "jsonschema==4.26.0",
-    "lxml==6.1.1",
-    "mcp==1.30.0",
+    "lxml==6.2.1",
+    "mcp==2.4.0",
     "oxidocs==0.9.0.post4",
-    "Pillow==12.3.0",
-    "pypdf==6.21.4",
+    "Pillow==13.0.0",
+    "pypdf==7.4.2",
     "pypdfium2==5.15.2",
     "python-docx==1.2.0",
     "python-pptx==1.0.2",
-    "XlsxWriter==3.2.9",
+    "XlsxWriter==3.3.7",
 ]
 
 [dependency-groups]
 dev = [
     "openpyxl==3.1.5",
-    "pytest==9.0.3",
+    "pytest==9.2.0",
 ]
 
 [build-system]
-requires = ["hatchling==1.30.1"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]

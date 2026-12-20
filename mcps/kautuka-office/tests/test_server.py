@@ -27,8 +27,8 @@ def run(root, ext="docx", operations=None, admin=None, enforced=False, **kwargs)
         {"filename": "Plan." + ext, "operations": operations or [{"op": "title", "text": "Plan"}], **kwargs},
         root, admin or {}, enforced,
     )
-    assert result.isError is False
-    payload = result.structuredContent
+    assert result.is_error is False
+    payload = result.structured_content
     item, = payload["documents"]
     assert "files" not in payload and "view" not in payload
     assert item["name"].endswith("." + ext)
@@ -68,7 +68,7 @@ def test_admin_default_override_and_enforcement(tmp_path):
     _, locked = run(tmp_path, source=name, admin=ADMIN, enforced=True, operations=[{"op": "restyle"}])
     assert themes.previous_theme(locked, "docx") == ADMIN
     assert (folder / name).read_bytes() == custom
-    assert all("theme" not in t.inputSchema["properties"] for t in tools(ADMIN, True))
+    assert all("theme" not in t.input_schema["properties"] for t in tools(ADMIN, True))
     with pytest.raises(ValueError, match="enforced"):
         run(tmp_path, admin=ADMIN, enforced=True, theme="brand.json")
 
@@ -85,7 +85,7 @@ def test_parallel_revisions_isolate_workspaces_and_never_overwrite(tmp_path):
             "filename": "Plan.docx", "source": "Shared.docx",
             "operations": [{"op": "paragraph", "text": "Summary"}],
         }, root, {}, False)
-        item, = result.structuredContent["documents"]
+        item, = result.structured_content["documents"]
         assert item["name"] != "Plan.docx"
         revision = (root / item["name"]).read_bytes()
         with ZipFile(BytesIO(revision)) as archive:
@@ -154,10 +154,10 @@ def test_stdio_discovery_and_failed_calls_no_success_artifact(tmp_path):
             for bad in ({"theme": USER}, {"source": "missing.docx"}, {"operations": []},
                         {"operations": [{"op": "unknown"}]}):
                 failed = await client.call_tool("write_docx", args | bad)
-                assert failed.isError and not failed.structuredContent
+                assert failed.is_error and not failed.structured_content
             result = await client.call_tool("write_docx", args)
-            assert not result.isError
-            assert result.structuredContent["documents"][0]["name"].endswith(".docx")
+            assert not result.is_error
+            assert result.structured_content["documents"][0]["name"].endswith(".docx")
 
     asyncio.run(scenario())
 
@@ -221,9 +221,9 @@ def test_discovery_and_validation_agree_on_structural_operations(ext, operations
     from kautuka_office.operations import validate
 
     tool = next(t for t in tools({}, False) if t.name == "write_" + ext)
-    assert all(op["op"] in tool.inputSchema["properties"]["operations"]["items"]["properties"]["op"]["enum"]
+    assert all(op["op"] in tool.input_schema["properties"]["operations"]["items"]["properties"]["op"]["enum"]
                for op in operations)
-    jsonschema.validate({"filename": "Result." + ext, "operations": operations}, tool.inputSchema)
+    jsonschema.validate({"filename": "Result." + ext, "operations": operations}, tool.input_schema)
     validate(ext, operations)
 
 

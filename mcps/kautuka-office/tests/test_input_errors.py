@@ -17,8 +17,8 @@ def test_field_paths_and_repair_over_stdio(tmp_path):
         async with stdio_client(launch) as streams, ClientSession(*streams) as client:
             await client.initialize()
             advertised = await client.list_tools()
-            assert {t.name: t.inputSchema for t in advertised.tools} == {
-                t.name: t.inputSchema for t in tools({}, False)
+            assert {t.name: t.input_schema for t in advertised.tools} == {
+                t.name: t.input_schema for t in tools({}, False)
             }
             private = "PRIVATE" * 4000
             invalid = [
@@ -42,12 +42,12 @@ def test_field_paths_and_repair_over_stdio(tmp_path):
                 # An unavailable attachment must not mask the schema error.
                 args = {"filename": "Draft." + ext, "source": "Absent." + ext, "operations": [op]}
                 result = await client.call_tool("write_" + ext, args)
-                assert result.isError and result.structuredContent is None
+                assert result.is_error and result.structured_content is None
                 text = result.content[0].text
                 assert path in text and hint in text, text
                 assert "PRIVATE" not in text and len(text) <= 320
             bad = await client.call_tool("inspect_document", {"source": "Absent.docx", "offset": -1})
-            assert bad.isError and "offset" in bad.content[0].text and "minimum" in bad.content[0].text
+            assert bad.is_error and "offset" in bad.content[0].text and "minimum" in bad.content[0].text
             assert not list(tmp_path.iterdir())
             repaired = await client.call_tool("write_pptx", {
                 "filename": "Draft.pptx", "operations": [
@@ -55,8 +55,8 @@ def test_field_paths_and_repair_over_stdio(tmp_path):
                      "series": [{"name": "Values", "values": [1, 2]}]},
                 ],
             })
-            assert not repaired.isError, repaired.content[0].text
-            assert repaired.structuredContent["documents"][0]["name"].endswith(".pptx")
+            assert not repaired.is_error, repaired.content[0].text
+            assert repaired.structured_content["documents"][0]["name"].endswith(".pptx")
 
     asyncio.run(scenario())
 
@@ -76,11 +76,11 @@ def test_slide_layout_compatibility_over_mcp(tmp_path):
                         {"frames": [{"part": "title", "box": [4, 4, 92, 10]}]}):
                 failed = await client.call_tool("write_pptx", {
                     "filename": "Collection.pptx", "operations": [chart | bad]})
-                assert failed.isError and not failed.structuredContent
+                assert failed.is_error and not failed.structured_content
             result = await client.call_tool("write_pptx", {
                 "filename": "Collection.pptx", "operations": [chart]})
-            assert not result.isError
-            buffer = BytesIO((tmp_path / result.structuredContent["documents"][0]["name"]).read_bytes())
+            assert not result.is_error
+            buffer = BytesIO((tmp_path / result.structured_content["documents"][0]["name"]).read_bytes())
             slide = Presentation(buffer).slides[0]
             native = next(shape.chart for shape in slide.shapes if shape.has_chart)
             assert [category.label for category in native.plots[0].categories] == ["May", "June"]
@@ -119,10 +119,10 @@ def test_powerpoint_replace_text_in_specific_native_shape(tmp_path):
                     "filename": "Guide edit.pptx", "source": "Guide.pptx", "operations": [op | fields]})
             for bad in ({}, {"shape": 99}, {"shape": third}, {"shape": True}):
                 failed = await replace(bad)
-                assert failed.isError and not failed.structuredContent
+                assert failed.is_error and not failed.structured_content
             r = await replace({"shape": second})
-            assert not r.isError
-            data = (tmp_path / r.structuredContent["documents"][0]["name"]).read_bytes()
+            assert not r.is_error
+            data = (tmp_path / r.structured_content["documents"][0]["name"]).read_bytes()
             edited = Presentation(BytesIO(data)).slides[0]
             assert {s.shape_id: s.text for s in edited.shapes} == {
                 first: "Meet at North Pier", second: "Meet at East Pier", third: "North Pier / North Pier"}
@@ -141,14 +141,14 @@ def test_pdf_labelled_fields_preserve_literal_and_multiline_text(tmp_path):
             async def write(ops, **extras):
                 return await client.call_tool("write_pdf", {"filename": "Flyer.pdf", "operations": ops, **extras})
             def contents(result):
-                assert not result.isError
-                return (tmp_path / result.structuredContent["documents"][0]["name"]).read_bytes()
+                assert not result.is_error
+                return (tmp_path / result.structured_content["documents"][0]["name"]).read_bytes()
 
             literal = r"Location: North Pier\nTime: 9 am"
             body = {"heading": "Logistics", "text": literal}
             page = {"op": "page", "title": "Cleanup", "body": [body]}
             failure = await write([page])
-            assert failure.isError and not failure.structuredContent
+            assert failure.is_error and not failure.structured_content
             assert "operations[0].body[0].text" in failure.content[0].text
             source = contents(await write([page | {"literal_text": True}]))
             first = PdfReader(BytesIO(source)).pages[0]
@@ -187,7 +187,7 @@ def test_actionable_errors_cover_related_fields_without_echoing_document_data(tm
             async def failure(ext, ops, *expected, **overrides):
                 args = {"filename": "Draft." + ext, "operations": ops, **overrides}
                 result = await client.call_tool("write_" + ext, args)
-                assert result.isError and result.structuredContent is None
+                assert result.is_error and result.structured_content is None
                 text = result.content[0].text
                 assert all(token in text for token in expected), text
                 assert len(text) <= 320 and private not in text
@@ -232,7 +232,7 @@ def test_actionable_errors_cover_related_fields_without_echoing_document_data(tm
 
 
 def test_python_exception_survives_mcp_without_workspace_path(monkeypatch, tmp_path):
-    from mcp.shared.memory import create_connected_server_and_client_session
+    from mcp.shared.memory import create_client_server_memory_streams
     from kautuka_office import server
 
     detail = "expected str, got list " + "x" * 350 + " at operations[4]"
@@ -243,11 +243,15 @@ def test_python_exception_survives_mcp_without_workspace_path(monkeypatch, tmp_p
     monkeypatch.setattr(server, "execute", fail)
 
     async def scenario():
-        async with create_connected_server_and_client_session(server.build_server(tmp_path, {}, False)) as client:
-            result = await client.call_tool("write_docx", {
-                "filename": "test.docx", "operations": [{"op": "paragraph", "text": "Hello"}],
-            })
-            assert result.isError
-            assert result.content[0].text == f"TypeError: [workspace]: {detail}"
+        office = server.build_server(tmp_path, {}, False)
+        async with create_client_server_memory_streams() as (streams, peer), asyncio.TaskGroup() as group:
+            group.create_task(office.run(*peer, office.create_initialization_options()))
+            async with ClientSession(*streams) as client:
+                await client.initialize()
+                result = await client.call_tool("write_docx", {
+                    "filename": "test.docx", "operations": [{"op": "paragraph", "text": "Hello"}],
+                })
+                assert result.is_error
+                assert result.content[0].text == f"TypeError: [workspace]: {detail}"
 
     asyncio.run(scenario())

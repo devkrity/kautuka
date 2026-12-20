@@ -61,7 +61,7 @@ def test_defined_stories_keep_links_styles_and_repeated_matches(tmp_path):
     result = execute("write_docx", dict(filename="Revision.docx", source=source.name, operations=[
         dict(op="replace_all", old="North Pier", new="East Pier")
     ]), tmp_path, {}, False)
-    fresh = (tmp_path / result.structuredContent["documents"][0]["name"]).read_bytes()
+    fresh = (tmp_path / result.structured_content["documents"][0]["name"]).read_bytes()
     revised = Document(BytesIO(fresh))
     runs = revised.paragraphs[0].runs
     assert runs[0].bold and runs[0].text == "Meet at East"
