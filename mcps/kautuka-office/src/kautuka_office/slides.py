@@ -139,6 +139,15 @@ def _chart_for_update(slide, op):
                      "Use the id, not the shape position or display name.")
 
 
+def _series_colors(chart, op, theme):
+    for index, color in enumerate(op.get("series_colors", [])):
+        style = chart.series[index].format
+        rgb = RGBColor.from_string(component_color(theme, color))
+        style.fill.solid()
+        style.fill.fore_color.rgb = rgb
+        style.line.color.rgb = rgb
+
+
 def _chart_data(op):
     cats = op["categories"]
     if not isinstance(cats, list) or not 0 < len(cats) <= 50 or not op["series"]:
@@ -222,6 +231,7 @@ def _visual(slide, kind, op, bounds, theme, comparison=False, fit="contain", pre
         plot_format.fill.solid()
         plot_format.fill.fore_color.rgb = RGBColor.from_string(theme["accent"])
         plot_format.line.color.rgb = RGBColor.from_string(theme["accent"])
+        _series_colors(chart, op, theme)
         if preset and len(op["series"]) == 1:
             metric = chart.series[0].name.strip()
             if metric and not re.search(r"(?<!\w)" + re.escape(metric) + r"(?!\w)", op["title"], re.IGNORECASE):
@@ -440,6 +450,7 @@ def render(source, operations, theme):
                  if "slide_text" in op else op["slide"])
         if type(index) is not int or not 0 <= index < len(deck.slides):
             raise ValueError("Unknown slide")
+        item["_preview_page"] = index + 1
         slide = deck.slides[index]
         roles = _known_style(slide) if kind in ("replace_text", "update_chart") else None
         if kind in ("remove_slide", "move_slide"):
@@ -469,7 +480,9 @@ def render(source, operations, theme):
         elif kind == "notes":
             slide.notes_slide.notes_text_frame.text = op["text"]
         elif kind == "update_chart":
-            _chart_for_update(slide, op).replace_data(_chart_data(op))
+            chart = _chart_for_update(slide, op)
+            chart.replace_data(_chart_data(op))
+            _series_colors(chart, op, theme)
         elif kind == "replace_text":
             shapes = [shape for shape in slide.shapes if shape.has_text_frame]
             if "shape" in op:

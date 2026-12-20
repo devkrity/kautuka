@@ -125,7 +125,12 @@ def downloads(filename, ext, documents, prior=None, operations=()):
         feedback["structureError"] = type(error).__name__
     if len(documents) > 1:
         feedback["scope"] = "first output only"
-    info, picture = preview.preview(documents[0], ext)
+    # A later insertion, move or split can invalidate earlier page numbers.
+    focus = None
+    if prior is not None and not any(op["op"] in {"slide", "page", "pages", "remove_slide", "move_slide", "split", "merge"}
+                                     for op in operations):
+        focus = list(dict.fromkeys(op["_preview_page"] for op in operations if "_preview_page" in op))[:6] or None
+    info, picture = preview.preview(documents[0], ext, focus)
     feedback.update(info)
     names = ", ".join(block["name"] for block in blocks)
     return types.CallToolResult(

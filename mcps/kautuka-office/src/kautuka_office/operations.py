@@ -49,8 +49,8 @@ SLIDE_LAYOUTS = ("cover", "brief", "image", "chart")
 
 SLIDES = {
     "restyle": (set(), set()),
-    "slide": ({"title"}, {"frames", "layout", "type", "body", "insert_at", "notes", "categories", "series", "chart_type", "asset"}),
-    "update_chart": ({"slide", "series", "categories"}, {"shape"}),
+    "slide": ({"title"}, {"frames", "layout", "type", "body", "insert_at", "notes", "categories", "series", "chart_type", "series_colors", "asset"}),
+    "update_chart": ({"slide", "series", "categories"}, {"shape", "series_colors"}),
     "replace_text": ({"slide", "old", "new"}, {"shape"}),
     "notes": ({"slide", "text"}, set()),
     "remove_slide": ({"slide"}, set()),
@@ -155,6 +155,7 @@ def _page_fields(ext):
     if slides:
         fields.update({
             "type": _choice(*SLIDE_LAYOUTS),
+            "series_colors": _array(COLOR, minItems=1, maxItems=128),
             "chart_type": _choice("column", "bar", "line"),
             "categories": _array({"anyOf": [_TEXT, _NUM, _BOOL]}, minItems=1, maxItems=50),
             "series": _array(_object({"name": _TEXT, "values": _array(_NUM)}, "name", "values"), minItems=1),
@@ -168,6 +169,7 @@ def _page_fields(ext):
 def _sheet_fields():
     position = {"type": "string", "description": "beside, below, or an A1 cell address"}
     chart = _object({
+        "series_colors": _array(COLOR, minItems=1, maxItems=128),
         "category": _TEXT, "series": _array(_TEXT, minItems=1), "title": _TEXT,
         "type": _choice("column", "bar", "line"), "position": position,
         "width": {"type": "integer", "minimum": 320, "maximum": 960},
@@ -299,7 +301,7 @@ def validate(ext, operations):
             layout = op.get("layout", "chart" if "series" in op else "image" if "asset" in op else "brief")
             if layout == "chart" and not {"categories", "series"} <= op.keys():
                 raise ValueError("A chart slide requires categories and series.")
-            if layout != "chart" and op.keys() & {"series", "categories", "chart_type"}:
+            if layout != "chart" and op.keys() & {"series", "categories", "chart_type", "series_colors"}:
                 raise ValueError("Select a chart layout for chart data.")
             if (layout == "image") != ("asset" in op):
                 raise ValueError("An image requires an image layout and an attached asset.")

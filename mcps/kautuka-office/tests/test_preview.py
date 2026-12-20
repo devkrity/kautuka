@@ -75,3 +75,29 @@ def test_failure_keeps_download(tmp_path,monkeypatch):
     assert result.structuredContent["feedback"]["previewError"]
     assert not result.isError and len(result.content)==1
     assert b64decode(result.structuredContent["files"][0]["base64"]).startswith(b"%PDF")
+
+
+@pytest.mark.parametrize("ext", ["pptx", "xlsx"])
+def test_series_colours(tmp_path, ext):
+    from zipfile import ZipFile
+    colors = ["#6D13E1", "#CE3517"]
+    op = ({"op":"slide","layout":"chart","title":"Totals","categories":["A","B"],
+           "series":[{"name":"North","values":[1,2]},{"name":"South","values":[3,4]}],"series_colors":colors}
+          if ext == "pptx" else
+          {"op":"sheet","sheet":"Totals","headers":["Place","North","South"],"rows":[["A",1,3],["B",2,4]],
+           "chart":{"category":"Place","series":["North","South"],"series_colors":colors}})
+    with ZipFile(write(tmp_path,ext,[op])) as archive:
+        chart = archive.read(next(n for n in archive.namelist() if n.endswith("/charts/chart1.xml")))
+        assert b"6D13E1" in chart and b"CE3517" in chart
+    with pytest.raises(ValueError, match="Administrator"):
+        server.execute("write_"+ext,dict(filename="X."+ext,operations=[op]),tmp_path,DEFAULT,True)
+
+
+@pytest.mark.parametrize("ext,kind,selector", [("pptx", "slide", "slide_text"), ("pdf", "page", "page_text")])
+def test_revision_focuses_on_selected_page(tmp_path, ext, kind, selector):
+    original = write(tmp_path, ext, [{"op":kind, "title":"Test "+str(n)} for n in range(8)])
+    (tmp_path/"attachments").mkdir()
+    (tmp_path/"attachments"/("Original."+ext)).write_bytes(original.getvalue())
+    result = server.execute("write_"+ext, dict(source="Original."+ext,filename="New."+ext,
+        operations=[{"op":"replace_text",selector:"Test 4","old":"Test 4","new":"Best 4"}]),tmp_path,{},False)
+    assert result.structuredContent["feedback"]["previewPages"] == [5]

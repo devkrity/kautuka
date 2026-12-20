@@ -19,6 +19,15 @@ def component_color(theme, key):
 
 def check_styles(operations, enforced):
     for op in operations:
+        charts = op.get("charts")
+        for chart in [op, op.get("chart"), *(charts if isinstance(charts, list) else [])]:
+            if isinstance(chart, dict) and "series_colors" in chart:
+                if len(chart["series_colors"]) != len(chart.get("series", [])):
+                    raise ValueError("Provide one series_colors entry for each series, in order.")
+                for color in chart["series_colors"]:
+                    if enforced and color not in ("foreground", "background", "accent"):
+                        raise ValueError("Administrator theme requires a theme colour role.")
+                    component_color(DEFAULT, color)
         for style in [op.get("format", {}), *op.get("frames", [])]:
             if "font" in style:
                 if enforced:

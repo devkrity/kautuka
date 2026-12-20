@@ -91,7 +91,7 @@ def validate_frames(op, format, theme=None):
         expected.add("body")
     if "asset" in op:
         expected.add("image")
-    if {"categories", "series", "chart_type"} & op.keys():
+    if {"categories", "series", "chart_type", "series_colors"} & op.keys():
         if format != "pptx" or not {"categories", "series"} <= op.keys():
             raise ValueError("A chart requires a PowerPoint slide with categories and series.")
         expected.add("chart")

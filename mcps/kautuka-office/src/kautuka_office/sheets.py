@@ -101,7 +101,7 @@ def contrasting_text(accent):
     return "#000000" if relative_luminance(accent) > 0.179 else "#FFFFFF"
 
 
-CHART_KEYS = {"type", "category", "series", "title", "position", "width", "height"}
+CHART_KEYS = {"series_colors", "type", "category", "series", "title", "position", "width", "height"}
 IMAGE_KEYS = {"position", "width", "height", "description"}
 
 
@@ -129,7 +129,11 @@ def make_chart(book, ws, chart_spec, headers, rows, title, theme):
             "categories": [ws.name, 5, cat, 4 + len(rows), cat],
             "values": [ws.name, 5, val, 4 + len(rows), val],
         }
-        if k == 0:
+        if "series_colors" in chart_spec:
+            from .themes import component_color
+            color = component_color(theme, chart_spec["series_colors"][k])
+            series["line" if kind == "line" else "fill"] = {"color": "#"+color}
+        elif k == 0:
             series["line" if kind == "line" else "fill"] = {"color": accent}
         chart.add_series(series)
     chart.set_title(

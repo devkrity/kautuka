@@ -532,6 +532,7 @@ def render(source, operations, theme):
                                     op["page_text"], "page") if "page_text" in op else op["page"])
             if type(number) is not int or not 1 <= number <= len(writer.pages):
                 raise ValueError("Unknown page")
+            op["_preview_page"] = number
             page = writer.pages[number-1]
             if kind == "replace_text":
                 _replace_text(page, op["old"], op["new"])
