@@ -349,7 +349,8 @@ public sealed class McpbImageMaterializer(
         WorkspaceMcpContainerConnectorDefinition connector,
         string? serverType)
     {
-        string image = (allowlist ?? RuntimeImageAllowlist.Empty).SelectReleasedSandboxImage(connector.Image, serverType);
+        string image = (allowlist ?? RuntimeImageAllowlist.Empty).SelectReleasedSandboxImage(
+            connector.Image, serverType, string.IsNullOrWhiteSpace(connector.BundlePath) ? null : connector.ConnectorId);
         return string.Equals(image, connector.Image, StringComparison.Ordinal)
             ? connector
             : connector with { Image = image };

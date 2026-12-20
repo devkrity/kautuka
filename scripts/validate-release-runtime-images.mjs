@@ -11,7 +11,13 @@ export function validateReleaseRuntimeImages(runtimeImages, components, selected
   }
 
   const baseImageEntry = baseImageEntries[0];
-  const sidecarImages = runtimeImages.filter((image) => image?.id !== 'kautuka-base');
+  const office = runtimeImages.filter((entry) => entry?.id === 'office-base');
+  if (office.length > 1 || office.some((entry) =>
+    !/^ghcr\.io\/devkrity\/kautuka-office-base@sha256:[a-f0-9]{64}$/u.test(entry.image) ||
+    entry.archive !== 'kautuka-office-base.tar')) {
+    throw new Error('Expected one pinned Office base with its offline archive.');
+  }
+  const sidecarImages = runtimeImages.filter((image) => image?.id !== 'kautuka-base' && image?.id !== 'office-base');
   const componentsById = new Map(components.map((component) => [component.id, component]));
 
   for (const image of sidecarImages) {

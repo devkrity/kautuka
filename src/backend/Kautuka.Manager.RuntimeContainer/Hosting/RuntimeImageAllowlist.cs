@@ -23,10 +23,22 @@ public sealed record RuntimeImageAllowlist(
     /// published kautuka-base digest when runtime-images.json records one.
     /// Without that entry, a stored Fedora pin uses the local kautuka-base tag.
     /// </summary>
-    public string SelectReleasedSandboxImage(string configuredImage, string? serverType = null)
+    public string SelectReleasedSandboxImage(string configuredImage, string? serverType = null, string? bundledConnectorId = null)
     {
         ArgumentNullException.ThrowIfNull(configuredImage);
         string image = configuredImage.Trim();
+        if (serverType == "uv" && bundledConnectorId is not null)
+        {
+            int separator = bundledConnectorId.IndexOf("::", StringComparison.Ordinal);
+            string id = separator < 0 ? bundledConnectorId : bundledConnectorId[(separator + 2)..];
+            if (id == "kautuka-office" && Images.SingleOrDefault(entry => entry.Id == "office-base") is { } office)
+            {
+                if (!ContainerImageProvenancePolicy.HasSha256Digest(office.Image))
+                    throw new InvalidOperationException("Office base requires a pinned image digest.");
+                return office.Image;
+            }
+        }
+
         RuntimeImageEntry? released = Images.FirstOrDefault(static entry =>
             string.Equals(entry.Id, "kautuka-base", StringComparison.Ordinal)
             && entry.Image.Contains("@sha256:", StringComparison.Ordinal));

@@ -57,6 +57,12 @@ const notices = [
     ...(component.notes ? [`  Note: ${component.notes}`] : []),
     '',
   ]),
+  ...runtime.images.filter(({ id }) => id === 'office-base').flatMap(({ image }) => [
+    'Kautuka Office base image',
+    '  Package licenses: see kautuka-office-base-image.spdx.json.',
+    `  Image: ${image}`,
+    '',
+  ]),
   ...(args['base-image'] ? [
     'kautuka-base release image',
     '  Package licenses: see the accompanying kautuka-base-image.spdx.json, which is generated from this exact immutable image digest.',
