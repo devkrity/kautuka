@@ -67,3 +67,14 @@ def test_insert_authored_page_preserves_order_content_and_position_bounds():
     for bad in (0, 4, -1, True, 1.5, "2"):
         with pytest.raises(ValueError, match="insertion position"):
             pdf.render(original, [page("Outside", page=bad)], themes.DEFAULT)
+
+
+def test_short_list_defaults_to_brief_and_reports_overflow_location():
+    pages = [{"op": "page", "title": "Fair"},
+             {"op": "page", "title": "Packing list", "body": [f"Item {i}" for i in range(10)]}]
+    result = PdfReader(BytesIO(pdf.render(None, pages, FIRST)))
+    assert len(result.pages) == 2
+    assert "Item 9" in result.pages[1].extract_text()
+    pages[1]["layout"] = "poster"
+    with pytest.raises(ValueError, match=r"operations\[1\] .PDF page 2.*height"):
+        pdf.render(None, pages, FIRST)

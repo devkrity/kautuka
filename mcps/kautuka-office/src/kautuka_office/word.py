@@ -120,10 +120,21 @@ def _plain_matches(root, old):
         while parent is not root and parent.tag in (qn("w:tc"), qn("w:tr"), qn("w:tbl")):
             parent = parent.getparent()
         if (field_depth or parent is not root
-                or p.xpath("./*[not(self::w:pPr or self::w:r)]|./w:r/*[not(self::w:rPr or self::w:t)]")):
+                or p.xpath("./*[not(self::w:pPr or self::w:r)]|./w:r/*[not(self::w:rPr or self::w:t or self::w:br)]")):
             raise ValueError("A matching paragraph contains a field, link, drawing or other complex content. "
                              "Choose plain text paragraphs only.")
-        yield p, text
+        # A break separates editable lines, even inside a single styled run.
+        # Never join words on opposite sides of a break to manufacture a match.
+        lines = [[]]
+        for node in p.xpath("./w:r/w:t | ./w:r/w:br"):
+            if node.tag == qn("w:br"):
+                lines.append([])
+            else:
+                lines[-1].append(node)
+        for nodes in lines:
+            line = "".join(node.text or "" for node in nodes)
+            if old in line:
+                yield nodes, line
 
 
 def _replace(doc, old, new, *, everywhere=False):
@@ -144,8 +155,8 @@ def _replace(doc, old, new, *, everywhere=False):
         raise ValueError("replace_all found no matching text. Inspect the original wording before retrying.")
     if count * len(new) > 15 * 1024 * 1024:
         raise ValueError("The replacement would insert too much text")
-    for paragraph, text in matches:
-        replace_in_text_nodes(paragraph.xpath("./w:r/w:t"), text, old, new, preserve_space=True)
+    for nodes, text in matches:
+        replace_in_text_nodes(nodes, text, old, new, preserve_space=True)
 
 
 from .themes import component_color

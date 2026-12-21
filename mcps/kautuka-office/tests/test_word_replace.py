@@ -161,3 +161,15 @@ def test_complex_match_prevents_partial_replacement(complexity):
     assert doc.paragraphs[0].text == "North Pier"
     with pytest.raises(ValueError, match="complex"):
         _replace(original)
+
+
+def test_replace_within_line_preserves_break_and_run_format():
+    doc = Document()
+    paragraph = doc.add_paragraph("Pier 6\nTime: Mon")
+    paragraph.add_run("day").bold = True
+    original = _save(doc)
+    changed = Document(BytesIO(_replace(original, "Monday", "Friday", "replace_text")))
+    assert changed.paragraphs[0].text == "Pier 6\nTime: Friday"
+    assert changed.paragraphs[0].runs[-1].bold
+    with pytest.raises(ValueError, match="0 body/table matches"):
+        _replace(original, "6Time", "Other", "replace_text")

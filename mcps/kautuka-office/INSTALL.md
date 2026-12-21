@@ -1,14 +1,15 @@
 # Install Kautuka Office
 
-Use the Kautuka Manager and Gateway build with Skills over MCP. Build from this directory with Node, npm, Python 3.14 and uv.
+Use Python 3.14 and uv to build the connector.
 
 ```sh
-npm ci --ignore-scripts
 uv sync --locked
 uv run --locked pytest
 python -I build_mcpb.py
 ```
 
-Import the resulting archive under Connectors. Review approval settings before enabling it. Test connection should report one tool, `office_run_code`. Confirm the agent can load docx, pptx, xlsx and pdf. Choose the existing file grant for each agent. Creating persistent files requires Can edit. Agent shell access is unnecessary.
+Follow the [container build](image/README.md) and register the prepackaged image by digest in Connectors. The command is /opt/kautuka/mcpb/.venv/bin/python with arguments -m and kautuka_office.server. Update the command when replacing the former code runner. Keep the connector ID and existing file grant. Review per-function approvals because the tool names changed.
 
-Check document generation with synthetic files before using important data. The runner can change any writable file in its mount. Keep backups of files and the previous package when upgrading.
+Test connection should discover six functions and four MCP skills. No access leaves Agent Files unavailable. Read access supports inspection and previews. Can edit permits saving new working files. Chat uploads stay read-only. The agent shell can remain disabled.
+
+Try a new chat. Request a file, then change one detail and request the revision. Download both from chat and confirm the original is intact.

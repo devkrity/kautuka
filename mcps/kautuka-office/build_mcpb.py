@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import subprocess
 import tomllib
 from hashlib import sha256
 from pathlib import Path
@@ -16,21 +15,10 @@ def build(destination, filename=None):
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     assert manifest["name"] == project["name"] and manifest["version"] == project["version"]
     sources = ["manifest.json", "pyproject.toml", "uv.lock", "README.md", "INSTALL.md",
-               "THIRD_PARTY.md", "THIRD_PARTY_NOTICES.txt", "package.json", "package-lock.json",
-               "src/kautuka_office/__init__.py", "src/kautuka_office/skills_server.py"]
+               "THIRD_PARTY.md", "THIRD_PARTY_NOTICES.txt"]
+    sources.extend(path.relative_to(ROOT).as_posix() for path in (ROOT / "src/kautuka_office").glob("*.py"))
+    sources.extend(path.relative_to(ROOT).as_posix() for path in (ROOT / "skills").glob("*/*.md"))
     contents = {name: (ROOT / name).read_bytes() for name in sources}
-    for path in (ROOT / "skills").rglob("*"):
-        if path.is_file() and path.name != ".gitattributes" and "__pycache__" not in path.parts:
-            contents[path.relative_to(ROOT).as_posix()] = path.read_bytes()
-    # Bundle the Node runtime dependencies ahead of time. No npm or network at execution.
-    for module in json.loads((ROOT / "package.json").read_text())["dependencies"]:
-        contents[f"modules/{module}.js"] = subprocess.check_output(
-            ["node", "-e", "require('esbuild').buildSync({stdin:{contents:require('fs').readFileSync(0,'utf8'),"
-             "resolveDir:process.cwd()},bundle:true,platform:'node',legalComments:'inline'})"], cwd=ROOT,
-            input=f"module.exports = require('{module}')".encode())
-    for package in (ROOT / "node_modules").glob("*/LICENSE*"):
-        if package.is_file():
-            contents[f"licenses/{package.parent.name}/{package.name}"] = package.read_bytes()
     for name in ("LICENSE", "NOTICE"):
         contents[name] = (ROOT.parents[1] / name).read_bytes()
     target = destination / (filename or f"{manifest['name']}-{manifest['version']}.mcpb")

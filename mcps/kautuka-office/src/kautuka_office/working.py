@@ -3,7 +3,7 @@
 import errno
 import os
 import re
-import tempfile
+from uuid import uuid4
 from pathlib import Path
 
 from .attachments import leaf
@@ -16,8 +16,10 @@ def save(workspace: Path, filename: str, data: bytes) -> str:
         raise ValueError("The working directory cannot be a link.")
     stem, ext = name.rsplit(".", 1)
     try:
-        with tempfile.NamedTemporaryFile(dir=workspace, prefix=".office-", delete=False) as output:
-            temp = Path(output.name)
+        # Ordinary workspace creation inherits the mount ACL and umask. A 0600
+        # NamedTemporaryFile stays private to the container UID after linking.
+        temp = workspace / (".office-" + uuid4().hex)
+        with temp.open("xb") as output:
             try:
                 output.write(data)
                 output.flush()

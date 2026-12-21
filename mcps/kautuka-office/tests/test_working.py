@@ -51,3 +51,10 @@ def test_explicit_mount_selection_and_missing_workspace(tmp_path):
     for invalid in ("../bad.txt", "attachments/edit.txt", ".kautuka"):
         with pytest.raises(ValueError):
             save(tmp_path, invalid, b"x")
+
+
+def test_publication_inherits_normal_workspace_permissions(tmp_path):
+    reference = tmp_path / "reference.txt"
+    reference.write_bytes(b"test")
+    published = tmp_path / save(tmp_path, "File.txt", b"test")
+    assert published.stat().st_mode == reference.stat().st_mode

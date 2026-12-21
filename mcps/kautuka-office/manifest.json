@@ -2,8 +2,8 @@
   "manifest_version": "0.4",
   "name": "kautuka-office",
   "display_name": "Kautuka Office",
-  "version": "3.0.4",
-  "description": "Anthropic document skills with Python and Node execution in this connector. Can edit allows code to change or delete working files. Attachments stay read-only.",
+  "version": "4.0.0",
+  "description": "Inspect, create, revise and preview Word, Excel, PowerPoint and PDF files. Includes four MCP skills. Saving requires Can edit.",
   "license": "Apache-2.0",
   "author": {
     "name": "Kautuka"
@@ -11,8 +11,28 @@
   "homepage": "https://github.com/devkrity/kautuka",
   "tools": [
     {
-      "name": "office_run_code",
-      "description": "Execute document skill code in the Office container using Python or JavaScript."
+      "name": "inspect_document",
+      "description": "Inspect structure and content."
+    },
+    {
+      "name": "render_document",
+      "description": "Preview pages, slides or cells."
+    },
+    {
+      "name": "write_docx",
+      "description": "Create or revise a DOCX file."
+    },
+    {
+      "name": "write_xlsx",
+      "description": "Create or revise a XLSX file."
+    },
+    {
+      "name": "write_pptx",
+      "description": "Create or revise a PPTX file."
+    },
+    {
+      "name": "write_pdf",
+      "description": "Create or revise a PDF file."
     }
   ],
   "compatibility": {
@@ -25,14 +45,14 @@
   },
   "server": {
     "type": "uv",
-    "entry_point": "src/kautuka_office/skills_server.py",
+    "entry_point": "src/kautuka_office/server.py",
     "mcp_config": {
       "command": "uv",
       "args": [
         "run",
         "python",
         "-m",
-        "kautuka_office.skills_server"
+        "kautuka_office.server"
       ]
     }
   }

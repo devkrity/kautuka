@@ -1,6 +1,7 @@
 """Exercise the packaged connector over stdio with synthetic files only."""
 
 import asyncio
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -24,11 +25,8 @@ def test_skills_and_connector_execution(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     command = StdioServerParameters(command=sys.executable,
-        args=["-B", str(tmp_path / "package/src/kautuka_office/skills_server.py")],
-        env={"KAUTUKA_AGENT_FILES": str(workspace), "CONNECTOR_SECRET": "private",
-             "NPM_CONFIG_REGISTRY": "http://proxy.test/npm/", "PIP_INDEX_URL": "http://proxy.test/simple/",
-             "PIP_TRUSTED_HOST": "proxy.test", "UV_INDEX_URL": "http://proxy.test/simple/",
-             "UV_DEFAULT_INDEX": "http://proxy.test/simple/"})
+        args=["-B", "-m", "kautuka_office.server"],
+        env={"KAUTUKA_AGENT_FILES": str(workspace), "PYTHONPATH": str(tmp_path / "package/src")})
 
     async def exercise():
         async with Client(command, extensions=[SkillsClientExtension()]) as client:
@@ -38,67 +36,25 @@ def test_skills_and_connector_execution(tmp_path):
             for skill in result.skills:
                 name = skill.frontmatter["name"]
                 assert (await skills.read_file(skill)).content == (ROOT / "skills" / name / "SKILL.md").read_bytes()
-            assert [tool.name for tool in (await client.list_tools()).tools] == ["office_run_code"]
-            for language, code in [
-                ("javascript", """
-const assert = require("node:assert/strict");
-assert.equal(process.env.NPM_CONFIG_REGISTRY, "http://proxy.test/npm/");
-assert.equal(process.env.CONNECTOR_SECRET, undefined);
-const Pptx = require("pptxgenjs"), d = require("docx");
-const p = new Pptx();
-p.addSlide().addText("Test");
-p.writeFile({fileName:"test.pptx"});
-d.Packer.toBuffer(new d.Document({sections:[{children:[new d.Paragraph("Test")]}]}))
-.then(b => require("fs").writeFileSync("test.docx", b));
-"""),
-                ("python", """
-import os, shutil, subprocess
-assert os.environ["PIP_INDEX_URL"] == os.environ["UV_INDEX_URL"] == os.environ["UV_DEFAULT_INDEX"] == "http://proxy.test/simple/"
-assert os.environ["PIP_TRUSTED_HOST"] == "proxy.test"
-assert "CONNECTOR_SECRET" not in os.environ
-from openpyxl import Workbook
-subprocess.run([shutil.which("python"), os.environ["SKILLS_DIR"] + "/pptx/scripts/office/validate.py", "--help"], check=True)
-from reportlab.pdfgen.canvas import Canvas
-w = Workbook()
-w.active["A1"] = "Test"
-w.save("test.xlsx")
-c = Canvas("test.pdf")
-c.drawString(10, 10, "Test")
-c.save()
-""")]:
-                response = await client.call_tool("office_run_code", {"language": language, "code": code})
-                assert not response.is_error, response
+            names = {tool.name for tool in (await client.list_tools()).tools}
+            assert names == {"inspect_document", "render_document", "write_docx",
+                             "write_xlsx", "write_pptx", "write_pdf"}
             for skill in result.skills:
-                assert b"```" not in (await skills.read_file(skill)).content
-                for section in ("create", "edit", "check"):
-                    path = section + ".md"
-                    sample = (await skills.read_file(skill, path)).content.decode()
-                    assert sample.count("```") == 2
-                    language, code = sample.split("```")[1].split("\n", 1)
-                    if section == "check" and skill.frontmatter["name"] in ("xlsx", "pdf"):
-                        continue  # Native tools are exercised inside the Fedora image.
-                    response = await client.call_tool("office_run_code", {
-                        "language": {"js": "javascript", "python": "python"}[language], "code": code})
-                    assert not response.is_error, response
-            preview = await client.call_tool("office_run_code", {"language": "python", "code": """
-from PIL import Image
-import os
-Image.new("RGB", (40, 40), "blue").save(os.environ["OFFICE_PREVIEW"])
-print("ok")
-"""})
-            assert preview.content[0].text.strip() == "ok"
-            assert preview.content[1].mime_type == "image/png"
-            for data in ["b'bad'", "b'x' * 245761"]:
-                invalid = await client.call_tool("office_run_code", {"language": "python",
-                    "code": f"import os; open(os.environ['OFFICE_PREVIEW'], 'wb').write({data})"})
-                assert len(invalid.content) == 2 and "Preview unavailable" in invalid.content[1].text
-            error = await client.call_tool("office_run_code", {"language": "python", "code": "raise ValueError('bad input')"})
-            assert error.is_error and "ValueError: bad input" in error.content[0].text
+                ext = skill.frontmatter["name"]
+                for action in ("create", "edit"):
+                    guide = (await skills.read_file(skill, action + ".md")).content.decode()
+                    args = json.loads(guide.split("```json")[1].split("```")[0])
+                    result_file = await client.call_tool("write_" + ext, args)
+                    assert not result_file.is_error, result_file.content[0].text
+                    saved = result_file.structured_content["documents"][0]["name"]
+                    assert (workspace / saved).is_file()
+                    assert (" - Rev 2." in saved) == (action == "edit")
+                    inspected = await client.call_tool("inspect_document", {"source": saved})
+                    assert not inspected.is_error
 
     asyncio.run(exercise())
-    assert Document(workspace / "test.docx").paragraphs[0].text == "Test"
-    assert Presentation(workspace / "test.pptx").slides[0].shapes[0].text == "Test"
-    assert load_workbook(workspace / "test.xlsx").active["A1"].value == "Test"
-    assert PdfReader(workspace / "test.pdf").pages[0].extract_text().strip() == "Test"
-    assert Document(workspace / "Report.docx").paragraphs[0].text == "Summary"
-    assert Presentation(workspace / "Deck.pptx").slides[0].shapes[0].text == "Summary"
+    assert Document(workspace / "Market - Rev 2.docx").paragraphs[-1].text == "Open Tuesday"
+    assert load_workbook(workspace / "Sales - Rev 2.xlsx").active["B6"].value == 4
+    slide = Presentation(workspace / "Market - Rev 2.pptx").slides[1]
+    assert any("Tuesday" in getattr(shape, "text", "") for shape in slide.shapes)
+    assert "Friday" in PdfReader(workspace / "Market - Rev 2.pdf").pages[0].extract_text()

@@ -1,5 +1,6 @@
 """Kautuka Office. One stateless, local MCP server for all four formats."""
 
+import os
 import argparse
 import asyncio
 import json
@@ -11,18 +12,20 @@ import jsonschema
 import mcp.server.stdio
 import mcp.types as types
 from mcp.server.lowlevel import Server
+from mcp.server import apply_extensions
+from mcp.extensions.skills.server import Skills
 
-from . import specs, themes, preview, working
+from . import themes, preview, working
 from .attachments import Attachments, MAX_FILE, leaf, validate_package
 from .diagnostics import repair_message
 from .operations import operation_schema, validate
 
 OPEN_XML = "application/vnd.openxmlformats-officedocument."
 FORMATS = {
-    "docx": ("word", OPEN_XML + "wordprocessingml.document", "Word document", specs.DOCX),
-    "xlsx": ("sheets", OPEN_XML + "spreadsheetml.sheet", "Excel workbook", specs.XLSX),
-    "pptx": ("slides", OPEN_XML + "presentationml.presentation", "PowerPoint presentation", specs.PPTX),
-    "pdf": ("pdf", "application/pdf", "PDF document", specs.PDF),
+    "docx": ("word", OPEN_XML + "wordprocessingml.document", "Word document"),
+    "xlsx": ("sheets", OPEN_XML + "spreadsheetml.sheet", "Excel workbook"),
+    "pptx": ("slides", OPEN_XML + "presentationml.presentation", "PowerPoint presentation"),
+    "pdf": ("pdf", "application/pdf", "PDF document"),
 }
 SOURCE = {"type": "string", "description": "Exact existing filename to revise a copy. Omission creates a blank file even if filename matches."}
 THEME = {
@@ -64,11 +67,11 @@ def tools(admin, enforced):
         }, "required": ["source"], "additionalProperties": False},
         annotations=types.ToolAnnotations(read_only_hint=True, open_world_hint=False),
     ))
-    for ext, (_, _, label, guidance) in FORMATS.items():
+    for ext, (_, _, label) in FORMATS.items():
         fields = {
             "filename": {"type": "string", "description": f"New working filename ending in .{ext}."},
             "source": SOURCE,
-            "operations": {"type": "array", "description": "Objects, each with op. source and filename belong outside this array.", "minItems": 1, "maxItems": 100 if ext == "xlsx" else 250,
+            "operations": {"type": "array", "description": "Each object needs op and its fields from the skill.", "minItems": 1, "maxItems": 100 if ext == "xlsx" else 250,
                            "items": operation_schema(ext)},
         }
         if not enforced:
@@ -81,7 +84,7 @@ def tools(admin, enforced):
             style = "Choose a palette and layout suited to the audience."
         result.append(types.Tool(
             name=f"write_{ext}",
-            description=f"Save a new {label} working file. Requires Can edit. Preserve supplied facts. {guidance} {style}",
+            description=f"Create or revise a {label}. Load the {ext} skill for required fields and examples. Requires Can edit. {style}",
             input_schema={"type": "object", "properties": fields, "required": ["filename", "operations"],
                          "additionalProperties": False},
             annotations=types.ToolAnnotations(read_only_hint=False, destructive_hint=False,
@@ -357,7 +360,9 @@ def build_server(workspace, admin, enforced):
             )]
         )
 
-    return Server("kautuka-office", version="2.3.0", on_list_tools=list_tools, on_call_tool=call_tool)
+    server = Server("kautuka-office", version="4.0.0", on_list_tools=list_tools, on_call_tool=call_tool)
+    apply_extensions(server, [Skills(Path(__file__).resolve().parents[2] / "skills")])
+    return server
 
 
 async def serve(server):
@@ -367,7 +372,7 @@ async def serve(server):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--workspace", type=Path, default=Path("/workspace"))
+    parser.add_argument("--workspace", type=Path, default=Path(os.environ.get("KAUTUKA_AGENT_FILES") or "/workspace"))
     parser.add_argument("--theme", type=themes.admin_theme, default={})
     parser.add_argument("--enforce-theme", action="store_true")
     args = parser.parse_args()

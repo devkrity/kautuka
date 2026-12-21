@@ -1,11 +1,23 @@
-# Create DOCX
+# Word create
 
-```python
-from docx import Document
-doc = Document()
-doc.add_heading("Summary", level=1)
-doc.add_paragraph("First paragraph")
-doc.save("Report.docx")
+Use heading, paragraph and bullet blocks in reading order. For a table supply headers and rows of cells. Use format for typography and colour.
+
+A format can specify font, size, bold, italic, underline, align, color and fill. Use header or footer with text. Place theme beside filename.
+
+Example for write_docx
+
+```json
+{
+  "filename": "Market.docx",
+  "operations": [
+    {
+      "op": "heading",
+      "text": "Market"
+    },
+    {
+      "op": "paragraph",
+      "text": "Open Monday"
+    }
+  ]
+}
 ```
-
-Use python-docx for headings, paragraphs and tables. Use styles for consistent font, colour and spacing. Use separate paragraphs and keep headings with their following paragraph.

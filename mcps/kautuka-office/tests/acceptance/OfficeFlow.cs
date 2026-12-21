@@ -200,7 +200,7 @@ public sealed partial class GatewayApiFlowTests
         {
             var catalog = app.Services.GetRequiredService<IGatewayCatalogStore>();
             var package = app.Services.GetRequiredService<IMcpbPackageService>();
-            string archive = Path.Combine(Output, "kautuka-office-2.3.0.mcpb");
+            string archive = Path.Combine(Output, "kautuka-office-4.0.0.mcpb");
             await using var stream = File.OpenRead(archive);
             var inspection = await package.InspectAsync(stream, Path.GetFileName(archive), ct);
             Assert.Equal(Connector, inspection.ServerId);

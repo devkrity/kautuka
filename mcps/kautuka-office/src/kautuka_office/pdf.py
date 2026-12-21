@@ -176,7 +176,7 @@ def _page(writer, op, theme):
 def _block(commands, fonts, value, top, size, bold, color, minimum, x=48, width=495, align="left", custom_face=None):
     def emit(text, y):
         if y < minimum:
-            raise ValueError("Content exceeds the page; divide it into further pages")
+            raise ValueError("Content exceeds the available page height")
         try:
             data = text.encode("cp1252").hex()
         except UnicodeEncodeError as error:
@@ -207,7 +207,7 @@ def _block(commands, fonts, value, top, size, bold, color, minimum, x=48, width=
 
 
 def _preset(writer, page, op, theme, fonts, body, ink, bg, accent):
-    layout = op.get("layout", "poster" if sum(len(str(p)) for p in body) < 260 else "brief")
+    layout = op.get("layout", "brief")
     if layout not in ("brief", "poster"):
         raise ValueError("Use the brief or poster PDF layout")
     poster = layout == "poster"
@@ -526,7 +526,11 @@ def render(source, operations, theme):
                 _restyle_page(page, theme)
         elif kind == "page":
             _check_page_text(op, i)
-            _page(writer, op, theme)
+            number = op.get("page", len(writer.pages) + 1)
+            try:
+                _page(writer, op, theme)
+            except ValueError as exc:
+                raise ValueError(f"operations[{i}] (PDF page {number}): {exc}") from exc
         elif kind in ("replace_text","replace_image"):
             number = (unique_target(((i, p.extract_text() or "") for i, p in enumerate(writer.pages, 1)),
                                     op["page_text"], "page") if "page_text" in op else op["page"])

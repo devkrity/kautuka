@@ -1,17 +1,20 @@
-# Kautuka Office 3
+# Kautuka Office
 
-The [prepackaged Office container](image/README.md) adapts the four [Anthropic document skills](https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills) for the managed connector runtime. The skill instructions use bundled libraries, direct file checks and the granted workspace. Optional packages are never needed for the standard workflows. Load the relevant skill before calling `office_run_code`. This is the only executable MCP tool. It accepts `language` (python or javascript) and `code`.
+Office runs in one isolated MCP container. It publishes four Skills over MCP (docx, xlsx, pptx, pdf) and six functions. No shell, model-generated code or in-session package installation is required.
 
-## Execution boundary
+| Function | What it does |
+| --- | --- |
+| inspect_document | Read a file's structure and editable locations. Use offset for long reports. |
+| render_document | Preview selected pages, slides or workbook cells. |
+| write_docx | Compose Word blocks, tables and fields or revise a document. |
+| write_xlsx | Build worksheets with tables, formulas and charts or edit cells and records. |
+| write_pptx | Compose native slides and charts or update slides and text. |
+| write_pdf | Compose pages, replace supported text, fill forms, merge or split PDFs. |
 
-The runner executes model-written programs with the connector process's privileges. Only run it in the managed container. Grant it to trusted users and review existing connector approvals when upgrading. A write grant lets programs overwrite or delete working files. Attachments remain mounted read-only. The agent shell is independent. Code may read any files and environment available to its container, so do not give this connector credentials. The file grant and network policy apply to the whole container.
+Writers take filename and an ordered operations array. Supply source to edit a copy. Without source the writer creates a new document. Reusing a filename creates a numbered revision. Sharing the result is a separate agent action under the existing send_file_to_chat policy.
 
-The runner starts a fresh interpreter for each call. Its working directory is Agent Files when mounted, otherwise a temporary directory. The SKILLS_DIR environment variable points to the four directories, each containing the upstream scripts. Use unique filenames for revisions. Share files through Kautuka's existing chat tool.
+The advertised schema defines operation names and typed fields. Each skill links to short create and edit examples. The connector checks the full argument schema before execution. Tests exercise the examples over the packaged MCP transport. Keep implementation and examples together when changing an operation.
 
-## Visual inspection
+The connector returns file details and an approximate JPEG preview on successful writes when rendering succeeds. A preview error leaves the saved file available. Preview conversion uses OxiDocs for Office formats and PDFium for rasterization. Check complex layouts in the target application. The spreadsheet engine supports a subset of Excel formulas and the PDF engine requires individually identifiable editable runs.
 
-A program can write one low-resolution PNG or JPEG to the temporary path in `OFFICE_PREVIEW`. The existing tool returns it as an MCP image alongside stdout. The limit is 240 KiB and 1600 pixels on each side. This is a model-requested preview of the program's choice. The runner never searches Agent Files for images. A text-only model receives the printed output. Rendering and review remain the responsibility of the Office skill. See the [Office image checks](image/README.md) for offline dependencies.
-
-## Changes from 2.x
-
-The 3.x archive excludes the old document operations and renderers. The model chooses how to edit and verify the file. Automatic preview return, automatic revision naming, and administrator theme enforcement from 2.x no longer apply. The upstream references mention system utilities such as LibreOffice, Poppler and Pandoc. Features relying on them require those utilities in the container. See [installation](INSTALL.md).
+See [installation](INSTALL.md) and [Fedora image checks](image/README.md).

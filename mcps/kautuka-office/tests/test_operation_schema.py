@@ -49,11 +49,13 @@ def test_workbook_discovery_example_creates_editable_table_total_and_chart():
     from kautuka_office.themes import DEFAULT
 
     tool = next(t for t in tools({}, False) if t.name == "write_xlsx")
-    args, _ = json.JSONDecoder().raw_decode(tool.description.split("Example: ", 1)[1])
+    from pathlib import Path
+    guide = (Path(__file__).parents[1] / "skills/xlsx/create.md").read_text()
+    args = json.loads(guide.split("```json")[1].split("```")[0])
     Draft202012Validator(tool.input_schema).validate(args)
     source = render(None, args["operations"], DEFAULT)
     sheet = load_workbook(BytesIO(source)).active
-    assert all(hint in tool.description for hint in ("A5", "A6", "row 3", '{"formula":"=', "=MIN("))
+    assert all(hint in guide for hint in ("A5", "A6", "row 3", '{"formula":"=', "=MIN("))
     assert sheet["A5"].value == "Item" and sheet["A6"].value == "Pen"
     assert list(sheet.tables) == ["Data1"] and len(sheet._charts) == 1
     assert sheet["B3"].data_type == "f"
@@ -68,6 +70,10 @@ def test_union_guidance_remains_visible_to_simple_tool_renderers():
         assert {"accent", "foreground", "background", "font"} <= set(
             tool.input_schema["properties"]["theme"]["description"].replace(",", "").replace(".", "").split())
     fields = writers["write_xlsx"].input_schema["properties"]["operations"]["items"]["properties"]
+    for name, writer in writers.items():
+        ext = name.removeprefix("write_")
+        item = writer.input_schema["properties"]["operations"]["items"]
+        assert item == operation_schema(ext)
     assert all("column, bar or line" in fields[key]["description"] for key in ("chart", "charts"))
     assert all("formula" in fields[key]["description"] for key in ("rows", "value"))
 
