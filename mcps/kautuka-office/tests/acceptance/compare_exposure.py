@@ -71,7 +71,7 @@ def trial(model, thinking, case, prompt, mode):
             result["steps"].append(stats)
         if mode == "discover" and len(calls) == 1 and calls[0]["function"]["name"] == "discover_office":
             selected = calls[0]["function"]["arguments"].get("format")
-            key = "write_" + str(selected)
+            key = "create_" + str(selected)
             if key not in definitions:
                 return result
             messages.extend([{"role": "assistant", "content": "", "tool_calls": calls},
@@ -80,8 +80,8 @@ def trial(model, thinking, case, prompt, mode):
             result["steps"].append(stats)
         if case == "chat":
             result["valid"] = not calls and "content_first_ms" in stats and stats["complete"]
-        elif (mode == "full" or len(result["steps"]) == 2) and len(calls) == 1 and calls[0]["function"]["name"] == "write_" + case:
-            jsonschema.validate(calls[0]["function"]["arguments"], definitions["write_" + case]["function"]["parameters"])
+        elif (mode == "full" or len(result["steps"]) == 2) and len(calls) == 1 and calls[0]["function"]["name"] == "create_" + case:
+            jsonschema.validate(calls[0]["function"]["arguments"], definitions["create_" + case]["function"]["parameters"])
             result["valid"] = stats["complete"]
     except (OSError, ValueError, KeyError, TypeError, jsonschema.ValidationError) as exc:
         result["error"] = type(exc).__name__

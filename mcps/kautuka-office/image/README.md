@@ -1,6 +1,6 @@
 # Office on Fedora
 
-This image extends the pinned Kautuka base with LibreOffice Writer, Calc and Impress, fonts, Poppler, English Tesseract, React, React DOM, React Icons and Sharp. Fedora resolves signed RPMs during the build. Node dependencies use the separate npm lock in this directory. The Office MCPB supplies the Python environment and the four Kautuka skill guides. No agent shell or runtime package installation is needed for these workflows.
+This image extends the pinned Kautuka base with LibreOffice Writer, Calc and Impress, fonts, Poppler, English Tesseract, React, React DOM, React Icons and Sharp. Fedora resolves signed RPMs during the build. Node dependencies use the separate npm lock in this directory. The Office MCPB supplies the Python environment and the eight Kautuka skill guides. No agent shell or runtime package installation is needed for these workflows.
 
 From the Office connector directory on Linux, run
 
@@ -20,7 +20,7 @@ To build a complete prepackaged MCP server, use the Office base digest and the r
 python -I build_mcpb.py
 build_dir="$(mktemp -d)"
 cp image/Containerfile.connector "$build_dir/Containerfile"
-cp artifacts/kautuka-office-4.0.0.mcpb "$build_dir/office.mcpb"
+cp artifacts/kautuka-office-4.1.0.mcpb "$build_dir/office.mcpb"
 podman build --build-arg OFFICE_BASE="${OFFICE_BASE:?}" -t localhost/office-functions:study "$build_dir"
 ```
 

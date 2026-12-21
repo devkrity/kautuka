@@ -28,9 +28,10 @@ def test_release_archive_matches_local_build_and_contains_all_runtime_modules(tm
         }
         assert {"LICENSE", "NOTICE", "THIRD_PARTY.md", "THIRD_PARTY_NOTICES.txt",
                 "manifest.json", "pyproject.toml", "uv.lock"} <= names
-        assert [tool["name"] for tool in manifest["tools"]] == [
-            "inspect_document", "render_document", "write_docx", "write_xlsx", "write_pptx", "write_pdf"]
-        for skill in ("docx", "xlsx", "pptx", "pdf"):
-            for path in (ROOT / "skills" / skill).rglob("*"):
-                if path.is_file() and "__pycache__" not in path.parts:
-                    assert archive.read(path.relative_to(ROOT).as_posix()) == path.read_bytes()
+        skill_names = {f"{action}-{ext}" for ext in ("docx", "xlsx", "pptx", "pdf")
+                       for action in ("create", "edit")}
+        assert {tool["name"] for tool in manifest["tools"]} == {
+            "inspect_document", "render_document", *(name.replace("-", "_") for name in skill_names)}
+        for name in skill_names:
+            path = f"skills/{name}/SKILL.md"
+            assert archive.read(path) == (ROOT / path).read_bytes()

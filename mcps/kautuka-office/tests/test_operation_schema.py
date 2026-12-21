@@ -48,9 +48,9 @@ def test_workbook_discovery_example_creates_editable_table_total_and_chart():
     from kautuka_office.sheets import render
     from kautuka_office.themes import DEFAULT
 
-    tool = next(t for t in tools({}, False) if t.name == "write_xlsx")
+    tool = next(t for t in tools({}, False) if t.name == "create_xlsx")
     from pathlib import Path
-    guide = (Path(__file__).parents[1] / "skills/xlsx/create.md").read_text()
+    guide = (Path(__file__).parents[1] / "skills/create-xlsx/SKILL.md").read_text()
     args = json.loads(guide.split("```json")[1].split("```")[0])
     Draft202012Validator(tool.input_schema).validate(args)
     source = render(None, args["operations"], DEFAULT)
@@ -65,15 +65,19 @@ def test_workbook_discovery_example_creates_editable_table_total_and_chart():
 def test_union_guidance_remains_visible_to_simple_tool_renderers():
     from kautuka_office.server import tools
 
-    writers = {tool.name: tool for tool in tools({}, False) if tool.name.startswith("write_")}
+    writers = {tool.name: tool for tool in tools({}, False) if tool.name.startswith(("create_", "edit_"))}
     for tool in writers.values():
         assert {"accent", "foreground", "background", "font"} <= set(
             tool.input_schema["properties"]["theme"]["description"].replace(",", "").replace(".", "").split())
-    fields = writers["write_xlsx"].input_schema["properties"]["operations"]["items"]["properties"]
+    fields = writers["create_xlsx"].input_schema["properties"]["operations"]["items"]["properties"]
     for name, writer in writers.items():
-        ext = name.removeprefix("write_")
+        action, ext = name.split("_")
         item = writer.input_schema["properties"]["operations"]["items"]
-        assert item == operation_schema(ext)
+        assert item == operation_schema(ext, create=action == "create")
+        assert ("source" in writer.input_schema["required"]) == (action == "edit")
+        assert ("filename" in writer.input_schema["required"]) == (action == "create")
     assert all("column, bar or line" in fields[key]["description"] for key in ("chart", "charts"))
-    assert all("formula" in fields[key]["description"] for key in ("rows", "value"))
+    assert "formula" in fields["rows"]["description"]
+    edit_fields = writers["edit_xlsx"].input_schema["properties"]["operations"]["items"]["properties"]
+    assert "formula" in edit_fields["value"]["description"]
 

@@ -38,9 +38,9 @@ def test_report_and_source_unchanged(tmp_path, extension, create):
                                      "document": server.engine(extension).inspect(data)}, ensure_ascii=False)
     assert "Private" in report.text and "Private" not in guide.text and len(guide.text.encode()) <= 1024
     hint = json.loads(guide.text)
-    assert hint["tool"] == "write_" + extension
+    assert hint["tool"] == "edit_" + extension
     args = hint["arguments"]
-    assert args["source"] == source and args["filename"] == "Updated." + extension
+    assert args["source"] == source and "filename" not in args
     assert all("source" not in operation for operation in args["operations"])
     if extension == "docx":
         row = next(x for x in args["operations"] if x["op"] == "append_row")

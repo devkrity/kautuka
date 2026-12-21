@@ -144,14 +144,13 @@ def test_stdio_discovery_and_failed_calls_no_success_artifact(tmp_path):
         async with stdio_client(launch) as streams, ClientSession(*streams) as client:
             await client.initialize()
             listed = await client.list_tools()
-            # Legacy 2.x implementation only. The release test checks the 3.x MCPB.
-            assert any(tool.name == "write_docx" for tool in listed.tools)
+            assert any(tool.name == "create_docx" for tool in listed.tools)
             args = {"operations": [{"op": "title", "text": "Overview"}], "filename": "Plan.docx"}
             for bad in ({"theme": USER}, {"source": "missing.docx"}, {"operations": []},
                         {"operations": [{"op": "unknown"}]}):
-                failed = await client.call_tool("write_docx", args | bad)
+                failed = await client.call_tool("create_docx", args | bad)
                 assert failed.is_error and not failed.structured_content
-            result = await client.call_tool("write_docx", args)
+            result = await client.call_tool("create_docx", args)
             assert not result.is_error
             assert result.structured_content["documents"][0]["name"].endswith(".docx")
 
@@ -216,10 +215,10 @@ def test_discovery_and_validation_agree_on_structural_operations(ext, operations
     import jsonschema
     from kautuka_office.operations import validate
 
-    tool = next(t for t in tools({}, False) if t.name == "write_" + ext)
+    tool = next(t for t in tools({}, False) if t.name == "edit_" + ext)
     assert all(op["op"] in tool.input_schema["properties"]["operations"]["items"]["properties"]["op"]["enum"]
                for op in operations)
-    jsonschema.validate({"filename": "Result." + ext, "operations": operations}, tool.input_schema)
+    jsonschema.validate({"source": "Result." + ext, "operations": operations}, tool.input_schema)
     validate(ext, operations)
 
 

@@ -41,7 +41,7 @@ def test_field_paths_and_repair_over_stdio(tmp_path):
             for ext, op, path, hint in invalid:
                 # An unavailable attachment must not mask the schema error.
                 args = {"filename": "Draft." + ext, "source": "Absent." + ext, "operations": [op]}
-                result = await client.call_tool("write_" + ext, args)
+                result = await client.call_tool("edit_" + ext, args)
                 assert result.is_error and result.structured_content is None
                 text = result.content[0].text
                 assert path in text and hint in text, text
@@ -49,7 +49,7 @@ def test_field_paths_and_repair_over_stdio(tmp_path):
             bad = await client.call_tool("inspect_document", {"source": "Absent.docx", "offset": -1})
             assert bad.is_error and "offset" in bad.content[0].text and "minimum" in bad.content[0].text
             assert not list(tmp_path.iterdir())
-            repaired = await client.call_tool("write_pptx", {
+            repaired = await client.call_tool("create_pptx", {
                 "filename": "Draft.pptx", "operations": [
                     {"op": "slide", "title": "Review", "layout": "chart", "categories": ["A", "B"],
                      "series": [{"name": "Values", "values": [1, 2]}]},
@@ -74,10 +74,10 @@ def test_slide_layout_compatibility_over_mcp(tmp_path):
                      "notes": "Measured collection."}
             for bad in ({"layout": "image"}, {"type": "waterfall"},
                         {"frames": [{"part": "title", "box": [4, 4, 92, 10]}]}):
-                failed = await client.call_tool("write_pptx", {
+                failed = await client.call_tool("create_pptx", {
                     "filename": "Collection.pptx", "operations": [chart | bad]})
                 assert failed.is_error and not failed.structured_content
-            result = await client.call_tool("write_pptx", {
+            result = await client.call_tool("create_pptx", {
                 "filename": "Collection.pptx", "operations": [chart]})
             assert not result.is_error
             buffer = BytesIO((tmp_path / result.structured_content["documents"][0]["name"]).read_bytes())
@@ -115,7 +115,7 @@ def test_powerpoint_replace_text_in_specific_native_shape(tmp_path):
             await client.initialize()
             op = {"op": "replace_text", "slide": 0, "old": "North Pier", "new": "East Pier"}
             async def replace(fields):
-                return await client.call_tool("write_pptx", {
+                return await client.call_tool("edit_pptx", {
                     "filename": "Guide edit.pptx", "source": "Guide.pptx", "operations": [op | fields]})
             for bad in ({}, {"shape": 99}, {"shape": third}, {"shape": True}):
                 failed = await replace(bad)
@@ -139,7 +139,7 @@ def test_pdf_labelled_fields_preserve_literal_and_multiline_text(tmp_path):
         async with stdio_client(launch) as streams, ClientSession(*streams) as client:
             await client.initialize()
             async def write(ops, **extras):
-                return await client.call_tool("write_pdf", {"filename": "Flyer.pdf", "operations": ops, **extras})
+                return await client.call_tool("edit_pdf" if "source" in extras else "create_pdf", {"filename": "Flyer.pdf", "operations": ops, **extras})
             def contents(result):
                 assert not result.is_error
                 return (tmp_path / result.structured_content["documents"][0]["name"]).read_bytes()
@@ -186,7 +186,9 @@ def test_actionable_errors_cover_related_fields_without_echoing_document_data(tm
 
             async def failure(ext, ops, *expected, **overrides):
                 args = {"filename": "Draft." + ext, "operations": ops, **overrides}
-                result = await client.call_tool("write_" + ext, args)
+                action = "edit_" if "source" in args or any(isinstance(op, dict) and op.get("op") in
+                    ("update_chart", "set_cell", "remove_record", "remove_rows", "merge", "form") for op in ops) else "create_"
+                result = await client.call_tool(action + ext, args)
                 assert result.is_error and result.structured_content is None
                 text = result.content[0].text
                 assert all(token in text for token in expected), text
@@ -212,9 +214,10 @@ def test_actionable_errors_cover_related_fields_without_echoing_document_data(tm
             assert "top-level source" not in msg
             await failure("pptx", [intro | {private: "malformed"}], "operations[0][field]")
             await failure("pptx", [intro | {"frames": [{"part": private, "box": [1, 1, 60, 45]}]}], "Frame 1")
+            await failure("xlsx", [{"op": "sheet", "chart_type": private}], "operations[0].chart_type")
             await failure("xlsx", [{"op": "sheet"}], "operations[0] requires headers, rows, sheet")
             await failure("xlsx", [{"op": "set_cell", "sheet": private, "cell": "B3"}],
-                          "operations[0] requires value", "top-level source")
+                          "source. This field is required", "set_cell needs sheet", "and value")
             await failure("xlsx", [{"op": "remove_record", "value": private}], "top-level source",
                           "key (column header)", "equals")
             await failure("xlsx", [{"op": "remove_rows", "rows": [1], "source": private}],
@@ -248,7 +251,7 @@ def test_python_exception_survives_mcp_without_workspace_path(monkeypatch, tmp_p
             group.create_task(office.run(*peer, office.create_initialization_options()))
             async with ClientSession(*streams) as client:
                 await client.initialize()
-                result = await client.call_tool("write_docx", {
+                result = await client.call_tool("create_docx", {
                     "filename": "test.docx", "operations": [{"op": "paragraph", "text": "Hello"}],
                 })
                 assert result.is_error

@@ -75,7 +75,7 @@ public sealed partial class GatewayApiFlowTests
         if (Case == "failed") return new() { Ok = false, Message = "Test connector failure" };
         await using var client = await Open(workspace.HostWorkspacePath, ct);
         CallToolResult result = await client.CallToolAsync(request.ToolName, McpToolContractCodec.ParseInput(request.ToolInputJson), cancellationToken: ct);
-        if (Case == "midcancel" && request.ToolName == "write_docx" && result.IsError != true)
+        if (Case == "midcancel" && request.ToolName == "create_docx" && result.IsError != true)
         {
             Record(new { heldBeforePublication = true });
             HoldingResult = true;
@@ -200,7 +200,7 @@ public sealed partial class GatewayApiFlowTests
         {
             var catalog = app.Services.GetRequiredService<IGatewayCatalogStore>();
             var package = app.Services.GetRequiredService<IMcpbPackageService>();
-            string archive = Path.Combine(Output, "kautuka-office-4.0.0.mcpb");
+            string archive = Path.Combine(Output, "kautuka-office-4.1.0.mcpb");
             await using var stream = File.OpenRead(archive);
             var inspection = await package.InspectAsync(stream, Path.GetFileName(archive), ct);
             Assert.Equal(Connector, inspection.ServerId);
@@ -244,7 +244,7 @@ public sealed partial class GatewayApiFlowTests
                 ["source"] = receipt.RootElement.GetProperty("fileName").GetString(),
                 ["operations"] = new[] { new { op = "replace_text", old = "North Pier", @new = label } },
             };
-            var output = await client.CallToolAsync("write_docx", arguments, cancellationToken: ct);
+            var output = await client.CallToolAsync("edit_docx", arguments, cancellationToken: ct);
             var payload = ViewFileMaterializer.Materialize(McpToolContractCodec.SerializeResult(output), root);
             using var response = JsonDocument.Parse(payload);
             var block = response.RootElement.GetProperty("structured_content").GetProperty("view").GetProperty("blocks")[0];

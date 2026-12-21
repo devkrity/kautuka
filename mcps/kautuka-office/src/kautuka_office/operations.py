@@ -157,7 +157,8 @@ def _page_fields(ext):
             "type": _choice(*SLIDE_LAYOUTS),
             "series_colors": _array(COLOR, minItems=1, maxItems=128),
             "chart_type": _choice("column", "bar", "line"),
-            "categories": _array({"anyOf": [_TEXT, _NUM, _BOOL]}, minItems=1, maxItems=50),
+            "categories": _array({"anyOf": [_TEXT, _NUM, _BOOL]}, minItems=1, maxItems=50)
+                          | {"description": "Required for chart slides. One label per value in each series."},
             "series": _array(_object({"name": _TEXT, "values": _array(_NUM)}, "name", "values"), minItems=1),
         })
     else:
@@ -193,13 +194,24 @@ def _sheet_fields():
     }
 
 
-def operation_schema(ext):
+CREATE_OPS = {
+    "docx": {"title", "subtitle", "heading", "paragraph", "bullet", "callout", "header", "footer",
+             "image", "table", "page_break", "section_break", "table_of_contents", "register_source",
+             "citation", "bibliography", "bookmark", "cross_reference", "format_cell", "format_paragraph"},
+    "xlsx": {"sheet", "format_range"},
+    "pptx": {"slide"},
+    "pdf": {"page"},
+}
+
+
+def operation_schema(ext, *, create=False):
+    grammar = {"docx": WORD, "xlsx": SHEET_FIELDS, "pptx": SLIDES, "pdf": PDF}[ext]
+    if create:
+        grammar = {op: grammar[op] for op in sorted(CREATE_OPS[ext])}
     if ext == "xlsx":
-        grammar = SHEET_FIELDS
         fields = set().union(*grammar.values())
         typed = _sheet_fields()
     else:
-        grammar = {"docx": WORD, "pptx": SLIDES, "pdf": PDF}[ext]
         fields = set().union(*(required | optional for required, optional in grammar.values()))
         if ext == "docx":
             # Word displays supplied table values as text, including numeric values.
