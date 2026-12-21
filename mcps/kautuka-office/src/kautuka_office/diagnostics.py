@@ -10,7 +10,7 @@ def _slide_hints(operations):
     for index, op in enumerate(operations):
         if op.get("op") == "slide":
             if "chart" in op and chart_hint is None:
-                chart_hint = (f"operations[{index}]: Remove chart. Set layout to 'chart' and put categories and series "
+                chart_hint = (f"operations[{index}]: Remove chart. Set layout to 'chart' and put points or categories and series "
                               "beside title. Each series needs name and values.")
             body = op.get("body", "")
             plain = isinstance(body, str) or isinstance(body, list) and all(isinstance(item, str) for item in body)
@@ -20,9 +20,11 @@ def _slide_hints(operations):
             continue
         if (op["op"] == "update_chart" or op.get("layout", op.get("type")) == "chart"
                 or any(k in op for k in ("series", "categories", "chart_type"))):
+            if op["op"] == "slide" and "points" in op:
+                continue
             if chart_hint is None and (not op.get("categories") or not op.get("series")):
-                chart_hint = (f"operations[{index}] needs categories and series on the same operation. "
-                              "Use the supplied labels and one number per label in each series.")
+                option = "points (label, value) or " if op["op"] == "slide" else ""
+                chart_hint = f"operations[{index}] needs {option}categories and series, one number per label."
     return [tip for tip in (body_hint, chart_hint) if tip]
 
 
@@ -45,7 +47,7 @@ def repair_message(name, arguments, message, enforced):
         hints.append("Put the first PDF filename in top-level source. Put the second PDF filename in asset "
                      "on the merge operation. Use only op and asset there.")
     elif any("source" in op for op in ops):
-        hints.append("Put the exact attachment filename in top-level source beside filename.")
+        hints.append("Move source out of the operation. Pass top-level source and operations.")
     if name == "write_pptx":
         if any(op.get("op") == "update_chart" for op in ops):
             if not arguments.get("source") and not any("source" in op for op in ops):
@@ -56,7 +58,7 @@ def repair_message(name, arguments, message, enforced):
 
     if name in ("write_pdf", "write_pptx", "write_docx") and any(op.get("op") == "replace_text" for op in ops):
         location = {"write_pdf": ',"page":1', "write_pptx": ',"slide":0', "write_docx": ""}[name]
-        hints.append('Syntax: {"source":"<existing>","filename":"<new>","operations":['
+        hints.append('Syntax: {"source":"<existing>","operations":['
                      '{"op":"replace_text","old":"<match>","new":"<replacement>"' + location + '}]}')
 
     for tip in hints:

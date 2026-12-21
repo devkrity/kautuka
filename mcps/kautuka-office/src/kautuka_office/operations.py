@@ -49,7 +49,7 @@ SLIDE_LAYOUTS = ("cover", "brief", "image", "chart")
 
 SLIDES = {
     "restyle": (set(), set()),
-    "slide": ({"title"}, {"frames", "layout", "type", "body", "insert_at", "notes", "categories", "series", "chart_type", "series_colors", "asset"}),
+    "slide": ({"title"}, {"frames", "layout", "type", "body", "insert_at", "notes", "points", "categories", "series", "chart_type", "series_colors", "asset"}),
     "update_chart": ({"slide", "series", "categories"}, {"shape", "series_colors"}),
     "replace_text": ({"slide", "old", "new"}, {"shape"}),
     "notes": ({"slide", "text"}, set()),
@@ -157,8 +157,10 @@ def _page_fields(ext):
             "type": _choice(*SLIDE_LAYOUTS),
             "series_colors": _array(COLOR, minItems=1, maxItems=128),
             "chart_type": _choice("column", "bar", "line"),
+            "points": _array(_object({"label": _TEXT, "value": _NUM}, "label", "value"), minItems=1, maxItems=50)
+                      | {"description": "Single series chart. Each point pairs a label with its number."},
             "categories": _array({"anyOf": [_TEXT, _NUM, _BOOL]}, minItems=1, maxItems=50)
-                          | {"description": "Required for chart slides. One label per value in each series."},
+                          | {"description": "Use with series for multi-series charts. One label per value."},
             "series": _array(_object({"name": _TEXT, "values": _array(_NUM)}, "name", "values"), minItems=1),
         })
     else:
@@ -171,7 +173,9 @@ def _sheet_fields():
     position = {"type": "string", "description": "beside, below, or an A1 cell address"}
     chart = _object({
         "series_colors": _array(COLOR, minItems=1, maxItems=128),
-        "category": _TEXT, "series": _array(_TEXT, minItems=1), "title": _TEXT,
+        "category": _TEXT | {"description": "Column header for labels."},
+        "series": _array(_TEXT, minItems=1) | {"description": "Column headers for numeric values."},
+        "title": _TEXT,
         "type": _choice("column", "bar", "line"), "position": position,
         "width": {"type": "integer", "minimum": 320, "maximum": 960},
         "height": {"type": "integer", "minimum": 180, "maximum": 640},
@@ -179,9 +183,9 @@ def _sheet_fields():
     formula = _object({"formula": {"type": "string", "pattern": "^="}}, "formula")
     cell_types = [*_SCALAR["anyOf"], formula]
     return {
-        "format": _object(STYLE), "range": _TEXT,
+        "format": _object(STYLE), "range": _TEXT | {"description": "Only for format_range."},
         "rows": _array(_array({"anyOf": cell_types})) | {"description": "Rows in header order: text, number, boolean, null or {formula:'=...'}."},
-        "headers": _array(_TEXT, minItems=1, maxItems=128), "totals": _array(_TEXT),
+        "headers": _array(_TEXT, minItems=1, maxItems=128), "totals": _array(_TEXT) | {"description": "Exact headers of columns to sum automatically."},
         "chart": chart | {"description": "Editable chart. Optional type: column, bar or line."},
         "charts": _array(chart, maxItems=6) | {"description": "Multiple charts instead of chart; each accepts type column, bar or line."},
         "image": _object({"position": position, "width": {"type": "integer", "minimum": 24, "maximum": 960},
@@ -234,7 +238,7 @@ def operation_schema(ext, *, create=False):
     props = {"op": _choice(*sorted(grammar))}
     for key in sorted(fields):
         props[key] = typed.get(key, _INT if key in integers else _TEXT)
-    schema = _object(props, "op")
+    schema = _object(props, "op", "title") if create and ext in ("pdf", "pptx") else _object(props, "op")
     if ext in ("pdf", "pptx"):
         schema["not"] = {"required": ["frames", "layout"]}
     if ext == "pptx":
@@ -245,7 +249,19 @@ def operation_schema(ext, *, create=False):
 
 
 def normalize_slide_layout(op):
-    """Accept type on slide creation as a compatibility spelling for layout."""
+    """Expand explicitly paired chart points into the native category series."""
+    if isinstance(op, dict) and "points" in op:
+        if op.get("op") != "slide" or any(k in op for k in ("frames", "series", "categories")):
+            raise ValueError("Use points on a single-series chart slide, separately from categories and series.")
+        op = dict(op)
+        points = op.pop("points")
+        if not isinstance(points, list) or not 1 <= len(points) <= 50 or any(
+            not isinstance(p, dict) or p.keys() != {"label", "value"} or not isinstance(p["label"], str)
+            or type(p["value"]) not in (int, float) for p in points
+        ):
+            raise ValueError("Supply 1 to 50 points, each with a label and numeric value.")
+        op["categories"] = [p["label"] for p in points]
+        op["series"] = [{"name": op.get("title", ""), "values": [p["value"] for p in points]}]
     if not isinstance(op, dict) or "type" not in op:
         return op
     if op.get("op") != "slide" or op["type"] not in SLIDE_LAYOUTS:
@@ -312,7 +328,7 @@ def validate(ext, operations):
         elif kind == "slide":
             layout = op.get("layout", "chart" if "series" in op else "image" if "asset" in op else "brief")
             if layout == "chart" and not {"categories", "series"} <= op.keys():
-                raise ValueError("A chart slide requires categories and series.")
+                raise ValueError("A chart slide requires points or categories and series.")
             if layout != "chart" and op.keys() & {"series", "categories", "chart_type", "series_colors"}:
                 raise ValueError("Select a chart layout for chart data.")
             if (layout == "image") != ("asset" in op):

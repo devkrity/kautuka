@@ -1643,6 +1643,8 @@ def render(source, operations, theme):
         if not isinstance(kind, str) or kind not in SHEET_FIELDS:
             raise ValueError("Unknown spreadsheet operation")
         allowed = SHEET_FIELDS[kind]
+        if kind == "sheet" and "range" in op:
+            raise ValueError(f"Remove range from operations[{index}]. Only format_range takes a range.")
         if op.keys() - allowed - {"op"}:
             raise ValueError(f"Unknown spreadsheet operation fields in operations[{index}]")
         # Resolve absent fields before accessing a workbook. KeyErrors during workbook

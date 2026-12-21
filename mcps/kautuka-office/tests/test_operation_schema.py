@@ -55,7 +55,7 @@ def test_workbook_discovery_example_creates_editable_table_total_and_chart():
     Draft202012Validator(tool.input_schema).validate(args)
     source = render(None, args["operations"], DEFAULT)
     sheet = load_workbook(BytesIO(source)).active
-    assert all(hint in guide for hint in ("A5", "A6", "row 3", '{"formula":"=', "=MIN("))
+    assert all(hint in guide for hint in ("A5", "A6", "SUM", '{"formula":"=', "=MIN("))
     assert sheet["A5"].value == "Item" and sheet["A6"].value == "Pen"
     assert list(sheet.tables) == ["Data1"] and len(sheet._charts) == 1
     assert sheet["B3"].data_type == "f"
@@ -81,3 +81,29 @@ def test_union_guidance_remains_visible_to_simple_tool_renderers():
     edit_fields = writers["edit_xlsx"].input_schema["properties"]["operations"]["items"]["properties"]
     assert "formula" in edit_fields["value"]["description"]
 
+
+def test_chart_points_roundtrip_and_cannot_override_parallel_arrays():
+    from io import BytesIO
+
+    from pptx import Presentation
+    from kautuka_office import slides, themes
+    from kautuka_office.operations import validate
+
+    operation = {"op": "slide", "title": "Units", "layout": "chart",
+                 "points": [{"label": "East", "value": 11}, {"label": "West", "value": 5}]}
+    schema = Draft202012Validator(operation_schema("pptx", create=True))
+    schema.validate(operation)
+    validate("pptx", [operation])
+    data = slides.render(None, [operation], themes.DEFAULT)
+    deck = Presentation(BytesIO(data))
+    chart = next(s.chart for s in deck.slides[0].shapes if s.has_chart)
+    assert [c.label for c in chart.plots[0].categories] == ["East", "West"]
+    assert list(chart.series[0].values) == [11, 5]
+    assert "series" not in operation
+    for field in ("categories", "series", "frames"):
+        with pytest.raises(ValueError, match="points"):
+            validate("pptx", [operation | {field: []}])
+    for points in ([], [{"label": "East"}], [{"label": "East", "value": True}]):
+        assert not schema.is_valid(operation | {"points": points})
+        with pytest.raises(ValueError, match="points"):
+            validate("pptx", [operation | {"points": points}])

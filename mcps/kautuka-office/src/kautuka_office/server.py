@@ -72,19 +72,19 @@ def tools(admin, enforced):
             create = action == "create"
             name = f"{action}_{ext}"
             fields = {
-                "filename": {"type": "string", "description": f"New filename ending in .{ext}." if create
-                             else "Optional output name. Omit to keep the name with automatic revision numbering."},
+                **({"filename": {"type": "string", "description": f"New filename ending in .{ext}."}}
+                   if create else {"source": SOURCE}),
                 "operations": {"type": "array", "minItems": 1, "maxItems": 100 if ext == "xlsx" else 250,
                                "items": operation_schema(ext, create=create)},
             }
             if not create:
-                fields["source"] = SOURCE
+                fields["filename"] = {"type": "string", "description": "Optional save-as name. Defaults to a numbered revision."}
             if not enforced:
                 fields["theme"] = THEME
             task = f"Create a new {label}" if create else f"Edit a copy of an existing {label}"
             result.append(types.Tool(
                 name=name,
-                description=f"{task}. Load {action}-{ext} for the call example. Requires Can edit.",
+                description=f"{task}. " + ("Supply filename and operations." if create else "Supply source and operations. Saves a revision."),
                 input_schema={"type": "object", "properties": fields,
                               "required": ["filename" if create else "source", "operations"],
                               "additionalProperties": False},
@@ -296,7 +296,7 @@ def _input_error(error):
         allowed = error.schema.get("properties", {})
         key = next(key for key in error.instance if key not in allowed)
         # Extra properties and spreadsheet format keys can be arbitrary user data.
-        path.append(key if key in {"colour", "source", "theme", "text", "asset", "row", "rows", "chart_type"} else None)
+        path.append(key if key in {"colour", "source", "theme", "text", "asset", "row", "rows", "chart_type", "totals_row"} else None)
         hint = "Remove this unsupported field."
     elif rule == "enum":
         hint = "Choose one of " + ", ".join(expected) + "."

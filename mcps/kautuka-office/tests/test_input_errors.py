@@ -215,6 +215,8 @@ def test_actionable_errors_cover_related_fields_without_echoing_document_data(tm
             await failure("pptx", [intro | {private: "malformed"}], "operations[0][field]")
             await failure("pptx", [intro | {"frames": [{"part": private, "box": [1, 1, 60, 45]}]}], "Frame 1")
             await failure("xlsx", [{"op": "sheet", "chart_type": private}], "operations[0].chart_type")
+            await failure("xlsx", [{"op": "sheet", "totals_row": 3}], "operations[0].totals_row")
+            await failure("xlsx", [{"op": "sheet", "range": "A5:B7"}], "Remove range", "format_range")
             await failure("xlsx", [{"op": "sheet"}], "operations[0] requires headers, rows, sheet")
             await failure("xlsx", [{"op": "set_cell", "sheet": private, "cell": "B3"}],
                           "source. This field is required", "set_cell needs sheet", "and value")
@@ -228,7 +230,7 @@ def test_actionable_errors_cover_related_fields_without_echoing_document_data(tm
             await failure("pdf", [{"op": "form", "field": private, "source": private}], "top-level source")
             await failure("docx", [{"op": "paragraph", "source": private}], "top-level source")
             await failure("pptx", [None], "operations[0]")
-            await failure("pptx", [{"op": [], "body": [{}]}], "operations[0].op")
+            await failure("pptx", [{"op": [], "title": "Title", "body": [{}]}], "operations[0].op")
 
     asyncio.run(exercise(False))
     asyncio.run(exercise(True))

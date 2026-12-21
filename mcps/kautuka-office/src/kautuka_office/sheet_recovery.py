@@ -23,7 +23,7 @@ def hints(arguments):
 
     tips = []
     if not arguments.get("source") or any("source" in op for op in edits):
-        tips.append("Put the inspected filename in top-level source, beside filename.")
+        tips.append("Pass top-level source and operations. Use the inspected filename as source.")
     for op in edits:
         kind = op["op"]
         if kind == "remove_row":
