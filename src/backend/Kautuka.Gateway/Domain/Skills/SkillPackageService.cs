@@ -570,6 +570,16 @@ internal sealed partial class SkillPackageService : ISkillPackageService
         return Encoding.UTF8.GetString(content);
     }
 
+    internal static string[] ConnectorTools(string instructions)
+    {
+        if (!instructions.StartsWith("---", StringComparison.Ordinal)
+            || !instructions.Contains("kautuka-tools:", StringComparison.Ordinal))
+            return [];
+        var metadata = ParseFrontmatter(instructions).Metadata;
+        return metadata.TryGetValue("kautuka-tools", out string? names)
+            ? names.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : [];
+    }
+
     private static SkillFrontmatter ParseFrontmatter(string instructions)
     {
         string normalized = instructions.Replace("\r\n", "\n", StringComparison.Ordinal);

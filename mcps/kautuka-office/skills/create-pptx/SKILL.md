@@ -1,6 +1,8 @@
 ---
 name: create-pptx
-description: Create PowerPoint slides with create_pptx. Includes a native chart example with categories and series.
+description: Create a new PowerPoint presentation.
+metadata:
+  kautuka-tools: "create_pptx render_document"
 ---
 
 Use one slide operation per slide. Layouts include cover, brief, image and chart. Supply body as strings. For a chart, pair categories with one value per label in each series.

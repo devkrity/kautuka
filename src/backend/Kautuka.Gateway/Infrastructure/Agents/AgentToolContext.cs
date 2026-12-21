@@ -12,4 +12,5 @@ internal sealed record AgentToolContext(
     string SessionId = "",
     int IncludedMemoryTokens = 0,
     bool PrivateReply = false,
-    string? OwnerQuestion = null);
+    string? OwnerQuestion = null,
+    SkillToolDisclosure? Disclosure = null);

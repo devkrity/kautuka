@@ -186,7 +186,7 @@ internal sealed class SkillAgentToolProvider(
         var tools = new List<AIFunction>();
         if (names.Contains("load_skill"))
         {
-            tools.Add(BuildLoadSkillTool(manifestById, skillsById));
+            tools.Add(BuildLoadSkillTool(manifestById, skillsById, context.Disclosure));
         }
 
         if (names.Contains("read_skill_resource"))
@@ -206,7 +206,8 @@ internal sealed class SkillAgentToolProvider(
 
     private AIFunction BuildLoadSkillTool(
         Dictionary<string, EffectiveSkillManifestEntry> manifestById,
-        Dictionary<string, SkillDefinition> skillsById)
+        Dictionary<string, SkillDefinition> skillsById,
+        SkillToolDisclosure? disclosure)
     {
         return AIFunctionFactory.Create(
             ([System.ComponentModel.Description("The canonical skillId to load.")] string skillId) =>
@@ -214,7 +215,7 @@ internal sealed class SkillAgentToolProvider(
                 EffectiveSkillManifestEntry manifest = GetManifestEntry(manifestById, skillId);
                 if (manifest.ConnectorSkill is { } document)
                 {
-                    return new JsonObject
+                    var loaded = new JsonObject
                     {
                         ["skill_id"] = manifest.SkillId,
                         ["name"] = manifest.Name,
@@ -222,6 +223,8 @@ internal sealed class SkillAgentToolProvider(
                         ["instructions_markdown"] = document.Instructions,
                         ["resources"] = new JsonArray([.. document.References.Keys.Select(static path => JsonValue.Create(path)!)]),
                     };
+                    disclosure?.Activate(manifest.SkillId, FunctionInvokingChatClient.CurrentContext);
+                    return loaded;
                 }
                 if (!skillsById.TryGetValue(manifest.SkillId, out SkillDefinition? skill))
                 {

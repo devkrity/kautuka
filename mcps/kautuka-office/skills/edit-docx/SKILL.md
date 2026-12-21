@@ -1,6 +1,8 @@
 ---
 name: edit-docx
-description: Edit an existing Word document with edit_docx.
+description: Edit an existing Word document.
+metadata:
+  kautuka-tools: "inspect_document edit_docx render_document"
 ---
 
 # Edit an existing Word document

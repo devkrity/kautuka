@@ -30,7 +30,8 @@ internal sealed record EffectiveToolingSnapshot(
     bool AllowConcurrentInvocation = false,
     int MaxParallelTools = 0,
     AgentToolSurfaceCatalogue? Definitions = null,
-    string? DefinitionsHash = null);
+    string? DefinitionsHash = null,
+    List<string>? ActiveConnectorSkills = null);
 
 internal sealed record EffectiveRunBehavior(
     string AgentId,

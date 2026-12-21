@@ -24,7 +24,7 @@ cp artifacts/kautuka-office-4.1.0.mcpb "$build_dir/office.mcpb"
 podman build --build-arg OFFICE_BASE="${OFFICE_BASE:?}" -t localhost/office-functions:study "$build_dir"
 ```
 
-The image uses command `/opt/kautuka/mcpb/.venv/bin/python`, arguments `-m` and `kautuka_office.skills_server`, and MCP protocol `2026-07-28`. Select the immutable image digest. Confirm discovery of all four skills in addition to the single tool.
+The image uses command `/opt/kautuka/mcpb/.venv/bin/python`, arguments `-m` and `kautuka_office.server`, and MCP protocol `2026-07-28`. Select the immutable image digest. Confirm discovery of eight skills and ten functions. The model receives Office function schemas only after skill activation on a Gateway with skill-scoped tool support.
 
 ## Offline verification
 

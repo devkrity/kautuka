@@ -1,6 +1,8 @@
 ---
 name: edit-xlsx
-description: Edit an existing Excel workbook with edit_xlsx.
+description: Edit an existing Excel workbook.
+metadata:
+  kautuka-tools: "inspect_document edit_xlsx render_document"
 ---
 
 # Edit an existing Excel workbook

@@ -1,6 +1,8 @@
 ---
 name: edit-pdf
-description: Edit an existing PDF document with edit_pdf.
+description: Edit an existing PDF document.
+metadata:
+  kautuka-tools: "inspect_document edit_pdf render_document"
 ---
 
 # Edit an existing PDF document

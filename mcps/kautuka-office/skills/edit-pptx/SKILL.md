@@ -1,6 +1,8 @@
 ---
 name: edit-pptx
-description: Edit an existing PowerPoint presentation with edit_pptx.
+description: Edit an existing PowerPoint presentation.
+metadata:
+  kautuka-tools: "inspect_document edit_pptx render_document"
 ---
 
 # Edit an existing PowerPoint presentation

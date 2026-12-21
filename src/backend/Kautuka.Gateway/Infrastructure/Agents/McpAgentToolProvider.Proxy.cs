@@ -173,6 +173,7 @@ internal sealed partial class McpAgentToolProvider
             jsonSchema,
             async (arguments, cancellationToken) =>
             {
+                context.Disclosure?.CheckInvocation(toolName, FunctionInvokingChatClient.CurrentContext);
                 PlatformConfiguration config = configProvider.GetCurrent();
                 if (gatewayState is not null && !string.IsNullOrEmpty(context.UserId)
                     && !gatewayState.Users.Values.Any(user => user.IsActive && string.Equals(user.Id, context.UserId, StringComparison.Ordinal)))

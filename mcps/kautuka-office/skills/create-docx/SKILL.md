@@ -1,6 +1,8 @@
 ---
 name: create-docx
-description: Create a new Word document with create_docx.
+description: Create a new Word document.
+metadata:
+  kautuka-tools: "create_docx render_document"
 ---
 
 # Create a new Word document

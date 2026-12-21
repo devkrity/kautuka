@@ -1,6 +1,8 @@
 ---
 name: create-xlsx
-description: Create a workbook with create_xlsx. Includes worksheet, total and chart fields.
+description: Create a new Excel workbook.
+metadata:
+  kautuka-tools: "create_xlsx render_document"
 ---
 
 Use one sheet operation per worksheet. Headers start at A5, data at A6 and totals on row 3. Use {"formula":"=B6*C6"} for a formula. Strings stay text. Supported functions include SUM, COUNT, AVERAGE, MIN and MAX, for example =MIN(B6,Inputs!$C$6).

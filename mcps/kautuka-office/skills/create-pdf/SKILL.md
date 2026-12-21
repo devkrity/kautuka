@@ -1,6 +1,8 @@
 ---
 name: create-pdf
-description: Create a new PDF document with create_pdf.
+description: Create a new PDF document.
+metadata:
+  kautuka-tools: "create_pdf render_document"
 ---
 
 # Create a new PDF document

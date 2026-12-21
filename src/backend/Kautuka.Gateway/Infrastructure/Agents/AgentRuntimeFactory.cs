@@ -188,6 +188,7 @@ internal sealed class AgentRuntimeFactory(
             {
                 IncludedMemoryTokens = Kautuka.Gateway.Domain.Sessions.SessionContextEstimator.EstimateTextTokens(memoryContext),
                 OwnerQuestion = ownerQuestion,
+                Disclosure = new SkillToolDisclosure(),
                 PrivateReply = !isContinuationResume && Kautuka.Gateway.Domain.Memory.RetainedChatSearch.IsPrivateReply(executionSource, stageTransitionId),
             };
             if (resumedBehavior is not null && resumedBehavior.Tooling.Definitions is null)
@@ -251,6 +252,16 @@ internal sealed class AgentRuntimeFactory(
                 tools,
                 invocation,
                 toolSet);
+
+            var activeSkills = resumedBehavior?.Tooling.ActiveConnectorSkills ?? [];
+            if (chatOptions.Tools is not null && toolContext.Disclosure.Configure(
+                effectiveSkillManifest, toolSet.Catalogue, chatOptions, activeSkills))
+            {
+                effectiveBehavior = effectiveBehavior with
+                {
+                    Tooling = effectiveBehavior.Tooling with { ActiveConnectorSkills = activeSkills },
+                };
+            }
 
             var historyProvider = new InMemoryChatHistoryProvider(new InMemoryChatHistoryProviderOptions());
             var agentOptions = new ChatClientAgentOptions
@@ -348,7 +359,7 @@ internal sealed class AgentRuntimeFactory(
             // The next admission check runs before it constructs the new runtime.
             int promptTokens = SessionContextEstimator.EstimateTextTokens(baseInstructions)
                 + SessionContextEstimator.EstimateTextTokens(suffix);
-            foreach (AIFunction tool in tools)
+            foreach (AIFunction tool in (chatOptions.Tools ?? []).OfType<AIFunction>())
                 promptTokens += SessionContextEstimator.EstimateTextTokens(tool.Name)
                     + SessionContextEstimator.EstimateTextTokens(tool.Description)
                     + SessionContextEstimator.EstimateTextTokens(tool.JsonSchema.GetRawText());
