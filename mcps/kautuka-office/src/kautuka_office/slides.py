@@ -434,12 +434,14 @@ def render(source, operations, theme):
     deck = Presentation(BytesIO(source)) if source is not None else Presentation()
     if source is None:
         deck.slide_width, deck.slide_height = Inches(13.3333), Inches(7.5)
+    # Notes do not affect the drawing roles used to verify a restyle.
+    changes = [op["op"] for op in operations if op["op"] != "notes"]
+    if "restyle" in changes and (source is None or changes != ["restyle"]):
+        raise ValueError("Restyle an existing presentation once, optionally with notes. Make other edits separately.")
     for item in operations:
         op = normalize_slide_layout(item)
         kind = op["op"]
         if kind == "restyle":
-            if source is None or len(operations) != 1:
-                raise ValueError("Restyle an existing presentation in a separate operation.")
             _restyle(deck, theme)
             continue
         if kind == "slide":

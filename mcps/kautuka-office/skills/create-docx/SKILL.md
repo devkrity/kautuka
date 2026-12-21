@@ -1,32 +1,21 @@
 ---
 name: create-docx
-description: Create a new Word document.
+description: Create a Word document, report, memo or letter.
 metadata:
   kautuka-tools: "create_docx render_document"
 ---
 
-# Create a new Word document
-
-Use create_docx. Supply filename and ordered operations. Use the returned filename for the saved file. Review the preview before sharing.
-
-Use heading, paragraph and bullet blocks in reading order. For a table supply headers and rows of cells. Use format for typography and colour.
-
-A format can specify font, size, bold, italic, underline, align, color and fill. Use header or footer with text. Place theme beside filename.
-
-Example for create_docx
+Use create_docx with ordered blocks. Choose heading for sections, paragraph for prose and bullet for a list. Use table for rows and cells. Put theme beside filename and format on the block.
 
 ```json
-{
-  "filename": "Market.docx",
-  "operations": [
-    {
-      "op": "heading",
-      "text": "Market"
-    },
-    {
-      "op": "paragraph",
-      "text": "Open Monday"
-    }
-  ]
-}
+{"filename":"Market.docx","operations":[{"op":"heading","text":"Market"},
+  {"op":"paragraph","text":"Open Monday"}]}
 ```
+
+A successful write returns the saved filename. Use that name for delivery or further edits. The preview shows the saved result.
+
+[Page structure, headers and images](references/structure.md)
+
+[Tables and text formatting](references/tables.md)
+
+[Contents, bookmarks and citations](references/fields.md)

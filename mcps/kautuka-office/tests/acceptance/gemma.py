@@ -1,7 +1,9 @@
 """Local Gemma benchmark. One temporary workspace per invocation, one fresh context per prompt."""
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
+import re
 import sys
 import tempfile
 import time
@@ -27,11 +29,25 @@ LOAD = {
 }
 
 
-def model(messages, functions):
+READ = {
+    "name": "read_skill_resource",
+    "description": "Read a reference listed in a loaded skill.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "skillId": {"type": "string"},
+            "resourcePath": {"type": "string"},
+        },
+        "required": ["skillId", "resourcePath"],
+    },
+}
+
+
+def model(messages, functions, model_name="gemma4:12b"):
     body = dict(
-        model="gemma4:12b",
+        model=model_name,
         stream=False,
-        think=True,
+        **({"think": True} if model_name == "gemma4:12b" else {}),
         messages=messages,
         tools=[dict(type="function", function=f) for f in functions],
         options=dict(num_ctx=16384, num_predict=1800, temperature=0, seed=42),
@@ -46,7 +62,9 @@ def model(messages, functions):
     return data["message"], data.get("done_reason")
 
 
-async def attempt(client, catalog, tools, prompt, trace):
+async def attempt(
+    client, catalog, tools, prompt, trace, *, workflow=None, model_name="gemma4:12b"
+):
     msgs = [
         dict(
             role="system",
@@ -60,14 +78,19 @@ async def attempt(client, catalog, tools, prompt, trace):
         ),
         dict(role="user", content=prompt),
     ]
-    active = {"load_skill": LOAD}
-    for _ in range(6):
-        msg, stop = model(msgs, list(active.values()))
+    active = {"load_skill": LOAD, "read_skill_resource": READ}
+    references = {}
+    if workflow:
+        active.update(workflow.tools)
+        msgs[0]["content"] += "\nUse send_file_to_chat to deliver the completed file."
+    for _ in range(10 if workflow else 6):
+        msg, stop = model(msgs, list(active.values()), model_name)
         msg.pop("thinking", None)
         msgs.append(msg)
         if not msg.get("tool_calls"):
             trace.append(stop or "stop")
-            return
+            return msg.get("content", "")
+        images = []
         allowed = set(active)
         for call in msg["tool_calls"]:
             f = call["function"]
@@ -81,27 +104,50 @@ async def attempt(client, catalog, tools, prompt, trace):
                     resource = await client.extension(SkillsClientExtension).read_file(
                         skill
                     )
+                    paths = re.findall(
+                        r"\((references/[\w-]+\.md)\)", resource.content.decode()
+                    )
+                    references[args["skillId"]] = paths
                     result = json.dumps(
                         dict(
                             skill_id=args["skillId"],
                             source_scope="connector",
                             instructions_markdown=resource.content.decode(),
-                            resources=[],
+                            resources=paths,
                         )
                     )
                     for tool in skill.frontmatter["metadata"]["kautuka-tools"].split():
                         active[tool] = tools[tool]
                 else:
                     result = "Unknown skill"
+            elif name == "read_skill_resource":
+                key, path = args.get("skillId"), args.get("resourcePath")
+                if path in references.get(key, []):
+                    resource = await client.extension(SkillsClientExtension).read_file(
+                        catalog[key], path
+                    )
+                    result = resource.content.decode()
+                else:
+                    result = "Unknown reference in loaded skill."
+            elif workflow and name in workflow.tools:
+                result = workflow.invoke(name, args)
             else:
                 reply = await client.call_tool(name, args)
                 result = "\n".join(c.text for c in reply.content if c.type == "text")
+                if workflow and workflow.previews:
+                    images.extend(c.data for c in reply.content if c.type == "image")
                 if reply.is_error:
                     trace.append({"args": args, "error": result[:250]})
                 elif name.startswith(("create_", "edit_")):
                     trace.append({"saved": args})
-                    return
+                    if not workflow:
+                        return
+                    workflow.saved.extend(
+                        doc["name"] for doc in reply.structured_content["documents"]
+                    )
             msgs.append(dict(role="tool", tool_name=name, content=result))
+        if images:
+            msgs.append(dict(role="user", content="", images=images[:4]))
 
 
 def batch(i):
@@ -243,7 +289,8 @@ def batch(i):
         yield ext, file, create, edit, verify, ops[ext]
 
 
-async def main(path, rounds):
+@asynccontextmanager
+async def session(path):
     cmd = StdioServerParameters(
         command=sys.executable,
         args=["-B", "-m", "kautuka_office.server"],
@@ -262,6 +309,11 @@ async def main(path, rounds):
             )
             for t in (await client.list_tools()).tools
         }
+        yield client, catalog, tools
+
+
+async def main(path, rounds):
+    async with session(path) as (client, catalog, tools):
         for i in rounds:
             for ext, file, create, edit, verify, ops in batch(i):
                 for action, prompt in (("create", create), ("edit", edit)):

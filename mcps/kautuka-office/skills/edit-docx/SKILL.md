@@ -1,14 +1,16 @@
 ---
 name: edit-docx
-description: Edit an existing Word document.
+description: Revise Word text, formatting, tables and citations.
 metadata:
   kautuka-tools: "inspect_document edit_docx render_document"
 ---
 
-Inspect the file with inspect_document. Call edit_docx with the inspected source and a list of changes. The original is preserved.
-
-Use exact text for replacements. Use paragraph_text for a unique paragraph or after_heading to insert content.
+Inspect first. Use edit_docx with source and ordered operations. Match exact text with replace_text or replace_all. A unique paragraph_text can select a paragraph. Use after_heading to insert beneath a heading.
 
 ```json
 {"source":"Market.docx","operations":[{"op":"replace_text","old":"Monday","new":"Tuesday"}]}
 ```
+
+A successful write returns the saved filename. Use that name for delivery or further edits. The preview shows the saved result.
+
+[Insert, format, remove or restyle](references/content.md)

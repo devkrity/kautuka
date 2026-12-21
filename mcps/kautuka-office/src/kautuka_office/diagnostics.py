@@ -38,8 +38,9 @@ def repair_message(name, arguments, message, enforced):
 
     hints = []
     if any("theme" in op for op in ops) or (enforced and "theme" in arguments):
+        target = "source" if arguments.get("source") else "filename"
         hints.append("Omit theme. The administrator sets it." if enforced else
-                     "Put theme beside filename at the top level. Use the exact brand filename for an attachment.")
+                     f"Put theme beside {target} at the top level. Use the exact brand filename for an attachment.")
     if name == "write_xlsx":
         hints.extend(sheet_recovery.hints(arguments))
     elif name == "write_pdf" and any(op.get("op") == "merge" and

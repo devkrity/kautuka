@@ -17,7 +17,8 @@ def build(destination, filename=None):
     sources = ["manifest.json", "pyproject.toml", "uv.lock", "README.md", "INSTALL.md",
                "THIRD_PARTY.md", "THIRD_PARTY_NOTICES.txt"]
     sources.extend(path.relative_to(ROOT).as_posix() for path in (ROOT / "src/kautuka_office").glob("*.py"))
-    sources.extend(path.relative_to(ROOT).as_posix() for path in (ROOT / "skills").glob("*/*.md"))
+    sources.extend(path.relative_to(ROOT).as_posix() for path in (ROOT / "skills").glob("*/SKILL.md"))
+    sources.extend(path.relative_to(ROOT).as_posix() for path in (ROOT / "skills").glob("*/references/*.md"))
     contents = {name: (ROOT / name).read_bytes() for name in sources}
     for name in ("LICENSE", "NOTICE"):
         contents[name] = (ROOT.parents[1] / name).read_bytes()

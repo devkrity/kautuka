@@ -84,7 +84,7 @@ def tools(admin, enforced):
             task = f"Create a new {label}" if create else f"Edit a copy of an existing {label}"
             result.append(types.Tool(
                 name=name,
-                description=f"{task}. " + ("Supply filename and operations." if create else "Supply source and operations. Saves a revision."),
+                description=f"{task}. " + ("Supply filename and operations." if create else "Supply source once at the top level, beside operations. Saves a revision."),
                 input_schema={"type": "object", "properties": fields,
                               "required": ["filename" if create else "source", "operations"],
                               "additionalProperties": False},
@@ -136,7 +136,7 @@ def save_documents(workspace, filename, ext, documents, prior=None, operations=(
         feedback["scope"] = "first output only"
     # A later insertion, move or split can invalidate earlier page numbers.
     focus = None
-    if prior is not None and not any(op["op"] in {"slide", "page", "pages", "remove_slide", "move_slide", "split", "merge"}
+    if prior is not None and not any(op["op"] in {"restyle", "slide", "page", "pages", "remove_slide", "move_slide", "split", "merge"}
                                      for op in operations):
         focus = list(dict.fromkeys(op["_preview_page"] for op in operations if "_preview_page" in op))[:6] or None
     info, picture = preview.preview(documents[0], ext, focus)
@@ -187,7 +187,8 @@ def _edit_guide(ext, source, document):
             ]
             note += " Repeat sheet and table per operation. Table totals and charts update automatically."
     elif ext == "pptx":
-        note += " Use slide_text instead of slide to identify one slide by a unique excerpt."
+        note += (" Use slide_text instead of slide for a unique excerpt. For decks made here, "
+                 'put theme beside source and use {"op":"restyle"}. Only notes may accompany restyle.')
         ops = [{**replace, "slide": "<zero-based slide index>", "shape": "<shape id>"},
                {"op": "slide", "insert_at": "<index>", "title": "<title>", "notes": "<notes>"}]
         if any(shape["chart"] for slide in document["slides"] for shape in slide["shapes"]):

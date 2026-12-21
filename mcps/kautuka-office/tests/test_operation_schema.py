@@ -22,7 +22,7 @@ from kautuka_office.operations import operation_schema
     ("xlsx", {"op": "set_cell", "cell": "A1", "value": {"text": "=literal"}}),
 ])
 def test_supported_nested_shapes(ext, op):
-    Draft202012Validator(operation_schema(ext)).validate(op)
+    Draft202012Validator(operation_schema(ext, create=op["op"] == "sheet")).validate(op)
 
 
 @pytest.mark.parametrize(("ext", "op"), [
@@ -37,7 +37,7 @@ def test_supported_nested_shapes(ext, op):
     ("xlsx", {"op": "append_rows", "rows": [[{"text": "=literal"}]]}),
 ])
 def test_invalid_nested_shapes(ext, op):
-    assert not Draft202012Validator(operation_schema(ext)).is_valid(op)
+    assert not Draft202012Validator(operation_schema(ext, create=op["op"] == "sheet")).is_valid(op)
 
 def test_workbook_discovery_example_creates_editable_table_total_and_chart():
     import json
@@ -69,6 +69,9 @@ def test_union_guidance_remains_visible_to_simple_tool_renderers():
     for tool in writers.values():
         assert {"accent", "foreground", "background", "font"} <= set(
             tool.input_schema["properties"]["theme"]["description"].replace(",", "").replace(".", "").split())
+    edit = writers["edit_xlsx"].input_schema["properties"]["operations"]["items"]
+    assert "sheet" not in edit["properties"]["op"]["enum"]
+    assert "chart" not in edit["properties"]
     fields = writers["create_xlsx"].input_schema["properties"]["operations"]["items"]["properties"]
     for name, writer in writers.items():
         action, ext = name.split("_")

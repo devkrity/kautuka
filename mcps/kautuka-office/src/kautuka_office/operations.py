@@ -212,6 +212,9 @@ def operation_schema(ext, *, create=False):
     grammar = {"docx": WORD, "xlsx": SHEET_FIELDS, "pptx": SLIDES, "pdf": PDF}[ext]
     if create:
         grammar = {op: grammar[op] for op in sorted(CREATE_OPS[ext])}
+    elif ext == "xlsx":
+        # Existing workbooks support edits to existing worksheets only.
+        grammar = {k: v for k, v in grammar.items() if k != "sheet"}
     if ext == "xlsx":
         fields = set().union(*grammar.values())
         typed = _sheet_fields()
@@ -243,7 +246,7 @@ def operation_schema(ext, *, create=False):
         schema["not"] = {"required": ["frames", "layout"]}
     if ext == "pptx":
         schema["allOf"] = [{"not": {"required": ["frames", "type"]}}]
-    if ext == "xlsx":
+    if ext == "xlsx" and "sheet" in grammar:
         schema["not"] = {"required": ["chart", "charts"]}
     return schema
 

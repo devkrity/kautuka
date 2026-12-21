@@ -35,8 +35,8 @@ def test_field_paths_and_repair_over_stdio(tmp_path):
                 ("docx", {"op": "paragraph", "format": {"colour": private}}, "operations[0].format.colour", "unsupported"),
                 ("docx", {"op": "paragraph", private: 1}, "operations[0][field]", "unsupported"),
                 ("pdf", {"op": "page", "body": [{"heading": "Title"}]}, "operations[0].body[0].text", "required"),
-                ("xlsx", {"op": "sheet", "rows": [[{"formula": private}]]}, "operations[0].rows[0][0].formula", "="),
-                ("xlsx", {"op": "sheet", "rows": [[[private]]]}, "operations[0].rows[0][0]", "formula"),
+                ("xlsx", {"op": "append_rows", "rows": [[{"formula": private}]]}, "operations[0].rows[0][0].formula", "="),
+                ("xlsx", {"op": "append_rows", "rows": [[[private]]]}, "operations[0].rows[0][0]", "formula"),
             ]
             for ext, op, path, hint in invalid:
                 # An unavailable attachment must not mask the schema error.
