@@ -48,7 +48,7 @@ def unique_target(items, phrase, label, *, exact=False):
 SLIDE_LAYOUTS = ("cover", "brief", "image", "chart")
 
 SLIDES = {
-    "restyle": (set(), set()),
+    "restyle": (set(), {"uniform_background"}),
     "slide": ({"title"}, {"frames", "layout", "type", "body", "insert_at", "notes", "points", "categories", "series", "chart_type", "series_colors", "asset"}),
     "update_chart": ({"slide", "series", "categories"}, {"shape", "series_colors"}),
     "replace_text": ({"slide", "old", "new"}, {"shape"}),
@@ -131,7 +131,8 @@ COLOR = {"type": "string", "description": "accent, foreground, background or #RR
          "pattern": "^(accent|foreground|background|#?[a-fA-F0-9]{6})$"}
 STYLE = {"size": {"type": "integer", "minimum": 8, "maximum": 72}, "font": _TEXT,
          "bold": _BOOL, "italic": _BOOL, "underline": _BOOL, "align": _choice("left", "center", "right"),
-         "color": COLOR, "fill": COLOR}
+         "color": COLOR | {"description": "Text colour (hex RGB or theme role)."},
+         "fill": COLOR | {"description": "Background fill (hex RGB or theme role)."}}
 
 
 def _page_fields(ext):
@@ -154,6 +155,7 @@ def _page_fields(ext):
     }
     if slides:
         fields.update({
+            "uniform_background": _BOOL | {"description": "Restyle all slide backgrounds including the cover."},
             "type": _choice(*SLIDE_LAYOUTS),
             "series_colors": _array(COLOR, minItems=1, maxItems=128),
             "chart_type": _choice("column", "bar", "line"),

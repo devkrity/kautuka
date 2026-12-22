@@ -235,7 +235,7 @@ def _preset(writer, page, op, theme, fonts, body, ink, bg, accent):
         if isinstance(paragraph, dict):
             if set(paragraph) != {"heading", "text"}:
                 raise ValueError("Each section requires a heading and text")
-            top = _block(commands, fonts, paragraph["heading"], top, 17, True, ink, minimum)
+            top = _block(commands, fonts, paragraph["heading"], top, 17, True, accent, minimum)
             paragraph = paragraph["text"]
         top = _block(commands, fonts, paragraph, top, 19 if poster else 14, False, ink, minimum) - 12
     return commands

@@ -22,6 +22,8 @@ def test_field_paths_and_repair_over_stdio(tmp_path):
             }
             private = "PRIVATE" * 4000
             invalid = [
+                ("xlsx", {"op": "format_range", "format": {"fontColor": private}},
+                 "operations[0].format.fontColor", "color for text and fill for background"),
                 ("docx", {"op": "table", "headers": [[1, 2]], "rows": [[1, 2]]},
                  "operations[0].headers[0]", "Remove the extra brackets"),
                 ("pptx", {"op": "slide", "series": [{"name": "Values", "values": [1, private]}]},

@@ -240,3 +240,39 @@ def test_slide_edit_preserves_emphasis_across_runs_and_respects_line_breaks():
         assert [n for n in before.namelist() if before.read(n) != after.read(n)] == ["ppt/slides/slide1.xml"]
     with pytest.raises(ValueError, match="unique phrase"):
         replace("noonOn", "noon on")
+
+
+def test_pdf_restyle_headings_after_targeted_replacement():
+    from pypdf import PdfReader
+
+    data = pdf.render(None, [dict(op="page", title="Market", body=[dict(heading="Dates", text="Monday")])], THEME)
+    edited = pdf.render(data, [dict(op="replace_text", page=1, old="Monday", new="Friday")], THEME)
+    final = pdf.render(edited, [dict(op="restyle")], THEME | {"accent": "1E40AF"})
+    page = PdfReader(BytesIO(final)).pages[0]
+    colors = {}
+
+    def record(operator, args, cm, tm):
+        if operator == b"rg":
+            colors["current"] = "".join(f"{round(float(x)*255):02X}" for x in args)
+        if operator == b"Tj":
+            colors[str(args[0])] = colors["current"]
+        elif operator == b"TJ":
+            colors["replacement"] = colors["current"]
+
+    page.extract_text(visitor_operand_before=record)
+    assert colors["Dates"] == "1E40AF"
+    assert "Friday" in page.extract_text()
+    assert colors["replacement"] == THEME["foreground"]
+
+
+def test_pptx_uniform_background_keeps_cover_legible():
+    data = slides.render(None, [dict(op="slide", layout="cover", title="Welcome"),
+                                dict(op="slide", title="Details", body=["Short text"])], THEME)
+    ops = [dict(op="restyle", uniform_background=True)]
+    operations.validate("pptx", ops)
+    final = slides.render(data, ops, THEME | {"background":"1E40AF", "foreground":"FFFFFF"})
+    deck = Presentation(BytesIO(final))
+    assert all(str(s.background.fill.fore_color.rgb) == "1E40AF" for s in deck.slides)
+    assert str(deck.slides[1].shapes[0].fill.fore_color.rgb) == "1E40AF"
+    for slide in deck.slides:
+        assert str(slide.shapes[1].text_frame.paragraphs[0].font.color.rgb) == "FFFFFF"

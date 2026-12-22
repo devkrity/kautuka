@@ -1,10 +1,10 @@
 # Insert, format, remove or restyle
 
-Use zero-based indices from inspection. Each example starts from the original file.
+Use zero-based indices from inspection. For existing text, color sets the text colour and fill sets the background. Each example starts from the original file.
 
 ```json
 {"source":"Market.docx","operations":[{"op":"bullet","text":"Bring cash","after_heading":"Market"},
-  {"op":"format_paragraph","paragraph_text":"Open Monday","format":{"bold":true}}]}
+  {"op":"format_paragraph","paragraph_text":"Open Monday","format":{"bold":true,"color":"204060"}}]}
 ```
 
 ```json

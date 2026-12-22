@@ -297,8 +297,11 @@ def _input_error(error):
         allowed = error.schema.get("properties", {})
         key = next(key for key in error.instance if key not in allowed)
         # Extra properties and spreadsheet format keys can be arbitrary user data.
-        path.append(key if key in {"colour", "source", "theme", "text", "asset", "row", "rows", "chart_type", "totals_row"} else None)
+        path.append(key if key in {"colour", "source", "theme", "text", "asset", "row", "rows", "chart_type", "totals_row",
+                                  "background", "foreground", "fontColor", "fillColor", "font_color", "fill_color"} else None)
         hint = "Remove this unsupported field."
+        if path[-2:-1] == ["format"] and "color" in allowed:
+            hint += " Use color for text and fill for background. Supported fields: " + ", ".join(allowed) + "."
     elif rule == "enum":
         hint = "Choose one of " + ", ".join(expected) + "."
     elif rule == "not" and "required" in expected:

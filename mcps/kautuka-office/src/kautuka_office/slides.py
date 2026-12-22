@@ -62,13 +62,19 @@ def _known_style(slide):
     return None
 
 
-def _restyle(deck, theme):
+def _restyle(deck, theme, uniform_background=False):
     for index, slide in enumerate(deck.slides):
         roles = _known_style(slide)
         colours = slide._element.xpath(".//a:solidFill/a:srgbClr")
         if not roles or len(roles) != len(colours):
             raise ValueError(f"Slide {index} has no matching style record. "
                              "Restyle requires an entire deck of supported connector-generated slides.")
+        # A preset cover inverts ink and paper. Swap both to preserve contrast.
+        if uniform_background and roles.startswith("f"):
+            roles = roles.translate(str.maketrans("fb", "bf"))
+        # The brief preset draws an inverted title panel beside the body.
+        if uniform_background and roles.startswith("bfb") and slide.shapes[0].name == "Brief title panel":
+            roles = "bbf" + roles[3:]
         for colour, role in zip(colours, roles, strict=True):
             if role != "x":
                 colour.set("val", theme[_ROLES[role]])
@@ -379,6 +385,8 @@ def _add(deck, op, theme, external):
     else:
         rule_box, rule_role = (.065,.09,.095,.012), "accent"
     rule = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, *box(*rule_box))
+    if split_brief:
+        rule.name = "Brief title panel"
     rule.fill.solid()
     rule.fill.fore_color.rgb = RGBColor.from_string(theme[rule_role])
     rule.line.fill.background()
@@ -442,7 +450,7 @@ def render(source, operations, theme):
         op = normalize_slide_layout(item)
         kind = op["op"]
         if kind == "restyle":
-            _restyle(deck, theme)
+            _restyle(deck, theme, op.get("uniform_background", False))
             continue
         if kind == "slide":
             _add(deck, op, theme, external=source is not None and not theme.get("remember"))

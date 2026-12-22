@@ -1,6 +1,6 @@
 # Forms, images and colour
 
-Use the exact field name for a fillable form. Image indices start at zero. Restyle a supported generated PDF in a separate call.
+Use the exact field name for a fillable form. Image indices start at zero. Restyle a generated PDF in a separate call. Accent changes section headings and decorative rules. Older PDFs may use foreground for both headings and body text.
 
 ```json
 {"source":"Entry.pdf","operations":[{"op":"form","field":"Volunteer","value":"Alex"}]}
@@ -11,5 +11,5 @@ Use the exact field name for a fillable form. Image indices start at zero. Resty
 ```
 
 ```json
-{"source":"Market.pdf","theme":{"background":"103970","foreground":"FFFFFF","accent":"409EFF","font":"Aptos"},"operations":[{"op":"restyle"}]}
+{"source":"Market.pdf","theme":{"accent":"204060"},"operations":[{"op":"restyle"}]}
 ```
