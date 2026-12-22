@@ -17,6 +17,8 @@ internal static class GatewayArchitecturePolicy
                 "Embedding work is derived and the hosted reconciliation service repairs dropped work.",
             ["Domain/Memory/OrganizationDocumentIndex.cs"] =
                 "The hosted index coalesces wake-ups only. Startup and periodic reconciliation rebuild from durable publications.",
+            ["Domain/Execution/SessionTurnQueueStore.cs"] =
+                "The one-slot wake signal carries no work. SQLite stores turns and leases, and the worker polls every 500 ms if a signal is lost.",
             ["Domain/Sessions/SessionRetentionQueue.cs"] =
                 "Retention work is maintenance-only and is owned by a hosted dispatcher.",
             ["Infrastructure/Channels/ChannelHostOwnerTargetSync.cs"] =

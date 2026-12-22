@@ -13,16 +13,10 @@ internal static class NaradPublicAuthorityFilter
 {
     private const int maxEventJsonLength = 512 * 1024;
 
-    private static readonly HashSet<string> alwaysSuppressedEventTypes = new(StringComparer.Ordinal)
-    {
-        NaradEventTypes.TraceEvent,
-        NaradEventTypes.SessionRevision,
-    };
-
     public static bool TryBuildPublicPayload(NaradPersistedEvent persistedEvent, out JsonObject payload)
     {
         payload = new JsonObject();
-        if (alwaysSuppressedEventTypes.Contains(persistedEvent.EventType))
+        if (persistedEvent.EventType is NaradEventTypes.TraceEvent or NaradEventTypes.SessionRevision)
         {
             return false;
         }
@@ -56,10 +50,7 @@ internal static class NaradPublicAuthorityFilter
     }
 
     private static bool IsPublicProgress(NaradPersistedEvent persistedEvent)
-    {
-        string privacy = NaradEventJsonParser.String(persistedEvent, "privacy") ?? "public";
-        return string.Equals(privacy, "public", StringComparison.Ordinal);
-    }
+        => NaradEventJsonParser.String(persistedEvent, "privacy") is null or "public";
 
     private static void RedactProtectedFields(JsonObject payload)
     {

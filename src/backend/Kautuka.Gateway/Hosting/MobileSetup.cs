@@ -6,12 +6,13 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Kautuka.Gateway.Infrastructure.Egress;
+using Kautuka.NetworkAccess.Client;
 
 namespace Kautuka.Gateway.Hosting;
 
 // This service is only registered for the appliance Gateway with scoped CONNECT egress.
 // The administrator token is confined to two short requests, never saved in the vault.
-internal sealed partial class MobileSetup(MobileEnrollmentVault vault, GatewayOutboundHttpTransport transport) : IDisposable
+internal sealed partial class MobileSetup(MobileEnrollmentVault vault, GatewayOutboundHttpTransport transport, INetworkAccessChecker checker) : IDisposable
 {
     internal const string Api = "https://api.tailscale.com/api/v2/";
     internal const string ServerTag = "tag:kautuka-remotehost";
@@ -43,12 +44,20 @@ internal sealed partial class MobileSetup(MobileEnrollmentVault vault, GatewayOu
     public void Dispose() => gate.Dispose();
 
 #pragma warning disable CA2000 // Returned HttpClient owns the scoped handler.
-    private HttpClient Client(string owner)
+    internal HttpClient Client(string owner, int responseLimit = 512 * 1024)
+        => CreateClient(transport, checker, owner, responseLimit);
+
+    internal static HttpClient CreateClient(GatewayOutboundHttpTransport transport,
+        INetworkAccessChecker checker, string owner, int responseLimit)
     {
         var handler = transport.CreateScopedHandler(
             () => new GatewayEgressScope(owner, null, null, "mobile-enrollment", null, PublicOnly: true))
             ?? throw new InvalidOperationException("Managed network egress unavailable.");
-        return new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 512 * 1024 };
+        return new HttpClient(new NetworkAccessCheckHandler(checker, handler))
+        {
+            Timeout = TimeSpan.FromSeconds(12),
+            MaxResponseContentBufferSize = responseLimit,
+        };
     }
 #pragma warning restore CA2000
 
@@ -203,6 +212,7 @@ internal sealed partial class MobileSetup(MobileEnrollmentVault vault, GatewayOu
         try
         {
             var saved = await vault.ReadAsync(ct).ConfigureAwait(false);
+            using var scope = NetworkAccessContext.BeginScope(user, purpose: "mobile-enrollment");
             var previous = saved ?? await MobileEnrollment.ReadLegacyAsync(ct).ConfigureAwait(false);
             if (previous is not null)
             {
@@ -349,6 +359,7 @@ internal sealed partial class MobileSetup(MobileEnrollmentVault vault, GatewayOu
             string id = config["clientId"]!.GetValue<string>();
             string secret = config["clientSecret"]!.GetValue<string>();
             string marker = config["serverMarker"]!.GetValue<string>();
+            using var scope = NetworkAccessContext.BeginScope(owner, purpose: "mobile-enrollment");
             using var http = Client(owner);
             string access = await AccessAsync(http, id, secret, marker.Length > 0, ct).ConfigureAwait(false);
             string node = "";

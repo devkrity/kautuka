@@ -10,13 +10,13 @@ describe('skill attachment execution context', () => {
     expect(normalizeAgentSkillAttachments([attachment])).toEqual([expected]);
   });
 
-  it.each([null, '', 'unknown'])('isolates an attachment with invalid stored context %j', (context) => {
+  it.each([null, '', 'unknown', 'OwnContextWithAgentFiles'])('isolates an attachment with invalid stored context %j', (context) => {
     expect(normalizeAgentSkillAttachments([{ ...attachment, context }])).toEqual([
       { ...attachment, context: 'OwnContext' },
     ]);
   });
 
-  it.each(['OwnContext', 'OwnContextWithAgentFiles', 'AgentContext'])('preserves explicit %s', (context) => {
+  it.each(['OwnContext', 'OwnContextWithReadOnlyAgentFiles', 'OwnContextWithEditableAgentFiles', 'AgentContext'])('preserves explicit %s', (context) => {
     const record = { ...attachment, context };
     expect(agentSkillAttachmentSchema.parse(record)).toEqual(record);
     expect(normalizeAgentSkillAttachments([record])).toEqual([record]);

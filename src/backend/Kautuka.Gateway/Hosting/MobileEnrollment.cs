@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Kautuka.Gateway.Infrastructure.Egress;
+using Kautuka.NetworkAccess.Client;
 
 namespace Kautuka.Gateway.Hosting;
 
@@ -34,15 +35,10 @@ internal static class MobileEnrollment
         try
         {
             if (!OperatingSystem.IsLinux()) return false;
-            var transport = context.RequestServices.GetRequiredService<GatewayOutboundHttpTransport>();
-            using HttpMessageHandler? handler = transport.CreateScopedHandler(
-                () => new GatewayEgressScope(user, null, null, "mobile-enrollment", null, PublicOnly: true));
-            if (handler is null) return false;
-            using var http = new HttpClient(handler, disposeHandler: false)
-            {
-                Timeout = TimeSpan.FromSeconds(12),
-                MaxResponseContentBufferSize = 32768,
-            };
+            using var scope = NetworkAccessContext.BeginScope(user, purpose: "mobile-enrollment");
+            using var http = MobileSetup.CreateClient(
+                context.RequestServices.GetRequiredService<GatewayOutboundHttpTransport>(),
+                context.RequestServices.GetRequiredService<INetworkAccessChecker>(), user, 32768);
             var vault = context.RequestServices.GetService<MobileEnrollmentVault>();
             string? grant = vault is null ? null : await vault.ReadAsync(context.RequestAborted).ConfigureAwait(false);
             if (grant is null)

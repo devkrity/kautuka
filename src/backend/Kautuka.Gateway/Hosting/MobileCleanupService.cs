@@ -2,14 +2,14 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 
-using Kautuka.Gateway.Infrastructure.Egress;
+using Kautuka.NetworkAccess.Client;
 
 namespace Kautuka.Gateway.Hosting;
 
 // Revocation is local and synchronous. Only this retryable worker needs the control
 // plane. Neither the issuing key nor the network identity comes from the phone.
 internal sealed class MobileCleanupService(RemoteDeviceStore store, MobileEnrollmentVault vault,
-    GatewayOutboundHttpTransport transport, MobileSetup setup) : BackgroundService
+    MobileSetup setup) : BackgroundService
 {
     private const string MobileTag = MobileSetup.PhoneTag;
     private const string Api = MobileSetup.Api;
@@ -46,14 +46,8 @@ internal sealed class MobileCleanupService(RemoteDeviceStore store, MobileEnroll
         string? owner = grant.GetProperty("ownerId").GetString();
         if (string.IsNullOrWhiteSpace(owner)) return;
         bool keyOnly = grant.GetProperty("serverMarker").GetString() is { Length: 0 };
-        using var handler = transport.CreateScopedHandler(
-            () => new GatewayEgressScope(owner, null, null, "mobile-enrollment", null, PublicOnly: true));
-        if (handler is null) return;
-        using var http = new HttpClient(handler, disposeHandler: false)
-        {
-            Timeout = TimeSpan.FromSeconds(12),
-            MaxResponseContentBufferSize = 2 * 1024 * 1024,
-        };
+        using var scope = NetworkAccessContext.BeginScope(owner, purpose: "mobile-enrollment");
+        using var http = setup.Client(owner, 2 * 1024 * 1024);
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["grant_type"] = "client_credentials",

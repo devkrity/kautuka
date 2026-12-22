@@ -5,9 +5,7 @@ import type { Skill, SkillAttachmentMode } from '@/features/skills';
 import { cn } from '@/lib/utils';
 import type { AgentSettingsEntry } from '../types/settingsTypes';
 import { SkillCard } from './shared/SkillCard';
-import { executionContextOptions, skillFileAccessOptions } from './shared/executionContextOptions';
-
-type ExecutionContext = (typeof executionContextOptions | typeof skillFileAccessOptions)[number]['value'];
+import { SkillExecutionControls, type ExecutionContext } from './shared/SkillExecutionControls';
 
 interface AgentSkillsEditorProps {
   agent: AgentSettingsEntry;
@@ -89,30 +87,11 @@ export function AgentSkillsEditor({
                       <p>Enable sandbox to attach and run skills.</p>
                     ) : selectedMode !== 'disabled' ? (
                       <div className="space-y-2">
-                        <div className="text-sm font-medium">Where it runs</div>
-                        <SegmentedControl
-                          value={executionContext === 'AgentContext' ? 'AgentContext' : 'OwnContext'}
-                          onChange={(option) => {
-                            if ((option === 'AgentContext') !== (executionContext === 'AgentContext'))
-                              setAttachment(skill.id, selectedMode, option);
-                          }}
-                          options={executionContextOptions.map((option) => ({ ...option }))}
+                        <SkillExecutionControls
+                          executionContext={executionContext}
+                          skillName={skill.name}
+                          onChange={(option) => setAttachment(skill.id, selectedMode, option)}
                         />
-                        {executionContext === 'AgentContext' ? (
-                          <p>Shares the agent sandbox. Can change or delete files, including chat attachments.</p>
-                        ) : (
-                          <div className="space-y-2" role="group" aria-label={skill.name + ' · Agent Files'}>
-                            <div className="text-sm font-medium">Agent Files</div>
-                            <SegmentedControl
-                              value={executionContext}
-                              onChange={(option) => setAttachment(skill.id, selectedMode, option)}
-                              options={skillFileAccessOptions.map((option) => ({ ...option }))}
-                            />
-                            {executionContext === 'OwnContextWithEditableAgentFiles' && (
-                              <p>Can change or delete working files across this agent’s chats. Chat attachments stay read-only.</p>
-                            )}
-                          </div>
-                        )}
                         {skill.hasScripts && selectedMode === 'require_approval' && (
                           <p>Script execution requires approval.</p>
                         )}

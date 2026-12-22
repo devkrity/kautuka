@@ -61,6 +61,8 @@ Open **More** to choose a task. Pull down to refresh a list. Saving a change req
 
 ### Guided setup for an unused Tailscale network
 
+Gateway checks setup, enrollment and cleanup requests against the user's network policy before opening a public-only connection through Envoy. If cleanup cannot reach Tailscale, local revocation still takes effect immediately. Gateway retries pending device cleanup at startup and every minute.
+
 Guided setup requires a signed Linux appliance release containing RemoteHost, CredentialsHost and Gateway network permission for public HTTPS to `api.tailscale.com`. With the Manager remote access setting unset, a local administrator can start setup in Settings. Manager waits for Gateway to signal a saved owner grant before starting the relay. Explicit `false` disables setup and the relay. Explicit `true` retains manual provisioning. Windows development bridges keep manual pairing.
 
 [Tailscale OAuth clients](https://tailscale.com/docs/features/oauth-clients) use the client credentials flow. A normal device login does not grant network administration. Use the temporary administrator token only in the local browser.

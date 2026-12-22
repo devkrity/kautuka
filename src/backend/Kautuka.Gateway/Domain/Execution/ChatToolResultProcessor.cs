@@ -546,14 +546,9 @@ internal static class ChatToolResultProcessor
             : "download";
 
     private static string? GetStringProperty(JsonObject obj, string propertyName)
-    {
-        if (!obj.TryGetPropertyValue(propertyName, out JsonNode? node) || node is null)
-        {
-            return null;
-        }
-
-        return node.GetValueKind() == JsonValueKind.String ? node.GetValue<string>() : null;
-    }
+        => obj.TryGetPropertyValue(propertyName, out JsonNode? node) && node?.GetValueKind() == JsonValueKind.String
+            ? node.GetValue<string>()
+            : null;
 
     private static JsonObject BuildAssetSummaryNode(PendingConversationAsset asset)
         => new()
