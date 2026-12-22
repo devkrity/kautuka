@@ -63,7 +63,9 @@ A successful `load_skill` or `read_skill_resource` for a connector skill adds it
 
 ## Office and provider feedback
 
-Office 4.1 exposes separate creation and editing skills for DOCX, XLSX, PPTX and PDF. The isolated connector owns its native functions, numbered revisions, validation and preview rendering. Verify the installed image digest and open the delivered files independently. Check that the first model request contains skill summaries and no Office schemas. Never infer success from a finished run alone.
+The [Office specialist previews](../../mcps/office-specialists/README.md) each expose a filename lookup at the start of a run. Word, Excel and PowerPoint authoring tools become available through their respective skills. Verify lookup from a fresh conversation and confirm that a failed skill resource read leaves the tool set unchanged. Keep overlapping authoring connectors off the same test agent. See [specialist acceptance results](../../mcps/office-specialists/ACCEPTANCE.md).
+
+The combined Office 4.1 connector exposes separate creation and editing skills for DOCX, XLSX, PPTX and PDF. The isolated connector owns its native functions, numbered revisions, validation and preview rendering. Verify the installed image digest and open the delivered files independently. Check that the first model request contains skill summaries and no Office schemas. Never infer success from a finished run alone.
 
 Use [the shared import mapping](../../src/backend/Kautuka.Gateway/Domain/Connectors/ConnectorImportRequests.cs) for connector validation and activation. Keep caller authorization, local discovery inputs and hosted provenance checks in their respective flows. Hosted validation must never inherit caller credentials or test environment values.
 
