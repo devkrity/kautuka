@@ -59,7 +59,7 @@ metadata:
 
 This is a Kautuka discovery convention. It confers no permission. Match names exactly against the same connector's permitted tools. Keep ordinary tools visible. A shared tool is available after any associated skill loads. Keep the complete policy-wrapped catalogue pinned for audit and approval recovery, and advertise just the visible subset to the provider.
 
-A successful load_skill adds those functions to the next MAF model request. Reject guessed same-batch invocations. Keep activation local to the run, checkpoint skill IDs for approval recovery and intersect them with the available functions on resume. A new prompt starts fresh. Verify the actual provider payload before and after activation, including under streaming.
+A successful `load_skill` or `read_skill_resource` for a connector skill adds its permitted functions to the next MAF model request. A follow-up prompt can reuse a resource path from conversation history. Failed reads disclose nothing. Reject guessed same-batch invocations. Keep activation local to the run, checkpoint skill IDs for approval recovery and intersect them with the available functions on resume. A new prompt starts fresh. Verify the actual provider payload before and after activation, including under streaming.
 
 ## Office and provider feedback
 

@@ -191,7 +191,7 @@ internal sealed class SkillAgentToolProvider(
 
         if (names.Contains("read_skill_resource"))
         {
-            AIFunction readResourceTool = BuildReadResourceTool(manifestById, skillsById);
+            AIFunction readResourceTool = BuildReadResourceTool(manifestById, skillsById, context.Disclosure);
             tools.Add(requireApprovalForAnySkill ? new ApprovalRequiredAIFunction(readResourceTool) : readResourceTool);
         }
 
@@ -282,7 +282,8 @@ internal sealed class SkillAgentToolProvider(
 
     private AIFunction BuildReadResourceTool(
         Dictionary<string, EffectiveSkillManifestEntry> manifestById,
-        Dictionary<string, SkillDefinition> skillsById)
+        Dictionary<string, SkillDefinition> skillsById,
+        SkillToolDisclosure? disclosure)
     {
         return AIFunctionFactory.Create(
             ([System.ComponentModel.Description("The canonical skillId to read from.")] string skillId,
@@ -298,6 +299,9 @@ internal sealed class SkillAgentToolProvider(
                     ? document.References.TryGetValue(resourcePath, out string? reference) ? reference
                         : throw new InvalidOperationException("Unknown connector skill resource.")
                     : skillPackageService.ReadResourceText(skillsById[manifest.SkillId], resourcePath);
+                // A follow-up run can know the resource path from an earlier turn.
+                if (manifest.ConnectorSkill is not null)
+                    disclosure?.Activate(manifest.SkillId, FunctionInvokingChatClient.CurrentContext);
                 return new JsonObject
                 {
                     ["skill_id"] = manifest.SkillId,
