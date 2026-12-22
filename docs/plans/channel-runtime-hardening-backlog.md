@@ -12,6 +12,11 @@
 
 **Wait-generation approval:** CRH-011 uses the existing identities without a new generation field. `WaitId` is the wait-generation identity and is fresh for every persisted pause. `ApprovalRequestId` is the immutable approval-generation identity; a direct approval wait binds `CorrelationId == ApprovalRequestId`, and at most one active wait may exist for that correlation. A later approval cycle requires a new approval request ID and a new wait ID. Reuse with divergent payload or lineage fails closed.
 
+## Open network access follow-ups from 21 December 2026
+
+- [ ] Trace ChannelHost's repeated Slack denials for `slack.com:443` when no matching rule or pending request exists. Check request creation, dismissal, expiry and restart. Verify the channel shows a clear action, retries back off, approval restores service and disabling the channel stops retries. Compare Telegram and other channels.
+- [ ] Check how the Podman NAC hook scopes itself to managed workloads. Reproduce `no_ip` with `--network none`, distinguish intentional isolation from failed inspection or missing identity, and test unrelated containers. Preserve fail-closed behavior for unknown or unverifiable network state.
+
 ## Purpose
 
 Turn the working polling-based Slack and Telegram baseline into a boring, explicit, restart-safe, standards-aligned system that is easy to audit. Remove tactical lifecycle seams rather than accumulating compatibility patches. Build a permanent Playwright acceptance system with standalone provider simulators so browser, channel, approval, AAAT, and canonical-event behavior can be verified repeatedly without asking a person to perform routine regression testing.

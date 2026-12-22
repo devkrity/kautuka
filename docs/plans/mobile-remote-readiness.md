@@ -17,6 +17,11 @@ An owner can enable private Android access from the local browser on a signed ap
 - [x] Check interrupted setup, credential replacement, compatible legacy migration and wrong-network refusals with controlled provider responses.
 - [x] Check owner and purpose on a denied Gateway CONNECT. Exercise the Envoy TLS listener against the real API without credentials. The isolated probe uses a fixed test route in place of the appliance network controller.
 
+## Android settings to-do
+
+- [ ] Add a provider model picker to the Android add and edit model forms. Reuse browser model discovery to list the selected provider's available models, including exact installed Ollama tags. Keep manual entry available when discovery is unavailable. Verify that changing providers refreshes the list and that saving and reopening preserves the selected tag.
+- [ ] Separately verify the agent model picker by switching My Assistant between two configured models on a test instance. Confirm the saved selection and the model used for the next run agree. The reported Mistral and Nemotron mismatch is unconfirmed.
+
 ## Live acceptance still required
 
 The owner confirmed a real Android connection after invitation and separate approval through the development bridge. The Android 0.0.5 emulator fixture also exercised agent folding, agent settings, opening a Narad thread, force-stop and restart, background and resume, and revocation during an open chat. Gateway rejected the revoked phone and the thread disappeared. These checks used a disposable registry and synthetic settings. Physical device network switching and signed appliance acceptance remain open.
