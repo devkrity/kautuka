@@ -658,17 +658,27 @@ def main():
             cmd = ["nsenter", "-t", str(pid), "-n", "ip", "-j", "-4", "addr", "show"]
             res = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=10)
             addr_data = json.loads(res.stdout)
+            if not isinstance(addr_data, list):
+                raise ValueError("Expected an interface list")
             for iface in addr_data:
                 for a in iface.get("addr_info", []):
                     local = a.get("local")
                     if local and local != "127.0.0.1":
                         ips.append(local)
         except Exception:
-            ips = []
+            dur_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
+            log_hook(ts_ns, dur_ms, cid, pid, ips, inode, "refuse", "inspection_failed", rules_sha, annotations)
+            sys.exit(1)
 
         if not ips:
+            # A veth may still be attached after createRuntime. Never infer
+            # --network none from the current absence of a routable address.
+            reason = "no_ip"
+            if (len(addr_data) == 1 and addr_data[0].get("ifname") == "lo"
+                    and "LOOPBACK" in addr_data[0].get("flags", [])):
+                reason = "loopback_only"
             dur_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
-            log_hook(ts_ns, dur_ms, cid, pid, ips, inode, "refuse", "no_ip", rules_sha, annotations)
+            log_hook(ts_ns, dur_ms, cid, pid, ips, inode, "refuse", reason, rules_sha, annotations)
             sys.exit(1)
 
         try:

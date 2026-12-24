@@ -384,6 +384,8 @@ When container startup fails with exit code 126 or 1, check the `reason` field i
 | Refusal Reason | Cause | Operator Action |
 | :--- | :--- | :--- |
 | `missing_pid` | Container state passed by OCI runtime contains no PID or PID <= 0. | Verify container runtime health (`crun` / `runc`). |
+| `loopback_only` | The development hook observed only loopback in the IPv4 listing. | Check network setup. A later interface attachment is possible, so the hook still refuses startup. |
+| `inspection_failed` | The development hook could not inspect IPv4 addresses. | Check namespace identity, nsenter and the ip command. |
 | `no_ip` | Container has no IPv4 interface or network namespace setup failed. | Check `podman network inspect kautuka-workload` and Netavark status. |
 | `missing_allowlist` | `infra-allowlist.json` does not exist when starting a NAC container. | Restart `Kautuka.Manager` to regenerate the infrastructure allowlist. |
 | `bad_allowlist_mode` | `infra-allowlist.json` permissions allow group or other access (must be 0600). | Fix permissions: `chmod 600 ~/.local/state/kautuka/nac/infra-allowlist.json`. |

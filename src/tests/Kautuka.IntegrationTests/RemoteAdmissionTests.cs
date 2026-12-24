@@ -105,6 +105,8 @@ public sealed partial class RemoteAdmissionTests
     [InlineData("POST", "/api/connectors/import/mcpb", false)]
     [InlineData("PUT", "/api/remote/pause", false)]
     [InlineData("GET", "/api/credentials/connector-drafts", false)]
+    [InlineData("POST", "/api/settings/models/discover", true)]
+    [InlineData("GET", "/api/settings/models/discover", false)]
     public void RemoteRoutesUseExplicitMethodAndTemplate(string method, string route, bool allowed)
         => Assert.Equal(allowed, RemoteAccess.Allowed(method, route));
 

@@ -24,6 +24,19 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
+it('distinguishes a paused service from an overriding network block for administrators', async () => {
+  call.mockResolvedValueOnce({ channels: [] }).mockResolvedValueOnce({
+    services: [
+      { serviceId: 'slack', granted: 0, effective: 0 },
+      { serviceId: 'telegram', granted: 1, effective: 0 },
+    ],
+  });
+  const [telegram, slack] = await channelEditors({ ...me, role: 'admin' }, [agent]);
+  expect(telegram?.item.detail).toContain('Blocked by network policy');
+  expect(slack?.item.detail).toContain('Slack network access is off');
+  expect(slack?.item.detail).toContain('Service network access');
+});
+
 test('uses only the signed-in account, excludes dedicated bots and keeps saved credentials off the phone', async () => {
   call
     .mockResolvedValueOnce({

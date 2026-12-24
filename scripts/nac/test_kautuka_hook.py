@@ -713,7 +713,27 @@ class TestKautukaHookCanonicalGoldenFixture(unittest.TestCase):
 
 
 class TestKautukaHookMainFailClosedPaths(unittest.TestCase):
-    """Tests main() fail-closed behavior on hook failures."""
+    def test_empty_ipv4_observations_preserve_denial_and_report_inspection_outcome(self):
+        loopback = {"ifname": "lo", "flags": ["LOOPBACK"], "addr_info": [{"local": "127.0.0.1"}]}
+        mock = unittest.mock
+        for output, reason in [
+            (json.dumps([loopback]), "loopback_only"),
+            ("[]", "no_ip"),
+            ("{}", "inspection_failed"),
+            ("invalid", "inspection_failed"),
+        ]:
+            for annotations in ({}, {"io.kautuka.role": "workload"}):
+                with (
+                    self.subTest(reason=reason, annotations=annotations),
+                    mock.patch("sys.stdin") as stdin,
+                    mock.patch("kautuka_hook.subprocess.run", return_value=mock.Mock(stdout=output)),
+                    mock.patch("kautuka_hook.log_hook") as log,
+                    self.assertRaises(SystemExit) as exited,
+                ):
+                    stdin.read.return_value = json.dumps({"pid": 123, "id": "c1", "annotations": annotations})
+                    main()
+                self.assertEqual(exited.exception.code, 1)
+                self.assertEqual(log.call_args.args[6:8], ("refuse", reason))
 
     def test_package_proxy_success_logs_its_actual_ruleset(self):
         import kautuka_hook

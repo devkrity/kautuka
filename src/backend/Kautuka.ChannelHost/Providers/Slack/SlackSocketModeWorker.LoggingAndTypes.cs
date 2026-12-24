@@ -28,6 +28,9 @@ internal static partial class SlackSocketModeWorkerLog
     [LoggerMessage(EventId = 8, Level = LogLevel.Information, Message = "Slack Socket Mode hello for attachment {AttachmentId}: expected app matches={AppMatches}, active connections={ConnectionCount}")]
     public static partial void SocketHello(ILogger logger, string attachmentId, bool? appMatches, int? connectionCount);
 
+    [LoggerMessage(EventId = 10, Level = LogLevel.Warning, Message = "Slack access denied for {Destination}. Review Settings > Advanced > Service network access and network blocks. Retrying with backoff.")]
+    public static partial void ServiceAccessDenied(ILogger logger, string destination);
+
     [LoggerMessage(EventId = 9, Level = LogLevel.Debug, Message = "Slack pairing event for attachment {AttachmentId}: {Outcome}")]
     public static partial void PairingEvent(ILogger logger, string attachmentId, string outcome);
 }

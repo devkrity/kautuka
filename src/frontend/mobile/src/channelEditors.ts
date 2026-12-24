@@ -39,7 +39,13 @@ async function pairSlack() {
 }
 
 export async function channelEditors(me: Account, agents: Agent[]): Promise<Editor[]> {
-  const { channels } = await request<Catalog>(base);
+  type Service = { serviceId: string; granted: number; effective: number };
+  const [{ channels }, policy] = await Promise.all([
+    request<Catalog>(base),
+    me.role.toLowerCase() === 'admin'
+      ? request<{ services: Service[] }>('/api/network-access/rules').catch(() => undefined)
+      : undefined,
+  ]);
   const providers: Provider[] = ['telegram', 'slack'];
   return providers.map((provider): Editor => {
     const slack = provider === 'slack';
@@ -95,6 +101,7 @@ export async function channelEditors(me: Account, agents: Agent[]): Promise<Edit
         ],
       },
     ];
+    const service = policy?.services?.find((entry) => entry.serviceId === provider);
     const detail = recover
       ? 'Recover this channel before updating settings.'
       : active
@@ -137,7 +144,11 @@ export async function channelEditors(me: Account, agents: Agent[]): Promise<Edit
         id: 'channel-' + provider,
         group: 'Channels',
         title: name,
-        detail,
+        detail:
+          service?.effective === 0
+            ? (service.granted ? 'Blocked by network policy.' : name + ' network access is off.') +
+              ' Review Settings → Advanced → Service network access in the browser. ' + detail
+            : detail,
         fields: recover ? [] : fields,
         options,
       },

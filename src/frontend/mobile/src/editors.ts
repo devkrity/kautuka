@@ -28,6 +28,16 @@ type Model = {
   providerId: string;
   settings: Record<string, unknown>;
 };
+export async function providerModels(providerId: string) {
+  const { models } = await request<{ models: { id: string }[] }>('/api/settings/models/discover', {
+    providerId,
+  });
+  return [...new Set(models.map((model) => model.id?.trim()).filter(Boolean))].map((id) => ({
+    id,
+    label: id,
+  }));
+}
+
 function modelReasoning(settings?: Record<string, unknown>) {
   return typeof settings?.reasoning === 'string'
     ? settings.reasoning
@@ -1023,7 +1033,7 @@ export async function editors(me: Account, agents: Agent[]): Promise<Editor[]> {
         group: 'Models',
         id: 'new-model',
         title: 'Add a model',
-        detail: 'Give the model a local name, then enter its exact provider ID, such as gemma4:12b.',
+        detail: 'Give the model a local name, then choose or enter its exact provider ID.',
         fields: [
           { id: 'id', label: 'Model name (ID)', required: true },
           {

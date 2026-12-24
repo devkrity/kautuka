@@ -12,10 +12,12 @@
 
 **Wait-generation approval:** CRH-011 uses the existing identities without a new generation field. `WaitId` is the wait-generation identity and is fresh for every persisted pause. `ApprovalRequestId` is the immutable approval-generation identity; a direct approval wait binds `CorrelationId == ApprovalRequestId`, and at most one active wait may exist for that correlation. A later approval cycle requires a new approval request ID and a new wait ID. Reuse with divergent payload or lineage fails closed.
 
-## Open network access follow-ups from 21 December 2026
+## Channel and container network checks
 
-- [ ] Trace ChannelHost's repeated Slack denials for `slack.com:443` when no matching rule or pending request exists. Check request creation, dismissal, expiry and restart. Verify the channel shows a clear action, retries back off, approval restores service and disabling the channel stops retries. Compare Telegram and other channels.
-- [ ] Check how the Podman NAC hook scopes itself to managed workloads. Reproduce `no_ip` with `--network none`, distinguish intentional isolation from failed inspection or missing identity, and test unrelated containers. Preserve fail-closed behavior for unknown or unverifiable network state.
+- [x] Reproduced the Slack denial with the default-off service and no explicit grant. ChannelHost checks service permissions directly. This path does not create, expire or dismiss approval requests. Telegram had an explicit grant. Android administrators see the effective service state in Channels and Slack logs identify the control on the first denied connection.
+- [ ] Verify live recovery after the owner enables Slack under **Settings → Advanced → Service network access**. Confirm disabling a channel stops retries. Keep network policy changes under owner control.
+- [x] Reproduced standalone and workload Podman launches on Fedora. The Windows development hook is registered for all containers. Distinguish loopback-only observation, inspection errors and absent addresses. All three remain denied.
+- [ ] Determine how the runtime can establish permanent isolation or reliably separate unrelated launches before relaxing the hook. A delayed veth can look identical to intentional isolation at createRuntime.
 
 ## Purpose
 

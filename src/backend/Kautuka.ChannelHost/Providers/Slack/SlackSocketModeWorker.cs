@@ -543,6 +543,12 @@ internal sealed class SlackSocketModeWorker(
             {
                 break;
             }
+            catch (NetworkAccessDeniedException ex) when (ex.Kind == NetworkAccessDenialKind.Denied)
+            {
+                if (failures == 0)
+                    SlackSocketModeWorkerLog.ServiceAccessDenied(logger, ex.Destination);
+                failures++;
+            }
             catch (Exception ex)
             {
                 SlackSocketModeWorkerLog.ConnectionLoopError(logger, ex, attachmentId);

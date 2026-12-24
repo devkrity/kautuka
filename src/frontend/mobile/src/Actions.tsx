@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, NativeModules, Switch, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { providerModels } from './editors';
 import { request } from './gateway';
 import { AgentActions } from './AgentActions';
 import { AgentAvatar } from './ChatRow';
@@ -273,6 +274,25 @@ export function Preference({
   const modelId = reasoning?.models && (values.model ?? baseFields.find((f) => f.id === 'model')?.value);
   const providerId = reasoning?.providerId ?? values.provider;
   const modelName = values.modelName ?? values.name ?? baseFields.find((f) => f.id === 'modelName')?.value;
+  const catalogProvider = editing && reasoning && !reasoning.models ? providerId : undefined;
+  const [catalog, setCatalog] = useState<{
+    provider: string;
+    choices: { id: string; label: string }[];
+  }>();
+  useEffect(() => {
+    setCatalog(undefined);
+    if (!catalogProvider) return;
+    let active = true;
+    void providerModels(catalogProvider)
+      .catch(() => [])
+      .then((choices) => {
+        if (active) setCatalog({ provider: catalogProvider, choices });
+      });
+    return () => {
+      active = false;
+    };
+  }, [catalogProvider]);
+  const tags = catalog?.provider === catalogProvider ? catalog?.choices : undefined;
   const lookup =
     editing && reasoning && section === 'Main' && (modelId || (providerId && modelName?.trim()))
       ? JSON.stringify(modelId ? { modelId } : { providerId, modelName })
@@ -348,6 +368,9 @@ export function Preference({
           : {}),
         ...(field.id === 'auth' ? { token: '' } : {}),
         ...(reasoning && (field.id === 'provider' || field.id === 'model') && value !== read(field)
+          ? { reasoning: '', ...(field.id === 'provider' ? { name: '' } : {}) }
+          : {}),
+        ...(catalogProvider && (field.id === 'name' || field.id === 'modelName') && value !== read(field)
           ? { reasoning: '' }
           : {}),
         [field.id]: value,
@@ -798,6 +821,24 @@ export function Preference({
                 {field.label}
                 {field.required && ' *'}
               </Text>
+              {catalogProvider && (field.id === 'name' || field.id === 'modelName') && (
+                tags?.length ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={busy}
+                    style={ui.choice}
+                    accessibilityLabel="Choose from provider"
+                    onPress={() => choose({ ...field, choices: tags })}
+                  >
+                    <Text style={[s.body, s.fill]}>Choose from provider</Text>
+                    <Icon name="down" color={c.muted} size={18} />
+                  </Pressable>
+                ) : (
+                  <Text style={{ color: c.muted }}>
+                    {tags ? 'No list available. Enter the ID manually.' : 'Looking up models…'}
+                  </Text>
+                )
+              )}
               {field.id === 'color' && field.choices ? (
                 <View style={[s.row, ui.icons]}>
                   {field.choices.map((choice) => (

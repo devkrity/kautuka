@@ -440,6 +440,38 @@ it('applies only actions offered by the server and removes resolved requests', a
   expect(visibleText()).not.toContain('example.org');
 });
 
+it('keeps only the newest provider list and allows manual entry after failure', async () => {
+  const gateway = require('./gateway') as typeof import('./gateway');
+  let finish!: (value: unknown) => void;
+  const lookup = jest.spyOn(gateway, 'request')
+    .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce({ models: [{ id: 'qwen4:35b-a3b-q4_K_M' }] })
+    .mockRejectedValueOnce(new Error('offline'));
+  NativeModules.Kautuka.choose = jest.fn()
+    .mockResolvedValueOnce(0).mockResolvedValueOnce(1).mockResolvedValueOnce(0).mockResolvedValueOnce(0);
+  show({ status: 'online', settings: [{
+    ...settings[0]!,
+    fields: [
+      { id: 'provider', label: 'Provider', choices: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] },
+      { id: 'name', label: 'Exact ID' },
+      { id: 'reasoning', label: 'Reasoning', reasoning: {} },
+    ],
+  }] });
+  await tap('More');
+  await tap('Show options');
+  await tap('Provider');
+  await tap('Provider');
+  await act(async () => finish({ models: [{ id: 'stale' }] }));
+  await tap('Choose from provider');
+  expect(field('Exact ID').value).toBe('qwen4:35b-a3b-q4_K_M');
+  await tap('Provider');
+  expect(lookup).toHaveBeenCalledWith('/api/settings/models/discover', { providerId: 'b' });
+  expect(field('Exact ID').value).toBe('');
+  expect(visibleText()).toContain('Enter the ID manually');
+  set('Exact ID', 'manual:tag');
+  expect(field('Exact ID').value).toBe('manual:tag');
+});
+
 it('masks credentials, requires confirmation and forgets the value after a successful save', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   show({ status: 'online', settings });

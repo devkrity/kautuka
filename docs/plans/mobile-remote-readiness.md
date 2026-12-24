@@ -17,10 +17,11 @@ An owner can enable private Android access from the local browser on a signed ap
 - [x] Check interrupted setup, credential replacement, compatible legacy migration and wrong-network refusals with controlled provider responses.
 - [x] Check owner and purpose on a denied Gateway CONNECT. Exercise the Envoy TLS listener against the real API without credentials. The isolated probe uses a fixed test route in place of the appliance network controller.
 
-## Android settings to-do
+## Android model settings
 
-- [ ] Add a provider model picker to the Android add and edit model forms. Reuse browser model discovery to list the selected provider's available models, including exact installed Ollama tags. Keep manual entry available when discovery is unavailable. Verify that changing providers refreshes the list and that saving and reopening preserves the selected tag.
-- [ ] Separately verify the agent model picker by switching My Assistant between two configured models on a test instance. Confirm the saved selection and the model used for the next run agree. The reported Mistral and Nemotron mismatch is unconfirmed.
+- [x] Preview 0.0.32 uses the existing administrator-only model discovery endpoint on add and edit. The native picker preserves exact tags. Changing providers clears the old choice and ignores stale responses. Manual entry remains available.
+- [x] The Android adapter tests save and reload an agent profile. A separate Gateway test saves My Assistant, switches between Mistral and Nemotron profiles and verifies the actual client invocation on three runs in one session using a test provider. A resumed run still uses its pinned configuration.
+- [ ] Verify the combined flow on a paired phone with installed provider tags. The original mismatch was not reproduced in the controlled tests.
 
 ## Live acceptance still required
 

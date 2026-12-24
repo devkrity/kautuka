@@ -1,6 +1,6 @@
 import { AppState, DeviceEventEmitter } from 'react-native';
 import { mobileClient } from './adapter';
-import { editors } from './editors';
+import { editors, providerModels } from './editors';
 import { native } from './gateway';
 
 jest.mock('./gateway', () => {
@@ -775,6 +775,25 @@ it('allows a member to check their own phone and preserves network decision revi
   expect(client.getSnapshot().settings.some((item) => item.group === 'Providers')).toBe(false);
 });
 
+it('saves the selected profile ID and reads it back after switching the agent model', async () => {
+  overrides['/api/settings/models'] = response({
+    models: [
+      { id: 'model', providerId: 'local', modelName: 'first:latest' },
+      { id: 'second', providerId: 'local', modelName: 'second:12b' },
+    ],
+  });
+  await client.refresh();
+  const item = client.getSnapshot().settings.find((entry) => entry.agent)!;
+  await client.configure(item, 'save', { model: 'second' });
+  const put = wire.request.mock.calls.find(([method]) => method === 'PUT')!;
+  expect(JSON.parse(put[2]).modelId).toBe('second');
+  overrides['/api/settings/agents'] = response({ agents: [{ ...agent, modelId: 'second' }] });
+  await client.refresh();
+  const saved = client.getSnapshot().settings.find((entry) => entry.agent)!;
+  expect(saved.fields?.find((field) => field.id === 'model')?.value).toBe('second');
+  expect(saved.detail).toContain('second:12b');
+});
+
 it('checks agent revision before saving and preserves other settings', async () => {
   await client.refresh();
   const item = client.getSnapshot().settings.find((entry) => entry.agent)!;
@@ -1420,6 +1439,15 @@ describe('administrator catalog names', () => {
       model: rows.find((row) => row.item.id === 'new-model')!,
     };
   }
+
+  it('uses exact tags and refreshes discovery for a different provider', async () => {
+    const path = '/api/settings/models/discover';
+    overrides[path] = response({ models: [{ id: ' qwen4:35b-a3b-q4_K_M ', displayName: 'Qwen' }] });
+    expect(await providerModels('local')).toEqual([{ id: 'qwen4:35b-a3b-q4_K_M', label: 'qwen4:35b-a3b-q4_K_M' }]);
+    overrides[path] = response({ models: [] });
+    expect(await providerModels('other')).toEqual([]);
+    expect(wire.request).toHaveBeenCalledWith('POST', path, JSON.stringify({ providerId: 'other' }));
+  });
 
   it('saves local names separately from the provider type and exact model tag', async () => {
     const { provider, model } = await catalog();
