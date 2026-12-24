@@ -13,6 +13,7 @@ if root.parent != pathlib.Path('/tmp') or not root.name.startswith('kautuka-emul
 invitation = (root / 'invitation').read_text().split('#')[1]
 encoded = json.loads(base64.urlsafe_b64decode(invitation + '==='))['certificate']
 context = ssl.create_default_context(cadata=ssl.DER_cert_to_PEM_cert(base64.b64decode(encoded)))
+context.minimum_version = ssl.TLSVersion.TLSv1_3
 context.load_cert_chain(root / 'browser.pem')
 with socket.socket(socket.AF_UNIX) as sock:
     sock.settimeout(60)
