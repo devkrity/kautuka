@@ -8,8 +8,8 @@ const agents = [
   { id: 'beta', name: 'Beta', scope: 'system', ownerUserId: null },
 ];
 const session = (id: string, agentId: string, title: string) => ({
-  id, targetType: 'agent', targetId: agentId, title, createdAt: timestamp, updatedAt: timestamp,
-  messages: [], compacted: false,
+  id, agentId, name: title, createdAt: timestamp, updatedAt: timestamp,
+  archived: false, resumable: true, availability: 'available', activeRootRunId: null, messageCount: 1,
 });
 const sessions = {
   alpha: [session('alpha-1', 'alpha', 'Alpha first'), session('alpha-2', 'alpha', 'Alpha second')],
@@ -50,7 +50,11 @@ const test = base.extend<{ workspace: WorkspaceFixture }>({
       if (path === '/api/auth/refresh') return json({ accessToken: 'e2e-token', tokenType: 'Bearer', expiresInSeconds: 3600 });
       if (path === '/api/auth/me') return json({ id: 'owner', role: 'Admin', userName: 'Owner' });
       if (path === '/api/settings/agents') return json(agents);
-      if (path.startsWith('/api/sessions/agents/')) return json(sessions[path.split('/').at(-1) as keyof typeof sessions] ?? []);
+      if (path === '/api/narad/v1/sessions') {
+        const filter = url.searchParams.get('agentId');
+        const directory = Object.values(sessions).flat().filter((item) => !filter || item.agentId === filter);
+        return json({ sessions: directory, nextCursor: null });
+      }
       const sessionId = path.match(/^\/api\/narad\/v1\/sessions\/([^/]+)\/(?:events|stream)$/)?.[1]
         ?? (path === '/api/narad/v1/capabilities' ? url.searchParams.get('sessionId') : null);
       const agentId = url.searchParams.get('agentId');
