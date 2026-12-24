@@ -1,6 +1,6 @@
 {
   "name": "kautuka-mobile",
-  "version": "0.0.32",
+  "version": "0.0.33",
   "private": true,
   "scripts": {
     "android": "react-native run-android",
@@ -40,5 +40,10 @@
   },
   "engines": {
     "node": ">= 22.11.0"
+  },
+  "overrides": {
+    "react-native-svg": {
+      "css-select": "7.0.0"
+    }
   }
 }

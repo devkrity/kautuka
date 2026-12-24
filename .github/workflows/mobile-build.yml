@@ -1,0 +1,73 @@
+name: Android Preview Build
+on:
+  pull_request:
+    paths:
+      - 'src/frontend/mobile/**'
+      - 'src/frontend/patches/*narad*'
+      - 'src/mobiletransport/**'
+      - 'src/backend/Kautuka.Gateway/Endpoints/Runtime/Narad*'
+      - '.github/workflows/mobile-*.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/frontend/mobile/**'
+      - 'src/frontend/patches/*narad*'
+      - 'src/mobiletransport/**'
+      - '.github/workflows/mobile-*.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: src/frontend/mobile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/mobiletransport/go.mod
+          cache: false
+      - name: Install and test the mobile client
+        run: |
+          npm ci
+          npm audit --audit-level=moderate
+          npm run type-check
+          npm test -- --runInBand
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platforms;android-37.0 build-tools;37.0.0 ndk;28.2.13676358 cmake;3.22.1'
+          log-accepted-android-sdk-licenses: false
+      - name: Select the same NDK for gomobile and Gradle
+        run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Test transport and build both native architectures
+        shell: pwsh
+        run: ../../mobiletransport/build-android.ps1
+      - name: Build unsigned preview and run Android lint
+        working-directory: src/frontend/mobile/android
+        run: |
+          bash gradlew --no-daemon --max-workers=3 -PunsignedPreview :app:assemblePreview :app:lintPreview
+          test -s app/build/outputs/apk/preview/app-preview-unsigned.apk
+      - name: Retain the unsigned APK for offline signing
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-preview
+          path: src/frontend/mobile/android/app/build/outputs/apk/preview/app-preview-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
