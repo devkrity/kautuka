@@ -39,7 +39,16 @@ internal sealed partial class GatewayCatalogStore
     public async Task<GatewayMcpServer> SaveSystemMcpServerAsync(string serverId, GatewayConnectorUpsertRequest request, CancellationToken cancellationToken = default)
     {
         SemaphoreSlim mutex = ConnectorMutationLock(serverId); await mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { return await SaveMcpServerCoreAsync(serverId, request, GatewayOwnershipScopes.System, null, false, cancellationToken).ConfigureAwait(false); }
+        try
+        {
+            // Bootstrap reads can race an administrator edit. Recheck ownership under the mutation lock.
+            if (state.McpServers.TryGetValue(serverId, out GatewayMcpServer? current)
+                && (current.Scope != GatewayOwnershipScopes.System || current.OwnerUserId is not null
+                    || (request.PresetId is not null && current.PresetId != request.PresetId)))
+                throw new InvalidOperationException("A different connector already owns this registration.");
+
+            return await SaveMcpServerCoreAsync(serverId, request, GatewayOwnershipScopes.System, null, false, cancellationToken).ConfigureAwait(false);
+        }
         finally { mutex.Release(); }
     }
 
@@ -140,7 +149,9 @@ internal sealed partial class GatewayCatalogStore
         int? healthcheckIntervalMilliseconds = request.HealthcheckIntervalMilliseconds;
         string? mcpProtocolVersion = McpProtocolVersions.Normalize(request.McpProtocolVersion);
         string[]? envKeys = request.EnvKeys is null ? null : NormalizeStringArray(request.EnvKeys);
-        bool enabled = request.Enabled ?? true;
+        bool enabled = isInternalSystemConnectorOverride == false && hasExisting && request.PresetId == serverId
+            ? existingServer!.Enabled
+            : request.Enabled ?? true;
         int? toolCount = request.ToolCount;
         string[]? toolNames = request.ToolNames is null ? null : NormalizeStringArray(request.ToolNames);
         bool isInternalSystemConnector = isInternalSystemConnectorOverride

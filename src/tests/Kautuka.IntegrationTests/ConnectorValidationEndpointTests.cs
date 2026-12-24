@@ -613,6 +613,8 @@ public sealed class ConnectorValidationEndpointTests
         (string memberScope, string? memberOwner) = fixture.ReadStoredConnectorOwnership("member-http");
         Assert.Equal("user", memberScope);
         Assert.Equal(userId, memberOwner);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.ReplayInternalConnectorSave("member-http", "example/image"));
+        Assert.Equal((memberScope, memberOwner), fixture.ReadStoredConnectorOwnership("member-http"));
         _ = await fixture.SendJsonAsync(
             HttpMethod.Put,
             "/api/credentials/connector/member-http",
@@ -1687,6 +1689,19 @@ public sealed class ConnectorValidationEndpointTests
     }
 
     [Fact]
+    public async Task BootstrapCannotAdoptAnotherPresetOrUndoAnAdministratorPause()
+    {
+        await using var fixture = await ConnectorApiFixture.CreateAsync(captureConnectorTests: false);
+        const string id = "bundled";
+        string image = "example/image@sha256:" + new string('a', 64);
+        await fixture.ReplayInternalConnectorSave(id, image, enabled: false, preset: id);
+        await fixture.ReplayInternalConnectorSave(id, image, enabled: true, preset: id);
+        Assert.False(fixture.ReadStoredConnector(id).Enabled);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.ReplayInternalConnectorSave(id, image, preset: "other"));
+        Assert.False(fixture.ReadStoredConnector(id).Enabled);
+    }
+
+    [Fact]
     public async Task EnablingSystemConnectorDiscoversToolsForTheAdministrator()
     {
         string digest = "sha256:" + new string('a', 64);
@@ -2082,7 +2097,7 @@ public sealed class ConnectorValidationEndpointTests
         public McpServerDefinition ReadStoredConnector(string id)
             => app.Services.GetRequiredService<IPlatformConfigurationProvider>().GetCurrent().McpServers.Single(server => server.Id == id);
 
-        public async Task ReplayInternalConnectorSave(string id, string image, bool enabled = true, string? bundleDigest = null)
+        public async Task ReplayInternalConnectorSave(string id, string image, bool enabled = true, string? bundleDigest = null, string? preset = null)
             => _ = await app.Services.GetRequiredService<IGatewayCatalogStore>().SaveSystemMcpServerAsync(id,
                 new GatewayConnectorUpsertRequest
                 {
@@ -2091,6 +2106,7 @@ public sealed class ConnectorValidationEndpointTests
                     ContainerImage = image,
                     ContainerCommand = "server",
                     Enabled = enabled,
+                    PresetId = preset,
                     BundlePath = bundleDigest is null ? null : "/test/shipped.mcpb",
                     RuntimeArtifactSourceDigest = bundleDigest,
                 }, TestContext.Current.CancellationToken);

@@ -324,8 +324,10 @@ public sealed class BuiltInMcpPackageBootstrapServiceTests
         }
     }
 
-    [Fact]
-    public async Task StartAsyncRepositoryBundleFallbackImportsConnector()
+    [Theory]
+    [InlineData("Development", true)]
+    [InlineData("Production", false)]
+    public async Task RepositoryBundleFallbackIsDevelopmentOnly(string environment, bool imported)
     {
         string root = CreateTempDirectory();
         try
@@ -369,18 +371,18 @@ public sealed class BuiltInMcpPackageBootstrapServiceTests
             };
 
             var service = new BuiltInMcpPackageBootstrapService(
-                new FakeWebHostEnvironment(Path.Combine(solutionRoot, "src", "backend", "Kautuka.Gateway")),
+                new FakeWebHostEnvironment(Path.Combine(solutionRoot, "src", "backend", "Kautuka.Gateway")) { EnvironmentName = environment },
                 catalog,
                 mcpb,
 
-                NullLogger<BuiltInMcpPackageBootstrapService>.Instance);
+                NullLogger<BuiltInMcpPackageBootstrapService>.Instance,
+                applicationBaseDirectory: Path.Combine(root, "empty-output"));
 
             await StartAndWaitForBootstrapAsync(service, TestContext.Current.CancellationToken).ConfigureAwait(true);
 
-            Assert.Equal(1, mcpb.InspectCallCount);
-            Assert.Equal(1, catalog.SaveCallCount);
-            Assert.Equal("kautuka-web-tools", catalog.SavedServerId);
-
+            Assert.Equal(imported ? 1 : 0, mcpb.InspectCallCount);
+            Assert.Equal(imported ? 1 : 0, catalog.SaveCallCount);
+            Assert.Equal(imported ? "kautuka-web-tools" : null, catalog.SavedServerId);
         }
         finally
         {
