@@ -432,7 +432,7 @@ internal sealed partial class AgentChatService
             if (!isContinuationResume && requestContext?.CompactionNotice is { } compactionNotice)
             {
                 await foreach (NaradPersistedEvent delta in EmitDomainAsync(earlyEventWriter,
-                    new GatewayChatTokenDelta($"[{compactionNotice} This reply is using the existing history.]\n\n", false),
+                    new GatewayChatTokenDelta($"[{compactionNotice}]\n\n", false),
                     runtimeEventContext, assistantMessageLifecycle, ct).ConfigureAwait(false))
                 {
                     yield return delta;

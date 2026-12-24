@@ -6,6 +6,7 @@ from zipfile import ZipFile
 
 from mcp.server.mcpserver.exceptions import ToolError
 from server import app, root
+from openpyxl import load_workbook
 
 
 async def main():
@@ -84,9 +85,21 @@ async def main():
         assert "xl/charts/chart1.xml" in z.namelist()
     assert total["values"] == [[18000]]
     before = (root / path).read_bytes()
-    await call("format_range", sheet="Team", range="A1:C1", style={"bold": True})
+    before = set(root.glob("*.xlsx"))
+    result = await call(
+        "format_ranges",
+        sheet="Team",
+        formats=[
+            {"range": "A1:C1", "style": {"bold": True}},
+            {"range": "B2:B3", "style": {"number_format": "#,##0"}},
+        ],
+    )
+    assert result["formatted"] == 2 and len(set(root.glob("*.xlsx")) - before) == 1
     await call("set_sheet_layout", sheet="Team", layout={"freeze_panes": "A2"})
     await call("create_sheet", new_name="Report")
+    for sheet in load_workbook(root / path):
+        assert sheet.sheet_properties.pageSetUpPr.fitToPage
+        assert (sheet.page_setup.fitToWidth, sheet.page_setup.fitToHeight) == (1, 0)
     await call("copy_range", sheet="Team", range="A1:C1", at="A1", to_sheet="Report")
     before = (root / path).read_bytes()
     prior = path

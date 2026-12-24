@@ -27,11 +27,27 @@ internal static class ToolResultInspection
         if (raw is JsonElement element && element.ValueKind == JsonValueKind.Object)
             raw = JsonNode.Parse(element.GetRawText());
         return raw is JsonObject obj &&
-            ((obj["is_error"] is JsonValue snake && snake.TryGetValue<bool>(out bool a) && a)
-            || (obj["isError"] is JsonValue camel && camel.TryGetValue<bool>(out bool b) && b)
+            (IsTrue(obj["is_error"]) || IsTrue(obj["isError"])
             || (obj["outcome"] is JsonValue outcome && outcome.TryGetValue<string>(out string? state)
                 && state is "error" or "malformed" or "denied" or "expired"));
     }
+
+    // Only the connector's explicit MCP error text belongs in the journal.
+    internal static string? ReportedErrorText(object? raw)
+    {
+        if (raw is JsonElement { ValueKind: JsonValueKind.Object } element)
+            raw = JsonNode.Parse(element.GetRawText());
+        if (raw is not JsonObject obj || obj["content"] is not JsonArray blocks
+            || !IsTrue(obj["is_error"]) && !IsTrue(obj["isError"])) return null;
+        foreach (var block in blocks.OfType<JsonObject>())
+            if (block["type"] is JsonValue type && type.TryGetValue<string>(out var kind) && kind == "text"
+                && block["text"] is JsonValue value && value.TryGetValue<string>(out var text)
+                && !string.IsNullOrWhiteSpace(text))
+                return text.Length <= 2048 ? text : text[..2047] + "…";
+        return null;
+    }
+
+    private static bool IsTrue(JsonNode? node) => node is JsonValue v && v.TryGetValue<bool>(out bool flag) && flag;
 
     internal static bool MayDeliverOutput(JsonElement element)
     {

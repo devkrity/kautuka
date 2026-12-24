@@ -8,6 +8,7 @@ internal sealed class DeclaredCapabilities
 {
     public string[]? ReasoningLevels { get; init; }
     public string? DefaultReasoning { get; init; }
+    public bool? SupportsImageInput { get; init; }
     public bool? SupportsStreaming { get; init; }
     public bool? SupportsFunctionCalling { get; init; }
     public bool? SupportsStructuredOutput { get; init; }

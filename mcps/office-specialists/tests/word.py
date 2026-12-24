@@ -20,9 +20,12 @@ a = create_document(
         Text(text="Pilot", bold=True),
         Table(rows=[["Item", "Cost"], ["Design", "$100"]]),
     ],
+    compact=True,
 )
 original = root / a["filename"]
 doc = Document(original)
+assert doc.sections[0].left_margin.inches == 0.7
+assert doc.styles["Title"].font.size.pt == 20
 doc.paragraphs[2].add_run(" project").italic = True
 doc.save(original)
 before = original.read_bytes()

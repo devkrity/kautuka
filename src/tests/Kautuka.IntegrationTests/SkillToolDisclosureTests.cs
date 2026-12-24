@@ -91,6 +91,19 @@ public sealed class SkillToolDisclosureTests
     }
 
     [Fact]
+    public void RestoreOnlyKnownSkillsFromSessionState()
+    {
+        using var saved = System.Text.Json.JsonDocument.Parse($$"""
+            {"stateBag":{"KautukaActiveConnectorSkills":["{{SkillId}}","removed"]} }
+            """);
+        var restored = SkillToolDisclosure.ReadActive(saved.RootElement);
+        var (_, options) = Configure(restored);
+        Assert.Equal([SkillId], restored);
+        Assert.Contains(options.Tools!, t => t.Name == "create_pptx");
+        Assert.Empty(SkillToolDisclosure.ReadActive(null));
+    }
+
+    [Fact]
     public void ResumeIntersectsActiveSkillsWithCurrentGrant()
     {
         var (scope, options) = Configure([SkillId]);

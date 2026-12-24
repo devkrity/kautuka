@@ -8,7 +8,7 @@ from docx import Document
 from docx.errors import PaperRefusal
 from docx.package import patch_save
 from docx.search import find_one
-from docx.shared import RGBColor
+from docx.shared import Inches, Pt, RGBColor
 from mcp.extensions.skills.server import Skills
 from mcp.server import MCPServer
 from pydantic import BaseModel, Field
@@ -49,10 +49,24 @@ def publish(filename, data):
 @app.tool()
 @report_errors(PaperRefusal)
 def create_document(
-    filename: str, title: str, blocks: list[Text | Table], accent: str = "185B70"
+    filename: str,
+    title: str,
+    blocks: list[Text | Table],
+    accent: str = "185B70",
+    compact: bool = False,
 ) -> dict:
-    """Create a Word report. Title is added automatically. Set bold=true on text blocks for bold type. Accent is RGB hex."""
+    """Create a Word report. Title is added automatically. Set bold=true on text blocks for bold type. Accent is RGB hex. Use compact for one-page briefs."""
     doc = Document()
+    if compact:
+        section = doc.sections[0]
+        section.left_margin = section.right_margin = Inches(0.7)
+        section.top_margin = section.bottom_margin = Inches(0.65)
+        doc.styles["Title"].font.size = Pt(20)
+        for key in ("Normal", "List Bullet", "Title", "Heading 1", "Heading 2"):
+            fmt = doc.styles[key].paragraph_format
+            fmt.space_before = Pt(6 if key.startswith("Heading") else 0)
+            fmt.space_after = Pt(3)
+            fmt.line_spacing = 1.0
     for key in ("Title", "Heading 1", "Heading 2"):
         doc.styles[key].font.color.rgb = RGBColor.from_string(
             accent.removeprefix("#").upper()

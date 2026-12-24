@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 
 using Kautuka.Gateway.Domain.Assets;
@@ -8,8 +9,10 @@ namespace Kautuka.Gateway.Infrastructure.AI;
 
 /// <summary>Keep binary connector output out of JSON, journals and replay. The result object
 /// owns the handoff, so even identical call IDs across concurrent runs cannot share images.</summary>
-internal sealed class ConnectorImageChatClient(IChatClient inner, bool acceptsImages) : DelegatingChatClient(inner)
+internal sealed class ConnectorImageChatClient(IChatClient inner, Func<CancellationToken, ValueTask<bool>> supportsImages) : DelegatingChatClient(inner)
 {
+    private bool? acceptsImages;
+
     internal static JsonNode? Extract(JsonNode? node)
     {
         if (node is not JsonObject payload || payload["content"] is not JsonArray blocks)
@@ -42,36 +45,51 @@ internal sealed class ConnectorImageChatClient(IChatClient inner, bool acceptsIm
         return true;
     }
 
-    public override Task<ChatResponse> GetResponseAsync(
+    public override async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> chatMessages,
         ChatOptions? options = null,
         CancellationToken cancellationToken = default)
-        => base.GetResponseAsync(Attach(chatMessages, acceptsImages), options, cancellationToken);
+    {
+        var messages = await PrepareAsync(chatMessages, cancellationToken).ConfigureAwait(false);
+        return await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
+    }
 
-    public override IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+    public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
         IEnumerable<ChatMessage> chatMessages,
         ChatOptions? options = null,
-        CancellationToken cancellationToken = default)
-        => base.GetStreamingResponseAsync(Attach(chatMessages, acceptsImages), options, cancellationToken);
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var messages = await PrepareAsync(chatMessages, cancellationToken).ConfigureAwait(false);
+        await foreach (var update in base.GetStreamingResponseAsync(messages, options, cancellationToken).ConfigureAwait(false))
+            yield return update;
+    }
+
+    private async ValueTask<List<ChatMessage>> PrepareAsync(IEnumerable<ChatMessage> messages, CancellationToken ct)
+    {
+        var source = messages as IReadOnlyCollection<ChatMessage> ?? messages.ToList();
+        int count = source.Count;
+        var list = Attach(source, acceptsImages != false);
+        // Resolve once per runtime, only when there is an actual image to forward.
+        if (list.Count > count && !(acceptsImages ??= await supportsImages(ct).ConfigureAwait(false)))
+            list.RemoveAt(count);
+        return list;
+    }
 
     internal static List<ChatMessage> Attach(IEnumerable<ChatMessage> messages, bool enabled)
     {
-        List<ChatMessage> list = messages.ToList();
+        var list = messages.ToList();
         List<AIContent> pictures = [];
         foreach (FunctionResultContent result in list.SelectMany(m => m.Contents).OfType<FunctionResultContent>())
         {
             object key = result.Result is JsonObject payload ? payload : result;
-            if (ConnectorImageHandoff.TryTake(key, out DataContent? picture) && enabled && pictures.Count < 4)
+            if (ConnectorImageHandoff.TryTake(key, out DataContent? picture) && pictures.Count < 4)
             {
                 pictures.Add(picture);
             }
         }
 
-        if (pictures.Count > 0)
-        {
+        if (enabled && pictures.Count > 0)
             list.Add(new ChatMessage(ChatRole.User, pictures));
-        }
-
         return list;
     }
 }

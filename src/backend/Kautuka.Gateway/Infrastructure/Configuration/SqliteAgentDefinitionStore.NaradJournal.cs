@@ -57,7 +57,7 @@ internal sealed partial class SqliteAgentDefinitionStore
 
         if (modelTurnStart)
         {
-            draft = NumberModelTurnStart(draft, AllocateModelTurnOrdinal(connection, transaction, draft.SessionId));
+            draft = NumberModelTurnStart(draft, AllocateModelTurnOrdinal(connection, transaction, draft.RunId!));
         }
 
         long sessionSequence = AllocateNaradSequence(connection, transaction, naradSessionSequenceScope, draft.SessionId);
@@ -101,30 +101,30 @@ internal sealed partial class SqliteAgentDefinitionStore
         return draft with { Body = document.RootElement.Clone() };
     }
 
-    private static long AllocateModelTurnOrdinal(SqliteConnection connection, SqliteTransaction transaction, string sessionId)
+    private static long AllocateModelTurnOrdinal(SqliteConnection connection, SqliteTransaction transaction, string runId)
     {
         using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
-        // Seed once from the session's pre-upgrade starts. Old runs numbered independently.
+        // Resume the same run after an approval or restart without reusing its progress IDs.
         command.CommandText = """
             INSERT INTO runtime_event_sequences (sequence_scope, sequence_key, next_sequence)
-            VALUES ('model-turn', $sessionId, COALESCE(
+            VALUES ('model-turn-run', $runId, COALESCE(
                 (SELECT next_sequence + 1 FROM runtime_event_sequences
-                    WHERE sequence_scope = 'model-turn' AND sequence_key = $sessionId),
+                    WHERE sequence_scope = 'model-turn-run' AND sequence_key = $runId),
                 (SELECT 2 + MAX(
                     COUNT(*),
                     COALESCE(MAX(CAST(substr(json_extract(event_json, '$.label'),
                         length(CASE WHEN json_extract(event_json, '$.label') GLOB 'Nested agent turn *'
                             THEN 'Nested agent turn ' ELSE 'Agent turn ' END) + 1) AS INTEGER)), 0))
                 FROM narad_runtime_journal
-                WHERE session_id = $sessionId AND event_type = $eventType
+                WHERE run_id = $runId AND event_type = $eventType
                     AND json_extract(event_json, '$.category') = $category
                     AND json_extract(event_json, '$.status') = 'active'
                     AND json_extract(event_json, '$.sourceEventId') IS NULL)))
             ON CONFLICT(sequence_scope, sequence_key) DO UPDATE SET next_sequence = excluded.next_sequence
             RETURNING next_sequence - 1;
             """;
-        command.Parameters.AddWithValue("$sessionId", sessionId);
+        command.Parameters.AddWithValue("$runId", runId);
         command.Parameters.AddWithValue("$eventType", NaradEventTypes.ProgressRecorded);
         command.Parameters.AddWithValue("$category", NaradProgressCategories.AgentTurn);
         return Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);

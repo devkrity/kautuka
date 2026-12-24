@@ -12,14 +12,16 @@ namespace Kautuka.Gateway.Infrastructure.AI;
 /// request. Must sit inside MAF function-invocation middleware so HITL conversion
 /// happens after the generation completes.
 /// </summary>
-internal sealed class ModelTurnProgressChatClient(IChatClient inner) : DelegatingChatClient(inner)
+internal sealed class ModelTurnProgressChatClient(IChatClient inner, ModelTurnCompaction? compaction = null) : DelegatingChatClient(inner)
 {
     public override async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> chatMessages,
         ChatOptions? options = null,
         CancellationToken cancellationToken = default)
     {
-        if (!ModelTurnProgressContext.IsActive)
+        if (compaction is not null)
+            chatMessages = await compaction.PrepareAsync(chatMessages, options, cancellationToken).ConfigureAwait(false);
+        if (compaction is null && !ModelTurnProgressContext.IsActive)
         {
             return await base.GetResponseAsync(chatMessages, options, cancellationToken).ConfigureAwait(false);
         }
@@ -44,6 +46,7 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
         }
         finally
         {
+            compaction?.Observe(stats.TokenIn);
             ModelTurnProgressContext.Observe(stats.Timing());
             await ModelTurnProgressContext.RecordTurnFinishedAsync(
                     status,
@@ -60,7 +63,9 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
         ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        if (!ModelTurnProgressContext.IsActive)
+        if (compaction is not null)
+            chatMessages = await compaction.PrepareAsync(chatMessages, options, cancellationToken).ConfigureAwait(false);
+        if (compaction is null && !ModelTurnProgressContext.IsActive)
         {
             await foreach (ChatResponseUpdate update in base.GetStreamingResponseAsync(
                 chatMessages, options, cancellationToken).ConfigureAwait(false))
@@ -93,6 +98,7 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
                 status = cancellationToken.IsCancellationRequested ? "cancelled" : "failed";
             }
 
+            compaction?.Observe(stats.TokenIn);
             ModelTurnProgressContext.Observe(stats.Timing());
             await ModelTurnProgressContext.RecordTurnFinishedAsync(
                     status,

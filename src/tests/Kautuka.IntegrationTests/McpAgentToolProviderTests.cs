@@ -37,6 +37,8 @@ public sealed class McpAgentToolProviderTests
             includeDetails ? details.RootElement : null, true, [message, "second block"]);
         var error = Assert.IsType<System.Text.Json.Nodes.JsonObject>(result);
         Assert.True(ToolResultInspection.IsReportedFailure(error));
+        Assert.Equal(message, ToolResultInspection.ReportedErrorText(error));
+        Assert.Null(ToolResultInspection.ReportedErrorText(details.RootElement));
         Assert.Equal(message, error["content"]![0]!["text"]!.GetValue<string>());
         Assert.Equal("second block", error["content"]![1]!["text"]!.GetValue<string>());
         if (includeDetails)
@@ -54,6 +56,7 @@ public sealed class McpAgentToolProviderTests
         Assert.Equal("original text", response["content"]![0]!["text"]!.ToString());
         Assert.Equal(1, response["structured_content"]!["count"]!.GetValue<int>());
         Assert.False(ToolResultInspection.IsReportedFailure(response));
+        Assert.Null(ToolResultInspection.ReportedErrorText(response));
     }
 
     [Theory]

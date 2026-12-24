@@ -14,7 +14,7 @@ namespace Kautuka.IntegrationTests;
 public sealed partial class NaradJournalPersistenceTests
 {
     [Fact]
-    public async Task ModelTurnOrdinalsFollowJournalOrderAcrossStoresAndRestart()
+    public async Task ModelTurnOrdinalsRestartPerRunAndResumeAcrossStores()
     {
         using NaradJournalTestDatabase temp = NaradJournalTestDatabase.Create();
         temp.EnsureReady();
@@ -37,8 +37,8 @@ public sealed partial class NaradJournalPersistenceTests
         NaradPersistedEvent continued = restarted.AppendNaradModelTurnStart("agent-1", "agent-1", Turn("resumed", "old-run-b", 1));
         NaradPersistedEvent replayed = restarted.AppendNaradModelTurnStart("agent-1", "agent-1", Turn("resumed", "old-run-b", 1));
         Assert.Equal(continued.EventJson, replayed.EventJson);
-        Assert.Equal("agent-turn:old-run-b:6", NaradPersistedEventReader.ParseBody(continued).GetProperty("progressId").GetString());
-        Assert.Equal(["Agent turn 4", "Agent turn 5", "Agent turn 6"],
+        Assert.Equal("agent-turn:old-run-b:3", NaradPersistedEventReader.ParseBody(continued).GetProperty("progressId").GetString());
+        Assert.Equal(["Agent turn 1", "Agent turn 1", "Agent turn 3"],
             restarted.ListNaradSessionHistory("agent-1", "turn-session").Skip(4)
                 .Select(static entry => NaradPersistedEventReader.ParseBody(entry).GetProperty("label").GetString()));
 

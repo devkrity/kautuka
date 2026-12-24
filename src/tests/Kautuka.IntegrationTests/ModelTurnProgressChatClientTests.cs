@@ -195,7 +195,7 @@ public sealed class ModelTurnProgressChatClientTests
             mirrored.Select(static item => item.EventId));
     }
 
-    private sealed class RecordingNaradEventPublisher : IRuntimeEventPublisher
+    internal sealed class RecordingNaradEventPublisher : IRuntimeEventPublisher
     {
         private readonly TestNaradEventPublisher inner = new();
         private long ordinal;

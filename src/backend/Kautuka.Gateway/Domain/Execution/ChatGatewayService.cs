@@ -232,7 +232,12 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
             EarlyLifecycleEventsPublished = earlyLifecyclePublished || requestContext?.EarlyLifecycleEventsPublished == true,
             PreparedUserMessage = userMessage,
             CaptureMessageContent = captureMessageContent,
-            CompactionNotice = automaticCompaction?.Status == CompactionStatus.Failed ? automaticCompaction.Message : null,
+            CompactionNotice = automaticCompaction?.Status switch
+            {
+                CompactionStatus.Applied => automaticCompaction.Message,
+                CompactionStatus.Failed => $"{automaticCompaction.Message} This reply is using the existing history.",
+                _ => null,
+            },
         };
         IAsyncEnumerable<NaradPersistedEvent> stream = targetType == "agent"
             ? agentChatService.StreamAsync(targetId, session.Id, userId, string.IsNullOrWhiteSpace(source) ? "chat" : source, message, stageTransitionId, inputAssets, workspaceFiles, memoryFacts, null, null, effectiveRequestContext, cancellationToken)

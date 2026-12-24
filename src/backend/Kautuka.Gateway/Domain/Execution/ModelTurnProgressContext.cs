@@ -43,6 +43,15 @@ internal static class ModelTurnProgressContext
             && current.Value is { } scope && scope.Tools?.Any(tool =>
                 string.Equals(tool.Name, name, StringComparison.OrdinalIgnoreCase)) != true;
 
+    public static async Task RecordCompactionAsync(CancellationToken ct)
+    {
+        if (current.Value is not { } scope || scope.CompactionReported) return;
+        scope.CompactionReported = true;
+        await scope.PublishAsync($"compaction:{scope.Context.RunId}", "Context compacted", "completed",
+            "Older tool exchanges were shortened for this request. Saved history is unchanged.", null, ct,
+            category: "context.compaction").ConfigureAwait(false);
+    }
+
     public static async Task RecordTurnStartedAsync(IList<AITool>? tools, CancellationToken cancellationToken)
     {
         Scope? scope = current.Value;
@@ -138,6 +147,7 @@ internal static class ModelTurnProgressContext
         public Action<ModelTurnTiming>? Observe { get; } = observe;
         public IList<AITool>? Tools { get; set; }
         public int Ordinal;
+        public bool CompactionReported { get; set; }
 
         public string? ActiveProgressId { get; set; }
 
@@ -154,7 +164,8 @@ internal static class ModelTurnProgressContext
             string? detail,
             JsonElement? usage,
             CancellationToken cancellationToken,
-            bool started = false)
+            bool started = false,
+            string category = NaradProgressCategories.AgentTurn)
         {
             try
             {
@@ -162,7 +173,7 @@ internal static class ModelTurnProgressContext
                     NaradEventTypes.ProgressRecorded,
                     NaradEventBodies.ProgressRecorded(
                         progressId,
-                        NaradProgressCategories.AgentTurn,
+                        category,
                         label,
                         status,
                         "public",

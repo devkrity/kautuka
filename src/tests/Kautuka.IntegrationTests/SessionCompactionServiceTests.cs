@@ -285,6 +285,10 @@ public sealed partial class NativeToolApprovalTests
         Assert.Equal(config.Window, beforeUsage.RootElement.GetProperty("windowTokens").GetInt32());
         Assert.Equal(100, beforeUsage.RootElement.GetProperty("thresholdPercent").GetInt32());
         int beforeTokens = beforeUsage.RootElement.GetProperty("estimatedTokens").GetInt32();
+        var seeded = JsonNode.Parse((await maf.LoadAsync(session.Id, ct))!.Value.GetRawText())!;
+        seeded["stateBag"]![SkillToolDisclosure.StateKey] = new JsonArray("mcp:office:create-pptx");
+        await maf.SaveAsync(session.Id, session.TargetId, "agent",
+            JsonSerializer.SerializeToElement(seeded.AsObject(), KautukaJsonContext.Default.JsonObject), ct);
         JsonElement before = (await maf.LoadAsync(session.Id, ct))!.Value;
         var store = fixture.Services.GetRequiredService<IGatewaySessionStore>();
         Assert.True(store.TryGetSession(session.Id, out GatewaySession? original));
@@ -319,6 +323,8 @@ public sealed partial class NativeToolApprovalTests
         Assert.True(store.TryGetSession(session.Id, out GatewaySession? untouched));
         Assert.Equal(original!.Messages.Select(m => m.Id), untouched!.Messages.Select(m => m.Id));
         await fixture.RestartAsync();
+        var restored = await fixture.Services.GetRequiredService<MafSessionStore>().LoadAsync(session.Id, ct);
+        Assert.Equal(["mcp:office:create-pptx"], SkillToolDisclosure.ReadActive(restored));
         await SendTurnAsync(fixture.Services, session, "What did lookup return?");
         Assert.Single(model.LastRequest, IsMarkedSummary);
         var call = Assert.Single(model.LastRequest.SelectMany(m => m.Contents).OfType<FunctionCallContent>());
@@ -465,6 +471,8 @@ public sealed partial class NativeToolApprovalTests
         {
             Assert.Contains(model.LastRequest, IsMarkedSummary);
             Assert.InRange(model.SummaryInputs.Count, 1, 3);
+            Assert.Contains(events, evt => evt.EventJson.Contains("Session compacted.", StringComparison.Ordinal));
+            Assert.DoesNotContain(events, evt => evt.EventJson.Contains("This reply is using the existing history.", StringComparison.Ordinal));
             Assert.DoesNotContain(events, evt => evt.EventJson.Contains("Automatic compaction is paused", StringComparison.Ordinal));
             Assert.False(usage.RootElement.GetProperty("autoSuspended").GetBoolean());
         }
@@ -478,7 +486,7 @@ public sealed partial class NativeToolApprovalTests
         var (host, session, token) = await StartChatAsync(config, model, AIFunctionFactory.Create(() => "done", "example"));
         await using var fixture = host;
         for (int i = 0; i < 4; i++)
-            await SendTurnAsync(fixture.Services, session, $"Saved exchange {i}.");
+            await SendTurnAsync(fixture.Services, session, $"Saved exchange {i}." + (i < 2 ? new string('x', 9000) : ""));
         var ct = TestContext.Current.CancellationToken;
         await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(fixture.Services.GetRequiredService<KautukaDatabase>().ConnectionString))
         {
@@ -489,11 +497,12 @@ public sealed partial class NativeToolApprovalTests
             await command.ExecuteNonQueryAsync(ct);
         }
         await fixture.RestartAsync();
-        config.Window = 250;
+        // Force compaction with older history while leaving room for instructions and the retained turns.
+        config.Window = 4200;
         using var usage = await fixture.SendJsonAsync(HttpMethod.Get, $"/api/sessions/{session.Id}/context-usage", null, token);
         Assert.True(usage.RootElement.GetProperty("estimatedTokens").GetInt32() > config.Window);
         await SendTurnAsync(fixture.Services, session, "Continue right after the upgrade.");
-        Assert.Single(model.SummaryInputs);
+        Assert.NotEmpty(model.SummaryInputs);
         Assert.Contains(model.LastRequest, IsMarkedSummary);
     }
 

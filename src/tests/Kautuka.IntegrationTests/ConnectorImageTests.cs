@@ -29,6 +29,31 @@ public sealed class ConnectorImageTests
     }
 
     [Fact]
+    public async Task OnlyTheFirstPictureTriggersDiscovery()
+    {
+        int calls = 0;
+        using var model = new PictureModel();
+        using var client = new ConnectorImageChatClient(model, _ =>
+        {
+            calls++;
+            return ValueTask.FromResult(true);
+        });
+        var ct = TestContext.Current.CancellationToken;
+        await client.GetResponseAsync("text only", cancellationToken: ct);
+        Assert.Equal(0, calls);
+        for (int i = 0; i < 2; i++)
+        {
+            var result = ConnectorImageChatClient.Extract(JsonNode.Parse("""
+                {"content":[{"type":"image","data_base64":"/9j/AAECAwQF","mime_type":"image/jpeg"}]}
+                """));
+            var response = await client.GetResponseAsync(
+                [new ChatMessage(ChatRole.Tool, [new FunctionResultContent("picture", result)])], cancellationToken: ct);
+            Assert.Equal("received", response.Messages.Last().Text);
+        }
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public async Task McpFunctionContinuationReceivesImageWithoutPersistingBinary()
     {
         using JsonDocument schema = JsonDocument.Parse("""{"type":"object","properties":{}}""");
@@ -38,7 +63,7 @@ public sealed class ConnectorImageTests
                 {"content":[{"type":"image","data_base64":"/9j/AAECAwQF","mime_type":"image/jpeg"}]}
                 """))));
         using var model = new PictureModel();
-        using var client = new FunctionInvokingChatClient(new ConnectorImageChatClient(model, true));
+        using var client = new FunctionInvokingChatClient(new ConnectorImageChatClient(model, _ => ValueTask.FromResult(true)));
         ChatResponse result = await client.GetResponseAsync(
             [new ChatMessage(ChatRole.User, "test")], new ChatOptions { Tools = [tool] }, TestContext.Current.CancellationToken);
         Assert.Equal("received", result.Messages.Last().Text);

@@ -27,12 +27,13 @@ internal sealed class KautukaAiClientFactory(
         .Select(group => group.First())
         .ToDictionary(provider => ProviderTypeCatalogSettings.NormalizeType(provider.ProviderType), provider => provider, StringComparer.OrdinalIgnoreCase);
 
-    internal bool SupportsImageInput(string providerType, ModelDefinition model)
+    internal ValueTask<bool> SupportsImageInputAsync(ProviderDefinition definition, ModelDefinition model, CancellationToken ct)
     {
         if (model.Settings.TryGetValue("imageInput", out object? configured))
-            return bool.TryParse(configured?.ToString(), out bool enabled) && enabled;
-        return providers.TryGetValue(ProviderTypeCatalogSettings.NormalizeType(providerType), out IAiClientProvider? provider)
-            && provider.SupportsImageInput(model.ModelName);
+            return ValueTask.FromResult(bool.TryParse(configured?.ToString(), out bool enabled) && enabled);
+        return providers.TryGetValue(ProviderTypeCatalogSettings.NormalizeType(definition.Type), out IAiClientProvider? provider)
+            ? provider.SupportsImageInputAsync(ToSettingsObject(definition), model.ModelName, ct)
+            : ValueTask.FromResult(false);
     }
 
     /// <summary>

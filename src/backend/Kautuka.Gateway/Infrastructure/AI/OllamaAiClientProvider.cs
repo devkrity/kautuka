@@ -22,8 +22,25 @@ internal sealed class OllamaAiClientProvider(
     INetworkAccessChecker? checker = null,
     Func<INetworkAccessChecker?, HttpMessageHandler>? transportFactory = null) : IAiClientProvider
 {
-    public bool SupportsImageInput(string modelName)
-        => modelName.StartsWith("gemma4:", StringComparison.OrdinalIgnoreCase);
+    public async ValueTask<bool> SupportsImageInputAsync(JsonObject settings, string modelName, CancellationToken ct)
+    {
+        // Metadata is optional. Keep the tool's text result if an older server cannot answer.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            var (declared, _) = await IntrospectModelAsync(settings, modelName, null, timeout.Token).ConfigureAwait(false);
+            return declared.SupportsImageInput == true;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
 
     private const string httpTimeoutSettingKey = "http_timeout_seconds";
 
@@ -209,6 +226,10 @@ internal sealed class OllamaAiClientProvider(
 
         return (new DeclaredCapabilities
         {
+            SupportsImageInput = root.TryGetProperty("capabilities", out JsonElement capabilities)
+                && capabilities.ValueKind == JsonValueKind.Array
+                    ? capabilities.EnumerateArray().Any(static c => c.ValueKind == JsonValueKind.String && c.ValueEquals("vision"))
+                    : null,
             ReasoningLevels = controls.Levels,
             DefaultReasoning = controls.Default,
             ModelFamily = family,

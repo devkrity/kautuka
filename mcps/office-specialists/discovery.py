@@ -32,7 +32,7 @@ def register_lookup(app, root, suffix, name):
                         leaf(item.name)
                     except ValueError:
                         continue
-                    path = str(item.relative_to(root))
+                    path = item.relative_to(root).as_posix()
                     if folder == root and (root / "attachments" / item.name).exists():
                         path = "/workspace/" + item.name
                     yield (

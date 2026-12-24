@@ -9,9 +9,12 @@ from tempfile import TemporaryDirectory
 from excel_mcp.config import Limits
 from excel_mcp.errors import ExcelMCPError, WorkbookError
 from excel_mcp.operations.cells import write_range
+from excel_mcp.operations.print_setup import FitToPages, PrintSetup, apply_print_setup
 from excel_mcp.paths import PathPolicy
 from excel_mcp.server import TOOL_MODULES, ToolRegistry
-from excel_mcp.server.params import CellRef, SheetName
+from excel_mcp.server.params import CellRef, SheetName, RangeRef
+from excel_mcp.refs import parse_range
+from excel_mcp.operations.formatting import CellFormat, format_range
 from excel_mcp.values import CellValue
 from excel_mcp.workspace import Workspace, get_sheet
 from mcp.extensions.skills.server import Skills
@@ -43,11 +46,26 @@ def invalidate_chart_caches(book):
                             setattr(ref, kind + "Cache", None)
 
 
+def fit_width(sheet):
+    apply_print_setup(sheet, PrintSetup(fit_to_pages=FitToPages(wide=1, tall=0)))
+
+
 class StagingWorkspace(Workspace):
+    def create(self, raw_path, sheets, *, overwrite):
+        path = super().create(raw_path, sheets, overwrite=overwrite)
+        with self.edit(raw_path) as book:
+            for sheet in book.worksheets:
+                fit_width(sheet)
+        return path
+
     @contextmanager
     def edit(self, raw_path):
         with super().edit(raw_path) as book:
+            existing = set(book.worksheets)
             yield book
+            for sheet in book.worksheets:
+                if sheet not in existing:
+                    fit_width(sheet)
             invalidate_chart_caches(book)
 
 
@@ -115,7 +133,6 @@ writers = RevisionTools(
             "write_range",
             "insert_rows_or_columns",
             "copy_range",
-            "format_range",
             "set_sheet_layout",
             "create_chart",
             "delete_chart",
@@ -125,6 +142,28 @@ writers = RevisionTools(
 for module in TOOL_MODULES:
     module.register(readers, workspace)
     module.register(writers, staging)
+
+
+class RangeStyle(BaseModel, extra="forbid"):
+    range: RangeRef
+    style: CellFormat
+
+
+@app.tool()
+@report_errors(ExcelMCPError)
+@publish_edit
+def format_ranges(path: str, sheet: SheetName, formats: list[RangeStyle]) -> dict:
+    """Format one or more ranges on a sheet in order. Send all styles together for one revision."""
+    if not formats or len(formats) > 100:
+        raise ValueError("Supply 1 to 100 ranges.")
+    with staging.edit(path) as book:
+        target = get_sheet(book, sheet)
+        remaining = limits.max_cells
+        for item in formats:
+            area = parse_range(item.range).within(remaining)
+            format_range(target, item.range, item.style, remaining)
+            remaining -= area.size
+    return {"sheet": sheet, "formatted": len(formats)}
 
 
 class Change(BaseModel, extra="forbid"):

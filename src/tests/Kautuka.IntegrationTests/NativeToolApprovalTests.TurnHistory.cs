@@ -36,7 +36,7 @@ public sealed partial class NativeToolApprovalTests
         string secondRun = await ReplyAsync("second");
         NaradPersistedEvent[] before = SavedTurns();
         Assert.Equal([$"agent-turn:{firstRun}:1", $"agent-turn:{firstRun}:2",
-                      $"agent-turn:{secondRun}:3", $"agent-turn:{secondRun}:4"], before.Select(ProgressId));
+                      $"agent-turn:{secondRun}:1", $"agent-turn:{secondRun}:2"], before.Select(ProgressId));
 
         await AssertSavedCallsAsync("call-first", "call-second");
         await fixture.RestartAsync();
@@ -44,7 +44,7 @@ public sealed partial class NativeToolApprovalTests
         string thirdRun = await ReplyAsync("third");
         NaradPersistedEvent[] after = SavedTurns();
         Assert.Equal(before, after[..before.Length]);
-        Assert.Equal([$"agent-turn:{thirdRun}:5", $"agent-turn:{thirdRun}:6"], after[before.Length..].Select(ProgressId));
+        Assert.Equal([$"agent-turn:{thirdRun}:1", $"agent-turn:{thirdRun}:2"], after[before.Length..].Select(ProgressId));
 
         await AssertSavedCallsAsync("call-first", "call-second", "call-third");
 

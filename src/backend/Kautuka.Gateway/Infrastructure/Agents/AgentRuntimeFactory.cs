@@ -253,7 +253,18 @@ internal sealed class AgentRuntimeFactory(
                 invocation,
                 toolSet);
 
-            var activeSkills = resumedBehavior?.Tooling.ActiveConnectorSkills ?? [];
+            JsonElement? savedState = null;
+            if (!string.IsNullOrEmpty(sessionId))
+            {
+                if (!string.IsNullOrWhiteSpace(sessionStateOverrideJson))
+                    savedState = ParseSessionStateOverride(sessionStateOverrideJson, isContinuationResume);
+                else if (isContinuationResume)
+                    savedState = await mafSessionStore.LoadCleanedForApprovalResumeAsync(sessionId, ct).ConfigureAwait(false);
+                else
+                    savedState = await mafSessionStore.LoadAsync(sessionId, ct).ConfigureAwait(false);
+            }
+
+            var activeSkills = resumedBehavior?.Tooling.ActiveConnectorSkills ?? SkillToolDisclosure.ReadActive(savedState);
             if (chatOptions.Tools is not null && toolContext.Disclosure.Configure(
                 effectiveSkillManifest, toolSet.Catalogue, chatOptions, activeSkills))
             {
@@ -281,10 +292,15 @@ internal sealed class AgentRuntimeFactory(
             };
 
 #pragma warning disable CA2000
-            chatClient = new ConnectorImageChatClient(chatClient,
-                aiClientFactory.SupportsImageInput(providerDef.Type, modelDef));
-
-            chatClient = new MalformedToolCallChatClient(new ModelTurnProgressChatClient(chatClient));
+            var budget = new ModelTurnCompaction(SessionContextLimits.ForModel(modelDef, config.Memory), config.Memory, logger,
+                () => isContinuationResume
+                    || serviceProvider.GetService<IGatewayApprovalStore>()?.HasPendingToolApproval(sessionId) == true
+                    || serviceProvider.GetService<ISessionCompactionService>()?.HasInMemoryPause(sessionId) == true
+                    || state?.Sessions.TryGetValue(sessionId, out var session) == true
+                    && mafSessionStore.ReadContext(session, config.Memory).AutoSuspended);
+            chatClient = new MalformedToolCallChatClient(new ConnectorImageChatClient(
+                new ModelTurnProgressChatClient(chatClient, budget),
+                token => aiClientFactory.SupportsImageInputAsync(providerDef, modelDef, token)));
 #pragma warning restore CA2000
 
             // MEAI's Trace logger can write tool arguments independently of the span opt-in.
@@ -295,42 +311,9 @@ internal sealed class AgentRuntimeFactory(
                     configure: telemetry => telemetry.EnableSensitiveData = captureMessageContent)
                 .Build(serviceProvider);
 
-            AgentSession agentSession;
-            if (!string.IsNullOrEmpty(sessionId))
-            {
-                if (!string.IsNullOrWhiteSpace(sessionStateOverrideJson))
-                {
-                    JsonElement overrideState = ParseSessionStateOverride(sessionStateOverrideJson, isContinuationResume);
-                    agentSession = await agent.DeserializeSessionAsync(overrideState, cancellationToken: ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    // If this is a new user message (not a continuation resume), start fresh to avoid
-                    // carrying over orphaned tool calls from previous failed executions.
-                    // When resuming interrupted runs, we must reuse the session with its full history.
-                    if (isContinuationResume)
-                    {
-                        // This fallback only applies when we do not have an explicit checkpoint
-                        // snapshot for the approval boundary. In that case we still need to strip
-                        // stale approval content from the persisted maf session before deserializing.
-                        JsonElement? stored = await mafSessionStore.LoadCleanedForApprovalResumeAsync(sessionId, ct).ConfigureAwait(false);
-                        agentSession = stored.HasValue
-                            ? await agent.DeserializeSessionAsync(stored.Value, cancellationToken: ct).ConfigureAwait(false)
-                            : await agent.CreateSessionAsync(ct).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        JsonElement? stored = await mafSessionStore.LoadAsync(sessionId, ct).ConfigureAwait(false);
-                        agentSession = stored.HasValue
-                            ? await agent.DeserializeSessionAsync(stored.Value, cancellationToken: ct).ConfigureAwait(false)
-                            : await agent.CreateSessionAsync(ct).ConfigureAwait(false);
-                    }
-                }
-            }
-            else
-            {
-                agentSession = await agent.CreateSessionAsync(ct).ConfigureAwait(false);
-            }
+            AgentSession agentSession = savedState.HasValue
+                ? await agent.DeserializeSessionAsync(savedState.Value, cancellationToken: ct).ConfigureAwait(false)
+                : await agent.CreateSessionAsync(ct).ConfigureAwait(false);
 
             HelperSessionHistory.RemoveReplayedMessages(historyProvider, agentSession);
             if (state?.Sessions.TryGetValue(sessionId, out GatewaySession? storedSession) == true)
@@ -359,11 +342,11 @@ internal sealed class AgentRuntimeFactory(
             // The next admission check runs before it constructs the new runtime.
             int promptTokens = SessionContextEstimator.EstimateTextTokens(baseInstructions)
                 + SessionContextEstimator.EstimateTextTokens(suffix);
-            foreach (AIFunction tool in (chatOptions.Tools ?? []).OfType<AIFunction>())
-                promptTokens += SessionContextEstimator.EstimateTextTokens(tool.Name)
-                    + SessionContextEstimator.EstimateTextTokens(tool.Description)
-                    + SessionContextEstimator.EstimateTextTokens(tool.JsonSchema.GetRawText());
-            agentSession.StateBag.SetValue(MafSessionStore.PromptTokensKey, promptTokens.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            promptTokens += SessionContextEstimator.EstimateTools(chatOptions.Tools);
+            void SavePromptEstimate(int tokens) => agentSession.StateBag.SetValue(MafSessionStore.PromptTokensKey,
+                Math.Max(promptTokens, tokens).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            SavePromptEstimate(promptTokens);
+            budget.SavePromptEstimate = SavePromptEstimate;
 
             return AgentRuntimeResult.Success(
                 new AgentRuntime(
@@ -401,6 +384,8 @@ internal sealed class AgentRuntimeFactory(
         MafSessionJson.StripAgentRequestMessageAttributions(history);
         HelperSessionHistory.RemoveReplayedMessages(runtime.HistoryProvider, runtime.Session);
         history = runtime.HistoryProvider.GetMessages(runtime.Session);
+        runtime.Session.StateBag.SetValue(SkillToolDisclosure.StateKey,
+            runtime.EffectiveBehavior.Tooling.ActiveConnectorSkills?.ToArray() ?? Array.Empty<string>(), KautukaJsonContext.Default.Options);
         JsonElement serial = await runtime.Agent.SerializeSessionAsync(runtime.Session, cancellationToken: ct).ConfigureAwait(false);
         var size = SessionContextEstimator.Measure(history);
         await mafSessionStore.SaveAsync(runtime.SessionId, runtime.AgentId, "agent", serial, ct, size).ConfigureAwait(false);

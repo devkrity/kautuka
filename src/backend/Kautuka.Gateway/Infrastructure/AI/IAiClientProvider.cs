@@ -92,7 +92,8 @@ internal static class DiscoveredModelCapabilities
 
 internal interface IAiClientProvider
 {
-    bool SupportsImageInput(string modelName) => false;
+    ValueTask<bool> SupportsImageInputAsync(JsonObject settings, string modelName, CancellationToken ct)
+        => ValueTask.FromResult(false);
 
     string ProviderType { get; }
 

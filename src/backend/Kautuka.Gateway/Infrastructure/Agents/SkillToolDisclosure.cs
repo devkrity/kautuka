@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Skills;
 
@@ -5,10 +7,18 @@ using Microsoft.Extensions.AI;
 
 namespace Kautuka.Gateway.Infrastructure.Agents;
 
-// One instance per runtime. Only successful skill ids cross an approval checkpoint.
+// Only successful skill IDs cross turns. Never persist tools or permission decisions.
 // Always reuse the final policy- and concurrency-wrapped functions from this run.
 internal sealed class SkillToolDisclosure
 {
+    internal const string StateKey = "KautukaActiveConnectorSkills";
+
+    internal static List<string> ReadActive(JsonElement? state)
+        => state is { ValueKind: JsonValueKind.Object } saved
+            && saved.TryGetProperty("stateBag", out var bag) && bag.ValueKind == JsonValueKind.Object
+            && bag.TryGetProperty(StateKey, out var ids) && ids.ValueKind == JsonValueKind.Array
+            ? [.. ids.Deserialize(KautukaJsonContext.Default.StringArray) ?? []] : [];
+
     private readonly Dictionary<string, List<AITool>> bySkill = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int?> activation = new(StringComparer.Ordinal);
     private readonly Lock gate = new();
@@ -43,6 +53,7 @@ internal sealed class SkillToolDisclosure
             }
         }
 
+        active.RemoveAll(id => !bySkill.ContainsKey(id));
         if (activation.Count == 0)
             return false;
         options.Tools = [.. tools.Where(t => !activation.TryGetValue(t.Name, out var iteration) || iteration.HasValue)];

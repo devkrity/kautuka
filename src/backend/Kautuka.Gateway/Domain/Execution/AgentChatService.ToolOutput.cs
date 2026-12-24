@@ -126,7 +126,8 @@ internal sealed partial class AgentChatService
         {
             GatewayChatToolFailure failure = missingFunction
                 ? new GatewayChatToolFailure(callId, toolName, "tool_not_found", "The requested tool was not available for this turn.")
-                : GatewayChatToolFailure.ExecutionFailed(callId, toolName);
+                : new GatewayChatToolFailure(callId, toolName, GatewayChatToolFailure.ExecutionFailedCode,
+                    ToolResultInspection.ReportedErrorText(rawResult) ?? GatewayChatToolFailure.ExecutionFailedMessage);
             ChatExecutionHelpers.RecordToolCallFailure(io.CompletedToolCalls, callId, result.ResultJson ?? failure.Message);
             terminal = failure;
         }

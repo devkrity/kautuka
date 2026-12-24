@@ -20,6 +20,22 @@ namespace Kautuka.IntegrationTests;
 public sealed class OllamaAiClientProviderTests
 {
     [Theory]
+    [InlineData("muse-glimmer:latest", """{"capabilities":["completion","vision"]}""", true)]
+    [InlineData("arbitrary:tag", """{"capabilities":["vision"]}""", true)]
+    [InlineData("gemma4:12b", """{"capabilities":["tools"]}""", false)]
+    [InlineData("gemma4:12b", "{}", false)]
+    [InlineData("gemma4:12b", """{"capabilities":"vision"}""", false)]
+    [InlineData("other", "invalid", false)]
+    public async Task VisionComesFromShowInsteadOfTheModelName(string model, string payload, bool expected)
+    {
+        var handler = new CapturingHandler(payload);
+        var provider = new OllamaAiClientProvider(defaultBaseUrl: "http://localhost:11434", transportFactory: _ => handler);
+        Assert.Equal(expected, await provider.SupportsImageInputAsync(new JsonObject(), model, TestContext.Current.CancellationToken));
+        Assert.Equal("/api/show", handler.RequestPath);
+        Assert.Contains(model, handler.LastRequestBody!, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("invalid arguments in call to tool private-value", "invalid_tool_arguments")]
     [InlineData("unexpected failure private-value", "provider_stream_error")]
     public async Task TerminalErrorFrameSurvivesStreamingWithoutLeakingPayload(string diagnostic, string code)
@@ -245,12 +261,14 @@ public sealed class OllamaAiClientProviderTests
 
     internal sealed class CapturingHandler(string responseBody) : HttpMessageHandler
     {
+        public string? RequestPath { get; private set; }
         public string? LastRequestBody { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
+            RequestPath = request.RequestUri?.AbsolutePath;
             if (request.Content is not null)
             {
                 LastRequestBody = await request.Content.ReadAsStringAsync(cancellationToken);
