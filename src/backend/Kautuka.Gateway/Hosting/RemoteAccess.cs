@@ -97,15 +97,6 @@ internal static class RemoteAccess
             && certificate.NotAfter.ToUniversalTime() > DateTime.UtcNow;
     }
 
-    private static RemotePrincipal? AuthorizeDevice(RemoteDeviceStore store, string fingerprint, IServiceProvider services)
-    {
-        string? owner = store.Authorize(fingerprint, out CancellationToken revoked);
-        if (owner is null || !services.GetRequiredService<IGatewayUserStore>().TryGetUserById(owner, out var user)
-            || user is null || user.Id != owner || !user.IsActive || revoked.IsCancellationRequested)
-            return null;
-        return new RemotePrincipal(user, fingerprint, revoked);
-    }
-
     internal static bool Allowed(string method, string? template) => method switch
     {
         "GET" => template is "/api/remote/members"
@@ -245,29 +236,7 @@ internal static class RemoteAccess
             }
             ctx.Response.Headers.CacheControl = "no-store";
             foreach (string name in ctx.Request.Headers.Keys.Where(IsUntrustedHeader).ToArray()) ctx.Request.Headers.Remove(name);
-            X509Certificate2? cert = await ctx.Connection.GetClientCertificateAsync(ctx.RequestAborted).ConfigureAwait(false);
-            if (cert is null || !IsDeviceKey(cert))
-            {
-                ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                return;
-            }
-            string fingerprint = cert.GetCertHashString(HashAlgorithmName.SHA256);
-            if (route == "/api/remote/claim")
-            {
-                await next(ctx).ConfigureAwait(false);
-                return;
-            }
-            RemotePrincipal? principal = AuthorizeDevice(store, fingerprint, ctx.RequestServices);
-            if (principal is null)
-            {
-                ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                return;
-            }
-            ctx.Features.Set(principal);
-            CancellationToken revoked = principal.Revoked;
-            using var cancel = revoked.Register(ctx.Abort);
-            if (revoked.IsCancellationRequested || ctx.RequestAborted.IsCancellationRequested) return;
-            await next(ctx).ConfigureAwait(false);
+            await InvokeDeviceEndpointAsync(ctx, next, store, route).ConfigureAwait(false);
         });
 
         app.MapPost("/api/remote/claim", (HttpContext ctx, JsonElement body) =>
@@ -335,6 +304,33 @@ internal static class RemoteAccess
             store.Pause(paused.GetBoolean());
             return Results.NoContent();
         });
+    }
+
+    private static async Task InvokeDeviceEndpointAsync(HttpContext ctx, RequestDelegate next, RemoteDeviceStore store, string? route)
+    {
+        X509Certificate2? cert = await ctx.Connection.GetClientCertificateAsync(ctx.RequestAborted).ConfigureAwait(false);
+        if (cert is null || !IsDeviceKey(cert))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        string fingerprint = cert.GetCertHashString(HashAlgorithmName.SHA256);
+        if (route == "/api/remote/claim")
+        {
+            await next(ctx).ConfigureAwait(false);
+            return;
+        }
+        string? owner = store.Authorize(fingerprint, out CancellationToken revoked);
+        if (owner is null || !ctx.RequestServices.GetRequiredService<IGatewayUserStore>().TryGetUserById(owner, out var user)
+            || user is null || user.Id != owner || !user.IsActive || revoked.IsCancellationRequested)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        ctx.Features.Set(new RemotePrincipal(user, fingerprint, revoked));
+        using var cancel = revoked.Register(ctx.Abort);
+        if (revoked.IsCancellationRequested || ctx.RequestAborted.IsCancellationRequested) return;
+        await next(ctx).ConfigureAwait(false);
     }
 
     private static IResult Json(JsonObject data) => Results.Json(data, KautukaJsonContext.Default.JsonObject);
