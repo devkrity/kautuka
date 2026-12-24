@@ -10,6 +10,9 @@ allowBuilds:
 
 overrides:
   esbuild: 0.28.1
+  # GHSA-wp8c-jm64-5g84 and GHSA-mc5p-3gj7-h877
+  parse5@>=8.0.0 <8.1.1: 8.1.1
+  es-toolkit@>=1.0.0 <1.53.1: 1.53.1
   # GHSA-fc5q-39xc-vjpf: patched locally until the fixed release is available.
   picomatch@>=4.0.0 <4.0.8: 4.0.7
   undici: ^8.12.2
