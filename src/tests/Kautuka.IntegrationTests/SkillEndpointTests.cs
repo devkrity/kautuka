@@ -587,9 +587,8 @@ public sealed class SkillEndpointTests
                 // resolving the test account. Client headers cannot select this mode.
                 app.Use(async (context, next) =>
                 {
-                    if (context.Request.Path == "/api/skills/import" &&
-                        context.RequestServices.GetRequiredService<IGatewayAuthGuard>().TryAuthorize(context, out var user) &&
-                        user is not null)
+                    if (context.RequestServices.GetRequiredService<IGatewayAuthGuard>().TryAuthorize(context, out var user) &&
+                        user is not null && context.Request.Path == "/api/skills/import")
                     {
                         context.Features.Set(new RemoteConnection());
                         context.Features.Set(new RemotePrincipal(user, "fixture", CancellationToken.None));

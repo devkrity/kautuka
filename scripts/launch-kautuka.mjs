@@ -381,7 +381,7 @@ async function main() {
     await runCommand("stage google mail", "node", ["scripts/stage-google-mail-mcpb.mjs"]);
     process.stdout.write("[launch-kautuka] staging built-in web-tools MCP bundle...\n");
     try {
-      const webToolsCommand = webToolsMcpbCommand(process.platform, repoRoot);
+      const webToolsCommand = webToolsMcpbCommand(process.platform, ".");
       await runCommand("stage built-in web-tools MCP bundle", webToolsCommand.command, webToolsCommand.args);
     } catch (error) {
       process.stderr.write(`[launch-kautuka] warning: web-tools MCP bundle staging failed; continuing with any previously staged bundle: ${error instanceof Error ? error.message : String(error)}\n`);

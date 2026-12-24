@@ -32,7 +32,10 @@ const test = base.extend<{ workspace: WorkspaceFixture }>({
     const server = createServer((req, res) => {
       const url = new URL(req.url ?? '/', 'http://localhost');
       if (!url.pathname.startsWith('/api/')) {
-        const upstream = httpRequest(`http://127.0.0.1:4173${req.url ?? '/'}`, { method: req.method, headers: req.headers }, (response) => {
+        const upstream = httpRequest({
+          hostname: '127.0.0.1', port: 4173, path: url.pathname + url.search, method: req.method,
+          headers: { ...req.headers, host: '127.0.0.1:4173' },
+        }, (response) => {
           res.writeHead(response.statusCode ?? 500, response.headers);
           response.pipe(res);
         });
