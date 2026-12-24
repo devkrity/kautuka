@@ -8,11 +8,13 @@ set -euo pipefail
     exit 1
 }
 [[ $# -le 1 ]] || { echo 'usage: test-apply-release-transaction.sh [native-oci-hook]' >&2; exit 2; }
-native_hook=''
-if [[ $# -eq 1 ]]; then
-    native_hook="$(realpath -- "$1")"
-    [[ -f "$native_hook" && -x "$native_hook" ]] || { echo 'error: native OCI hook fixture is missing' >&2; exit 2; }
-fi
+case "$(uname -m)" in
+    x86_64) rid=linux-x64 ;;
+    aarch64) rid=linux-arm64 ;;
+    *) exit 2 ;;
+esac
+native_hook="$(realpath -- "${1:-$(dirname "$0")/../src/tools/Kautuka.OciHook/bin/native/$rid/kautuka-oci-hook}")"
+[[ -f "$native_hook" && -x "$native_hook" ]] || { echo 'error: native OCI hook fixture is missing' >&2; exit 2; }
 for path in /opt/kautuka /etc/kautuka /var/lib/kautuka /var/lib/kautuka-recovery /usr/local/lib/kautuka /run/user/992 /run/kautuka-apply.rollback /run/kautuka-db-writer.lock; do
     [[ ! -e "$path" && ! -L "$path" ]] || { echo "error: fixture path already exists: $path" >&2; exit 1; }
 done
@@ -38,14 +40,7 @@ chmod 644 /etc/kautuka/manifest-public-key.pem
 hooks_dir=/var/lib/kautuka/.config/containers/hooks.d
 mkdir -p "$hooks_dir" /var/lib/kautuka/.config/containers/containers.conf.d
 printf '[engine]\nhooks_dir = ["%s", { append = true }]\n' "$hooks_dir" > /var/lib/kautuka/.config/containers/containers.conf.d/99-kautuka-hooks.conf
-if [[ -n "$native_hook" ]]; then
-    printf '%s\n' '{"version":"1.0.0","hook":{"path":"/opt/kautuka/manager/current/scripts/kautuka-oci-hook","timeout":45},"when":{"always":true},"stages":["createRuntime"]}' > "$hooks_dir/kautuka_hook.json"
-else
-    for file in kautuka_hook.py kautuka_workload.nft.json.tmpl kautuka_package_proxy.nft.json.tmpl; do
-        cp "$script_dir/nac/$file" "$hooks_dir/$file"
-    done
-    printf '{"version":"1.0.0","hook":{"path":"%s/kautuka_hook.py","timeout":45},"when":{"always":true},"stages":["createRuntime"]}\n' "$hooks_dir" > "$hooks_dir/kautuka_hook.json"
-fi
+printf '%s\n' '{"version":"1.0.0","hook":{"path":"/opt/kautuka/manager/current/scripts/kautuka-oci-hook","timeout":45},"when":{"always":true},"stages":["createRuntime"]}' > "$hooks_dir/kautuka_hook.json"
 
 services=(manager updateservice webhost gateway channelhost credentialshost)
 for service in "${services[@]}"; do
@@ -54,10 +49,8 @@ for service in "${services[@]}"; do
     chmod 755 "/opt/kautuka/$service/versions/v1.0.0/kautuka-$service"
     ln -s "versions/v1.0.0" "/opt/kautuka/$service/current"
 done
-if [[ -n "$native_hook" ]]; then
-    install -D -m 0755 -- "$native_hook" /opt/kautuka/manager/versions/v1.0.0/scripts/kautuka-oci-hook
-    cp -- "$hooks_dir/kautuka_hook.json" "$temp_dir/initial-hook.json"
-fi
+install -D -m 0755 -- "$native_hook" /opt/kautuka/manager/versions/v1.0.0/scripts/kautuka-oci-hook
+cp -- "$hooks_dir/kautuka_hook.json" "$temp_dir/initial-hook.json"
 printf '%s\n' 'kautuka-maintenance-page-v1' > /opt/kautuka/webhost/current/.maintenance-page-v1
 mkdir -p "/var/lib/kautuka/credentialsHost/vault/vault-keys"
 python3 - <<'PY'
@@ -116,11 +109,7 @@ make_signed_release() {
         chmod 755 "$destination/kautuka-$service"
     done
     mkdir -p "$payload/bin/scripts"
-    if [[ -n "$native_hook" ]]; then
-        install -m 0755 -- "$native_hook" "$payload/bin/scripts/kautuka-oci-hook"
-    else
-        cp "$script_dir/nac/kautuka_hook.py" "$script_dir/nac/kautuka_workload.nft.json.tmpl" "$script_dir/nac/kautuka_package_proxy.nft.json.tmpl" "$payload/bin/scripts/"
-    fi
+    install -m 0755 -- "$native_hook" "$payload/bin/scripts/kautuka-oci-hook"
     printf '%s\n' 'kautuka-maintenance-page-v1' > "$payload/services/webhost/.maintenance-page-v1"
     if [[ "$protocol" == current ]]; then
         cp "$script_dir/kautuka-apply-release.sh" "$payload/bin/kautuka-apply-release"
@@ -158,7 +147,6 @@ run_helper() {
 
 assert_native_selection() {
     local version="$1"
-    [[ -n "$native_hook" ]] || return 0
     local active=/opt/kautuka/manager/current/scripts/kautuka-oci-hook
     [[ "$(readlink -f "$active")" == "/opt/kautuka/manager/versions/$version/scripts/kautuka-oci-hook" ]]
     cmp -s -- "$native_hook" "$active"
@@ -218,8 +206,8 @@ PATH="$temp_dir/mock:$PATH" KAUTUKA_DISPOSABLE_TEST=1 KAUTUKA_TEST_FREE_BYTES=1 
   /usr/local/lib/kautuka/apply-release --artifact /var/lib/kautuka/updateService/updates/staging/test/kautuka-linux-amd64.tar.gz --version 1.0.1 >"$temp_dir/low-space.log" 2>&1
 low_space_status=$?
 set -e
-[[ $low_space_status -ne 0 ]]
-grep -Fq 'insufficient free space for safe update staging' "$temp_dir/low-space.log"
+[[ $low_space_status -eq 73 ]]
+grep -Fq 'insufficient free space for the private verified archive' "$temp_dir/low-space.log"
 [[ ! -e /opt/kautuka/manager/versions/1.0.1 && ! -e /var/lib/kautuka-recovery/maintenance.json ]]
 set +e
 PATH="$temp_dir/mock:$PATH" KAUTUKA_DISPOSABLE_TEST=1 KAUTUKA_TEST_STAGE_FAIL_AFTER_MANAGER=1 \

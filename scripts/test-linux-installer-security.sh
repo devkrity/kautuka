@@ -94,8 +94,8 @@ helper_install_line="$(grep -nF 'install_apply_release_helper "$tmp_root/extract
   echo 'error: Linux installer must prepare signed appliance images before stopping services and selecting the release.' >&2
   exit 1
 }
-native_hook_check_line="$(grep -nF "fail 'signed appliance release requires an executable native OCI hook'" "$tmp/generated-kautuka-install-linux.sh" | cut -d: -f1)"
-native_hook_registration_line="$(grep -nF " '/opt/kautuka/manager/current/scripts/kautuka-oci-hook' " "$tmp/generated-kautuka-install-linux.sh" | cut -d: -f1)"
+native_hook_check_line="$(grep -nF 'require_native_hook "$version_root"' "$tmp/generated-kautuka-install-linux.sh" | cut -d: -f1)"
+native_hook_registration_line="$(grep -nF 'install_oci_hook_registration "$hooks_dir" "$current_link/scripts/kautuka-oci-hook"' "$tmp/generated-kautuka-install-linux.sh" | cut -d: -f1)"
 [[ "$image_handoff_line" -lt "$native_hook_check_line" && "$native_hook_check_line" -lt "$appliance_stop_line" &&
    "$activation_line" -lt "$native_hook_registration_line" ]] || {
   echo 'error: Linux installer must validate the native hook before shutdown and register it for the selected release.' >&2

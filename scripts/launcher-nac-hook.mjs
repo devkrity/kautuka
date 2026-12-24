@@ -2,11 +2,6 @@ import { chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, 
 import os from "node:os";
 import path from "node:path";
 
-const HOOK_FILES = [
-  "kautuka_hook.py",
-  "kautuka_workload.nft.json.tmpl",
-  "kautuka_package_proxy.nft.json.tmpl",
-];
 const SAFE_HOOK_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 function tomlString(value) {
@@ -40,10 +35,9 @@ export function stageLinuxDevelopmentNacHook(repoRoot, inheritedEnv = process.en
     );
   }
 
-  const nacSource = path.join(repoRoot, "scripts", "nac");
-  const missing = HOOK_FILES.filter((name) => !readableFile(path.join(nacSource, name)));
-  if (missing.length) {
-    throw new Error(`Linux development NAC hook payload is incomplete: ${missing.join(", ")}`);
+  const binary = path.join(repoRoot, "src", "tools", "Kautuka.OciHook", "bin", "native", `linux-${process.arch}`, "kautuka-oci-hook");
+  if (!readableFile(binary)) {
+    throw new Error("Linux development NAC hook payload is incomplete. Run scripts/nac/build-native-hook.sh.");
   }
 
   const tempRoot = options.tempRoot ?? os.tmpdir();
@@ -53,15 +47,9 @@ export function stageLinuxDevelopmentNacHook(repoRoot, inheritedEnv = process.en
   try {
     const hooksDirectory = path.join(runDirectory, "hooks.d");
     mkdirSync(hooksDirectory, { mode: 0o700 });
-    const hookScript = path.join(runDirectory, "kautuka_hook.py");
-    const hookTemplate = path.join(runDirectory, "kautuka_workload.nft.json.tmpl");
-    const proxyTemplate = path.join(runDirectory, "kautuka_package_proxy.nft.json.tmpl");
-    copyFileSync(path.join(nacSource, HOOK_FILES[0]), hookScript);
-    copyFileSync(path.join(nacSource, HOOK_FILES[1]), hookTemplate);
-    copyFileSync(path.join(nacSource, HOOK_FILES[2]), proxyTemplate);
+    const hookScript = path.join(runDirectory, "kautuka-oci-hook");
+    copyFileSync(binary, hookScript);
     chmodSync(hookScript, 0o700);
-    chmodSync(hookTemplate, 0o600);
-    chmodSync(proxyTemplate, 0o600);
 
     const home = effectiveHome(inheritedEnv);
     const managerWorkingDirectory = path.resolve(options.managerWorkingDirectory ?? repoRoot);
@@ -71,7 +59,7 @@ export function stageLinuxDevelopmentNacHook(repoRoot, inheritedEnv = process.en
       hook: {
         path: hookScript,
         timeout: 45,
-        args: ["kautuka_hook.py"],
+        args: [hookScript],
         env: [
           `PATH=${SAFE_HOOK_PATH}`,
           `HOME=${home}`,

@@ -190,6 +190,12 @@ if (OperatingSystem.IsWindows())
     }
 }
 
+if (OperatingSystem.IsMacOS())
+{
+    await WindowsPodmanDevEgressOptions.InstallMachineHookAsync(
+        podmanCommandRunner, Path.Combine(managerDataRoot, "networkAccess"), CancellationToken.None).ConfigureAwait(false);
+}
+
 builder.Services.AddSingleton<WorkspaceRuntimePaths>();
 builder.Services.AddSingleton(podmanCommandRunner);
 builder.Services.AddSingleton(sp =>

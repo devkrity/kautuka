@@ -645,31 +645,15 @@ public static class Program
         string nacStateDir = Path.Combine(xdgState, "kautuka", "nac");
         Directory.CreateDirectory(nacStateDir);
 
-        string hookSrc = Path.Combine(repoRoot, "scripts", "nac", "kautuka_hook.py");
-        string hookTemplateSrc = Path.Combine(repoRoot, "scripts", "nac", "kautuka_workload.nft.json.tmpl");
         string hooksDir = Path.Combine(tempRoot, "hooks.d");
         Directory.CreateDirectory(hooksDir);
-        string hookPath = Path.Combine(hooksDir, "kautuka_hook.py");
-        File.Copy(hookSrc, hookPath, overwrite: true);
-        File.Copy(hookTemplateSrc, Path.Combine(hooksDir, "kautuka_workload.nft.json.tmpl"), overwrite: true);
-        File.Copy(Path.Combine(repoRoot, "scripts", "nac", "kautuka_package_proxy.nft.json.tmpl"),
-            Path.Combine(hooksDir, "kautuka_package_proxy.nft.json.tmpl"), overwrite: true);
-        if (OperatingSystem.IsLinux())
-        {
-            File.SetUnixFileMode(hookPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-
-        // Configure hook JSON referencing our staged hook script with XDG_STATE_HOME preserved
-        string hookWrapper = Path.Combine(hooksDir, "kautuka_hook_wrapper.sh");
-        await File.WriteAllTextAsync(hookWrapper, $"#!/bin/bash\nexport XDG_STATE_HOME='{xdgState}'\nexec python3 '{hookPath}' \"$@\"\n").ConfigureAwait(false);
-        if (OperatingSystem.IsLinux())
-        {
-            File.SetUnixFileMode(hookWrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
+        string hookPath = Path.Combine(repoRoot, "src", "tools", "Kautuka.OciHook", "bin", "native",
+            System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, "kautuka-oci-hook");
+        if (!File.Exists(hookPath)) throw new FileNotFoundException("Build the native hook before acceptance tests.", hookPath);
         string hookJson = $$"""
         {
           "version": "1.0.0",
-          "hook": { "path": "{{hookWrapper}}" },
+          "hook": { "path": "{{hookPath}}", "env": ["XDG_STATE_HOME={{xdgState}}"], "timeout": 45 },
           "when": { "always": true },
           "stages": ["createRuntime"]
         }
@@ -1575,28 +1559,13 @@ public static class Program
         string nacStateDir = Path.Combine(xdgState, "kautuka", "nac");
         Directory.CreateDirectory(nacStateDir);
 
-        string hookSrc = Path.Combine(repoRoot, "scripts", "nac", "kautuka_hook.py");
-        string hookTemplateSrc = Path.Combine(repoRoot, "scripts", "nac", "kautuka_workload.nft.json.tmpl");
-        string hookPath = Path.Combine(hooksDir, "kautuka_hook.py");
-        File.Copy(hookSrc, hookPath, overwrite: true);
-        File.Copy(hookTemplateSrc, Path.Combine(hooksDir, "kautuka_workload.nft.json.tmpl"), overwrite: true);
-        File.Copy(Path.Combine(repoRoot, "scripts", "nac", "kautuka_package_proxy.nft.json.tmpl"),
-            Path.Combine(hooksDir, "kautuka_package_proxy.nft.json.tmpl"), overwrite: true);
-        if (OperatingSystem.IsLinux())
-        {
-            File.SetUnixFileMode(hookPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-
-        string hookWrapper = Path.Combine(hooksDir, "kautuka_hook_wrapper.sh");
-        await File.WriteAllTextAsync(hookWrapper, $"#!/bin/bash\nexport XDG_STATE_HOME='{xdgState}'\nexec python3 '{hookPath}' \"$@\"\n").ConfigureAwait(false);
-        if (OperatingSystem.IsLinux())
-        {
-            File.SetUnixFileMode(hookWrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
+        string hookPath = Path.Combine(repoRoot, "src", "tools", "Kautuka.OciHook", "bin", "native",
+            System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, "kautuka-oci-hook");
+        if (!File.Exists(hookPath)) throw new FileNotFoundException("Build the native hook before acceptance tests.", hookPath);
         string hookJson = $$"""
         {
           "version": "1.0.0",
-          "hook": { "path": "{{hookWrapper}}" },
+          "hook": { "path": "{{hookPath}}", "env": ["XDG_STATE_HOME={{xdgState}}"], "timeout": 45 },
           "when": { "always": true },
           "stages": ["createRuntime"]
         }

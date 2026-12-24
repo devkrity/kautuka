@@ -54,8 +54,23 @@ public sealed record WindowsPodmanDevEgressOptions(
             clientCertificate,
             cancellationToken).ConfigureAwait(false);
 
+        var (machineName, remoteHookStateDirectory) = await InstallMachineHookAsync(
+            podmanRunner, resolvedCertificateDirectory, cancellationToken).ConfigureAwait(false);
+
+        return new WindowsPodmanDevEgressOptions(
+            decisionAddress, resolvedCertificateDirectory, machineName, remoteHookStateDirectory, caCertificate, serverCertificate);
+    }
+
+    public static async Task<(string MachineName, string StateDirectory)> InstallMachineHookAsync(
+        PodmanCommandRunner podmanRunner, string resolvedCertificateDirectory, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(podmanRunner);
+        Directory.CreateDirectory(resolvedCertificateDirectory);
         (string machineName, string machineHome) = await ResolveDefaultMachineAsync(podmanRunner, cancellationToken).ConfigureAwait(false);
-        string hookSourceDirectory = FindRepositoryNacDirectory();
+        var arch = await podmanRunner.RunAsync(["machine", "ssh", "uname -m"], 10, cancellationToken).ConfigureAwait(false);
+        EnsureSuccess(arch, "reading the Podman Machine architecture");
+        string rid = MachineRid(arch.StdOut.Trim());
+        string source = FindNativeHook(rid);
         string remoteHookDirectory = $"{machineHome}/.local/share/kautuka/nac/hooks.d";
         string remoteHookStateDirectory = $"{machineHome}/.local/state/kautuka/nac";
         string remoteConfigDirectory = $"{machineHome}/.config/containers/containers.conf.d";
@@ -68,7 +83,7 @@ public sealed record WindowsPodmanDevEgressOptions(
             cancellationToken).ConfigureAwait(false);
 
         string stagedHookConfig = Path.Combine(resolvedCertificateDirectory, "kautuka_hook.json");
-        string remoteHookScript = $"{remoteHookScriptDirectory}/kautuka_hook.py";
+        string remoteHookScript = $"{remoteHookScriptDirectory}/kautuka-oci-hook";
         await File.WriteAllTextAsync(
             stagedHookConfig,
             $$"""
@@ -81,12 +96,11 @@ public sealed record WindowsPodmanDevEgressOptions(
             """,
             cancellationToken).ConfigureAwait(false);
 
-        foreach ((string sourcePath, string remotePath) in BuildHookAssetCopies(hookSourceDirectory, remoteHookScriptDirectory))
-        {
-            await CopyToMachineAsync(podmanRunner, machineName, sourcePath, remotePath, cancellationToken).ConfigureAwait(false);
-        }
-        await CopyToMachineAsync(podmanRunner, machineName,
-            stagedHookConfig, $"{remoteHookDirectory}/kautuka_hook.json", cancellationToken).ConfigureAwait(false);
+        string staged = $"{remoteHookScript}.new";
+        string registration = $"{remoteHookDirectory}/kautuka_hook.json";
+        string hash = Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(source, cancellationToken).ConfigureAwait(false)));
+        await CopyToMachineAsync(podmanRunner, machineName, source, staged, cancellationToken).ConfigureAwait(false);
+        await CopyToMachineAsync(podmanRunner, machineName, stagedHookConfig, $"{registration}.new", cancellationToken).ConfigureAwait(false);
 
         string remoteConfigFragment = Path.Combine(resolvedCertificateDirectory, "99-kautuka-nac.conf");
         // containers/common otherwise replaces hooks_dir and hides user hooks. Append mode
@@ -98,20 +112,20 @@ public sealed record WindowsPodmanDevEgressOptions(
         await CopyToMachineAsync(podmanRunner, machineName,
             remoteConfigFragment, $"{remoteConfigDirectory}/99-kautuka-nac.conf", cancellationToken).ConfigureAwait(false);
 
-        PodmanCommandResult permissions = await podmanRunner.RunAsync(
-            ["machine", "ssh", $"chmod 700 '{remoteHookStateDirectory}'; chmod 700 '{remoteHookScriptDirectory}'; chmod 700 '{remoteHookDirectory}'; chmod 755 '{remoteHookScript}'"],
-            10,
-            cancellationToken).ConfigureAwait(false);
-        EnsureSuccess(permissions, "setting up the Podman Machine NAC hook permissions");
-
-        return new WindowsPodmanDevEgressOptions(
-            decisionAddress,
-            resolvedCertificateDirectory,
-            machineName,
-            remoteHookStateDirectory,
-            caCertificate,
-            serverCertificate);
+        string activate = $"set -eu; chmod 700 '{remoteHookStateDirectory}' '{remoteHookScriptDirectory}' '{remoteHookDirectory}' '{staged}'; "
+            + $"echo '{hash}  {staged}' | sha256sum -c -; "
+            + $"mv -Tf '{staged}' '{remoteHookScript}'; mv -Tf '{registration}.new' '{registration}'";
+        var result = await podmanRunner.RunAsync(["machine", "ssh", activate], 10, cancellationToken).ConfigureAwait(false);
+        EnsureSuccess(result, "activating the verified native OCI hook");
+        return (machineName, remoteHookStateDirectory);
     }
+
+    internal static string MachineRid(string architecture) => architecture switch
+    {
+        "x86_64" => "linux-x64",
+        "aarch64" => "linux-arm64",
+        _ => throw new PlatformNotSupportedException($"Unsupported Podman Machine architecture: {architecture}")
+    };
 
     private static async Task<(string Name, string Home)> ResolveDefaultMachineAsync(
         PodmanCommandRunner podmanRunner,
@@ -137,7 +151,10 @@ public sealed record WindowsPodmanDevEgressOptions(
         }
 
         string machineName = name.GetString()!;
-        string home = $"/home/{username.GetString()}";
+        string user = username.GetString()!;
+        if (user.Any(static c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')))
+            throw new InvalidOperationException("Invalid Podman Machine user.");
+        string home = $"/home/{user}";
         return (machineName, home);
     }
 
@@ -169,30 +186,14 @@ public sealed record WindowsPodmanDevEgressOptions(
         EnsureSuccess(result, $"copying NAC hook file '{Path.GetFileName(sourcePath)}' into Podman Machine");
     }
 
-    private static string FindRepositoryNacDirectory()
+    private static string FindNativeHook(string rid)
     {
-        string? fromCurrentDirectory = FindRepositoryNacDirectoryFrom(Directory.GetCurrentDirectory());
-        string? fromBaseDirectory = FindRepositoryNacDirectoryFrom(AppContext.BaseDirectory);
-        return fromCurrentDirectory ?? fromBaseDirectory
-            ?? throw new InvalidOperationException("The Windows development NAC hook sources were not found in the repository checkout.");
-    }
-
-    private static string? FindRepositoryNacDirectoryFrom(string start)
-    {
-        DirectoryInfo? current = new(Path.GetFullPath(start));
-        while (current is not null)
+        for (DirectoryInfo? root = new(AppContext.BaseDirectory); root is not null; root = root.Parent)
         {
-            string candidate = Path.Combine(current.FullName, "scripts", "nac");
-            if (File.Exists(Path.Combine(candidate, "kautuka_hook.py"))
-                && File.Exists(Path.Combine(candidate, "kautuka_workload.nft.json.tmpl")))
-            {
-                return candidate;
-            }
-
-            current = current.Parent;
+            string binary = Path.Combine(root.FullName, "src", "tools", "Kautuka.OciHook", "bin", "native", rid, "kautuka-oci-hook");
+            if (File.Exists(binary)) return binary;
         }
-
-        return null;
+        throw new FileNotFoundException($"Build the {rid} development OCI hook with scripts/nac/build-native-hook.sh.");
     }
 
     private static void EnsureSuccess(PodmanCommandResult result, string operation)
@@ -240,20 +241,6 @@ public sealed record WindowsPodmanDevEgressOptions(
             .Replace("\r", "\\r", StringComparison.Ordinal)
             .Replace("\n", "\\n", StringComparison.Ordinal);
         return $"[engine]{Environment.NewLine}hooks_dir = [\"{escapedDirectory}\", {{append = true}}]{Environment.NewLine}";
-    }
-
-    internal static IReadOnlyList<(string SourcePath, string RemotePath)> BuildHookAssetCopies(
-        string sourceDirectory,
-        string remoteScriptDirectory)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sourceDirectory);
-        ArgumentException.ThrowIfNullOrWhiteSpace(remoteScriptDirectory);
-        return
-        [
-            (Path.Combine(sourceDirectory, "kautuka_hook.py"), $"{remoteScriptDirectory}/kautuka_hook.py"),
-            (Path.Combine(sourceDirectory, "kautuka_workload.nft.json.tmpl"), $"{remoteScriptDirectory}/kautuka_workload.nft.json.tmpl"),
-            (Path.Combine(sourceDirectory, "kautuka_package_proxy.nft.json.tmpl"), $"{remoteScriptDirectory}/kautuka_package_proxy.nft.json.tmpl"),
-        ];
     }
 
     public static async Task WriteClientBundleAsync(

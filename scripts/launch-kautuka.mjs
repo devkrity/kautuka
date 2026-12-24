@@ -349,6 +349,11 @@ async function main() {
     throw new Error("--managed-preview requires --skip-build and prebuilt preview binaries.");
   }
   if (!skipBuild) {
+    if (process.platform === "linux") {
+      await runCommand("native OCI hook", "bash", ["scripts/nac/build-native-hook.sh"]);
+    } else if (process.platform === "win32") {
+      await runCommand("native OCI hook", "wsl.exe", ["--", "bash", "scripts/nac/build-native-hook.sh"]);
+    }
     process.stdout.write("[launch-kautuka] building solution...\n");
     await runCommand("dotnet build", "dotnet", [
       "build",

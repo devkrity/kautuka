@@ -20,6 +20,19 @@ if (args.Length != 0 && args[0] == "child")
 
 var empty = new Dictionary<string, HookPolicy.Infrastructure>();
 var owners = new Dictionary<string, string?>();
+const string standalone = """{"pid":1,"id":"test","status":"created","bundle":"/bundle","annotations":{"io.container.manager":"libpod"}}""";
+const string spec = """{"linux":{"namespaces":[{"type":"network"}]},"process":{"capabilities":{"bounding":[]}}}""";
+const string lo = """[{"ifname":"lo","flags":["LOOPBACK"],"link_type":"loopback"}]""";
+if (HookInput.ParseState(standalone).OfflineBundle != "/bundle"
+    || HookInput.ParseState(standalone.Replace("libpod", "other", StringComparison.Ordinal)).OfflineBundle is not null
+    || HookInput.ParseState(standalone.Replace("libpod", "libpod\",\"io.kautuka.role\":\"workload", StringComparison.Ordinal)).OfflineBundle is not null
+    || !OfflinePolicy.IsPrivate(spec)
+    || OfflinePolicy.IsPrivate(spec.Replace("\"network\"", "\"network\",\"path\":\"/shared\"", StringComparison.Ordinal))
+    || OfflinePolicy.IsPrivate(spec.Replace("[]", "[\"CAP_NET_ADMIN\"]", StringComparison.Ordinal))
+    || !OfflinePolicy.OnlyLoopback(lo, lo) || OfflinePolicy.OnlyLoopback(lo, "[]")
+    || OfflinePolicy.Verified("""{"nftables":[]}""", out _))
+    throw new InvalidOperationException("Shared machine offline isolation check failed.");
+
 var workload = new HookPolicy.State("workload", 123, "workload");
 void Check(string expected, HookPolicy.Decision actual)
 {
@@ -174,6 +187,11 @@ if (OperatingSystem.IsLinux())
         HookProcess.Result[] claims = await Task.WhenAll(firstClaim, secondClaim);
         if (claims.Count(result => result.Stdout == "claimed") != 1 || claims.Count(result => result.Stdout == "conflict") != 1)
             throw new InvalidOperationException("Concurrent conflicting claims were not serialized.");
+        foreach (string invalid in new[] { "", "[{}]", """[{"inode":1},{"inode":1}]""", """{"1":{},"1":{}}""" })
+        {
+            File.WriteAllText(ownerPath, invalid);
+            if (OwnerRegistry.Read(ownerPath).Valid) throw new InvalidOperationException("Ambiguous ownership accepted.");
+        }
         File.WriteAllText(ownerPath, "{" );
         if (OwnerRegistry.Read(ownerPath).Valid) throw new InvalidOperationException("Malformed registry accepted.");
         Reject(() => OwnerRegistry.Claim(ownerPath, lockPath, identity.NetworkNamespaceInode, "one", identity.Pid, identity.StartTicks));

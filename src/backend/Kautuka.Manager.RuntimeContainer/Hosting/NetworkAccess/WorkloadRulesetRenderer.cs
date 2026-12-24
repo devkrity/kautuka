@@ -6,7 +6,7 @@ namespace Kautuka.Manager.RuntimeContainer.Hosting.NetworkAccess;
 
 /// <summary>
 /// Independent renderer of the workload nftables ruleset (<c>table inet kautuka_workload</c>).
-/// Produces the exact ruleset applied by <c>kautuka_hook.py</c> in the workload network namespace (MF7).
+/// Produces the exact ruleset applied by the native OCI hook in the workload network namespace (MF7).
 /// </summary>
 public static class WorkloadRulesetRenderer
 {
@@ -62,7 +62,7 @@ public static class WorkloadRulesetRenderer
 
     /// <summary>
     /// Renders the idempotent, atomic workload ruleset for a specific allocated IPv4 address.
-    /// Matches <c>kautuka_hook.py:render_ruleset</c> byte-for-byte.
+    /// Shared by the native OCI hook and Manager verification.
     /// </summary>
     public static string Render(string allocatedIp, bool isPackageProxy = false, string? applianceRole = null)
     {

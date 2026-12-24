@@ -89,7 +89,8 @@ jobs:
 
       - name: Run Hook Unit Tests
         run: |
-          python3 scripts/nac/test_kautuka_hook.py
+          bash scripts/nac/build-native-hook.sh
+          dotnet run --project src/tests/Kautuka.OciHook.PolicyChecks -c Release
 
       - name: Run launcher tests
         run: node --test scripts/test-launcher-nac-hook.mjs scripts/test-launcher-web-tools.mjs scripts/launcher-readiness.test.mjs
@@ -120,6 +121,8 @@ jobs:
           trap cleanup_mutant_worktree EXIT
 
           git -C "$GITHUB_WORKSPACE" worktree add --detach "$mutant_root" "$GITHUB_SHA"
+          mkdir -p "$mutant_root/src/tools/Kautuka.OciHook/bin"
+          cp -a src/tools/Kautuka.OciHook/bin/native "$mutant_root/src/tools/Kautuka.OciHook/bin/"
           python3 - "$mutant_root/src/backend/Kautuka.Manager/Grpc/WorkspaceGrpcService.NetworkAccess.cs" <<'PY'
           from pathlib import Path
           import sys

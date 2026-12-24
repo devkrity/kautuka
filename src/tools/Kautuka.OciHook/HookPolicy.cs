@@ -8,7 +8,7 @@ namespace Kautuka.OciHook;
 /// <summary>Pure policy decision, independent of namespace and filesystem operations.</summary>
 internal static class HookPolicy
 {
-    internal sealed record State(string Id, int Pid, string? Role = null, string? ImageId = null);
+    internal sealed record State(string Id, int Pid, string? Role = null, string? ImageId = null, string? OfflineBundle = null);
     internal sealed record Infrastructure(string? Role, IReadOnlyList<string> ExpectedIpv4,
         IReadOnlyList<IReadOnlyList<string>>? Alternates = null, string? ImageDigest = null);
     internal sealed record Decision(bool Allowed, string Reason, string? ApplianceRole = null);

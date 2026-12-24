@@ -175,7 +175,7 @@ flowchart LR
   W1 -.->|"DNS queries (:53)"| DNS
   ENV -->|"ext_authz Authorization/Check"| LST
   ENV -->|"Approved egress"| NET["Internet"]
-  HOOK["OCI createRuntime hook<br/>(kautuka_hook.py)"] -.-> W1
+  HOOK["OCI createRuntime hook<br/>(kautuka-oci-hook)"] -.-> W1
 ```
 
 The package proxy runs at `10.247.0.3` on the workload network. Package clients resolve its name to a reserved service address and reach it through Envoy; Manager policy controls the connection. The proxy’s own upstream requests also pass through Envoy and Manager policy. Windows local development has been checked with a PyPI index request and a `uv` package install; this does not establish production or Linux live acceptance.
@@ -193,8 +193,8 @@ The package proxy is not an npm/PyPI-only service. The pinned `git-pkgs/proxy` i
    - CoreDNS inside the egress pod listens on `10.247.0.2:53` for workload queries, returning a fixed synthetic IP (`198.18.250.250`) for all `A` queries and empty `NOERROR` for `AAAA` queries. DNS is never forwarded to external resolvers from the workload side.
    - Envoy resolves upstream domains via its internal loopback listener (`127.0.0.1:10053`), which forwards to the outside network gateway. The resolved-address filter and boundary rules separately restrict where that name may resolve.
    - The TLS path uses Envoy's SNI dynamic forward proxy, which [Envoy 1.40 describes as alpha and not production ready](https://www.envoyproxy.io/docs/envoy/v1.40.0/configuration/listeners/network_filters/sni_dynamic_forward_proxy_filter). Envoy's [network authorization documentation](https://www.envoyproxy.io/docs/envoy/v1.40.0/api-v3/extensions/filters/network/ext_authz/v3/ext_authz.proto) says `include_tls_session` includes ClientHello SNI when available; this does not guarantee an SNI is present for every connection. Its [DNS cache documentation](https://www.envoyproxy.io/docs/envoy/v1.40.0/api-v3/extensions/common/dynamic_forward_proxy/v3/dns_cache.proto) says that when every resolved address is filtered, resolution fails and any previously resolved address is retained. Live acceptance checks cover only the scenarios recorded in their reports and do not remove the upstream alpha limitation.
-3. **OCI Runtime Hook (`scripts/nac/kautuka_hook.py`)**:
-   - Podman triggers `kautuka_hook.py` at the `createRuntime` stage for every container. The installer generates the hook configuration alongside the installed script; there is no separate hook JSON template.
+3. **OCI Runtime Hook (`src/tools/Kautuka.OciHook`)**:
+   - Podman invokes the Native AOT executable `kautuka-oci-hook` at `createRuntime`. Manager and the hook share rule rendering and verification. The executable embeds its firewall templates.
    - The Linux installer requires the packaged hook payload and fails with a direct error if it is missing; the hook is installed executable at the path configured for rootless Podman.
    - Enforces atomic `table inet kautuka_workload` nftables rules in the container's network namespace:
      - Drops all IPv6 traffic (`ipv6_drop`).
@@ -270,7 +270,9 @@ Linux installation includes both the workload and package-proxy nft ruleset temp
 
 The Manager live rules verifier and the Native AOT OCI hook share the nftables canonicalizer. The native hook binds each managed launch to a verified network namespace, claims it under a file lock, and verifies the applied rules before allowing startup. The Linux fixture in `scripts/nac/test-native-hook-runtime.sh` exercises this path through rootless Podman with isolated storage.
 
-Fresh WSL rootfs builds register `/opt/kautuka/manager/current/scripts/kautuka-oci-hook`. The executable lives in the root-owned Manager release directory, so activation and pre-commit rollback select the hook through the same Manager version pointer. The update helper verifies the installed registration and candidate ELF before switching that pointer. Existing Python-hook installations retain their existing registration and preflight.
+Fresh WSL rootfs builds register `/opt/kautuka/manager/current/scripts/kautuka-oci-hook`. The executable lives in the root-owned Manager release directory, so activation and pre-commit rollback select the hook through the same Manager version pointer. The update helper verifies the installed registration and candidate ELF before switching that pointer. Legacy Python registrations fail update preflight. Run the signed Linux installer to migrate the registration before applying updates. It checks the new executable before switching the registration and removes the retired script and loose templates. The installer and recovery utilities still use Python.
+
+For development, build the executable inside Linux on the target architecture with the repository .NET SDK and Native AOT prerequisites (Clang and zlib development files). Run `bash scripts/nac/build-native-hook.sh` from the checkout. The normal Linux launcher builds locally and Windows builds in the default WSL distro. For macOS, build on matching Linux and place the output at `src/tools/Kautuka.OciHook/bin/native/linux-{x64,arm64}/kautuka-oci-hook` before launching. The same prerequisite applies to a prebuilt preview. Manager selects the Podman Machine architecture, verifies the copy by SHA-256 and atomically replaces the executable before activating the registration. Keep the previous working hook until the replacement is ready.
 
 Registry rebuilding happens during topology initialization, not during ordinary workspace supervisor reconciliation. Routine reconciliation preserves verified workload identities.
 Active short-lived connectors remain tracked until cleanup, and the orphan sweep checks current connector activity immediately before removing a candidate.
@@ -379,7 +381,7 @@ The production acceptance runner stages Podman cleanup only after `podman info` 
 
 ## 4. Troubleshooting Hook Refusal Reasons `[Built]`
 
-The Windows development launcher sets `--shared-podman` on the always-on Python hook.
+On Windows and macOS, Manager registers the always-on native hook with `--shared-podman` in Podman Machine.
 A standalone `podman run --network=none --cap-drop=all` can start only after the hook verifies
 a new private network namespace, only the loopback link, acceptable capabilities, and readable
 infrastructure and ownership state. Kautuka annotations, known infrastructure IDs, claimed
