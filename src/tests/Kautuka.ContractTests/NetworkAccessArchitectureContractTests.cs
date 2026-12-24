@@ -209,7 +209,7 @@ public sealed class NetworkAccessArchitectureContractTests
 
     [Fact]
     [SuppressMessage("Naming", "CA1707:Identifiers should not contain underscores", Justification = "NAC review item test naming")]
-    public async Task V7_11_ProductionAcceptanceStagesRenderedWorkloadRulesetTemplate()
+    public async Task V7_11_ProductionAcceptanceUsesNativeHookWithEmbeddedRulesets()
     {
         string repositoryRoot = Directory.GetParent(gatewayRoot)!.Parent!.Parent!.FullName;
         string acceptancePath = Path.Combine(repositoryRoot, "src", "tests", "Kautuka.NetworkAccess.Acceptance", "Program.cs");
@@ -218,8 +218,16 @@ public sealed class NetworkAccessArchitectureContractTests
         Assert.True(productionStart >= 0, "The production acceptance entry point must exist.");
         string productionSource = source[productionStart..];
 
-        Assert.Contains("string hookTemplateSrc = Path.Combine(repoRoot, \"scripts\", \"nac\", \"kautuka_workload.nft.json.tmpl\")", productionSource, StringComparison.Ordinal);
-        Assert.Contains("File.Copy(hookTemplateSrc, Path.Combine(hooksDir, \"kautuka_workload.nft.json.tmpl\"), overwrite: true)", productionSource, StringComparison.Ordinal);
+        Assert.Contains("RuntimeInformation.RuntimeIdentifier, \"kautuka-oci-hook\"", productionSource, StringComparison.Ordinal);
+        Assert.Contains("\"path\": \"{{hookPath}}\"", productionSource, StringComparison.Ordinal);
+        Assert.Contains("\"when\": { \"always\": true }", productionSource, StringComparison.Ordinal);
+        Assert.Contains("\"stages\": [\"createRuntime\"]", productionSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("kautuka_hook.py", source, StringComparison.Ordinal);
+
+        string projectPath = Path.Combine(repositoryRoot, "src", "tools", "Kautuka.OciHook", "Kautuka.OciHook.csproj");
+        string project = await File.ReadAllTextAsync(projectPath, TestContext.Current.CancellationToken);
+        Assert.Contains("EmbeddedResource Include=\"../../../scripts/nac/kautuka_workload.nft.json.tmpl\"", project, StringComparison.Ordinal);
+        Assert.Contains("EmbeddedResource Include=\"../../../scripts/nac/kautuka_package_proxy.nft.json.tmpl\"", project, StringComparison.Ordinal);
     }
 
     [Fact]
