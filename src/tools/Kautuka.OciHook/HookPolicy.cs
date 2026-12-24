@@ -22,6 +22,7 @@ internal static class HookPolicy
         static Decision Refuse(string reason) => new(false, reason);
         static Decision Allow(string reason) => new(true, reason);
         if (state is null || state.Pid <= 0) return Refuse("missing_pid");
+        if (string.IsNullOrWhiteSpace(state.Id)) return Refuse("invalid_state");
         if (ips is null) return Refuse("no_ip");
         string? applianceAddress = WorkloadRulesetRenderer.FindApplianceAddress(state.Role);
         if (ips.Count == 0)
@@ -32,16 +33,18 @@ internal static class HookPolicy
             if (applianceAddress is null) return Refuse("no_ip");
             ips = [applianceAddress];
         }
-        if (!ips.Any(static ip => ip.StartsWith("10.247.", StringComparison.Ordinal) || ip == "10.247"))
+        if (!ValidSet(ips)) return Refuse("bad_workload_ip");
+        if (!ips.Any(static ip => ip.StartsWith("10.247.", StringComparison.Ordinal)))
         {
-            if (state.Role == "workload" || applianceAddress is not null)
+            if (state.Role is "workload" or "package-proxy" || applianceAddress is not null)
                 return Refuse(ownersValid ? "workload_off_network" : ownersReason ?? "owners_unreadable");
+            if (allowlist.ContainsKey(state.Id)) return Refuse("infra_ip_mismatch");
             return Allow("outside_boundary");
         }
         if (!allowlistValid) return Refuse(allowlistReason ?? "missing_allowlist");
         if (allowlist.TryGetValue(state.Id, out Infrastructure? entry))
         {
-            if (!ValidSet(entry.ExpectedIpv4) || !ValidSet(ips)) return Refuse("infra_ip_mismatch");
+            if (!ValidSet(entry.ExpectedIpv4)) return Refuse("infra_ip_mismatch");
             bool matches = SameSet(ips, entry.ExpectedIpv4);
             if (entry.Alternates is not null)
             {
@@ -74,10 +77,15 @@ internal static class HookPolicy
                 if (WorkloadRulesetRenderer.FindApplianceRole(ip) is { } reservedRole)
                     return Refuse(reservedRole.Replace('-', '_') + "_identity_mismatch");
             }
-            if (entry.Role != "pkgs-proxy") return Allow("infra_allowlisted");
-            if (entry.ExpectedIpv4.Count != 1 || entry.ExpectedIpv4[0] != "10.247.0.3" ||
-                state.Role != "package-proxy" || entry.ImageDigest is null || state.ImageId != entry.ImageDigest)
+            if (entry.Role != "pkgs-proxy" && state.Role != "package-proxy"
+                && !ips.Contains(WorkloadRulesetRenderer.PackageProxyIp)) return Allow("infra_allowlisted");
+            if (entry.Role != "pkgs-proxy" || entry.ExpectedIpv4.Count != 1 ||
+                entry.ExpectedIpv4[0] != WorkloadRulesetRenderer.PackageProxyIp ||
+                state.Role != "package-proxy" || !IsImmutableImageId(entry.ImageDigest) || state.ImageId != entry.ImageDigest)
                 return Refuse("package_proxy_identity_mismatch");
+            if (!ownersValid) return Refuse(ownersReason ?? "owners_unreadable");
+            if (inode is null) return Refuse("missing_netns_inode");
+            if (owners.TryGetValue(inode, out string? proxyOwner) && proxyOwner != state.Id) return Refuse("shared_netns");
             return Allow("package_proxy_rules");
         }
         if (applianceAddress is not null) return Refuse(state.Role!.Replace('-', '_') + "_identity_mismatch");
@@ -85,11 +93,7 @@ internal static class HookPolicy
         if (ips.Any(static ip => ip.StartsWith("10.247.0.", StringComparison.Ordinal) && ip.Split('.').Length == 4))
             return Refuse("reserved_range");
         if (ips.Count != 1) return Refuse("bad_workload_ip");
-        string[] parts = ips[0].Split('.');
-        if (parts.Length != 4 || !int.TryParse(parts[0], out int p0) || !int.TryParse(parts[1], out int p1) ||
-            !int.TryParse(parts[2], out int p2) || !int.TryParse(parts[3], out int p3) ||
-            p0 != 10 || p1 != 247 || p2 is < 1 or > 255 || p3 is < 0 or > 254)
-            return Refuse("bad_workload_ip");
+        if (ips[0].EndsWith(".255", StringComparison.Ordinal)) return Refuse("bad_workload_ip");
         if (inode is null) return Refuse("missing_netns_inode");
         if (owners.TryGetValue(inode, out string? owner) && owner != state.Id) return Refuse("shared_netns");
         return Allow("workload_rules");

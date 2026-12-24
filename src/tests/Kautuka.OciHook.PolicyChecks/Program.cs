@@ -37,6 +37,21 @@ var infra = new Dictionary<string, HookPolicy.Infrastructure> { ["boundary"] = n
 Check("infra_allowlisted", HookPolicy.Decide(new("boundary", 123), ["10.248.0.3", "10.247.0.2", "10.248.0.2"], infra, owners, "100"));
 
 
+string proxyImage = "sha256:" + new string('a', 64);
+var packageProxy = new HookPolicy.State("proxy", 123, "package-proxy", proxyImage);
+var proxyList = new Dictionary<string, HookPolicy.Infrastructure> { ["proxy"] = new("pkgs-proxy", ["10.247.0.3"], ImageDigest: proxyImage) };
+Check("workload_off_network", HookPolicy.Decide(packageProxy, ["192.0.2.1"], proxyList, owners, "100"));
+Check("infra_ip_mismatch", HookPolicy.Decide(new("boundary", 123), ["10.248.0.2"], infra, owners, "100"));
+Check("bad_workload_ip", HookPolicy.Decide(new("other", 123), ["invalid"], empty, owners, "100"));
+Check("package_proxy_rules", HookPolicy.Decide(packageProxy, ["10.247.0.3"], proxyList, owners, "100"));
+Check("shared_netns", HookPolicy.Decide(packageProxy, ["10.247.0.3"], proxyList, new Dictionary<string, string?> { ["100"] = "other" }, "100"));
+Check("owners_unreadable", HookPolicy.Decide(packageProxy, ["10.247.0.3"], proxyList, owners, "100", ownersValid: false));
+Check("missing_netns_inode", HookPolicy.Decide(packageProxy, ["10.247.0.3"], proxyList, owners, null));
+proxyList["proxy"] = new("other", ["10.247.0.3"]);
+Check("package_proxy_identity_mismatch", HookPolicy.Decide(new("proxy", 123), ["10.247.0.3"], proxyList, owners, "100"));
+proxyList["proxy"] = new("pkgs-proxy", ["10.247.0.3"], ImageDigest: "mutable");
+Check("package_proxy_identity_mismatch", HookPolicy.Decide(packageProxy with { ImageId = "mutable" }, ["10.247.0.3"], proxyList, owners, "100"));
+
 var parsedState = HookInput.ParseState("""{"id":"boundary","pid":123,"annotations":{"io.kautuka.role":"workload"}}""");
 var parsedAllowlist = HookInput.ParseAllowlist("""{"version":1,"entries":[{"id":"boundary","role":"egress-boundary","expected_ipv4":["10.247.0.2","10.248.0.2"],"expected_ipv4_alternates":[["10.247.0.2","10.248.0.2","10.248.0.3"]]}]}""");
 Check("infra_allowlisted", HookPolicy.Decide(parsedState, ["10.247.0.2", "10.248.0.2"], parsedAllowlist, owners, "100"));

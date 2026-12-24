@@ -16,8 +16,8 @@
 
 - [x] Reproduced the Slack denial with the default-off service and no explicit grant. ChannelHost checks service permissions directly. This path does not create, expire or dismiss approval requests. Telegram had an explicit grant. Android administrators see the effective service state in Channels and Slack logs identify the control on the first denied connection.
 - [ ] Verify live recovery after the owner enables Slack under **Settings → Advanced → Service network access**. Confirm disabling a channel stops retries. Keep network policy changes under owner control.
-- [x] Reproduced standalone and workload Podman launches on Fedora. The Windows development hook is registered for all containers. Distinguish loopback-only observation, inspection errors and absent addresses. All three remain denied.
-- [ ] Determine how the runtime can establish permanent isolation or reliably separate unrelated launches before relaxing the hook. A delayed veth can look identical to intentional isolation at createRuntime.
+- [x] Keep the Windows development hook active for every Podman launch. Require a private namespace and verified IPv4/IPv6 loopback-only firewall for eligible standalone offline containers. Keep denying managed loopback-only launches, ambiguous identity and inspection failures.
+- [x] Exercise a delayed interface on Fedora. A disposable control pair exchanged traffic. With the offline policy installed, loopback worked and both directions over the new interface were blocked. See [hook diagnostics](../operations/network-access.md).
 
 ## Purpose
 

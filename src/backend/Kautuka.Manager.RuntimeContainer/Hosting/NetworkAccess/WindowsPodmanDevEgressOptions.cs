@@ -74,7 +74,7 @@ public sealed record WindowsPodmanDevEgressOptions(
             $$"""
             {
               "version": "1.0.0",
-              "hook": { "path": "{{remoteHookScript}}", "timeout": 45 },
+              "hook": { "path": "{{remoteHookScript}}", "args": ["{{remoteHookScript}}", "--shared-podman"], "timeout": 45 },
               "when": { "always": true },
               "stages": ["createRuntime"]
             }

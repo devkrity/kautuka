@@ -379,12 +379,31 @@ The production acceptance runner stages Podman cleanup only after `podman info` 
 
 ## 4. Troubleshooting Hook Refusal Reasons `[Built]`
 
+The Windows development launcher sets `--shared-podman` on the always-on Python hook.
+A standalone `podman run --network=none --cap-drop=all` can start only after the hook verifies
+a new private network namespace, only the loopback link, acceptable capabilities, and readable
+infrastructure and ownership state. Kautuka annotations, known infrastructure IDs, claimed
+namespaces and host or joined networking disqualify this path. The native appliance hook
+keeps its existing no-address checks for allowlisted appliance services and denies ordinary
+workloads without an assigned address.
+
+The development hook pins the namespace for inspection, enforcement and kernel readback.
+For managed workloads and the package proxy it checks the claim under the ownership lock
+before changing rules. For standalone offline launches it creates a dedicated inet table
+with default drop on input, output and forwarding. Only loopback input and output may pass.
+This also blocks traffic over a later attachment. A verified policy and successful audit write
+are required for an `offline_rules` decision. Keep the hook enabled when troubleshooting.
+
+
 When container startup fails with exit code 126 or 1, check the `reason` field in `hook.log`:
 
 | Refusal Reason | Cause | Operator Action |
 | :--- | :--- | :--- |
 | `missing_pid` | Container state passed by OCI runtime contains no PID or PID <= 0. | Verify container runtime health (`crun` / `runc`). |
-| `loopback_only` | The development hook observed only loopback in the IPv4 listing. | Check network setup. A later interface attachment is possible, so the hook still refuses startup. |
+| `loopback_only` | No eligible offline policy could be verified. | For Kautuka workloads check the assigned network. For standalone containers check the private namespace, capabilities and hook state. |
+| `offline_protection_failed` | Namespace inspection or firewall installation failed. | Check the OCI bundle, namespace access and nftables support. |
+| `container_identity_changed` | Process start time or network namespace could not be verified. | Check runtime lifecycle and retry with a fresh container. |
+| `audit_failed` | The hook could not record the decision. | Check disk space and permissions on the hook log. |
 | `inspection_failed` | The development hook could not inspect IPv4 addresses. | Check namespace identity, nsenter and the ip command. |
 | `no_ip` | Container has no IPv4 interface or network namespace setup failed. | Check `podman network inspect kautuka-workload` and Netavark status. |
 | `missing_allowlist` | `infra-allowlist.json` does not exist when starting a NAC container. | Restart `Kautuka.Manager` to regenerate the infrastructure allowlist. |

@@ -155,7 +155,8 @@ class TestKautukaHookDecideVectors(unittest.TestCase):
             # 15-18: infra_allowlisted (dict-by-id, entries list, schema)
             ("V15_infra_allowlisted_1ip_dict", {"id": "infra1", "pid": 123}, ["10.247.0.2"], {"infra1": {"expected_ipv4": ["10.247.0.2"]}}, {}, 100, True, None, True, None, "allow", "infra_allowlisted"),
             ("V16_infra_allowlisted_2ips_dict", {"id": "infra2", "pid": 123}, ["10.247.0.2", "198.51.100.2"], {"infra2": {"expected_ipv4": ["10.247.0.2", "198.51.100.2"]}}, {}, 100, True, None, True, None, "allow", "infra_allowlisted"),
-            ("V17_infra_allowlisted_schema_entries", {"id": "infra3", "pid": 123}, ["10.247.0.3"], {"version": 1, "entries": [{"id": "infra3", "role": "package-proxy", "expected_ipv4": ["10.247.0.3"]}]}, {}, 100, True, None, True, None, "allow", "infra_allowlisted"),
+            ("V17_infra_allowlisted_schema_entries", {"id": "infra3", "pid": 123}, ["10.247.0.2"], {"version": 1, "entries": [{"id": "infra3", "role": "egress-pod", "expected_ipv4": ["10.247.0.2"]}]}, {}, 100, True, None, True, None, "allow", "infra_allowlisted"),
+            ("V17_proxy_address_requires_exact_identity", {"id": "infra3", "pid": 123}, ["10.247.0.3"], {"version": 1, "entries": [{"id": "infra3", "role": "package-proxy", "expected_ipv4": ["10.247.0.3"]}]}, {}, 100, True, None, True, None, "refuse", "package_proxy_identity_mismatch"),
             ("V18_infra_allowlisted_list_format", {"id": "infra4", "pid": 123}, ["10.247.0.4"], [{"id": "infra4", "expected_ipv4": ["10.247.0.4"]}], {}, 100, True, None, True, None, "allow", "infra_allowlisted"),
 
             # 19-21: infra_ip_mismatch
@@ -320,6 +321,14 @@ class TestKautukaHookAllowlistParsing(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_duplicate_fields_and_identities_fail_closed(self):
+        path = os.path.join(self.temp_dir.name, "infra.json")
+        for raw in ('{"a":{},"a":{}}', '{"entries":[{"id":"a"},{"id":"a"}]}'):
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write(raw)
+            os.chmod(path, 0o600)
+            self.assertEqual(read_allowlist_file(path), ({}, False, "bad_allowlist_format"))
+
     def test_missing_allowlist_file(self):
         missing_path = os.path.join(self.temp_dir.name, "missing.json")
         data, valid, reason = read_allowlist_file(missing_path)
@@ -395,6 +404,14 @@ class TestKautukaHookOwnersIntegrity(unittest.TestCase):
 
     def tearDown(self):
         self.temp_dir.cleanup()
+
+    def test_live_owner_cannot_be_overwritten_under_lock(self):
+        owner = {"id": "first", "inode": 5, "pid": 55, "start_ticks": 44}
+        with unittest.mock.patch("kautuka_hook.is_owner_live", return_value=True):
+            write_owners_file({"5": owner}, self.owners_path, self.lock_path)
+            with self.assertRaises(ValueError):
+                write_owners_file({"5": {**owner, "id": "second"}}, self.owners_path, self.lock_path)
+            self.assertEqual(read_owners_file(self.owners_path)[0], {"5": owner})
 
     def test_corrupt_json_fails_closed(self):
         with open(self.owners_path, "w", encoding="utf-8") as f:
@@ -713,6 +730,16 @@ class TestKautukaHookCanonicalGoldenFixture(unittest.TestCase):
 
 
 class TestKautukaHookMainFailClosedPaths(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(unittest.mock.patch("kautuka_hook.is_owner_live", return_value=True))
+        self.enterContext(unittest.mock.patch("kautuka_hook.get_pid_start_ticks", return_value=42))
+        self.enterContext(unittest.mock.patch("kautuka_hook.os.open", return_value=900))
+        self.enterContext(unittest.mock.patch("kautuka_hook.os.close"))
+        self.enterContext(unittest.mock.patch("kautuka_hook.os.fstat", return_value=unittest.mock.Mock(st_ino=54321)))
+        self.enterContext(unittest.mock.patch("kautuka_hook.os.stat", return_value=unittest.mock.Mock(st_ino=1)))
+        self.enterContext(unittest.mock.patch("kautuka_hook.log_hook"))
+        self.enterContext(unittest.mock.patch("kautuka_hook.write_owners_file"))
+
     def test_empty_ipv4_observations_preserve_denial_and_report_inspection_outcome(self):
         loopback = {"ifname": "lo", "flags": ["LOOPBACK"], "addr_info": [{"local": "127.0.0.1"}]}
         mock = unittest.mock
@@ -734,6 +761,54 @@ class TestKautukaHookMainFailClosedPaths(unittest.TestCase):
                     main()
                 self.assertEqual(exited.exception.code, 1)
                 self.assertEqual(log.call_args.args[6:8], ("refuse", reason))
+
+    def test_shared_machine_requires_verified_private_offline_policy(self):
+        import kautuka_hook as hook
+        mock = unittest.mock
+        lo = {"ifname": "lo", "link_type": "loopback", "flags": ["LOOPBACK"]}
+        for case in ("ok", "managed", "host", "joined", "privileged", "extra_link", "infra",
+                     "unreadable", "owned", "drift", "changed_pid", "audit_failure"):
+            state = {"pid": 123, "id": "c1", "bundle": "/bundle", "status": "created",
+                     "annotations": {"io.container.manager": "libpod"}}
+            if case == "managed":
+                state["annotations"]["io.kautuka.role"] = "workload"
+            network = {"type": "network"}
+            if case == "joined":
+                network["path"] = "/shared"
+            caps = {"bounding": ["CAP_NET_ADMIN"]} if case == "privileged" else {}
+            spec = {"linux": {"namespaces": [network]}, "process": {"capabilities": caps}}
+            policy = hook.offline_policy()
+            if case == "drift":
+                policy[1]["chain"]["policy"] = "accept"
+            links = [lo, {"ifname": "eth0"}] if case == "extra_link" else [lo]
+            outputs = [[lo], links, {}, {"nftables": policy}]
+            infra = {"c1": {}} if case == "infra" else {}
+            owners = {"54321": {"id": "other"}} if case == "owned" else {}
+            with (
+                self.subTest(case=case),
+                mock.patch("sys.argv", ["hook", "--shared-podman"]),
+                mock.patch("sys.stdin") as stdin,
+                mock.patch("builtins.open", mock.mock_open(read_data=json.dumps(spec))),
+                mock.patch("os.stat", return_value=mock.Mock(st_ino=54321 if case == "host" else 1)),
+                mock.patch.object(hook, "is_owner_live", side_effect=[True, case != "changed_pid"]),
+                mock.patch.object(hook, "read_allowlist_file", return_value=(infra, case != "unreadable", None)),
+                mock.patch.object(hook, "read_owners_file", return_value=(owners, True, None)),
+                mock.patch.object(hook, "log_hook") as log,
+                mock.patch("subprocess.run", side_effect=[mock.Mock(stdout=json.dumps(x)) for x in outputs]) as run,
+                self.assertRaises(SystemExit) as exited,
+            ):
+                stdin.read.return_value = json.dumps(state)
+                if case == "audit_failure":
+                    log.side_effect = [OSError(), None]
+                main()
+            self.assertEqual(exited.exception.code, 0 if case == "ok" else 1, case)
+            if case == "ok":
+                self.assertEqual(log.call_args.args[6:8], ("allow", "offline_rules"))
+                for call in run.call_args_list:
+                    self.assertEqual(call.kwargs["pass_fds"], (900,))
+                    self.assertIn("--net=/proc/self/fd/900", call.args[0])
+            elif case not in ("drift", "changed_pid", "audit_failure"):
+                self.assertLessEqual(run.call_count, 2, case)
 
     def test_package_proxy_success_logs_its_actual_ruleset(self):
         import kautuka_hook
@@ -783,7 +858,7 @@ class TestKautukaHookMainFailClosedPaths(unittest.TestCase):
         mock_exit.side_effect = SystemExit(1)
 
         res_ip = unittest.mock.Mock(returncode=0, stdout=json.dumps([{"addr_info": [{"local": "10.247.1.5"}]}]))
-        res_apply = unittest.mock.Mock(returncode=1, stderr="nft error")
+        res_apply = subprocess.CalledProcessError(1, "nft", stderr="nft error")
         mock_subp.side_effect = [res_ip, res_apply]
 
         with unittest.mock.patch("kautuka_hook.read_allowlist_file", return_value=({}, True, None)), \
@@ -842,7 +917,7 @@ class TestKautukaHookMainFailClosedPaths(unittest.TestCase):
         mock_subp.side_effect = [res_ip, res_apply, res_verify]
 
         mock_st = unittest.mock.Mock()
-        mock_st.st_ino = 54321
+        mock_st.st_ino = 1  # hook namespace, distinct from the target
 
         with unittest.mock.patch("kautuka_hook.read_allowlist_file", return_value=({}, True, None)), \
              unittest.mock.patch("kautuka_hook.read_owners_file", return_value=({}, True, None)), \
@@ -851,7 +926,7 @@ class TestKautukaHookMainFailClosedPaths(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 main()
             mock_exit.assert_called_with(1)
-            self.assertEqual(len(mock_subp.call_args_list), 3)
+            self.assertEqual(len(mock_subp.call_args_list), 1)  # inspection only, no firewall change
             for call in mock_subp.call_args_list:
                 self.assertEqual(call.kwargs.get("timeout"), 10)
 

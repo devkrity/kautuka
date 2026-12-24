@@ -118,9 +118,7 @@ def read_owners_file(owners_path=OWNERS_FILE):
     On POSIX, the opened file must have owner-only permissions and be owned by
     the effective user; O_NOFOLLOW prevents accepting a symlink at open time.
     """
-    flags = os.O_RDONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 
     try:
         fd = None
@@ -137,22 +135,24 @@ def read_owners_file(owners_path=OWNERS_FILE):
 
         with os.fdopen(fd, "r", encoding="utf-8") as f:
             st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                return {}, False, "owners_unreadable"
             if hasattr(os, "getuid"):
                 if (st.st_mode & 0o077) != 0 or st.st_uid != os.geteuid():
                     return {}, False, "owners_unreadable"
             raw = f.read()
 
         if not raw or not raw.strip():
-            return {}, True, None
-        data = json.loads(raw)
+            return {}, False, "owners_unreadable"
+        data = json.loads(raw, object_pairs_hook=unique_fields)
 
         owners = {}
         if isinstance(data, list):
             for entry in data:
-                if isinstance(entry, dict):
-                    ino = entry.get("inode")
-                    if ino is not None:
-                        owners[str(ino)] = entry
+                ino = entry.get("inode") if isinstance(entry, dict) else None
+                if ino is None or str(ino) in owners:
+                    return {}, False, "owners_unreadable"
+                owners[str(ino)] = entry
         elif isinstance(data, dict):
             for ino, val in data.items():
                 if isinstance(val, dict):
@@ -191,20 +191,21 @@ def write_owners_file(new_owners, owners_path=OWNERS_FILE, lock_path=OWNERS_LOCK
     lock_acquired_thread = False
     try:
         if fcntl:
-            lock_fd = open(lock_path, "a+")
+            flags = os.O_CREAT | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            lock_fd = os.fdopen(os.open(lock_path, flags, 0o600), "w")
             fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX)
         else:
             _MODULE_THREAD_LOCK.acquire()
             lock_acquired_thread = True
 
         existing_owners, valid, _ = read_owners_file(owners_path)
-        if valid:
-            existing_owners.update(new_owners)
-            merged = existing_owners
-        else:
-            merged = new_owners
-
-        entries = list(merged.values())
+        if not valid:
+            raise ValueError("Cannot verify namespace owners")
+        for inode, claim in new_owners.items():
+            if inode in existing_owners and existing_owners[inode].get("id") != claim["id"]:
+                raise ValueError("Namespace already claimed")
+        existing_owners.update(new_owners)
+        entries = list(existing_owners.values())
 
         temp_dir = os.path.dirname(owners_path)
         fd, temp_path = tempfile.mkstemp(dir=temp_dir, prefix="owners-", suffix=".tmp")
@@ -241,44 +242,49 @@ def read_allowlist_file(allowlist_path=ALLOWLIST_FILE):
     Returns (allowlist_map, allowlist_valid, allowlist_reason).
     Supports both {"version": 1, "entries": [...]} and dict-by-id formats.
     """
-    if not os.path.exists(allowlist_path):
-        return {}, False, "missing_allowlist"
-
     try:
-        st = os.stat(allowlist_path)
-        if hasattr(os, "getuid"):
-            if (st.st_mode & 0o077) != 0:
-                return {}, False, "bad_allowlist_mode"
-            if st.st_uid != os.geteuid():
-                return {}, False, "bad_allowlist_owner"
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(allowlist_path, flags), "r", encoding="utf-8") as stream:
+            st = os.fstat(stream.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                return {}, False, "bad_allowlist_format"
+            if hasattr(os, "getuid"):
+                if st.st_mode & 0o077:
+                    return {}, False, "bad_allowlist_mode"
+                if st.st_uid != os.geteuid():
+                    return {}, False, "bad_allowlist_owner"
+            data = json.load(stream, object_pairs_hook=unique_fields)
+        return normalize_allowlist(data), True, None
+    except FileNotFoundError:
+        return {}, False, "missing_allowlist"
+    except (ValueError, TypeError, KeyError):
+        return {}, False, "bad_allowlist_format"
+    except OSError:
+        return {}, False, "allowlist_read_error"
 
-        with open(allowlist_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
 
-        allowlist = {}
-        if isinstance(data, dict):
-            if "entries" in data and isinstance(data["entries"], list):
-                for entry in data["entries"]:
-                    if isinstance(entry, dict) and "id" in entry:
-                        allowlist[entry["id"]] = entry
-            else:
-                for k, v in data.items():
-                    if isinstance(v, dict):
-                        allowlist[k] = v
-                    elif isinstance(v, list):
-                        allowlist[k] = {"expected_ipv4": v}
-                    else:
-                        allowlist[k] = {"expected_ipv4": []}
-        elif isinstance(data, list):
-            for entry in data:
-                if isinstance(entry, dict) and "id" in entry:
-                    allowlist[entry["id"]] = entry
-        else:
-            return {}, False, "bad_allowlist_format"
+def unique_fields(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("Duplicate property")
+    return data
 
-        return allowlist, True, None
-    except Exception as ex:
-        return {}, False, f"allowlist_read_error: {ex}"
+
+def normalize_allowlist(data):
+    if isinstance(data, dict) and "entries" in data:
+        data = data["entries"]
+        if not isinstance(data, list):
+            raise ValueError("Expected entries")
+    if isinstance(data, list):
+        data = unique_fields([(entry["id"], entry) for entry in data])
+    if not isinstance(data, dict):
+        raise ValueError("Expected infrastructure map")
+    result = {}
+    for cid, entry in data.items():
+        if not isinstance(cid, str) or not cid or not isinstance(entry, (dict, list)):
+            raise ValueError("Invalid infrastructure record")
+        result[cid] = entry if isinstance(entry, dict) else {"expected_ipv4": entry}
+    return result
 
 
 def decide(state, ips, allowlist, owners, netns_inode="100", allowlist_valid=True, allowlist_reason=None, owners_valid=True, owners_reason=None):
@@ -300,42 +306,27 @@ def decide(state, ips, allowlist, owners, netns_inode="100", allowlist_valid=Tru
     annotations = state.get("annotations", {}) or {}
     is_package_proxy = annotations.get("io.kautuka.role") == "package-proxy"
 
-    in_nac = False
-    for ip in ips:
-        if isinstance(ip, str) and (ip.startswith("10.247.") or ip == "10.247"):
-            in_nac = True
-            break
+    if not cid or not isinstance(cid, str):
+        return ("refuse", "invalid_state")
+    if not all(_is_ipv4(ip) for ip in ips):
+        return ("refuse", "bad_workload_ip")
+    try:
+        normalized_allowlist = normalize_allowlist(allowlist)
+    except (ValueError, TypeError, KeyError):
+        return ("refuse", "bad_allowlist_format")
 
-    # MF9: Container not on NAC network
-    if not in_nac:
-        if annotations.get("io.kautuka.role") == "workload":
+    # A managed identity cannot become unrelated just because its address changed.
+    if not any(ip.startswith("10.247.") for ip in ips):
+        if annotations.get("io.kautuka.role") == "workload" or is_package_proxy:
             if not owners_valid:
                 return ("refuse", owners_reason or "owners_unreadable")
             return ("refuse", "workload_off_network")
+        if cid in normalized_allowlist:
+            return ("refuse", "infra_ip_mismatch")
         return ("allow", "outside_boundary")
 
-    # In NAC: Allowlist validation check
     if not allowlist_valid:
         return ("refuse", allowlist_reason or "missing_allowlist")
-
-    # Normalize allowlist format
-    normalized_allowlist = {}
-    if allowlist is not None:
-        if isinstance(allowlist, dict):
-            if "entries" in allowlist and isinstance(allowlist["entries"], list):
-                for entry in allowlist["entries"]:
-                    if isinstance(entry, dict) and "id" in entry:
-                        normalized_allowlist[entry["id"]] = entry
-            else:
-                for k, v in allowlist.items():
-                    if isinstance(v, dict):
-                        normalized_allowlist[k] = v
-                    elif isinstance(v, list):
-                        normalized_allowlist[k] = {"expected_ipv4": v}
-        elif isinstance(allowlist, list):
-            for entry in allowlist:
-                if isinstance(entry, dict) and "id" in entry:
-                    normalized_allowlist[entry["id"]] = entry
 
     if cid in normalized_allowlist:
         entry = normalized_allowlist[cid]
@@ -344,7 +335,7 @@ def decide(state, ips, allowlist, owners, netns_inode="100", allowlist_valid=Tru
                 or not all(_is_ipv4(ip) for ip in expected)
                 or len(set(expected)) != len(expected)):
             return ("refuse", "infra_ip_mismatch")
-        if not all(_is_ipv4(ip) for ip in ips) or len(set(ips)) != len(ips):
+        if len(set(ips)) != len(ips):
             return ("refuse", "infra_ip_mismatch")
         accepted_sets = [expected]
         if "expected_ipv4_alternates" in entry:
@@ -367,14 +358,18 @@ def decide(state, ips, allowlist, owners, netns_inode="100", allowlist_valid=Tru
                     return ("refuse", "infra_ip_mismatch")
                 accepted_sets.append(alternate)
         if any(set(ips) == set(candidate) and len(ips) == len(candidate) for candidate in accepted_sets):
-            if entry.get("role") == "pkgs-proxy":
+            if "10.247.0.3" in ips or is_package_proxy or entry.get("role") == "pkgs-proxy":
                 expected_image = entry.get("image_digest")
-                if (expected != ["10.247.0.3"]
+                if (entry.get("role") != "pkgs-proxy" or expected != ["10.247.0.3"]
                         or not is_package_proxy
-                        or not isinstance(expected_image, str)
+                        or not isinstance(expected_image, str) or len(expected_image) != 71
+                        or not expected_image.startswith("sha256:")
+                        or any(c not in "0123456789abcdef" for c in expected_image[7:])
                         or annotations.get("io.kautuka.image-id") != expected_image):
                     return ("refuse", "package_proxy_identity_mismatch")
-                return ("allow", "package_proxy_rules")
+                if not owners_valid:
+                    return ("refuse", owners_reason or "owners_unreadable")
+                return namespace_decision(owners, netns_inode, cid, "package_proxy_rules")
             return ("allow", "infra_allowlisted")
         else:
             return ("refuse", "infra_ip_mismatch")
@@ -383,59 +378,25 @@ def decide(state, ips, allowlist, owners, netns_inode="100", allowlist_valid=Tru
     if not owners_valid:
         return ("refuse", owners_reason or "owners_unreadable")
 
-    # Step 6: In NAC and not allowlisted
-    # 1. Reserved range 10.247.0.0/24
-    for ip in ips:
-        if isinstance(ip, str):
-            parts = ip.split(".")
-            if len(parts) == 4 and parts[0] == "10" and parts[1] == "247" and parts[2] == "0":
-                return ("refuse", "reserved_range")
+    if any(ip.startswith("10.247.0.") for ip in ips):
+        return ("refuse", "reserved_range")
+    if len(ips) != 1 or ips[0].endswith(".255"):
+        return ("refuse", "bad_workload_ip")
+    return namespace_decision(owners, netns_inode, cid, "workload_rules")
 
-    # 2. More than 1 IPv4 or outside 10.247.1.0 - 10.247.255.254
-    if len(ips) != 1:
-        return ("refuse", "bad_workload_ip")
 
-    ip = ips[0]
-    if not isinstance(ip, str):
-        return ("refuse", "bad_workload_ip")
-    parts = ip.split(".")
-    if len(parts) != 4:
-        return ("refuse", "bad_workload_ip")
-    try:
-        p0, p1, p2, p3 = int(parts[0]), int(parts[1]), int(parts[2]), int(parts[3])
-    except ValueError:
-        return ("refuse", "bad_workload_ip")
-
-    if p0 != 10 or p1 != 247:
-        return ("refuse", "bad_workload_ip")
-    if p2 < 1 or p2 > 255:
-        return ("refuse", "bad_workload_ip")
-    if p3 < 0 or p3 > 254:
-        return ("refuse", "bad_workload_ip")
-
-    # 3. Shared netns check
-    if netns_inode is None:
+def namespace_decision(owners, inode, cid, reason):
+    if inode is None:
         return ("refuse", "missing_netns_inode")
-    if netns_inode is not None and owners is not None:
-        sinode = str(netns_inode)
-        norm_owners = {}
-        if isinstance(owners, dict):
-            for k, v in owners.items():
-                if isinstance(v, dict):
-                    norm_owners[str(k)] = v.get("id") or v.get("cid")
-                else:
-                    norm_owners[str(k)] = v
-        elif isinstance(owners, list):
-            for entry in owners:
-                if isinstance(entry, dict) and "inode" in entry:
-                    norm_owners[str(entry["inode"])] = entry.get("id") or entry.get("cid")
-
-        if sinode in norm_owners:
-            owner_cid = norm_owners[sinode]
-            if owner_cid != cid:
-                return ("refuse", "shared_netns")
-
-    return ("allow", "workload_rules")
+    if isinstance(owners, list):
+        owners = {str(entry["inode"]): entry for entry in owners}
+    if str(inode) in owners:
+        owner = owners[str(inode)]
+        if isinstance(owner, dict):
+            owner = owner.get("id") or owner.get("cid")
+        if owner != cid:
+            return ("refuse", "shared_netns")
+    return ("allow", reason)
 
 
 def _is_ipv4(value):
@@ -625,163 +586,150 @@ def log_hook(ts_ns, dur_ms, cid, pid, ips, inode, action, reason, rules_sha, ann
             if thread_locked:
                 _HOOK_LOG_THREAD_LOCK.release()
     except Exception:
-        pass
+        if action == "allow" and reason.endswith("_rules"):
+            raise
+
+
+def offline_policy():
+    # Use the same JSON objects to create the table and verify the kernel readback.
+    table = {"family": "inet", "name": "kautuka_offline"}
+    objects = [{"table": table}]
+    common = {"family": "inet", "table": table["name"]}
+    for hook in ("input", "output", "forward"):
+        objects.append({"chain": {**common, "name": hook, "hook": hook, "type": "filter",
+                                  "prio": 0, "policy": "drop"}})
+    for chain, key in (("input", "iifname"), ("output", "oifname")):
+        match = {"left": {"meta": {"key": key}}, "op": "==", "right": "lo"}
+        objects.append({"rule": {**common, "chain": chain,
+                                 "expr": [{"match": match}, {"accept": None}]}})
+    return objects
+
+
+def protect_offline(state, inode, run):
+    """Shared development machine only. No inference of permanent isolation from an empty IP list."""
+    cid = state["id"]
+    annotations = state["annotations"]
+    if (state.get("status") != "created" or annotations.get("io.container.manager") != "libpod"
+            or any(key.startswith("io.kautuka.") for key in annotations)):
+        return None
+
+    allowlist, valid, _ = read_allowlist_file(ALLOWLIST_FILE)
+    owners, readable, _ = read_owners_file(OWNERS_FILE)
+    if not valid or not readable or cid in allowlist:
+        return None
+    with open(os.path.join(state["bundle"], "config.json"), encoding="utf-8") as stream:
+        spec = json.load(stream, object_pairs_hook=unique_fields)
+    networks = [ns for ns in spec["linux"]["namespaces"] if ns["type"] == "network"]
+    if networks != [{"type": "network"}]:
+        return None
+    caps = spec["process"]["capabilities"]
+    unsafe = {"CAP_NET_ADMIN", "CAP_NET_RAW", "CAP_SYS_ADMIN", "CAP_BPF"}
+    if any(not isinstance(values, list) or unsafe.intersection(values) for values in caps.values()):
+        return None
+
+    if str(inode) in owners:
+        return None
+    links = json.loads(run("ip", "-j", "link", "show"))
+    if len(links) != 1 or links[0].get("ifname") != "lo" or links[0].get("link_type") != "loopback":
+        return None
+    policy = offline_policy()
+    batch = [{"create": policy[0]}] + [{"add": item} for item in policy[1:]]
+    run("nft", "-j", "-f", "-", data=json.dumps({"nftables": batch}))
+    observed = run("nft", "-j", "list", "table", "inet", "kautuka_offline")
+    _, digest = canonicalize_nft_json(policy)
+    return digest if canonicalize_nft_json(observed)[1] == digest else None
 
 
 def main():
     t_start = time.perf_counter_ns()
     ts_ns = time.time_ns()
-    cid = ""
-    pid = 0
-    annotations = {}
-    ips = []
-    inode = None
-    rules_sha = ""
+    cid, pid, inode, fd = "", 0, None, None
+    annotations, ips = {}, []
+    failure = "invalid_state"
+
+    def finish(action, reason, digest=""):
+        elapsed = (time.perf_counter_ns() - t_start) / 1_000_000.0
+        log_hook(ts_ns, elapsed, cid, pid, ips, inode, action, reason, digest, annotations)
+        sys.exit(0 if action == "allow" else 1)
 
     try:
-        try:
-            raw_in = sys.stdin.read()
-            state = json.loads(raw_in) if raw_in.strip() else {}
-        except Exception:
-            state = {}
+        state = json.load(sys.stdin, object_pairs_hook=unique_fields)
+        cid, pid = state.get("id"), state.get("pid")
+        annotations = state.get("annotations", {})
+        if type(pid) is not int or pid <= 0:
+            finish("refuse", "missing_pid")
+        if not isinstance(cid, str) or not cid.strip() or not isinstance(annotations, dict):
+            finish("refuse", failure)
 
-        cid = state.get("id", "")
-        pid = state.get("pid", 0)
-        annotations = state.get("annotations", {}) or {}
+        # All inspections, writes and verification use one open namespace, never a re-resolved PID.
+        failure = "missing_netns_inode"
+        ticks = get_pid_start_ticks(pid)
+        fd = os.open(f"/proc/{pid}/ns/net", os.O_RDONLY)
+        inode = os.fstat(fd).st_ino
+        identity = {"id": cid, "inode": inode, "pid": pid, "start_ticks": ticks}
+        if inode == os.stat("/proc/self/ns/net").st_ino:
+            finish("refuse", "shared_netns")
+        if not ticks or not is_owner_live(identity):
+            finish("refuse", "container_identity_changed")
 
-        if not pid or pid <= 0:
-            dur_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
-            log_hook(ts_ns, dur_ms, cid, pid, ips, inode, "refuse", "missing_pid", rules_sha, annotations)
-            sys.exit(1)
+        def run(*args, data=None):
+            return subprocess.run(["nsenter", f"--net=/proc/self/fd/{fd}", "--", *args],
+                                  pass_fds=(fd,), input=data, capture_output=True, text=True,
+                                  timeout=10, check=True).stdout
 
-        try:
-            cmd = ["nsenter", "-t", str(pid), "-n", "ip", "-j", "-4", "addr", "show"]
-            res = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=10)
-            addr_data = json.loads(res.stdout)
-            if not isinstance(addr_data, list):
-                raise ValueError("Expected an interface list")
-            for iface in addr_data:
-                for a in iface.get("addr_info", []):
-                    local = a.get("local")
-                    if local and local != "127.0.0.1":
-                        ips.append(local)
-        except Exception:
-            dur_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
-            log_hook(ts_ns, dur_ms, cid, pid, ips, inode, "refuse", "inspection_failed", rules_sha, annotations)
-            sys.exit(1)
+        failure = "inspection_failed"
+        interfaces = json.loads(run("ip", "-j", "-4", "addr", "show"))
+        if not isinstance(interfaces, list):
+            finish("refuse", failure)
+        for interface in interfaces:
+            for address in interface.get("addr_info", []):
+                if not _is_ipv4(address.get("local")):
+                    finish("refuse", failure)
+                if address["local"] != "127.0.0.1":
+                    ips.append(address["local"])
 
         if not ips:
-            # A veth may still be attached after createRuntime. Never infer
-            # --network none from the current absence of a routable address.
-            reason = "no_ip"
-            if (len(addr_data) == 1 and addr_data[0].get("ifname") == "lo"
-                    and "LOOPBACK" in addr_data[0].get("flags", [])):
-                reason = "loopback_only"
-            dur_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
-            log_hook(ts_ns, dur_ms, cid, pid, ips, inode, "refuse", reason, rules_sha, annotations)
-            sys.exit(1)
+            if (len(interfaces) != 1 or interfaces[0].get("ifname") != "lo"
+                    or "LOOPBACK" not in interfaces[0].get("flags", [])):
+                finish("refuse", "no_ip")
+            if sys.argv[1:] != ["--shared-podman"]:
+                finish("refuse", "loopback_only")
+            failure = "offline_protection_failed"
+            digest = protect_offline(state, inode, run)
+            if not digest:
+                finish("refuse", "loopback_only")
+            reason = "offline_rules"
+        else:
+            allowlist, valid, problem = read_allowlist_file(ALLOWLIST_FILE)
+            owners, readable, error = read_owners_file(OWNERS_FILE)
+            action, reason = decide(state, ips, allowlist, owners, inode, valid, problem, readable, error)
+            if action == "refuse":
+                finish(action, reason)
+            digest = ""
+            if reason in ("workload_rules", "package_proxy_rules"):
+                failure = "owners_write_failed"
+                write_owners_file({str(inode): identity})
+                failure = "apply_failed"
+                proxy = reason == "package_proxy_rules"
+                run("nft", "-f", "-", data=render_ruleset(ips[0], package_proxy=proxy))
+                observed = run("nft", "-j", "list", "table", "inet", "kautuka_workload")
+                comments = ["input_drop", "ipv6_drop", "spoof_drop", "wl_net_drop",
+                            "meta_drop", "udp_drop", "final_drop"]
+                _, digest = canonicalize_nft_json(observed, comments, ips[0])
+                if digest != expected_rendered_ruleset_hash(ips[0], comments, package_proxy=proxy):
+                    finish("refuse", failure)
+            elif reason not in ("infra_allowlisted", "outside_boundary"):
+                finish("refuse", "invalid_decision")
 
-        try:
-            st = os.stat(f"/proc/{pid}/ns/net")
-            inode = st.st_ino
-        except Exception:
-            inode = None
-
-        allowlist, allowlist_valid, allowlist_reason = read_allowlist_file(ALLOWLIST_FILE)
-        owners, owners_valid, owners_reason = read_owners_file(OWNERS_FILE)
-
-        action, reason = decide(
-            state,
-            ips,
-            allowlist,
-            owners,
-            netns_inode=inode,
-            allowlist_valid=allowlist_valid,
-            allowlist_reason=allowlist_reason,
-            owners_valid=owners_valid,
-            owners_reason=owners_reason,
-        )
-
-        if action == "refuse":
-            dur_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
-            log_hook(ts_ns, dur_ms, cid, pid, ips, inode, "refuse", reason, rules_sha, annotations)
-            sys.exit(1)
-
-        if reason in ("infra_allowlisted", "outside_boundary"):
-            dur_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
-            log_hook(ts_ns, dur_ms, cid, pid, ips, inode, "allow", reason, rules_sha, annotations)
-            sys.exit(0)
-
-        workload_ip = ips[0]
-        rules_text = render_ruleset(workload_ip, package_proxy=(reason == "package_proxy_rules"))
-        rules_sha = hashlib.sha256(rules_text.encode("utf-8")).hexdigest()
-
-        apply_cmd = ["nsenter", "-t", str(pid), "-n", "nft", "-f", "-"]
-        p = subprocess.run(apply_cmd, input=rules_text, capture_output=True, text=True, timeout=10)
-        if p.returncode != 0:
-            dur_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
-            log_hook(ts_ns, dur_ms, cid, pid, ips, inode, "refuse", "apply_failed", rules_sha, annotations)
-            sys.exit(1)
-
-        verify_cmd = ["nsenter", "-t", str(pid), "-n", "nft", "-j", "list", "table", "inet", "kautuka_workload"]
-        vp = subprocess.run(verify_cmd, capture_output=True, text=True, timeout=10)
-        if vp.returncode != 0:
-            dur_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
-            log_hook(ts_ns, dur_ms, cid, pid, ips, inode, "refuse", "apply_failed", rules_sha, annotations)
-            sys.exit(1)
-
-        expected_comments = [
-            "input_drop",
-            "ipv6_drop",
-            "spoof_drop",
-            "wl_net_drop",
-            "meta_drop",
-            "udp_drop",
-            "final_drop",
-        ]
-
-        try:
-            _, canonical_hash = canonicalize_nft_json(
-                vp.stdout,
-                required_comments=expected_comments,
-                required_workload_ip=workload_ip,
-            )
-            expected_hash = expected_rendered_ruleset_hash(
-                workload_ip, expected_comments, package_proxy=(reason == "package_proxy_rules")
-            )
-            if canonical_hash != expected_hash:
-                raise ValueError("Applied workload ruleset does not match the rendered ruleset")
-            rules_sha = canonical_hash
-        except Exception:
-            dur_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
-            log_hook(ts_ns, dur_ms, cid, pid, ips, inode, "refuse", "apply_failed", rules_sha, annotations)
-            sys.exit(1)
-
-        if inode is not None:
-            ticks = get_pid_start_ticks(pid)
-            owner_entry = {
-                "inode": int(inode) if str(inode).isdigit() else inode,
-                "id": cid,
-                "pid": pid,
-                "start_ticks": ticks,
-            }
-            try:
-                write_owners_file({str(inode): owner_entry})
-            except Exception:
-                dur_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
-                log_hook(ts_ns, dur_ms, cid, pid, ips, inode, "refuse", "owners_write_failed", rules_sha, annotations)
-                sys.exit(1)
-
-        dur_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
-        log_hook(ts_ns, dur_ms, cid, pid, ips, inode, "allow", reason, rules_sha, annotations)
-        sys.exit(0)
-
-    except SystemExit:
-        raise
-    except BaseException as ex:
-        dur_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
-        log_hook(ts_ns, dur_ms, cid, pid, ips, inode, "refuse", f"exception_{type(ex).__name__}", rules_sha, annotations)
-        sys.exit(1)
+        if not is_owner_live(identity):
+            finish("refuse", "container_identity_changed")
+        failure = "audit_failed"
+        finish("allow", reason, digest)
+    except Exception:
+        finish("refuse", failure)
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 if __name__ == "__main__":
