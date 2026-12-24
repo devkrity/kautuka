@@ -49,7 +49,7 @@ jobs:
           echo "APK=$apk" >> "$GITHUB_ENV"
       - name: Check preview signature, identity, contents and manifest
         run: |
-          sdkmanager 'build-tools;37.0.0'
+          test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
           pwsh -NoProfile -File src/frontend/mobile/verify-apk.ps1 -Apk "$APK"
           python3 src/frontend/mobile/verify-payload.py unsigned/app-preview-unsigned.apk "$APK"
           sha256sum "$APK" > "$APK.sha256"

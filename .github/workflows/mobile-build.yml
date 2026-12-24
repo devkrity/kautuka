@@ -48,10 +48,12 @@ jobs:
           npm audit --audit-level=moderate
           npm run type-check
           npm test -- --runInBand
-      - name: Install Android SDK components
-        run: |
-          sdkmanager 'platforms;android-37' 'build-tools;37.0.0' 'ndk;28.2.13676358'
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platforms;android-37.0 build-tools;37.0.0 ndk;28.2.13676358 cmake;3.22.1'
+          log-accepted-android-sdk-licenses: false
+      - name: Select the same NDK for gomobile and Gradle
+        run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Test transport and build both native architectures
         shell: pwsh
         run: ../../mobiletransport/build-android.ps1
