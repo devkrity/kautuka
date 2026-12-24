@@ -33,6 +33,34 @@ namespace Kautuka.IntegrationTests;
 [Collection(ProcessEnvironmentTestGroup.Name)]
 public sealed class ConnectorValidationEndpointTests
 {
+    [Fact]
+    public void HostedAndLocalImportsShareEvidenceButKeepTheirDiscoveryBoundaries()
+    {
+        var request = new GatewayConnectorUpsertRequest
+        {
+            LocalCommand = "local-test",
+            EnvKeys = ["allowed"],
+            DiscoveryEnv = new() { ["allowed"] = "value", ["other"] = "ignored" },
+            Credentials = [],
+            ConfirmLegacyAuthReplacement = true,
+            BundlePath = "test.mcpb",
+        };
+        var hosted = ConnectorImportRequests.BuildImportValidationRequest("id", request, "user", hosted: true);
+        var local = ConnectorImportRequests.BuildImportValidationRequest("id", request, "user", hosted: false);
+        Assert.Null(hosted.TestEnv);
+        Assert.Null(hosted.LocalCommand);
+        Assert.Equal("local-test", local.LocalCommand);
+        Assert.Equal("allowed", Assert.Single(local.TestEnv!).Key);
+        var validation = new McpConnectorTestResult(true, "ok", SourceDigest: new string('a', 64));
+        var catalog = ConnectorImportRequests.BuildActivatedImportRequest(request, validation, hosted: true);
+        var upload = ConnectorImportRequests.BuildActivatedImportRequest(request, validation, hosted: false);
+        Assert.Null(catalog.Credentials);
+        Assert.False(catalog.ConfirmLegacyAuthReplacement);
+        Assert.True(upload.ConfirmLegacyAuthReplacement);
+        Assert.Equal(validation.SourceDigest, catalog.LocalArtifactDigest);
+        Assert.Equal(catalog.LocalArtifactDigest, upload.LocalArtifactDigest);
+    }
+
     [Theory]
     [InlineData("http")]
     [InlineData("container")]
@@ -585,6 +613,8 @@ public sealed class ConnectorValidationEndpointTests
         (string memberScope, string? memberOwner) = fixture.ReadStoredConnectorOwnership("member-http");
         Assert.Equal("user", memberScope);
         Assert.Equal(userId, memberOwner);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.ReplayInternalConnectorSave("member-http", "example/image"));
+        Assert.Equal((memberScope, memberOwner), fixture.ReadStoredConnectorOwnership("member-http"));
         _ = await fixture.SendJsonAsync(
             HttpMethod.Put,
             "/api/credentials/connector/member-http",
@@ -1659,6 +1689,19 @@ public sealed class ConnectorValidationEndpointTests
     }
 
     [Fact]
+    public async Task BootstrapCannotAdoptAnotherPresetOrUndoAnAdministratorPause()
+    {
+        await using var fixture = await ConnectorApiFixture.CreateAsync(captureConnectorTests: false);
+        const string id = "bundled";
+        string image = "example/image@sha256:" + new string('a', 64);
+        await fixture.ReplayInternalConnectorSave(id, image, enabled: false, preset: id);
+        await fixture.ReplayInternalConnectorSave(id, image, enabled: true, preset: id);
+        Assert.False(fixture.ReadStoredConnector(id).Enabled);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.ReplayInternalConnectorSave(id, image, preset: "other"));
+        Assert.False(fixture.ReadStoredConnector(id).Enabled);
+    }
+
+    [Fact]
     public async Task EnablingSystemConnectorDiscoversToolsForTheAdministrator()
     {
         string digest = "sha256:" + new string('a', 64);
@@ -2054,7 +2097,7 @@ public sealed class ConnectorValidationEndpointTests
         public McpServerDefinition ReadStoredConnector(string id)
             => app.Services.GetRequiredService<IPlatformConfigurationProvider>().GetCurrent().McpServers.Single(server => server.Id == id);
 
-        public async Task ReplayInternalConnectorSave(string id, string image, bool enabled = true, string? bundleDigest = null)
+        public async Task ReplayInternalConnectorSave(string id, string image, bool enabled = true, string? bundleDigest = null, string? preset = null)
             => _ = await app.Services.GetRequiredService<IGatewayCatalogStore>().SaveSystemMcpServerAsync(id,
                 new GatewayConnectorUpsertRequest
                 {
@@ -2063,6 +2106,7 @@ public sealed class ConnectorValidationEndpointTests
                     ContainerImage = image,
                     ContainerCommand = "server",
                     Enabled = enabled,
+                    PresetId = preset,
                     BundlePath = bundleDigest is null ? null : "/test/shipped.mcpb",
                     RuntimeArtifactSourceDigest = bundleDigest,
                 }, TestContext.Current.CancellationToken);

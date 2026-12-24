@@ -30,18 +30,29 @@ internal sealed class GmailClient : IDisposable
     public async Task<JsonArray> ListAsync(string? search, int maxResults, CancellationToken cancellationToken)
         => await ListAsync(search, receivedAfter: null, maxResults, cancellationToken).ConfigureAwait(false);
 
-    public async Task<JsonArray> ListAsync(string? search, string? receivedAfter, int maxResults, CancellationToken cancellationToken)
+    public Task<JsonArray> ListAsync(string? search, string? receivedAfter, int maxResults, CancellationToken cancellationToken)
+        => ListAsync(search, receivedAfter, null, maxResults, cancellationToken);
+
+    public async Task<JsonArray> ListAsync(string? search, string? receivedAfter, string? receivedBefore, int maxResults, CancellationToken cancellationToken)
     {
+        DateTimeOffset? start = ParseBound(receivedAfter, nameof(receivedAfter));
+        DateTimeOffset? before = ParseBound(receivedBefore, nameof(receivedBefore));
+        if (start >= before) throw new MailToolInputException("The end must be after the start.");
         int top = Math.Clamp(maxResults, 1, 25);
         string query = SanitizeSearch(search ?? string.Empty);
-        if (!string.IsNullOrWhiteSpace(receivedAfter))
+        if (start is { } from)
         {
-            if (!DateTimeOffset.TryParse(receivedAfter, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed))
-            {
-                throw new MailToolInputException("receivedAfter must be an ISO-8601 date and time.");
-            }
-            long epochSeconds = parsed.ToUnixTimeSeconds();
-            query = string.IsNullOrWhiteSpace(query) ? $"in:inbox after:{epochSeconds}" : $"{query} after:{epochSeconds}";
+            // Gmail only accepts whole Unix seconds. Widen an exact lower boundary so an
+            // exclusive upstream "after" cannot drop messages received at the boundary.
+            long seconds = from.ToUnixTimeSeconds();
+            if (DateTimeOffset.FromUnixTimeSeconds(seconds) == from) seconds--;
+            query = string.IsNullOrWhiteSpace(query) ? $"in:inbox after:{seconds}" : $"{query} after:{seconds}";
+        }
+        if (before is { } until)
+        {
+            long seconds = until.ToUnixTimeSeconds();
+            if (DateTimeOffset.FromUnixTimeSeconds(seconds) < until) seconds++;
+            query = (string.IsNullOrWhiteSpace(query) ? "in:inbox" : query) + $" before:{seconds}";
         }
         string listUrl = string.IsNullOrWhiteSpace(query)
             ? $"{gmailRoot}/messages?maxResults={top.ToString(CultureInfo.InvariantCulture)}&labelIds=INBOX"
@@ -63,10 +74,24 @@ internal sealed class GmailClient : IDisposable
 
             string metadataUrl = $"{gmailRoot}/messages/{Uri.EscapeDataString(RequireId(id, "messageId"))}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date";
             using JsonDocument metadata = await SendAsync(HttpMethod.Get, metadataUrl, null, cancellationToken).ConfigureAwait(false);
+            if (start.HasValue || before.HasValue)
+            {
+                DateTimeOffset? received = ReadReceived(metadata.RootElement);
+                if (!received.HasValue || received < start || received >= before) continue;
+            }
             items.Add((JsonNode)Summarize(metadata.RootElement, includeBody: false, plain: null, html: null));
         }
 
         return items;
+    }
+
+    private static DateTimeOffset? ParseBound(string? input, string name)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return null;
+        if (DateTimeOffset.TryParseExact(input, ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz"],
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var instant))
+            return instant;
+        throw new MailToolInputException($"{name} must be an ISO-8601 date and time with a UTC offset.");
     }
 
     public async Task<JsonObject> ReadAsync(string messageId, CancellationToken cancellationToken)
@@ -265,7 +290,7 @@ internal sealed class GmailClient : IDisposable
             ["id"] = ReadString(message, "id") ?? string.Empty,
             ["subject"] = subject,
             ["from"] = ExtractAddress(Header(message, "From")),
-            ["received"] = ReadReceived(message),
+            ["received"] = ReadReceived(message)?.ToString("o", CultureInfo.InvariantCulture) ?? string.Empty,
             ["isRead"] = !HasLabel(message, "UNREAD"),
             ["preview"] = ReadString(message, "snippet") ?? string.Empty,
             ["to"] = ReadAddressList(Header(message, "To")),
@@ -504,16 +529,12 @@ internal sealed class GmailClient : IDisposable
         return value;
     }
 
-    private static string ReadReceived(JsonElement message)
+    private static DateTimeOffset? ReadReceived(JsonElement message)
     {
-        if (message.TryGetProperty("internalDate", out JsonElement internalDate)
-            && internalDate.ValueKind == JsonValueKind.String
-            && long.TryParse(internalDate.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long millis))
-        {
-            return DateTimeOffset.FromUnixTimeMilliseconds(millis).ToString("o", CultureInfo.InvariantCulture);
-        }
-
-        return string.Empty;
+        if (!long.TryParse(ReadString(message, "internalDate"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long milliseconds)
+            || milliseconds < DateTimeOffset.MinValue.ToUnixTimeMilliseconds()
+            || milliseconds > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()) return null;
+        return DateTimeOffset.FromUnixTimeMilliseconds(milliseconds);
     }
 
     private static bool HasLabel(JsonElement message, string label)

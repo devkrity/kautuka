@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
+using Kautuka.Gateway.Domain.Execution;
 using Kautuka.NetworkAccess.Client;
 
 using Microsoft.AspNetCore.Builder;
@@ -18,6 +19,43 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class OllamaAiClientProviderTests
 {
+    [Theory]
+    [InlineData("muse-glimmer:latest", """{"capabilities":["completion","vision"]}""", true)]
+    [InlineData("arbitrary:tag", """{"capabilities":["vision"]}""", true)]
+    [InlineData("gemma4:12b", """{"capabilities":["tools"]}""", false)]
+    [InlineData("gemma4:12b", "{}", false)]
+    [InlineData("gemma4:12b", """{"capabilities":"vision"}""", false)]
+    [InlineData("other", "invalid", false)]
+    public async Task VisionComesFromShowInsteadOfTheModelName(string model, string payload, bool expected)
+    {
+        var handler = new CapturingHandler(payload);
+        var provider = new OllamaAiClientProvider(defaultBaseUrl: "http://localhost:11434", transportFactory: _ => handler);
+        Assert.Equal(expected, await provider.SupportsImageInputAsync(new JsonObject(), model, TestContext.Current.CancellationToken));
+        Assert.Equal("/api/show", handler.RequestPath);
+        Assert.Contains(model, handler.LastRequestBody!, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("invalid arguments in call to tool private-value", "invalid_tool_arguments")]
+    [InlineData("unexpected failure private-value", "provider_stream_error")]
+    public async Task TerminalErrorFrameSurvivesStreamingWithoutLeakingPayload(string diagnostic, string code)
+    {
+        var address = new Uri("http://localhost:11434");
+        var checker = new FixtureChecker(address);
+        var frames = """
+            {"model":"test","message":{"role":"assistant","thinking":"working"},"done":false}
+            """ + "\n" + new JsonObject { ["error"] = diagnostic }.ToJsonString() + "\n";
+        var provider = new OllamaAiClientProvider(defaultBaseUrl: address.AbsoluteUri, checker: checker,
+            transportFactory: _ => new NetworkAccessCheckHandler(checker, new CapturingHandler(frames)));
+        using var client = provider.TryCreate(new JsonObject(), "test", null)!;
+        var error = await Assert.ThrowsAsync<ModelToolCallException>(async () =>
+        {
+            await foreach (var _ in client.GetStreamingResponseAsync("hello", cancellationToken: TestContext.Current.CancellationToken)) { }
+        });
+        Assert.Equal(code, error.Code);
+        Assert.DoesNotContain("private-value", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task StopInterruptsSilentResponseBodyWithoutClosingConcurrentChat()
     {
@@ -223,12 +261,14 @@ public sealed class OllamaAiClientProviderTests
 
     internal sealed class CapturingHandler(string responseBody) : HttpMessageHandler
     {
+        public string? RequestPath { get; private set; }
         public string? LastRequestBody { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
+            RequestPath = request.RequestUri?.AbsolutePath;
             if (request.Content is not null)
             {
                 LastRequestBody = await request.Content.ReadAsStringAsync(cancellationToken);

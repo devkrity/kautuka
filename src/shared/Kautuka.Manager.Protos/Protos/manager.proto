@@ -100,6 +100,8 @@ message WorkspaceSandboxConnectorBindingsMessage {
   string scope_type = 1;
   string scope_id = 2;
   repeated string connector_ids = 3;
+  repeated string editable_connector_ids = 4;
+  repeated string readable_connector_ids = 5;
 }
 
 enum WorkspaceDesiredStateSyncReason {
@@ -270,6 +272,14 @@ message WorkspaceMcpProbeResponse {
   bool network_approval_required = 6;
   string image_digest = 7;
   string source_digest = 8;
+  repeated WorkspaceMcpSkill skills = 9;
+}
+
+message WorkspaceMcpSkill {
+  string name = 1;
+  string description = 2;
+  string instructions = 3;
+  map<string, string> references = 4;
 }
 
 message WorkspaceContextMessage {
@@ -391,6 +401,7 @@ enum WorkspaceMcpExecutionContext {
   ISOLATED = 1;
   ISOLATED_WITH_AGENT_FILES = 2;
   AGENT_SANDBOX = 3;
+  ISOLATED_WITH_EDITABLE_AGENT_FILES = 4;
 }
 
 message WorkspaceMcpContainerListToolsResponse {

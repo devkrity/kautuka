@@ -19,6 +19,8 @@ internal sealed class ScriptedOllamaChatClient : IChatClient
         turns = new Queue<IReadOnlyList<ChatResponseUpdate>>(scriptedTurns);
     }
 
+    public Action<IEnumerable<ChatMessage>>? OnRequest { get; init; }
+
     public int CompletedTurns => completedTurns;
 
     public int RemainingTurns => turns.Count;
@@ -36,7 +38,7 @@ internal sealed class ScriptedOllamaChatClient : IChatClient
         ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        _ = chatMessages;
+        OnRequest?.Invoke(chatMessages);
         _ = options;
         cancellationToken.ThrowIfCancellationRequested();
 

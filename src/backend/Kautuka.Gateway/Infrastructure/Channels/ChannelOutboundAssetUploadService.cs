@@ -54,7 +54,7 @@ internal sealed class ChannelOutboundAssetUploadService(
             ConversationThreadId = conversationThreadId ?? string.Empty,
             SafeFileName = download.FileName,
             ContentType = download.ContentType,
-            DeclaredSizeBytes = authorized[0].Public.SizeBytes,
+            DeclaredSizeBytes = content.Length,
             Sha256Hex = digest,
             IdempotencyKey = ChannelFileDelivery.TransferId(ownerUserId, attachmentId, sessionId, assetId,
                 conversationId, conversationThreadId, retryToken),

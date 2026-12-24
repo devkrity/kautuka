@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-using Kautuka.Gateway.Domain.Assets;
 using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.Gateway.Domain.Sandbox;
@@ -49,7 +48,6 @@ internal sealed class AgentRuntimeFactory(
     IToolInvocationSettingsResolver toolInvocationSettingsResolver,
     IServiceProvider serviceProvider,
     ILogger<AgentRuntimeFactory> logger,
-    MailImageHandoff? mailImages = null,
     IGatewaySettingsStore? settingsStore = null, GatewayState? state = null, TimeProvider? clock = null) : IAgentRuntimeFactory
 {
     /// <summary>
@@ -112,42 +110,43 @@ internal sealed class AgentRuntimeFactory(
             return AgentRuntimeResult.Failure(AgentRuntimeError.ClientCreationFailed,
                 $"Could not create chat client for provider '{providerDef.Id}'. Check API key and provider settings.");
 
-#pragma warning disable CA2000 // The chat client pipeline owns the provider.
-        rawChatClient = new ModelFailureChatClient(rawChatClient, logger, modelDef.ModelName, captureMessageContent).AsBuilder()
-#pragma warning restore CA2000
-            .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Extensions.AI",
-                configure: telemetry => telemetry.EnableSensitiveData = captureMessageContent)
-            .Build();
-
-        if (logger.IsEnabled(LogLevel.Information))
-        {
-            logOtelWrappersConfigured(logger, agentId, providerDef.Id, modelDef.ModelName, null);
-        }
-
-        var capKey = new ModelCapabilityKey(
-            ProviderId: providerDef.Id,
-            BaseUrl: KautukaAiClientFactory.GetBaseUrl(providerDef),
-            ModelId: modelDef.ModelName,
-            ModelDigest: null,
-            ProbeSchemaVersion: probeSchemaVersion);
-
-        ModelCapabilityProfile capabilityProfile =
-            await capabilityService.GetOrProbeAsync(capKey, rawChatClient, ct).ConfigureAwait(false);
-        // ── End capability pipeline ──────────────────────────────────────────
-
-        // ── Compatibility telemetry middleware ───────────────────────────────
-        var pathKey = new ProviderPathKey(
-            ProviderType: providerDef.Type.ToUpperInvariant(),
-            EndpointKey: KautukaAiClientFactory.GetBaseUrl(providerDef).AbsoluteUri,
-            ClientType: providerPathClientType,
-            ModelKey: modelDef.ModelName);
-
-        GatewayUser? actingPerson = state?.Users.Values.FirstOrDefault(user => user.Id == userId);
-        bool canChangeModel = state is null || (state.Agents.TryGetValue(agentId, out GatewayAgent? storedAgent)
-            && GatewayOwnershipAccess.CanManageAgent(actingPerson, storedAgent));
-        IChatClient chatClient = providerPathTelemetryChatClientDecorator.Decorate(rawChatClient, pathKey, canChangeModel);
+        IChatClient chatClient = rawChatClient;
         try
         {
+#pragma warning disable CA2000 // The chat client pipeline owns the provider.
+            chatClient = rawChatClient = new ModelFailureChatClient(rawChatClient, logger, modelDef.ModelName, captureMessageContent).AsBuilder()
+#pragma warning restore CA2000
+                .UseOpenTelemetry(sourceName: "Experimental.Microsoft.Extensions.AI",
+                    configure: telemetry => telemetry.EnableSensitiveData = captureMessageContent)
+                .Build();
+
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                logOtelWrappersConfigured(logger, agentId, providerDef.Id, modelDef.ModelName, null);
+            }
+
+            var capKey = new ModelCapabilityKey(
+                ProviderId: providerDef.Id,
+                BaseUrl: KautukaAiClientFactory.GetBaseUrl(providerDef),
+                ModelId: modelDef.ModelName,
+                ModelDigest: null,
+                ProbeSchemaVersion: probeSchemaVersion);
+
+            ModelCapabilityProfile capabilityProfile =
+                await capabilityService.GetOrProbeAsync(capKey, rawChatClient, ct).ConfigureAwait(false);
+            // ── End capability pipeline ──────────────────────────────────────────
+
+            // ── Compatibility telemetry middleware ───────────────────────────────
+            var pathKey = new ProviderPathKey(
+                ProviderType: providerDef.Type.ToUpperInvariant(),
+                EndpointKey: KautukaAiClientFactory.GetBaseUrl(providerDef).AbsoluteUri,
+                ClientType: providerPathClientType,
+                ModelKey: modelDef.ModelName);
+
+            GatewayUser? actingPerson = state?.Users.Values.FirstOrDefault(user => user.Id == userId);
+            bool canChangeModel = state is null || (state.Agents.TryGetValue(agentId, out GatewayAgent? storedAgent)
+                && GatewayOwnershipAccess.CanManageAgent(actingPerson, storedAgent));
+            chatClient = providerPathTelemetryChatClientDecorator.Decorate(rawChatClient, pathKey, canChangeModel);
             // ── End compatibility middleware ──────────────────────────────────────
             IReadOnlyList<EffectiveSkillManifestEntry> effectiveSkillManifest = effectiveSkillManifestResolver.Resolve(config, agentDef, userId);
             JsonObject personaProfile = personaSettingsReader.ResolveProfile(agentId);
@@ -179,14 +178,9 @@ internal sealed class AgentRuntimeFactory(
                 providerDef.Type,
                 invocation.AllowMultipleToolCalls);
             EffectiveSamplingPolicy samplingPolicy = resumedBehavior?.SamplingPolicy ?? samplingPolicyResolver.Resolve(ReadPersonaTemperature(personaProfile));
-            bool nativeOllama = string.Equals(providerDef.Type, "ollama", StringComparison.OrdinalIgnoreCase);
-            // Keep the original run's choice across approvals, including pre-setting snapshots.
-            if (nativeOllama && resumedBehavior is null && !isContinuationResume
-                && modelDef.Settings.TryGetValue("disableThinking", out object? disableThinking)
-                && disableThinking is true or JsonElement { ValueKind: JsonValueKind.True })
-            {
-                samplingPolicy = samplingPolicy with { DisableThinking = true };
-            }
+            // Approvals resume with the original run's choice, even after an edit.
+            if (resumedBehavior is null && !isContinuationResume)
+                samplingPolicy = ReasoningControls.Resolve(samplingPolicy, providerDef.Type, modelDef, agentDef.Runtime.Reasoning);
 
             AgentToolContext toolContext = WorkspaceTooling.BuildAgentToolContext(
                 workspaceTool, agentDef, agentId, sessionId, userId, stageTransitionId, effectiveSkillManifest: effectiveSkillManifest)
@@ -194,6 +188,7 @@ internal sealed class AgentRuntimeFactory(
             {
                 IncludedMemoryTokens = Kautuka.Gateway.Domain.Sessions.SessionContextEstimator.EstimateTextTokens(memoryContext),
                 OwnerQuestion = ownerQuestion,
+                Disclosure = new SkillToolDisclosure(),
                 PrivateReply = !isContinuationResume && Kautuka.Gateway.Domain.Memory.RetainedChatSearch.IsPrivateReply(executionSource, stageTransitionId),
             };
             if (resumedBehavior is not null && resumedBehavior.Tooling.Definitions is null)
@@ -237,10 +232,8 @@ internal sealed class AgentRuntimeFactory(
                 Instructions = baseInstructions,
                 Temperature = samplingPolicy.Temperature,
                 TopP = samplingPolicy.TopP,
-                Reasoning = nativeOllama && samplingPolicy.DisableThinking
-                    ? new ReasoningOptions { Effort = ReasoningEffort.None }
-                    : null,
             };
+            ReasoningControls.Apply(chatOptions, providerDef.Type, samplingPolicy);
             if (tools.Count > 0)
             {
                 chatOptions.Tools = [.. tools];
@@ -260,6 +253,27 @@ internal sealed class AgentRuntimeFactory(
                 invocation,
                 toolSet);
 
+            JsonElement? savedState = null;
+            if (!string.IsNullOrEmpty(sessionId))
+            {
+                if (!string.IsNullOrWhiteSpace(sessionStateOverrideJson))
+                    savedState = ParseSessionStateOverride(sessionStateOverrideJson, isContinuationResume);
+                else if (isContinuationResume)
+                    savedState = await mafSessionStore.LoadCleanedForApprovalResumeAsync(sessionId, ct).ConfigureAwait(false);
+                else
+                    savedState = await mafSessionStore.LoadAsync(sessionId, ct).ConfigureAwait(false);
+            }
+
+            var activeSkills = resumedBehavior?.Tooling.ActiveConnectorSkills ?? SkillToolDisclosure.ReadActive(savedState);
+            if (chatOptions.Tools is not null && toolContext.Disclosure.Configure(
+                effectiveSkillManifest, toolSet.Catalogue, chatOptions, activeSkills))
+            {
+                effectiveBehavior = effectiveBehavior with
+                {
+                    Tooling = effectiveBehavior.Tooling with { ActiveConnectorSkills = activeSkills },
+                };
+            }
+
             var historyProvider = new InMemoryChatHistoryProvider(new InMemoryChatHistoryProviderOptions());
             var agentOptions = new ChatClientAgentOptions
             {
@@ -278,12 +292,15 @@ internal sealed class AgentRuntimeFactory(
             };
 
 #pragma warning disable CA2000
-            if (mailImages is not null)
-            {
-                chatClient = new MailImageChatClient(chatClient, mailImages);
-            }
-
-            chatClient = new MalformedToolCallChatClient(new ModelTurnProgressChatClient(chatClient));
+            var budget = new ModelTurnCompaction(SessionContextLimits.ForModel(modelDef, config.Memory), config.Memory, logger,
+                () => isContinuationResume
+                    || serviceProvider.GetService<IGatewayApprovalStore>()?.HasPendingToolApproval(sessionId) == true
+                    || serviceProvider.GetService<ISessionCompactionService>()?.HasInMemoryPause(sessionId) == true
+                    || state?.Sessions.TryGetValue(sessionId, out var session) == true
+                    && mafSessionStore.ReadContext(session, config.Memory).AutoSuspended);
+            chatClient = new MalformedToolCallChatClient(new ConnectorImageChatClient(
+                new ModelTurnProgressChatClient(chatClient, budget),
+                token => aiClientFactory.SupportsImageInputAsync(providerDef, modelDef, token)));
 #pragma warning restore CA2000
 
             // MEAI's Trace logger can write tool arguments independently of the span opt-in.
@@ -294,43 +311,11 @@ internal sealed class AgentRuntimeFactory(
                     configure: telemetry => telemetry.EnableSensitiveData = captureMessageContent)
                 .Build(serviceProvider);
 
-            AgentSession agentSession;
-            if (!string.IsNullOrEmpty(sessionId))
-            {
-                if (!string.IsNullOrWhiteSpace(sessionStateOverrideJson))
-                {
-                    JsonElement overrideState = ParseSessionStateOverride(sessionStateOverrideJson, isContinuationResume);
-                    agentSession = await agent.DeserializeSessionAsync(overrideState, cancellationToken: ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    // If this is a new user message (not a continuation resume), start fresh to avoid
-                    // carrying over orphaned tool calls from previous failed executions.
-                    // When resuming interrupted runs, we must reuse the session with its full history.
-                    if (isContinuationResume)
-                    {
-                        // This fallback only applies when we do not have an explicit checkpoint
-                        // snapshot for the approval boundary. In that case we still need to strip
-                        // stale approval content from the persisted maf session before deserializing.
-                        JsonElement? stored = await mafSessionStore.LoadCleanedForApprovalResumeAsync(sessionId, ct).ConfigureAwait(false);
-                        agentSession = stored.HasValue
-                            ? await agent.DeserializeSessionAsync(stored.Value, cancellationToken: ct).ConfigureAwait(false)
-                            : await agent.CreateSessionAsync(ct).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        JsonElement? stored = await mafSessionStore.LoadAsync(sessionId, ct).ConfigureAwait(false);
-                        agentSession = stored.HasValue
-                            ? await agent.DeserializeSessionAsync(stored.Value, cancellationToken: ct).ConfigureAwait(false)
-                            : await agent.CreateSessionAsync(ct).ConfigureAwait(false);
-                    }
-                }
-            }
-            else
-            {
-                agentSession = await agent.CreateSessionAsync(ct).ConfigureAwait(false);
-            }
+            AgentSession agentSession = savedState.HasValue
+                ? await agent.DeserializeSessionAsync(savedState.Value, cancellationToken: ct).ConfigureAwait(false)
+                : await agent.CreateSessionAsync(ct).ConfigureAwait(false);
 
+            HelperSessionHistory.RemoveReplayedMessages(historyProvider, agentSession);
             if (state?.Sessions.TryGetValue(sessionId, out GatewaySession? storedSession) == true)
                 HelperSessionHistory.SeedSummary(historyProvider, agentSession, storedSession);
 
@@ -357,11 +342,11 @@ internal sealed class AgentRuntimeFactory(
             // The next admission check runs before it constructs the new runtime.
             int promptTokens = SessionContextEstimator.EstimateTextTokens(baseInstructions)
                 + SessionContextEstimator.EstimateTextTokens(suffix);
-            foreach (AIFunction tool in tools)
-                promptTokens += SessionContextEstimator.EstimateTextTokens(tool.Name)
-                    + SessionContextEstimator.EstimateTextTokens(tool.Description)
-                    + SessionContextEstimator.EstimateTextTokens(tool.JsonSchema.GetRawText());
-            agentSession.StateBag.SetValue(MafSessionStore.PromptTokensKey, promptTokens.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            promptTokens += SessionContextEstimator.EstimateTools(chatOptions.Tools);
+            void SavePromptEstimate(int tokens) => agentSession.StateBag.SetValue(MafSessionStore.PromptTokensKey,
+                Math.Max(promptTokens, tokens).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            SavePromptEstimate(promptTokens);
+            budget.SavePromptEstimate = SavePromptEstimate;
 
             return AgentRuntimeResult.Success(
                 new AgentRuntime(
@@ -397,6 +382,10 @@ internal sealed class AgentRuntimeFactory(
         if (string.IsNullOrEmpty(runtime.SessionId)) return;
         IReadOnlyList<ChatMessage> history = runtime.HistoryProvider.GetMessages(runtime.Session);
         MafSessionJson.StripAgentRequestMessageAttributions(history);
+        HelperSessionHistory.RemoveReplayedMessages(runtime.HistoryProvider, runtime.Session);
+        history = runtime.HistoryProvider.GetMessages(runtime.Session);
+        runtime.Session.StateBag.SetValue(SkillToolDisclosure.StateKey,
+            runtime.EffectiveBehavior.Tooling.ActiveConnectorSkills?.ToArray() ?? Array.Empty<string>(), KautukaJsonContext.Default.Options);
         JsonElement serial = await runtime.Agent.SerializeSessionAsync(runtime.Session, cancellationToken: ct).ConfigureAwait(false);
         var size = SessionContextEstimator.Measure(history);
         await mafSessionStore.SaveAsync(runtime.SessionId, runtime.AgentId, "agent", serial, ct, size).ConfigureAwait(false);

@@ -81,7 +81,7 @@ internal static class ConnectorContainerSpecBuilder
         string execContext = executionContext switch
         {
             WorkspaceMcpExecutionContext.Isolated => "isolated",
-            WorkspaceMcpExecutionContext.IsolatedWithAgentFiles => "isolated-with-agent-files",
+            WorkspaceMcpExecutionContext.IsolatedWithAgentFiles or WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles => "isolated-with-agent-files",
             WorkspaceMcpExecutionContext.AgentSandbox => "agent-sandbox",
             _ => "isolated"
         };
@@ -98,11 +98,14 @@ internal static class ConnectorContainerSpecBuilder
         };
 
         var mounts = new List<WorkloadMount>();
-        if (workspaceContext is not null
-            && executionContext == WorkspaceMcpExecutionContext.IsolatedWithAgentFiles)
+        if (executionContext is WorkspaceMcpExecutionContext.IsolatedWithAgentFiles or WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles)
         {
-            mounts.Add(new WorkloadMount(workspaceContext.HostWorkspacePath, workspaceContext.ContainerWorkspacePath, ReadOnly: true));
+            ArgumentNullException.ThrowIfNull(workspaceContext);
+            mounts.AddRange(ConnectorFileAccess.Mounts(workspaceContext, executionContext == WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles)
+                .Select(m => new WorkloadMount(m.HostPath, m.ContainerPath, m.ReadOnly)));
         }
+
+        if (mounts.Count > 0) envList.Add(new("KAUTUKA_AGENT_FILES", workspaceContext!.ContainerWorkspacePath));
 
         var cmdArgs = new List<string>();
         string? command = null;
@@ -132,6 +135,8 @@ internal static class ConnectorContainerSpecBuilder
             DesiredStateVersion = connector.DesiredStateVersion,
             SpecFingerprint = ComputeWorkloadFingerprint(connector, identity, executionContext, compatProfile),
             ManagerRole = "connector",
+            FileGrantId = mounts.Count == 0 ? null : ConnectorFileAccess.GrantId(workspaceContext!, connector.ConnectorId,
+                executionContext == WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles),
             StartupGateOpen = true,
             IsBraked = isBraked,
             Environment = envList,
@@ -151,7 +156,8 @@ internal static class ConnectorContainerSpecBuilder
         {
             // The Linux sandbox creates its workspace as 0770. In rootless
             // Podman GID 0 maps to the service account's workspace group.
-            // Only the authorized read-only workspace mount needs traversal.
+            // Use the same group for editable grants. A separate keep-id user namespace
+            // leaves only loopback visible to the network hook at createRuntime.
             arguments.Insert(1, "--group-add=0");
         }
         if (!string.IsNullOrWhiteSpace(environmentFile))
@@ -381,6 +387,7 @@ internal static class ConnectorContainerSpecBuilder
         {
             WorkspaceMcpExecutionContext.Isolated => "isolated",
             WorkspaceMcpExecutionContext.IsolatedWithAgentFiles => "isolated-with-agent-files",
+            WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles => "isolated-with-agent-files:edit",
             WorkspaceMcpExecutionContext.AgentSandbox => "agent-sandbox",
             _ => "isolated",
         };

@@ -36,7 +36,7 @@ internal static class ToolApprovalPolicyEvaluator
 
         if (ActionIdentity.IsAgentToolInvoke(toolName))
         {
-            string? targetAgentId = ResolveInvokeAgentTargetId(config, toolName);
+            string? targetAgentId = ResolveInvokeAgentTargetId(config, agent, toolName);
             return policyService.EvaluateApproval(new ToolApprovalRequest(
                 Identity: new ToolIdentity(ToolPolicyCategory.Other, toolName),
                 Agent: agent,
@@ -138,46 +138,13 @@ internal static class ToolApprovalPolicyEvaluator
         }
     }
 
-    internal static string? ResolveInvokeAgentTargetId(PlatformConfiguration config, string toolName)
+    private static string? ResolveInvokeAgentTargetId(PlatformConfiguration config, AgentDefinition caller, string toolName)
     {
         const string prefix = "invoke_agent_";
-        if (!toolName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
+        if (!toolName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
         string suffix = toolName[prefix.Length..];
-        foreach (AgentDefinition agent in config.Agents)
-        {
-            if (!agent.ToolExposure.ExposedAsTool)
-            {
-                continue;
-            }
-
-            if (string.Equals(SanitizeAgentToolSuffix(agent.Name), suffix, StringComparison.OrdinalIgnoreCase))
-            {
-                return agent.Id;
-            }
-        }
-
-        return null;
-    }
-
-    private static string SanitizeAgentToolSuffix(string name)
-    {
-        var builder = new System.Text.StringBuilder();
-        foreach (char character in name)
-        {
-            if (char.IsLetterOrDigit(character))
-            {
-                builder.Append(char.ToLowerInvariant(character));
-            }
-            else if (character is ' ' or '-' or '_')
-            {
-                builder.Append('_');
-            }
-        }
-
-        return builder.ToString().Trim('_');
+        return config.Agents.FirstOrDefault(target => target.ToolExposure.ExposedAsTool
+            && caller.ApprovalPolicy.AgentToolIds.Contains(target.Id, StringComparer.Ordinal)
+            && string.Equals(AgentTools.AgentAsToolProvider.SanitizeName(target.Name), suffix, StringComparison.OrdinalIgnoreCase))?.Id;
     }
 }

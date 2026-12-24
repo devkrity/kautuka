@@ -79,7 +79,7 @@ internal sealed partial class GatewayState
     [LoggerMessage(Level = LogLevel.Warning, Message = "Connector {ConnectorId} declares unsupported setting {SettingName}: {Reason}")]
     private static partial void LogUnsupportedConnectorSetting(ILogger logger, string connectorId, string settingName, string reason);
 
-    private static void LoadAgents(SqliteConnection connection, GatewayState state, IAgentDefinitionStore agentDefinitionStore, ConnectorAuthCatalog? authCatalog)
+    private static void LoadAgents(SqliteConnection connection, GatewayState state, IAgentDefinitionStore agentDefinitionStore)
     {
         foreach (DbAgent row in connection.Query<DbAgent>(
             """
@@ -120,23 +120,17 @@ internal sealed partial class GatewayState
             }
 
             List<string> persistedNotices = DeserializeStringList(ReadSetting(connection, GetAgentOwnerNoticesSettingKey(row.Id))) ?? [];
-            var migrated = new List<(string ConnectorId, bool KeepsAgentFiles, string Notice)>();
+            var migrated = new List<(string ConnectorId, string Notice)>();
             var bindings = definition.McpBindings.Select(binding =>
             {
-                if (McpAgentToolProvider.NormalizeBindingContext(binding.Context) != Kautuka.Manager.Protos.WorkspaceMcpExecutionContext.AgentSandbox
-                    || !state.McpServers.TryGetValue(binding.ConnectorId, out var server)
-                    || !GatewayCatalogStore.ToDefinition(server).RequiresIsolation(authCatalog))
+                if (McpAgentToolProvider.NormalizeBindingContext(binding.Context) != Kautuka.Manager.Protos.WorkspaceMcpExecutionContext.AgentSandbox)
                     return binding;
 
-                bool keepsAgentFiles = definition.Sandbox.Enabled
-                    && !string.Equals(server.Transport, "http", StringComparison.OrdinalIgnoreCase);
-                string targetContext = keepsAgentFiles ? "OwnContextWithAgentFiles" : "OwnContext";
-                string displayName = string.IsNullOrWhiteSpace(server.Name) ? server.Id : server.Name;
-                string ownerNotice = keepsAgentFiles
-                    ? $"Connector {displayName} now runs separately for safety. It can still read the agent's files but can't change them."
-                    : $"Connector {displayName} now runs separately for safety.";
-                migrated.Add((binding.ConnectorId, keepsAgentFiles, ownerNotice));
-                return new AgentMcpBindingDefinition { ConnectorId = binding.ConnectorId, Context = targetContext };
+                state.McpServers.TryGetValue(binding.ConnectorId, out var server);
+                string displayName = string.IsNullOrWhiteSpace(server?.Name) ? binding.ConnectorId : server.Name;
+                string ownerNotice = $"Connector {displayName} now runs separately for safety. Review Agent Files to allow access.";
+                migrated.Add((binding.ConnectorId, ownerNotice));
+                return new AgentMcpBindingDefinition { ConnectorId = binding.ConnectorId, Context = "OwnContext" };
             }).ToArray();
             definition = ApplyRegistryMetadata(definition, row.Scope, row.Enabled != 0, bindings);
             if (migrated.Count > 0)
@@ -148,11 +142,10 @@ internal sealed partial class GatewayState
                     state.McpServers.ToDictionary(static pair => pair.Key, static pair => pair.Value.Name, StringComparer.Ordinal),
                     state.Skills.ToDictionary(static pair => pair.Key, static pair => pair.Value.Name, StringComparer.Ordinal));
                 revision = agentDefinitionStore.SaveDefinition(row.StorageLocatorKey, definition, snapshotMetadata);
-                foreach ((string connectorId, bool keepsAgentFiles, string ownerNotice) in migrated)
+                foreach ((string connectorId, string ownerNotice) in migrated)
                 {
                     LogIsolatedBindings(state.Logger, row.Id, revision, connectorId);
-                    string targetDescription = keepsAgentFiles ? "isolated execution with agent files" : "isolated execution";
-                    state.StartupDriftNotes.Add($"Agent '{row.Id}' connector '{connectorId}' binding moved from agent sandbox to {targetDescription} at revision {revision}.");
+                    state.StartupDriftNotes.Add($"Agent '{row.Id}' connector '{connectorId}' binding moved from agent sandbox to isolated execution at revision {revision}.");
                     if (!persistedNotices.Contains(ownerNotice, StringComparer.Ordinal))
                     {
                         persistedNotices.Add(ownerNotice);
@@ -262,7 +255,7 @@ internal sealed partial class GatewayState
                 row.BundlePath, row.ServerType,
                 row.ReadinessTimeoutSeconds, row.JitCooldownSeconds, row.HealthcheckUrl, row.HealthcheckIntervalMilliseconds,
                 row.Enabled != 0, row.IsInternalSystemConnector != 0, row.CreatedAt, row.UpdatedAt, row.Scope, row.OwnerUserId, row.ToolCount, toolNames, envKeys,
-                row.RuntimeArtifactType, row.RuntimeArtifactSourceDigest, row.RuntimeArtifactBuildStatus, row.McpProtocolVersion, remote.Credentials, remote.HttpHeaders, remote.CredentialNamespace, remote.CredentialAssociationId, remote.CredentialOperationId, remote.CredentialSourceId, remote.RequiresCredentialReentry, remote.LocalToolDefinitions, remote.LocalArtifactDigest, remote.LocalImageDigest);
+                row.RuntimeArtifactType, row.RuntimeArtifactSourceDigest, row.RuntimeArtifactBuildStatus, row.McpProtocolVersion, remote.Credentials, remote.HttpHeaders, remote.CredentialNamespace, remote.CredentialAssociationId, remote.CredentialOperationId, remote.CredentialSourceId, remote.RequiresCredentialReentry, remote.LocalToolDefinitions, remote.LocalArtifactDigest, remote.LocalImageDigest, remote.LocalSkills);
         }
     }
 
@@ -465,90 +458,6 @@ internal sealed partial class GatewayState
                 loginReader.IsDBNull(6) ? null : loginReader.GetString(6));
             state.ExternalLogins[ExternalLoginLink.Key(link.Provider, link.Subject)] = link;
         }
-    }
-
-    private static void LoadSessions(SqliteConnection connection, GatewayState state)
-    {
-        state.sessions.Clear();
-
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT id, target_type, target_id, COALESCE(owner_user_id, ''), title,
-                   messages_json, compacted, compact_summary,
-                   created_at, updated_at,
-                   estimated_context_tokens,
-                   last_estimated_at,
-                   last_compacted_at,
-                   last_compaction_reason
-            FROM runtime_sessions ORDER BY updated_at DESC
-            """;
-
-        using SqliteDataReader reader = command.ExecuteReader();
-        while (reader.Read())
-        {
-            string targetType = reader.GetString(1);
-            if (string.Equals(targetType, "agent", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var messages = DeserializeMessages(reader.GetString(5));
-            string sessionId = reader.GetString(0);
-            state.sessions[sessionId] = new GatewaySession(
-                Id: sessionId,
-                TargetType: targetType,
-                TargetId: reader.GetString(2),
-                OwnerUserId: reader.GetString(3),
-                Title: reader.IsDBNull(4) ? "New session" : reader.GetString(4),
-                CreatedAt: reader.GetString(8),
-                UpdatedAt: reader.GetString(9),
-                Messages: messages,
-                Compacted: reader.GetInt32(6) != 0,
-                CompactSummary: reader.IsDBNull(7) ? null : reader.GetString(7),
-                EstimatedContextTokens: reader.IsDBNull(10) ? null : reader.GetInt32(10),
-                RawTranscriptEstimatedTokens: reader.IsDBNull(11) ? null : reader.GetInt32(11),
-                LastEstimatedAt: reader.IsDBNull(12) ? null : reader.GetString(12),
-                LastCompactedAt: reader.IsDBNull(13) ? null : reader.GetString(13),
-                LastCompactionReason: reader.IsDBNull(14) ? null : reader.GetString(14));
-        }
-    }
-
-    private static void LoadRuns(SqliteConnection connection, GatewayState state)
-    {
-        lock (state.runLock)
-        {
-            state.runs.Clear();
-        }
-
-        IEnumerable<string> rows = connection.Query<string>(
-            "SELECT run_json FROM runtime_runs ORDER BY created_at DESC LIMIT 5000");
-        lock (state.runLock)
-        {
-            foreach (string json in rows)
-            {
-                GatewayRun? run = DeserializeRun(json);
-                if (run is not null && !string.Equals(run.TargetType, "agent", StringComparison.OrdinalIgnoreCase))
-                {
-                    state.runs.Add(run);
-                }
-            }
-        }
-    }
-
-    private static List<GatewayMemoryFact> LoadMemoryFacts(SqliteConnection connection)
-    {
-        return connection.Query<DbMemoryFact>(
-            """
-            SELECT id AS Id, target_type AS TargetType, target_id AS TargetId, COALESCE(owner_user_id, '') AS OwnerUserId, title AS Title,
-                   content AS Content, category AS Category, source AS Source, confidence AS Confidence,
-                   created_at AS CreatedAt, updated_at AS UpdatedAt, session_id AS SessionId
-            FROM runtime_memory_facts
-            """)
-            .Where(static r => !string.Equals(r.TargetType, "agent", StringComparison.OrdinalIgnoreCase))
-            .Select(static r => new GatewayMemoryFact(
-                r.Id, r.TargetType, r.TargetId, r.OwnerUserId, r.Title, r.Content, r.Category,
-                r.Source, r.Confidence, r.CreatedAt, r.UpdatedAt, r.SessionId))
-            .ToList();
     }
 
     private static void LoadAgentMemoryFacts(SqliteConnection connection, GatewayState state)

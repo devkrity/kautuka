@@ -72,6 +72,7 @@ internal static class GatewayAgentSettingsMapper
             HitlExpiryAction = runtime?.HitlExpiryAction,
             AllowMultipleToolCalls = runtime?.AllowMultipleToolCalls,
             AllowConcurrentInvocation = runtime?.AllowConcurrentInvocation,
+            Reasoning = runtime?.Reasoning,
             MaxParallelTools = runtime?.MaxParallelTools,
         };
 
@@ -112,7 +113,8 @@ internal static class GatewayAgentSettingsMapper
     public static GatewayApprovalConfigPayload NormalizeApprovalConfig(
         GatewayApprovalConfigPayload? request,
         JsonObject? existing = null)
-        => new()
+    {
+        var config = new GatewayApprovalConfigPayload
         {
             RequireMcpIds = request?.RequireMcpIds is { Length: > -1 } requireMcpIds
                 ? [.. requireMcpIds]
@@ -131,6 +133,16 @@ internal static class GatewayAgentSettingsMapper
                 ? [.. approvalRequiredAgentToolIds]
                 : [.. ReadStringArray(existing, "approvalRequiredAgentToolIds")],
         };
+        var filters = config.RequireMcpFunctionFilters;
+        filters.TryGetValue(BuiltInToolProvider.Group, out var current);
+        // Both editors use explicit tool names. Preserve the other approvals when one is changed.
+        if (current is not { Length: > 0 } && config.RequireMcpIds.Contains(BuiltInToolProvider.Group, StringComparer.OrdinalIgnoreCase))
+            filters[BuiltInToolProvider.Group] = [.. BuiltInToolProvider.Catalog.Select(tool => tool.Name)];
+        else if (existing is null)
+            filters[BuiltInToolProvider.Group] = [.. (current ?? []).Append(BuiltInToolProvider.ReadFile).Distinct(StringComparer.Ordinal)];
+
+        return config;
+    }
 
     public static GatewayAgentToolExposurePayload NormalizeToolExposure(
         GatewayAgentToolExposurePayload? request,
@@ -155,6 +167,7 @@ internal static class GatewayAgentSettingsMapper
                 HitlExpiryAction = ReadString(existing, "hitlExpiryAction", "hitl_expiry_action"),
                 AllowMultipleToolCalls = ReadNullableBool(existing, "allowMultipleToolCalls", "allow_multiple_tool_calls"),
                 AllowConcurrentInvocation = ReadNullableBool(existing, "allowConcurrentInvocation", "allow_concurrent_invocation"),
+                Reasoning = ReadString(existing, "reasoning"),
                 MaxParallelTools = ReadNullableInt(existing, "maxParallelTools", "max_parallel_tools") is int storedMax
                     ? RuntimeSettingKeys.ClampMaxParallelTools(storedMax)
                     : null,
@@ -170,6 +183,7 @@ internal static class GatewayAgentSettingsMapper
                 : HitlExpiryActions.ToStorage(HitlExpiryActions.Parse(request.HitlExpiryAction)),
             AllowMultipleToolCalls = request.AllowMultipleToolCalls,
             AllowConcurrentInvocation = request.AllowConcurrentInvocation,
+            Reasoning = request.Reasoning,
             MaxParallelTools = request.MaxParallelTools is int maxParallel
                 ? RuntimeSettingKeys.ClampMaxParallelTools(maxParallel)
                 : null,
@@ -249,6 +263,9 @@ internal static class GatewayAgentSettingsMapper
             result["allowConcurrentInvocation"] = allowConcurrent;
         }
 
+        if (payload.Reasoning is { } reasoning)
+            result["reasoning"] = reasoning;
+
         if (payload.MaxParallelTools is int maxParallel)
         {
             result["maxParallelTools"] = RuntimeSettingKeys.ClampMaxParallelTools(maxParallel);
@@ -303,6 +320,7 @@ internal static class GatewayAgentSettingsMapper
             HitlExpiryAction = payload.HitlExpiryAction,
             AllowMultipleToolCalls = payload.AllowMultipleToolCalls,
             AllowConcurrentInvocation = payload.AllowConcurrentInvocation,
+            Reasoning = payload.Reasoning,
             MaxParallelTools = payload.MaxParallelTools is int maxParallel
                 ? RuntimeSettingKeys.ClampMaxParallelTools(maxParallel)
                 : null,
@@ -330,7 +348,7 @@ internal static class GatewayAgentSettingsMapper
                 ? requested
                 : current?.FirstOrDefault(attachment => string.Equals(attachment.SkillId, skillId, StringComparison.OrdinalIgnoreCase))?.Context
                     ?? SkillExecutionContext.Isolated;
-            if (context is not (SkillExecutionContext.Isolated or SkillExecutionContext.WithAgentFiles or SkillExecutionContext.AgentSandbox))
+            if (context is not (SkillExecutionContext.Isolated or SkillExecutionContext.WithAgentFiles or SkillExecutionContext.WithEditableAgentFiles or SkillExecutionContext.AgentSandbox))
             {
                 throw new ArgumentException("Invalid skill execution context.");
             }

@@ -16,6 +16,20 @@ internal static class SqliteTestPoolCleanup
             ClearPool(new SqliteConnectionStringBuilder
             {
                 DataSource = databasePath,
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = true,
+            }.ToString());
+
+            ClearPool(new SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath,
+                Mode = SqliteOpenMode.ReadWrite,
+                Pooling = true,
+            }.ToString());
+
+            ClearPool(new SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath,
             }.ToString());
 
             ClearPool(new SqliteConnectionStringBuilder

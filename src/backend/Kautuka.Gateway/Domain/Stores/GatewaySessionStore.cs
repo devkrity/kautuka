@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 
 using Microsoft.Data.Sqlite;
 
@@ -8,6 +10,13 @@ using Kautuka.Gateway.Domain.Memory;
 using Kautuka.Gateway.Domain.Sessions;
 
 namespace Kautuka.Gateway.Domain.Stores;
+
+internal sealed class SessionRequestConflictException : Exception
+{
+    public SessionRequestConflictException() { }
+    public SessionRequestConflictException(string message) : base(message) { }
+    public SessionRequestConflictException(string message, Exception innerException) : base(message, innerException) { }
+}
 
 internal sealed class GatewaySessionStore : IGatewaySessionStore
 {
@@ -48,10 +57,36 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
 
     public GatewaySession CreateSession(string targetType, string targetId, string ownerUserId, string? originator = null)
     {
+        return CreateSessionCore($"session-{Guid.NewGuid():N}", targetType, targetId, ownerUserId, originator);
+    }
+
+    public GatewaySession CreateSessionOnce(string targetType, string targetId, string ownerUserId, string? originator, string requestId, out bool created)
+    {
+        // The persisted primary key is the create receipt for the lifetime of this session.
+        // Scope it to the authenticated owner, never to a client-selected session id.
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{ownerUserId.Length}:{ownerUserId}:{requestId}"));
+        string id = $"session-{Convert.ToHexStringLower(hash.AsSpan(0, 16))}";
+        lock (GetSessionMutationGate(id))
+        {
+            if (state.Sessions.TryGetValue(id, out GatewaySession? existing))
+            {
+                if (existing.OwnerUserId != ownerUserId || existing.TargetType != targetType
+                    || existing.TargetId != targetId || NormalizeOriginator(existing.Originator) != NormalizeOriginator(originator))
+                    throw new SessionRequestConflictException();
+                created = false;
+                return HydrateSessionAssets(existing);
+            }
+            created = true;
+            return CreateSessionCore(id, targetType, targetId, ownerUserId, originator);
+        }
+    }
+
+    private GatewaySession CreateSessionCore(string id, string targetType, string targetId, string ownerUserId, string? originator)
+    {
         EnsureAgentSessionTarget(targetType, targetId);
         string now = Timestamp();
         var session = new GatewaySession(
-            $"session-{Guid.NewGuid():N}",
+            id,
             targetType,
             targetId,
             ownerUserId,
@@ -107,6 +142,11 @@ internal sealed class GatewaySessionStore : IGatewaySessionStore
             .ThenByDescending(item => item.Id, StringComparer.Ordinal)
             .Select(HydrateSessionAssets)
             .ToList();
+
+    public IReadOnlyList<SessionDirectoryEntry> ListSessionDirectory(string agentId, string ownerUserId, bool includeArchived,
+        string? beforeUpdatedAt, string? beforeId, int limit)
+        => state.AgentRuntimeSessionRepository.ListSessionDirectory(state.ResolveAgentRuntimeStorageLocator("agent", agentId),
+            agentId, ownerUserId, includeArchived, beforeUpdatedAt, beforeId, limit);
 
     public IReadOnlyList<GatewaySession> ListRecentSessions(string ownerUserId, int limit) =>
         state.Sessions.Values

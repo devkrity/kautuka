@@ -2,6 +2,34 @@
 
 Kautuka treats a run as a durable event-producing state machine. Browser streams, in-memory hubs, and UI state are delivery/projection mechanisms; they are not the run authority.
 
+## Engineering principle — who decides what
+
+**The model owns reasoning and decisions. Kautuka owns capability delivery, execution integrity, security, state and observability. Connectors own their domain operations and return accurate results and errors.**
+
+The model interprets intent, discovers capabilities, chooses tools and arguments, interprets results, decides whether to retry or ask for help, and determines when the task is complete. Connectors validate their inputs and report what actually happened, including specific error details.
+
+**The Gateway orchestrates. Each connector owns its domain behaviour end to end.** Keep a responsibility in one place unless independent connectors need the same protocol operation. For example, the Office connector chooses which pages to preview, renders the final document, describes changes and reports rendering failures. The Gateway enforces access and resource limits, records the actual saved names and carries the connector's result. Provider adapters encode supported content for their models. Adding another document format should require no Gateway change.
+
+Container MCP tools may return a JPEG or PNG image block alongside text. The provider boundary takes the first supported image per result (up to 240 KiB, four per continuation) and removes its encoded data from the JSON before ordinary history processing. Image delivery is transient. A resumed call can use its text receipt and request another image from the connector. An explicit model `imageInput` setting takes precedence. Otherwise Ollama image delivery requires `vision` in the model’s `/api/show` capabilities. The first connector image triggers discovery once per runtime. Unavailable metadata leaves the text receipt intact. A file receipt may include up to 2,048 characters of connector feedback alongside the committed filenames.
+
+The harness preserves the link between each call and its result, including across approval, checkpoint and resume. It preserves provider-required conversation state, enforces permissions and configured resource limits, and records progress without steering decisions. Cancellation, authorisation, idempotent delivery and safe handling of secrets remain runtime responsibilities.
+
+When a model struggles, verify the request, authorised definitions, actual tool results, original errors, conversation state and effective provider settings before changing execution. Measure repeated calls without adding corrective prompts, behavioural retry rules, prompt-based tool selection or automatic reasoning changes. Keep diagnostics free of message contents and secrets.
+
+Auto-Pilot startup preserves a pending pre-run decision when its request, run and owner match and the deadline is still valid or absent. A pending decision has no interrupted execution to recover. A stale run cannot be launched by approving its old request.
+
+### Checking a model turn
+
+Run usage sums the provider requests in the run. A tool result triggers another request that can include the same historical context, so cumulative input is not a context-window measurement. Compare each agent turn separately. When sending a conversation to Gemini, keep tool pairs, signatures and the current exchange intact. Omit prior unsigned reasoning from this outbound copy. The saved journal is unchanged.
+
+A provider can return HTTP 200 and then fail within its response stream. Treat an Ollama chat error frame as a failure even after reasoning or other progress has arrived. Report malformed tool arguments separately from connector failures. Never echo raw provider diagnostics containing prompts or documents to clients. Never reconstruct a rejected tool call.
+
+Display the public run failure next to the affected turn, including on replay and after partial text. A failure notice is separate from the assistant answer. Channel projections use a fixed description selected by error code to avoid forwarding diagnostic content or nested run failures.
+
+Each sampled Gateway run span can include a `model.turn` event per provider request. It records elapsed milliseconds, input and output token counts when reported, whether the provider reported a length limit, and time to the first reasoning, text and tool content when observed. Offsets start after turn-start publication. They can overlap and include client-side stream consumption. They do not measure private reasoning or split provider queue time from network time. No text, tool arguments or file contents are attached to these events.
+
+Narad still records active and terminal progress for each turn. A provider length stop with no usable answer or file produces `model_length_limit` instead of a generic empty response or tool failure. A length stop alone does not establish whether the provider reached the output cap or its context window.
+
 ## Canonical identity
 
 `GatewayRuntimeEvent` carries the run, root run, agent, session, sequence, parent run/tool/session, continuation, checkpoint, resume phase, and optional channel identities needed to reconstruct lineage. Root runtime sequence is positive and strictly increasing.
@@ -61,6 +89,10 @@ Gateway retries a temporary staging interruption once. After a confirmed tempora
 
 ## Narad projection
 
+Stop requests identify the target run explicitly. When reading older journals, the public projection can recover a missing stop target from the run envelope and map the internal failed tool status to an error. The stored journal remains unchanged.
+
+History replay removes exact duplicate assistant messages with the same ID, plaintext reasoning echoes and embedded file bytes. Automatic compaction accounts for the upcoming input and summary budget. It preserves the latest user request when the response alone exceeds the remaining space and avoids splitting open tool calls.
+
 Gateway exposes capabilities, session watch/stream/history, workspace watch, run intents, and thread commands under `/api/narad/v1`.
 
 `GET /api/narad/v1/workspace/watch` and session watch are peer projectors of the same canonical journal plus durable session messages. They preserve contiguous `rootRunId` boundaries in session-history order. `rootRuntimeSequence` orders events only inside one root; it must never be used as a session-wide sort key, because each subsequent root restarts that counter at 1. Pending approvals and interrupts are scoped to their owning root so a finished root cannot hide or block a newer live root on the same session.
@@ -71,7 +103,7 @@ Root assistant content becomes standard Narad message events. Nested child assis
 
 Tool completion is accepted only for an exact open tool call that already emitted `tool.call.started`. Framework results with a missing, unknown, or already-completed call ID are logged and discarded at the write boundary; Gateway never manufactures an empty-name system tool to accommodate them. Canonical replay remains strict and rejects orphan or duplicate terminal tool results.
 
-Tool execution failure is a first-class terminal outcome, not a successful result containing error text. A failed framework `FunctionResultContent` becomes a typed `GatewayChatToolFailure` and is persisted as canonical `tool.call.failed` for the exact open call. Its public code is `tool_execution_failed`; its message is deliberately generic. Projection emits Narad `tool.call.finished` with a failure outcome and a versioned JSON content envelope:
+Tool execution failure is a first-class terminal outcome, not a successful result containing error text. A failed framework `FunctionResultContent` becomes a typed `GatewayChatToolFailure` and is persisted as canonical `tool.call.failed` for the exact open call. The public code is `tool_execution_failed`. For explicit MCP error results the journal shows the first nonempty text block, limited to 2,048 characters. This may include connector-supplied file names or diagnostics. Connectors must keep secrets out of error text. The model retains the original result. Framework exceptions and failures without MCP text retain the generic message. Projection emits Narad `tool.call.finished` with a failure outcome and a versioned JSON content envelope:
 
 ```json
 {
@@ -87,6 +119,28 @@ The same envelope shape represents other projected failures with their sanitized
 Cancellation and stop are not failures and are not projected as successful result text. Canonical `tool.call.cancelled` remains the authority and projects as Narad `tool.call.finished` with a strict `kautuka.tool_cancellation` envelope whose code is `cancelled` or `stopped`. The chat renderer treats only that exact versioned envelope as cancelled or stopped; ordinary and lookalike tool results remain ordinary completions.
 
 Before a delivery terminal is committed, Gateway reduces attempts by logical tool name and causal attempt order. If any tool failure is unresolved, the root terminal is `run.failed` with code `tool_execution_failed`; assistant apology or fallback text cannot turn that run into success. Only a successful attempt that started after the failure terminalized is explicit recovery. Completion of a same-name call that was already running concurrently cannot mask the failure. Causal ordinals are reducer state and are not part of session or Narad transport; persisted continuation falls back to recorded start/completion times and requires a strictly later start, failing closed on missing or tied times.
+
+A failed tool does not imply that the provider has stopped working. Continue streaming provider-supplied reasoning progress on its existing Narad channel while the next model turn is running. Keep the existing terminal and answer checks for unresolved failures. Never inject a retry, choose a replacement tool or convert an explanation into proof of delivery.
+
+MEAI can return a missing-function diagnostic as a string. Classify it as a failed call only when the exact diagnostic names the attempted function and that function is absent from the current request. Do not infer failure from arbitrary text or change what the provider receives.
+
+### Connector file permissions
+
+Manager runs each container connector separately. Skills choose between isolation and the agent sandbox. Only isolated skills have an independent file grant. Existing explicit isolated skill file grants migrate to edit. Connector read grants stay read-only. Remote HTTP connectors have no local mounts.
+
+| Agent Files | Working files | Chat attachments |
+| --- | --- | --- |
+| No access | No mount | No mount |
+| Can read | Read-only | Read-only |
+| Can edit | Read and write | Read-only |
+
+See [agent run decisions and regression checks](agent-run-decisions.md) for the full file lifecycle. Manager masks the internal `.kautuka` directory. An edit grant requires an enabled connector scoped to the caller and the exact agent workspace in desired state. Manager verifies the mounts and rechecks running writers on revocation and restart. Gateway pins file permissions to the run and rejects changes during approval. An old sandbox selection migrates to no access with an owner notice.
+
+Gmail and Outlook message listings support an inclusive `receivedAfter` and an exclusive `receivedBefore`. Both bounds accept ISO 8601 timestamps with an offset. The connector rejects invalid windows before contacting the provider.
+
+### Connector launch and reconciliation
+
+A persistent connector can appear in Podman before its initial probe has completed and before an import has entered desired state. Manager reserves its container name before launch. Orphan cleanup respects that reservation while startup and verification run. A verified container becomes tracked under its runtime key before the reservation is released. Failure releases the temporary reservation without granting network access or discarding quarantine.
 
 ## HITL pause boundary
 
@@ -134,7 +188,7 @@ A run and every tool call (including AAAT) stay open until they finish unless an
 
 ## Model-turn usage
 
-Each inner chat-client generation publishes public `progress.recorded` (`category=agent.turn`) with optional `usage` on completion. `progressId` is `agent-turn:{runId}:{ordinal}`. The ordinal is monotonic for that Narad `runId` across `Begin()` scopes so HITL resume does not reuse `:1`. Those events are journaled and also written onto the produce channel so `ChatGatewayService` can enqueue one usage fact per turn. Chat bubble and run-trace headers sum those completed turns; elapsed on the bubble is root wall clock (`run.started` → `run.finished`), including HITL wait. OpenObserve **chat** spans are the same addends; do not add `invoke_agent` on top. Nested AAAT turns land on the child session in `kautuka-usage.db`. `run.finished.usage` remains last-invoke-only and is not the run total when turn usage exists. Ordinals are process memory: a crash-resume of the same `runId` can reuse `:1` until a durable counter exists.
+Each inner chat-client generation publishes public `progress.recorded` (`category=agent.turn`) with optional `usage` on completion. `progressId` is `agent-turn:{runId}:{ordinal}`. The ordinal is monotonic for that Narad `runId` across `Begin()` scopes so HITL resume does not reuse `:1`. Those events are journaled and also written onto the produce channel so `ChatGatewayService` can enqueue one usage fact per turn. Chat bubble and run-trace headers sum those completed turns; elapsed on the bubble is root wall clock (`run.started` → `run.finished`), including HITL wait. OpenObserve **chat** spans are the same addends; do not add `invoke_agent` on top. Nested AAAT turns land on the child session in `kautuka-usage.db`. `run.finished.usage` remains last-invoke-only and is not the run total when turn usage exists. Narad stores the counter per run and recovers it from journal entries on restart. Each new run starts at turn 1.
 
 **One clock per run.** Active elapsed is checkpointed on the wait-state row beside effective behavior (`RunClockEnvelope`) when the run parks on HITL. Continuation (`StreamChatWithApprovalAsync`) restores that elapsed so remaining max-run survives process death. Outer runs and AAAT children share this checkpoint. The in-process AAAT orchestrator also holds a budget so a live child stream can be cancelled; after nested HITL it rebinds remaining from the same wait-state checkpoint, taking the larger elapsed so in-process drift cannot grant extra time. Crash-resume of a nested child does not re-enter `InvokeAsync` — `ContinueChildAsync` loads the wait-state envelope into Produce. There is no second elapsed column on `agent_tool_invocations`.
 
@@ -184,7 +238,11 @@ New Autopilot schedules persist the personal zone when set, otherwise the organi
 
 Note injection uses the configured maximum count and token budget, including its introduction. The newest eligible notes that fit are rendered as dated, cleaned, bounded lines using the editable category list. Storage and extraction are unchanged. Owner filtering occurs before the vector search limit, preventing another member's notes from occupying the candidate set. A paused run keeps its saved notes even if notes are edited later.
 
-Manual and threshold-triggered compaction use MAF’s summarization strategy to make working notes from a text-only view of older exchanges. Each bounded request carries the prior notes forward. Compaction preserves the original history if a summary request fails, and automatic attempts let the reply continue. The context estimate uses prepared text and configurable estimates per image and PDF page. The ring, automatic threshold, and summary requests resolve each model’s configured context window with the same configurable 32,000-token fallback. MAF saves context sizing counters alongside the history, so the ring and transcript writes can read the estimate without opening the history. Automatic attempts default to a 60-second summary deadline and six summary requests, configurable in Advanced settings. A failed attempt pauses automatic compaction until a manual attempt succeeds. The context indicator shows the pause and how to resume. The most recent four user exchanges are kept in full by default, including tool calls and results. Advanced settings control this window, the summary output budget (512 tokens by default), and the optional summarization model. Without an override the helper uses its assigned model. The saved MAF session is replaced in one write before the Gateway records its display summary. A running reply or an outstanding tool approval blocks manual compaction and skips automatic compaction. Legacy sessions with empty MAF history still seed their saved Gateway summary once. The full transcript remains available.
+After a connector skill loads successfully, its ID stays in the conversation’s MAF state bag across follow-ups, compaction and restarts. New conversations start with no disclosed connector skills. On each run, Gateway intersects those IDs with the current skill manifest and the connector’s authorised tools. Approval continuations still use their checkpoint. No grants or executable functions are stored in the session.
+
+Before each model request, including follow-up requests inside the tool loop, Gateway checks the prepared messages, instructions and advertised tools against the model’s existing context threshold. The estimate includes transient connector previews. It reserves output space, allows a third extra on the first estimate and newly disclosed tools, and adjusts for observed provider input usage. Under pressure the outgoing view omits earlier user image bytes, then uses MAF to reduce completed tool exchanges and finally to drop older turns if needed. The newest group stays intact, and unresolved tool calls or a session pause block this reduction. The full session history and approval evidence remain unchanged. The first reduction in a run scope produces a Narad progress entry. Successful automatic session compaction uses the same notice as manual compaction. This check makes no summary model calls. If the remaining estimate exceeds the input budget it reports `context_budget_exceeded` before dispatch. Pending approvals, continuation recovery and paused compaction retain their existing pass-through behavior.
+
+Manual and threshold-triggered session compaction use MAF’s summarization strategy to make working notes from a text-only view of older exchanges. Each bounded request carries the prior notes forward. Compaction preserves the original history if a summary request fails, and automatic attempts let the reply continue. The context estimate uses prepared text and configurable estimates per image and PDF page. The ring, automatic threshold, and summary requests resolve each model’s configured context window with the same configurable 32,000-token fallback. MAF saves context sizing counters alongside the history, so the ring and transcript writes can read the estimate without opening the history. Automatic attempts default to a 60-second summary deadline and six summary requests, configurable in Advanced settings. A failed attempt pauses automatic compaction until a manual attempt succeeds. The context indicator shows the pause and how to resume. The most recent four user exchanges are kept in full by default, including tool calls and results. Advanced settings control this window, the summary output budget (512 tokens by default), and the optional summarization model. Without an override the helper uses its assigned model. The saved MAF session is replaced in one write before the Gateway records its display summary. A running reply or an outstanding tool approval blocks manual compaction and skips automatic compaction. Legacy sessions with empty MAF history still seed their saved Gateway summary once. The full transcript remains available.
 
 The Gateway registry adds the `maf_session_context` table for token and media counters and the automatic-compaction pause. Startup backfills missing counters one saved MAF session at a time. If a session cannot be measured, Gateway logs a warning and continues startup and backfill. The affected session has no context figure until a later successful reply saves fresh counters. Existing session history and approvals retain their stored formats. The agent-store schema and the MAF 1.28.0 dependency are unchanged from v0.1.27. Upgrade tests retain 100 stored notes, normalize recognized regional settings idempotently, leave unrecognized values unchanged, create no personal zones, and read the old effective-behavior record with the new prompt field absent. This change adds optional settings keys and an optional prompt snapshot inside the existing effective-behavior JSON. Existing notes and chats are retained, and older snapshots without the new field remain readable. Windows x64, Linux x64/arm64 and macOS x64/arm64 retain the same native SQLite assets and CI targets.
 

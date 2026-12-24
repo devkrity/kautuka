@@ -35,7 +35,7 @@ internal static class ChatToolNetworkAccessHelper
             ["toolCallId"] = activeToolCallId,
             ["toolName"] = activeToolName,
             ["response"] = null,
-            ["outcome"] = "failed",
+            ["outcome"] = "error",
             ["code"] = code,
             ["message"] = ex.Message,
         };

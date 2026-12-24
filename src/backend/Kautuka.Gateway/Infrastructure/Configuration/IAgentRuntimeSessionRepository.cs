@@ -8,6 +8,10 @@ internal interface IAgentRuntimeSessionRepository
 {
     IReadOnlyList<GatewaySession> ListRuntimeSessions(string storageLocatorKey);
 
+    IReadOnlyList<SessionDirectoryEntry> ListSessionDirectory(string storageLocatorKey, string agentId, string ownerUserId,
+        bool includeArchived, string? beforeUpdatedAt, string? beforeId, int limit)
+        => throw new NotSupportedException();
+
     void CreateRuntimeSession(string storageLocatorKey, GatewaySession session);
 
     void UpdateRuntimeSession(string storageLocatorKey, GatewaySession session);

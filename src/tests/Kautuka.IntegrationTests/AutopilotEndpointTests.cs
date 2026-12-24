@@ -798,8 +798,10 @@ public sealed class AutopilotEndpointTests
         Assert.Empty(workflows.ListInstances(launchOwnerId, workflow.Id, 20, 0));
     }
 
-    [Fact]
-    public async Task StartingAStaleAutopilotRunClosesItsUnexpiredApprovalWithoutLaunchingIt()
+    [Theory]
+    [InlineData("never", null)]
+    [InlineData("duration", 900)]
+    public async Task StartupPreservesPendingApprovalUntilRunBecomesStale(string policy, int? timeoutSeconds)
     {
         await using var fixture = await AutopilotApiFixture.CreateAsync();
         string token = await fixture.LoginAsBootstrapAdminAsync();
@@ -811,13 +813,19 @@ public sealed class AutopilotEndpointTests
             timeZoneId = "UTC",
             mode = "needs_approval",
             schedulePromptContext = "Do not execute in this test",
-            preRunApprovalExpiryPolicy = "never",
+            preRunApprovalExpiryPolicy = policy,
+            preRunApprovalTimeoutSeconds = timeoutSeconds,
         }, token);
         string scheduleId = schedule.RootElement.GetProperty("id").GetString()!;
         using JsonDocument started = await fixture.SendJsonAsync(HttpMethod.Post,
             $"/api/autopilot/schedules/{scheduleId}/run-now", null, token);
         IGatewayAutopilotStore autopilot = fixture.Services.GetRequiredService<IGatewayAutopilotStore>();
         GatewayScheduledRun run = Assert.IsType<GatewayScheduledRun>(autopilot.GetLatestNonTerminalRunBySchedule(scheduleId));
+        await RunSchedulerMethodAsync(fixture, "ReconcileNonTerminalRunsAsync");
+        Assert.Equal(AutopilotRunStatuses.AwaitingPreRunApproval, autopilot.GetRunById(run.Id)?.Status);
+        Assert.Contains(fixture.Services.GetRequiredService<IGatewayApprovalStore>().ListPending(run.OwnerUserId, false),
+            item => item.Id == run.PreRunApprovalRequestId && item.Decision is null);
+
         Assert.True(autopilot.TransitionRunState(run.Id, run.Status, AutopilotRunStatuses.Stale,
             "Recovered on startup from non-terminal state.", null, run.SessionId, run.RuntimeRunId,
             run.PreRunApprovalRequestId, DateTimeOffset.UtcNow, markStarted: false, markEnded: true));
@@ -1338,6 +1346,7 @@ public sealed class AutopilotEndpointTests
         public async ValueTask DisposeAsync()
         {
             Client.Dispose();
+            await app.StopAsync(TestContext.Current.CancellationToken);
             await app.DisposeAsync();
 
             Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", previousEnvironment);

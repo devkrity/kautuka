@@ -86,10 +86,12 @@ internal static class NaradTestSupport
         IThreadCommandService? threadCommandService = null,
         INaradIntentRequestHandler? intentHandler = null,
         IRuntimeEventPublisher? runtimeEventPublisher = null,
-        INaradIntentExecutionQueue? intentQueue = null)
+        INaradIntentExecutionQueue? intentQueue = null,
+        Action<WebApplicationBuilder>? configureHost = null,
+        Action<WebApplication>? configureRoutes = null)
     {
         var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseTestServer();
+        if (configureHost is null) builder.WebHost.UseTestServer();
         builder.Services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.TypeInfoResolver = new DefaultJsonTypeInfoResolver());
 
@@ -148,7 +150,9 @@ internal static class NaradTestSupport
             builder.Services.AddSingleton<IThreadCommandService, ThreadCommandTestSupport.RecordingThreadCommandService>();
         }
 
+        configureHost?.Invoke(builder);
         WebApplication app = builder.Build();
+        configureRoutes?.Invoke(app);
         if (seedEvents is { Count: > 0 })
         {
             NaradTestAgentStore store = app.Services.GetRequiredService<NaradTestAgentStore>();
@@ -343,6 +347,21 @@ internal static class NaradTestSupport
         }
 
         public string GetStorageLocatorKey(string agentId) => agentId;
+
+        // The disposable two-client test seeds a completed run. Exercise the
+        // actual snapshot endpoint without claiming that this fake is SQLite.
+        public NaradTranscriptWindow ReadNaradTranscriptWindow(string storageLocatorKey, string sessionId,
+            int limit, long? before, long? ifRevision)
+        {
+            lock (gate)
+            {
+                var records = events.Where(item => item.SessionId == sessionId).ToArray();
+                long revision = records.LastOrDefault()?.SessionSequence ?? 0;
+                if (records.Length > 0 && records[^1].EventType != NaradEventTypes.RunFinished)
+                    throw new NotSupportedException();
+                return new(revision, revision, null, records);
+            }
+        }
 
         public long ReadNaradSessionProjectionRevision(string storageLocatorKey, string sessionId)
         {

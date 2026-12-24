@@ -24,8 +24,13 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, SubscriberState>> subscribers = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, SubscriberState>> sessionSubscribers = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, ApprovalSubscriberState>> approvalSubscribers = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> publishedEventIds = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, DateTimeOffset> completedRoots = new(StringComparer.Ordinal);
+    private const int recentEventLimit = 32768;
+    private readonly Lock publicationGate = new();
+    private readonly Dictionary<string, HashSet<string>> publishedEventIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> unrooted = new(StringComparer.Ordinal);
+    private readonly Queue<(string? Root, string Id, HashSet<string> Bucket)> recent = new();
+    private readonly HashSet<string> completedRoots = new(StringComparer.Ordinal);
+    private readonly Queue<(string Root, long CompletedAt)> completionOrder = new();
     private readonly ILogger<RuntimeEventStreamHub> logger;
     private readonly int subscriberCapacity;
     private readonly int completedRootRetentionLimit;
@@ -58,7 +63,39 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
         this.completedRootRetentionLimit = completedRootRetentionLimit;
     }
 
-    internal int TrackedRootCount => publishedEventIds.Count;
+    internal int TrackedRootCount { get { lock (publicationGate) return publishedEventIds.Count; } }
+    internal int RecentEventCount { get { lock (publicationGate) return recent.Count; } }
+
+    // This is a bounded duplicate filter. Durable identity and replay ordering
+    // are enforced by the journal and the subscriber's session cursor.
+    private bool Remember(string? root, string id, bool terminal)
+    {
+        lock (publicationGate)
+        {
+            HashSet<string> bucket = unrooted;
+            if (root is not null)
+            {
+                if (!publishedEventIds.TryGetValue(root, out var existing))
+                    publishedEventIds.Add(root, existing = new(StringComparer.Ordinal));
+                bucket = existing;
+            }
+            if (!bucket.Add(id)) return false;
+            recent.Enqueue((root, id, bucket));
+            if (recent.Count > recentEventLimit)
+            {
+                var oldest = recent.Dequeue();
+                oldest.Bucket.Remove(oldest.Id);
+                if (oldest.Root is not null && oldest.Bucket.Count == 0
+                    && publishedEventIds.TryGetValue(oldest.Root, out var current) && current == oldest.Bucket)
+                    publishedEventIds.Remove(oldest.Root);
+            }
+            if (terminal && root is not null)
+            {
+                RememberCompletion(root);
+            }
+            return true;
+        }
+    }
 
     internal int SubscriberCount => subscribers.Values.Sum(static root => root.Count);
 
@@ -70,10 +107,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
     {
         ArgumentNullException.ThrowIfNull(persistedEvent);
         string rootRunId = persistedEvent.RootRunId ?? persistedEvent.RunId ?? persistedEvent.EventId;
-        ConcurrentDictionary<string, byte> rootPublishedEventIds = publishedEventIds.GetOrAdd(
-            rootRunId,
-            static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal));
-        if (!rootPublishedEventIds.TryAdd(persistedEvent.EventId, 0))
+        if (!Remember(persistedEvent.RootRunId ?? persistedEvent.RunId, persistedEvent.EventId, IsTerminal(persistedEvent)))
         {
             return;
         }
@@ -99,43 +133,38 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
 
             PublishToApprovalSubscribers(ping, AdminApprovalsSubscriptionKey);
         }
-
-        if (IsTerminal(persistedEvent))
-        {
-            completedRoots[rootRunId] = DateTimeOffset.UtcNow;
-            EvictCompletedRootState();
-        }
     }
 
     public RuntimeEventStreamSubscription SubscribeForRoot(string rootRunId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootRunId);
-        var channel = Channel.CreateBounded<NaradPersistedEvent>(new BoundedChannelOptions(subscriberCapacity)
-        {
-            SingleReader = true,
-            SingleWriter = false,
-            FullMode = BoundedChannelFullMode.Wait,
-            AllowSynchronousContinuations = false,
-        });
-        Guid subscriptionId = Guid.NewGuid();
-        var state = new SubscriberState(channel);
-        ConcurrentDictionary<Guid, SubscriberState> rootSubscribers = subscribers.GetOrAdd(
-            rootRunId,
-            static _ => new ConcurrentDictionary<Guid, SubscriberState>());
-        rootSubscribers.TryAdd(subscriptionId, state);
+        return Subscribe(rootRunId, subscribers);
+    }
 
-        return new RuntimeEventStreamSubscription(channel.Reader, () =>
-        {
-            if (rootSubscribers.TryRemove(subscriptionId, out SubscriberState? removed))
-            {
-                removed.Channel.Writer.TryComplete();
-            }
+    // A bucket returned by GetOrAdd can be detached by the last disconnect
+    // before registration. Serialize bucket creation and retirement only.
+    private readonly Lock membership = new();
 
-            if (rootSubscribers.IsEmpty)
-            {
-                subscribers.TryRemove(new KeyValuePair<string, ConcurrentDictionary<Guid, SubscriberState>>(rootRunId, rootSubscribers));
-            }
-        });
+    private ConcurrentDictionary<Guid, T> Register<T>(
+        ConcurrentDictionary<string, ConcurrentDictionary<Guid, T>> registry, string key, Guid id, T state)
+    {
+        lock (membership)
+        {
+            var bucket = registry.GetOrAdd(key, static _ => new ConcurrentDictionary<Guid, T>());
+            bucket.TryAdd(id, state);
+            return bucket;
+        }
+    }
+
+    private void RetireIfEmpty<T>(ConcurrentDictionary<string, ConcurrentDictionary<Guid, T>> registry,
+        string key, ConcurrentDictionary<Guid, T> bucket)
+    {
+        if (!bucket.IsEmpty) return;
+        lock (membership)
+        {
+            if (bucket.IsEmpty)
+                registry.TryRemove(new KeyValuePair<string, ConcurrentDictionary<Guid, T>>(key, bucket));
+        }
     }
 
     public RuntimeEventStreamSubscription SubscribeForSession(string sessionId)
@@ -186,45 +215,38 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
         }
     }
 
-    private void EvictCompletedRootState()
+    // Called under publicationGate. Preserve first completion order and never sort a
+    // dictionary while other publishers can resize it or remove the oldest entry.
+    private void RememberCompletion(string root)
     {
-        DateTimeOffset expiryThreshold = DateTimeOffset.UtcNow.Subtract(completedRootRetention);
-        foreach (KeyValuePair<string, DateTimeOffset> completedRoot in completedRoots)
+        long now = Environment.TickCount64;
+        if (completedRoots.Add(root))
         {
-            if (completedRoot.Value <= expiryThreshold)
-            {
-                RemoveCompletedRoot(completedRoot.Key, completedRoot.Value);
-            }
+            completionOrder.Enqueue((root, now));
         }
 
-        int overflow = completedRoots.Count - completedRootRetentionLimit;
-        if (overflow <= 0)
+        while (completionOrder.TryPeek(out var oldest)
+            && (completionOrder.Count > completedRootRetentionLimit
+                || now - oldest.CompletedAt >= completedRootRetention.TotalMilliseconds))
         {
-            return;
-        }
-
-        foreach (KeyValuePair<string, DateTimeOffset> completedRoot in completedRoots
-            .OrderBy(static entry => entry.Value)
-            .Take(overflow))
-        {
-            RemoveCompletedRoot(completedRoot.Key, completedRoot.Value);
+            completionOrder.Dequeue();
+            completedRoots.Remove(oldest.Root);
+            publishedEventIds.Remove(oldest.Root);
         }
     }
 
-    private void RemoveCompletedRoot(string rootRunId, DateTimeOffset completedAt)
-    {
-        if (completedRoots.TryRemove(new KeyValuePair<string, DateTimeOffset>(rootRunId, completedAt)))
-        {
-            publishedEventIds.TryRemove(rootRunId, out _);
-        }
-    }
+    // Child projections carry lineage in the envelope only. Two null ordering
+    // columns do not make a projected terminal authoritative for the parent.
+    private static bool IsRootEvent(NaradPersistedEvent persistedEvent)
+        => !string.IsNullOrWhiteSpace(persistedEvent.RootRunId)
+            && string.Equals(persistedEvent.RunId, persistedEvent.RootRunId, StringComparison.Ordinal);
 
     private static bool IsTerminal(NaradPersistedEvent persistedEvent)
-        => string.Equals(persistedEvent.RunId, persistedEvent.RootRunId, StringComparison.Ordinal)
+        => IsRootEvent(persistedEvent)
             && NaradEventTypes.IsRootRunTerminalEventType(persistedEvent.EventType);
 
     internal static bool IsThreadChangeSnapshotBoundary(NaradPersistedEvent persistedEvent)
-        => string.Equals(persistedEvent.RunId, persistedEvent.RootRunId, StringComparison.Ordinal)
+        => IsRootEvent(persistedEvent)
             && persistedEvent.EventType is NaradEventTypes.RunPaused
                 or NaradEventTypes.RunFinished
                 or NaradEventTypes.RunError
@@ -233,10 +255,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
     private static bool IsLiveThreadChangeBoundary(NaradPersistedEvent persistedEvent)
         => persistedEvent.EventType is NaradEventTypes.InterruptRequested or NaradEventTypes.InterruptResolved
             || persistedEvent.EventType == NaradEventTypes.RunPaused
-            || string.Equals(persistedEvent.RunId, persistedEvent.RootRunId, StringComparison.Ordinal)
-                && persistedEvent.EventType is NaradEventTypes.RunFinished
-                    or NaradEventTypes.RunError
-                    or NaradEventTypes.RunCancelled;
+            || IsTerminal(persistedEvent);
 
     private static bool IsApprovalInvalidationBoundary(NaradPersistedEvent persistedEvent)
         => persistedEvent.EventType is NaradEventTypes.InterruptRequested
@@ -287,11 +306,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
             }
         }
 
-        if (keyedSubscribers.IsEmpty)
-        {
-            approvalSubscribers.TryRemove(
-                new KeyValuePair<string, ConcurrentDictionary<Guid, ApprovalSubscriberState>>(subscriptionKey, keyedSubscribers));
-        }
+        RetireIfEmpty(approvalSubscribers, subscriptionKey, keyedSubscribers);
     }
 
     private ApprovalInvalidationSubscription SubscribeApprovals(string key)
@@ -305,10 +320,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
         });
         Guid subscriptionId = Guid.NewGuid();
         var state = new ApprovalSubscriberState(channel);
-        ConcurrentDictionary<Guid, ApprovalSubscriberState> keyedSubscribers = approvalSubscribers.GetOrAdd(
-            key,
-            static _ => new ConcurrentDictionary<Guid, ApprovalSubscriberState>());
-        keyedSubscribers.TryAdd(subscriptionId, state);
+        var keyedSubscribers = Register(approvalSubscribers, key, subscriptionId, state);
 
         return new ApprovalInvalidationSubscription(channel.Reader, () =>
         {
@@ -317,11 +329,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
                 removed.Channel.Writer.TryComplete();
             }
 
-            if (keyedSubscribers.IsEmpty)
-            {
-                approvalSubscribers.TryRemove(
-                    new KeyValuePair<string, ConcurrentDictionary<Guid, ApprovalSubscriberState>>(key, keyedSubscribers));
-            }
+            RetireIfEmpty(approvalSubscribers, key, keyedSubscribers);
         });
     }
 
@@ -341,10 +349,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
         });
         Guid subscriptionId = Guid.NewGuid();
         var state = new SubscriberState(channel);
-        ConcurrentDictionary<Guid, SubscriberState> keyedSubscribers = registry.GetOrAdd(
-            key,
-            static _ => new ConcurrentDictionary<Guid, SubscriberState>());
-        keyedSubscribers.TryAdd(subscriptionId, state);
+        var keyedSubscribers = Register(registry, key, subscriptionId, state);
 
         return new RuntimeEventStreamSubscription(channel.Reader, () =>
         {
@@ -353,10 +358,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
                 removed.Channel.Writer.TryComplete();
             }
 
-            if (keyedSubscribers.IsEmpty)
-            {
-                registry.TryRemove(new KeyValuePair<string, ConcurrentDictionary<Guid, SubscriberState>>(key, keyedSubscribers));
-            }
+            RetireIfEmpty(registry, key, keyedSubscribers);
         });
     }
 
@@ -387,10 +389,7 @@ internal sealed class RuntimeEventStreamHub : IRuntimeEventStreamHub
             }
         }
 
-        if (keyedSubscribers.IsEmpty)
-        {
-            registry.TryRemove(new KeyValuePair<string, ConcurrentDictionary<Guid, SubscriberState>>(subscriptionKey, keyedSubscribers));
-        }
+        RetireIfEmpty(registry, subscriptionKey, keyedSubscribers);
     }
 
     private sealed record SubscriberState(Channel<NaradPersistedEvent> Channel);

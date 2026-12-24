@@ -1122,7 +1122,7 @@ stage_appliance_version() {
         if [[ -e "$stage_extract_root/service-images" || -L "$stage_extract_root/service-images" ]]; then
             [[ -d "$stage_extract_root/service-images" && ! -L "$stage_extract_root/service-images" ]] || return 1
             install -d -m 0755 "$appliance_stage_root/service-images"
-            for role in credentialshost channelhost gateway webhost updateservice; do
+            for role in credentialshost channelhost gateway webhost updateservice remotehost; do
                 archive="$stage_extract_root/service-images/$role.tar"
                 [[ -e "$archive" || -L "$archive" ]] || continue
                 [[ -f "$archive" && ! -L "$archive" && -s "$archive" ]] || return 1
@@ -1301,32 +1301,8 @@ PY
         fi
         return 0
     fi
-    for file in kautuka_hook.py kautuka_workload.nft.json.tmpl kautuka_package_proxy.nft.json.tmpl; do
-        if [[ ! -f "$candidate/scripts/$file" || ! -f "$hooks_dir/$file" ]] || ! same_file_contents "$candidate/scripts/$file" "$hooks_dir/$file"; then
-            echo 'error: the installed NAC hook differs from this release; run the current signed Linux installer before updating.' >&2
-            return 1
-        fi
-    done
-    if ! printf '[engine]\nhooks_dir = ["%s", { append = true }]\n' "$hooks_dir" | same_file_contents - "$service_home/.config/containers/containers.conf.d/99-kautuka-hooks.conf"; then
-        echo 'error: NAC hook configuration is missing or incompatible; run the current signed Linux installer before updating.' >&2
-        return 1
-    fi
-    if ! python3 - "$hooks_dir/kautuka_hook.json" "$hooks_dir/kautuka_hook.py" <<'PY'
-import json, sys
-try:
-    with open(sys.argv[1], encoding='utf-8') as source:
-        hook = json.load(source)
-    valid = (hook.get('version') == '1.0.0' and hook.get('hook', {}).get('path') == sys.argv[2]
-             and hook.get('hook', {}).get('timeout') == 45 and hook.get('when', {}).get('always') is True
-             and 'createRuntime' in hook.get('stages', []))
-except (OSError, ValueError, TypeError, AttributeError):
-    valid = False
-sys.exit(0 if valid else 1)
-PY
-    then
-        echo 'error: NAC hook registration is missing or incompatible; run the current signed Linux installer before updating.' >&2
-        return 1
-    fi
+    echo 'error: a native NAC registration is required. Run the signed Linux installer to migrate before updating.' >&2
+    return 1
 }
 
 stage_version_roots() {
@@ -1966,7 +1942,7 @@ retain_appliance_snapshot() {
 retire_superseded_appliance_images() {
     local previous="$1" current="$2" manager=/opt/kautuka/manager
     local versions="$manager/versions" directory version role path
-    local roles=(credentialshost channelhost gateway webhost updateservice)
+    local roles=(credentialshost channelhost gateway webhost updateservice remotehost)
     local obsolete=() archives=()
     [[ "$(readlink -f -- "$manager/current")" == "$versions/$current" ]] || return 1
     for directory in /opt /opt/kautuka "$manager" "$versions"; do
@@ -1992,6 +1968,7 @@ retire_superseded_appliance_images() {
         done
         for role in "${roles[@]}"; do
             path="$directory/$role.tar"
+            if [[ "$role" == remotehost && ! -e "$path" && ! -L "$path" ]]; then continue; fi
             if [[ "$version" != "$current" && "$version" != "$previous" && ! -e "$path" && ! -L "$path" ]]; then
                 continue
             fi

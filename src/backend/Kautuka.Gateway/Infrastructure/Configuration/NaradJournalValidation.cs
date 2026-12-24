@@ -123,7 +123,7 @@ internal static partial class NaradJournalValidation
             return;
         }
 
-        ValidateEventJsonMatchesColumns(persistedEvent);
+        ValidateEventJsonMatchesColumns(persistedEvent, document.RootElement);
     }
 
     internal static void ValidateHistoryLimit(int limit)
@@ -245,10 +245,8 @@ internal static partial class NaradJournalValidation
         }
     }
 
-    private static void ValidateEventJsonMatchesColumns(NaradPersistedEvent persistedEvent)
+    private static void ValidateEventJsonMatchesColumns(NaradPersistedEvent persistedEvent, JsonElement root)
     {
-        using JsonDocument document = JsonDocument.Parse(persistedEvent.EventJson);
-        JsonElement root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
         {
             throw new InvalidDataException("Narad event_json must be a JSON object.");

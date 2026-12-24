@@ -11,10 +11,10 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Kautuka.IntegrationTests;
 
 [Collection(ProcessEnvironmentTestGroup.Name)]
-public sealed class NaradJournalPersistenceTests
+public sealed partial class NaradJournalPersistenceTests
 {
     [Fact]
-    public async Task ModelTurnOrdinalsFollowJournalOrderAcrossStoresAndRestart()
+    public async Task ModelTurnOrdinalsRestartPerRunAndResumeAcrossStores()
     {
         using NaradJournalTestDatabase temp = NaradJournalTestDatabase.Create();
         temp.EnsureReady();
@@ -37,8 +37,8 @@ public sealed class NaradJournalPersistenceTests
         NaradPersistedEvent continued = restarted.AppendNaradModelTurnStart("agent-1", "agent-1", Turn("resumed", "old-run-b", 1));
         NaradPersistedEvent replayed = restarted.AppendNaradModelTurnStart("agent-1", "agent-1", Turn("resumed", "old-run-b", 1));
         Assert.Equal(continued.EventJson, replayed.EventJson);
-        Assert.Equal("agent-turn:old-run-b:6", NaradPersistedEventReader.ParseBody(continued).GetProperty("progressId").GetString());
-        Assert.Equal(["Agent turn 4", "Agent turn 5", "Agent turn 6"],
+        Assert.Equal("agent-turn:old-run-b:3", NaradPersistedEventReader.ParseBody(continued).GetProperty("progressId").GetString());
+        Assert.Equal(["Agent turn 1", "Agent turn 1", "Agent turn 3"],
             restarted.ListNaradSessionHistory("agent-1", "turn-session").Skip(4)
                 .Select(static entry => NaradPersistedEventReader.ParseBody(entry).GetProperty("label").GetString()));
 
@@ -109,6 +109,32 @@ public sealed class NaradJournalPersistenceTests
         Assert.Equal(2, temp.ReadOutboxCount("agent-1"));
         Assert.Contains("\"sessionSequence\":1", first.EventJson, StringComparison.Ordinal);
         Assert.Contains("\"sequence\":2", second.EventJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WarmJournalAndOutboxOperationsDoNotRewriteVectorValidationMetadata()
+    {
+        using var temp = NaradJournalTestDatabase.Create();
+        var store = CreateStore(temp);
+        const string key = "agent-1";
+        store.AppendNaradAuthorityEvent(key, key, Draft("evt-1", "session-1"));
+        temp.ExecuteAgentStoreSql(key, "UPDATE runtime_memory_vector_metadata SET validated_at = 'baseline'");
+
+        store.AppendNaradAuthorityEvent(key, key, Draft("evt-2", "session-1"));
+        Assert.Equal(2, store.ListPendingNaradEventOutbox(key, 10).Count);
+        Assert.Equal(2, store.ListNaradSessionHistory(key, "session-1").Count);
+        var claimed = store.ClaimNaradEventOutbox(key, "publisher", TimeSpan.FromSeconds(30), 10);
+        Assert.NotEmpty(claimed);
+        foreach (var entry in claimed)
+        {
+            store.MarkNaradEventPublished(key, entry.Event.EventId, "publisher");
+            Assert.True(store.IsNaradEventDelivered(key, entry.Event.EventId, includeParentProjection: false));
+        }
+
+        using var connection = temp.OpenAgentStore(key);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT validated_at FROM runtime_memory_vector_metadata";
+        Assert.Equal("baseline", command.ExecuteScalar());
     }
 
     [Fact]
@@ -917,6 +943,28 @@ public sealed class NaradJournalPersistenceTests
     }
 
     [Fact]
+    public void DirectoryBatchesOnlyRequestedSessionsAndIgnoresClosedRootsAndNestedActivity()
+    {
+        using NaradJournalTestDatabase temp = NaradJournalTestDatabase.Create();
+        temp.EnsureReady();
+        temp.InsertAgent("agent-1", "agent-1");
+        var store = CreateStore(temp);
+        void Append(string id, string session, string root, string run, string type)
+            => store.AppendNaradAuthorityEvent("agent-1", "agent-1", Draft(id, session, rootRunId: root, runId: run, eventType: type));
+        Append("e1", "first", "r1", "r1", NaradEventTypes.RunStarted);
+        Append("e2", "first", "r1", "r1", NaradEventTypes.RunPaused);
+        Append("e3", "first", "r2", "r2", NaradEventTypes.RunStarted);
+        Append("e4", "first", "r2", "r2", NaradEventTypes.RunFinished);
+        Append("e5", "first", "r2", "child", NaradEventTypes.RunStarted);
+        Append("e6", "second", "r3", "r3", NaradEventTypes.RunStarted);
+        Append("e7", "other", "r4", "r4", NaradEventTypes.RunStarted);
+        IReadOnlyDictionary<string, string> active = store.ListActiveNaradRoots("agent-1", ["first", "second", "absent"]);
+        Assert.Equal(2, active.Count);
+        Assert.Equal("r1", active["first"]);
+        Assert.Equal("r3", active["second"]);
+    }
+
+    [Fact]
     public void NaradSemanticQueriesExposeRevisionAdmissionAndRootListing()
     {
         using NaradJournalTestDatabase temp = NaradJournalTestDatabase.Create();
@@ -936,6 +984,29 @@ public sealed class NaradJournalPersistenceTests
         Assert.True(store.IsNaradRootRunAdmissionClosed("agent-1", "run-semantic"));
         Assert.Equal(["run-semantic"], store.ListNaradRootRunIdsForSession("agent-1", "session-semantic"));
         Assert.Equal("agent-1", store.FindNaradRootStorageLocatorKey("run-semantic"));
+    }
+
+    [Theory]
+    [InlineData("agent-a", "agent-z")]
+    [InlineData("agent-z", "agent-a")]
+    public void MirroredChildCannotOwnOrReopenParent(string parent, string child)
+    {
+        using var temp = NaradJournalTestDatabase.Create();
+        temp.EnsureReady();
+        temp.InsertAgent(parent, parent);
+        temp.InsertAgent(child, child);
+        var store = CreateStore(temp);
+        store.AppendNaradAuthorityEvent(parent, parent, Draft("start", "chat", rootRunId: "root", runId: "root"));
+        var nested = store.AppendNaradAuthorityEvent(parent, child,
+            Draft("nested", "sub", rootRunId: "root", runId: "child"));
+        store.MirrorNaradAuthorityEvent(child, nested);
+        string cutoff = DateTimeOffset.UtcNow.AddMinutes(1).ToString("O", CultureInfo.InvariantCulture);
+        Assert.Equal(["root"], store.ListInterruptedNaradRootRuns(cutoff));
+        store.AppendNaradAuthorityEvent(parent, parent, Draft("finish", "chat",
+            rootRunId: "root", runId: "root", eventType: NaradEventTypes.RunFinished));
+        var restarted = CreateStore(temp);
+        Assert.Equal(parent, restarted.FindNaradRootStorageLocatorKey("root"));
+        Assert.Empty(restarted.ListInterruptedNaradRootRuns(cutoff));
     }
 
     private static SqliteAgentDefinitionStore CreateStore(NaradJournalTestDatabase temp)
@@ -1064,6 +1135,8 @@ public sealed class NaradJournalPersistenceTests
                 AppContext.BaseDirectory,
                 "..", "..", "..", "..", "..",
                 "backend", "Kautuka.Gateway", "NativeAssets", "sqlite-vec", ridFolder, vecFileName));
+            if (!File.Exists(sqliteVecPath))
+                sqliteVecPath = Path.Combine(AppContext.BaseDirectory, "sqlite-vec", ridFolder, vecFileName);
             if (!File.Exists(sqliteVecPath))
             {
                 sqliteVecPath = Path.GetFullPath(Path.Combine(

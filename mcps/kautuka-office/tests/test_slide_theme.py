@@ -3,7 +3,6 @@
 import os
 import subprocess
 import sys
-from base64 import b64decode
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
@@ -42,10 +41,8 @@ def versions(root):
 
     def write(args):
         result = execute("write_pptx", args, root, {}, False)
-        file, = result.structuredContent["files"]
-        path = folder / file["name"]
-        path.write_bytes(b64decode(file["base64"]))
-        return path
+        file, = result.structured_content["documents"]
+        return root / file["name"]
 
     original = write(dict(filename="Field.pptx", theme=BEFORE, operations=operations))
     content = original.read_bytes()
@@ -117,6 +114,30 @@ def test_explicit_theme_keeps_native_content_and_separates_initially_identical_c
         with ZipFile(BytesIO(slides.render(after, RESTYLE, BEFORE))) as restored:
             for path in changed - {"docProps/core.xml"}:
                 assert prior.read(path) == restored.read(path)
+
+
+def test_restyle_with_notes_in_one_revision(tmp_path):
+    from kautuka_office.server import execute
+
+    original = slides.render(None, [{"op": "slide", "title": "Start"},
+                                    {"op": "slide", "title": "End"}], BEFORE)
+    path = tmp_path / "Talk.pptx"
+    path.write_bytes(original)
+    notes = [{"op": "notes", "slide": i, "text": f"Note {i}"} for i in range(2)]
+    args = dict(filename=path.name, source=path.name, theme=AFTER, operations=RESTYLE + notes)
+    result = execute("write_pptx", args, tmp_path, {}, False)
+    assert path.read_bytes() == original
+    assert [d["name"] for d in result.structured_content["documents"]] == ["Talk - Rev 2.pptx"]
+    deck = Presentation(tmp_path / "Talk - Rev 2.pptx")
+    for i, slide in enumerate(deck.slides):
+        assert slide.notes_slide.notes_text_frame.text == f"Note {i}"
+        assert str(slide.background.fill.fore_color.rgb) == AFTER["background"]
+    with pytest.raises(ValueError, match="separate"):
+        slides.render(original, RESTYLE * 2, AFTER)
+    with pytest.raises(ValueError, match="Unknown slide"):
+        execute("write_pptx", args | {"operations": RESTYLE + [dict(op="notes", slide=5, text="No")]},
+                tmp_path, {}, False)
+    assert len(list(tmp_path.glob("*.pptx"))) == 2
 
 
 def test_restyle_refuses_unknown_or_mixed_material_and_changed_drawings():

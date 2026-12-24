@@ -260,7 +260,8 @@ internal static class ChatToolResultProcessor
 
     private static JsonObject SanitizeJsonObject(JsonObject obj, List<PendingConversationAsset> assets)
     {
-        if (TryCreatePendingAsset(obj, out PendingConversationAsset? asset, out JsonObject? summary)
+        if (obj["type"]?.ToString() == "file" && obj["path"]?.ToString().StartsWith("view-files/", StringComparison.Ordinal) == true
+            && TryCreatePendingAsset(obj, out PendingConversationAsset? asset, out JsonObject? summary)
             && asset is not null
             && summary is not null)
         {
@@ -271,7 +272,7 @@ internal static class ChatToolResultProcessor
         var clone = new JsonObject();
         foreach (KeyValuePair<string, JsonNode?> property in obj)
         {
-            if (IsArtifactCollectionProperty(property.Key)
+            if (property.Key == "artifacts"
                 && TrySanitizeArtifactCollection(property.Value, assets, out JsonNode? sanitizedCollection))
             {
                 clone[property.Key] = sanitizedCollection;
@@ -344,11 +345,6 @@ internal static class ChatToolResultProcessor
         sanitized = summaries;
         return true;
     }
-
-    private static bool IsArtifactCollectionProperty(string propertyName)
-        => propertyName.Equals("artifacts", StringComparison.OrdinalIgnoreCase)
-            || propertyName.Equals("assets", StringComparison.OrdinalIgnoreCase)
-            || propertyName.Equals("files", StringComparison.OrdinalIgnoreCase);
 
     private static bool TryCreatePendingAsset(DataContent dataContent, out PendingConversationAsset? asset)
     {
@@ -503,6 +499,13 @@ internal static class ChatToolResultProcessor
         bytes = null;
         fileName = null;
 
+        // Only Manager materialized view files can be delivered by path. Arbitrary
+        // workspace paths must go through the agent's send_file_to_chat policy.
+        if (rawPath.Split('/') is not ["view-files", var folder, var name]
+            || folder is "" or "." or ".." || name is "" or "." or ".."
+            || rawPath.Contains('\\', StringComparison.Ordinal) || rawPath.Contains(':', StringComparison.Ordinal))
+            return false;
+
         if (!WorkspaceFile.TryReadUnderRoot(allowedReadRoot, rawPath, maxToolArtifactBytes, out bytes, out fileName) || bytes is null)
         {
             return false;
@@ -543,14 +546,9 @@ internal static class ChatToolResultProcessor
             : "download";
 
     private static string? GetStringProperty(JsonObject obj, string propertyName)
-    {
-        if (!obj.TryGetPropertyValue(propertyName, out JsonNode? node) || node is null)
-        {
-            return null;
-        }
-
-        return node.GetValueKind() == JsonValueKind.String ? node.GetValue<string>() : null;
-    }
+        => obj.TryGetPropertyValue(propertyName, out JsonNode? node) && node?.GetValueKind() == JsonValueKind.String
+            ? node.GetValue<string>()
+            : null;
 
     private static JsonObject BuildAssetSummaryNode(PendingConversationAsset asset)
         => new()

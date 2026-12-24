@@ -106,6 +106,10 @@ See the [security model](../architecture/security.md#release-trust) and the [rel
 
 The first Linux upgrade to a release with NAC requires the current signed installer. The previous in-app helper rejects the new apply protocol before activation; its error may refer to an incompatible apply protocol rather than mentioning the installer. Later in-app updates also require an installed NAC hook and rules matching the target release; run the signed installer when those files change. On SELinux-enabled hosts, the updater compares the target Envoy policy with the installed release and verifies the loaded module checksum; it requires the installer if either differs.
 
+Prepackaged container connectors expose discovered MCP skills using the verified local image digest. A connector installed from a bundle also requires matching source digests. When switching a connector to a prepackaged image, keep its ID and verify its tools and skills after restart. The old bundle metadata must be cleared from the active registration.
+
+The signed Gateway image carries Web Tools, Google Mail and Microsoft 365 Mail as built-in MCPBs. Only development may search repository artifacts for a missing bundle. During startup Gateway checks the inspected connector ID and verifies the digest of an already cached archive before reuse. The catalog rechecks ownership and the preset under its write lock, keeping the administrator’s current enabled setting. A conflicting personal connector or different preset must remain untouched. For a failed refresh, inspect the bootstrap log and restore the correct release artifact before retrying. An image-only Office connector follows its own image installation path.
+
 NAC denies managed workload connections unless an applicable rule permits them; built-in platform permissions remain in effect. After an upgrade, check Network Access for requests and approve the destinations your agents need. When an administrator signs in, the application refreshes missing or outdated tool definitions for enabled bundled connectors in the background. If refresh fails, use Test connection on the connector to retry.
 
 ### Signing follow-up verification

@@ -8,6 +8,15 @@ namespace Kautuka.NetworkAccessController;
 /// </summary>
 public sealed class NetworkAccessController
 {
+    private static readonly Lazy<HashSet<string>> RemoteHostDestinations = new(() =>
+    {
+        using var stream = typeof(NetworkAccessController).Assembly.GetManifestResourceStream("Kautuka.RemoteHost.TailscaleHosts");
+        if (stream is null) return new(StringComparer.Ordinal);
+        using var reader = new StreamReader(stream);
+        return new HashSet<string>(reader.ReadToEnd().Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
+            StringComparer.Ordinal);
+    });
+
     private sealed record ProviderTestGrant(string UserId, string Host, int Port, bool AllowLan, DateTimeOffset ExpiresAt);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ProviderTestGrant> providerTests = new(StringComparer.Ordinal);
 
@@ -265,6 +274,20 @@ public sealed class NetworkAccessController
             }
 
             destKind = "ip";
+        }
+
+        // No package proxy, probe grants, LAN exceptions or generic agent permissions for the relay.
+        if (entry.Ip == NetworkAddressClassifier.ApplianceRemoteHostAddress || entry.Purpose == "appliance-remotehost")
+        {
+            if (entry.Ip == NetworkAddressClassifier.ApplianceRemoteHostAddress && entry.Purpose == "appliance-remotehost"
+                && entry.UserId == "system" && entry.AgentId == "remotehost" && entry.ConnectorId is null && entry.Egress == "normal"
+                && isTls && destinationPort == 443 && destinationIp == NetworkAddressClassifier.SinkholeAddress
+                && RemoteHostDestinations.Value.Contains(normalizedDestination)
+                && ResolveContainerScopeRule(state, entry, destKind, normalizedDestination, destinationPort).Kind != ScopeMatchKind.BlockedByRule)
+                return RecordAllow(now, sourceIp, entry, normalizedDestination, destinationPort,
+                    "remotehost_provider", ClusterDfpPublic, openInternetBadge: false);
+
+            return RecordDeny(now, sourceIp, entry, normalizedDestination, destinationPort, "remotehost_provider_denied");
         }
 
         bool isPackageProxyService = IsPackageProxyService(destKind, normalizedDestination, destinationPort);

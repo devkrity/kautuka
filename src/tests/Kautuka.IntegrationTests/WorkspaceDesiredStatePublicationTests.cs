@@ -303,12 +303,15 @@ public sealed class WorkspaceDesiredStatePublicationTests
 
         WorkspaceSandboxConnectorBindingsPayload binding = Assert.Single(payload.SandboxConnectorBindings, item =>
             item.ScopeId.Contains("agent-alpha", StringComparison.Ordinal));
-        string scopedBundleConnectorId = Assert.Single(binding.ConnectorIds);
-        Assert.Equal("system::bundle-mcp", scopedBundleConnectorId);
+        Assert.Empty(binding.ConnectorIds);
+        Assert.Empty(binding.EditableConnectorIds!);
     }
 
-    [Fact]
-    public void ResolveDesiredStateDoesNotMountAnotherUsersConnectorBundle()
+    [Theory]
+    [InlineData("AgentContext", false, false)]
+    [InlineData("OwnContextWithAgentFiles", false, false)]
+    [InlineData("OwnContextWithEditableAgentFiles", false, true)]
+    public void ResolveDesiredStateDoesNotMountAnotherUsersConnectorBundle(string context, bool shared, bool edit)
     {
         using var temp = new TemporaryGatewayStateDirectory();
         IConfiguration configuration = CreateConfiguration(temp.SqlitePath);
@@ -357,8 +360,8 @@ public sealed class WorkspaceDesiredStatePublicationTests
             SystemPrompt = "You are alpha.",
             McpBindings =
             [
-                new AgentMcpBindingDefinition { ConnectorId = "own-bundle", Context = "AgentContext" },
-                new AgentMcpBindingDefinition { ConnectorId = "foreign-bundle", Context = "AgentContext" },
+                new AgentMcpBindingDefinition { ConnectorId = "own-bundle", Context = context },
+                new AgentMcpBindingDefinition { ConnectorId = "foreign-bundle", Context = context },
             ],
         });
 
@@ -371,7 +374,10 @@ public sealed class WorkspaceDesiredStatePublicationTests
         WorkspaceSandboxConnectorBindingsPayload binding = Assert.Single(payload.SandboxConnectorBindings, item =>
             item.ScopeId.Contains("agent-alpha", StringComparison.Ordinal));
 
-        Assert.Equal(["user-a::own-bundle"], binding.ConnectorIds);
+        Assert.NotEqual("agent-alpha", binding.ScopeId);
+        Assert.Equal(shared ? ["user-a::own-bundle"] : Array.Empty<string>(), binding.ConnectorIds);
+        Assert.Equal(context == "OwnContextWithAgentFiles" ? ["user-a::own-bundle"] : Array.Empty<string>(), binding.ReadableConnectorIds);
+        Assert.Equal(edit ? ["user-a::own-bundle"] : Array.Empty<string>(), binding.EditableConnectorIds);
     }
 
     [Fact]
@@ -949,7 +955,17 @@ public sealed class WorkspaceDesiredStatePublicationTests
             Sandbox = new GatewayAgentSandboxPayload { Enabled = true },
             McpBindings = [new GatewayAgentMcpBindingPayload { ConnectorId = "secret", Context = "AgentContext" }]
         };
-        var previous = store.SaveAgent("agent", request, "owner");
+        var previous = store.SaveAgent("agent", new GatewayAgentUpsertRequest { Sandbox = request.Sandbox }, "owner");
+        _ = definitionStore.SaveDefinition(definitionStore.GetStorageLocatorKey("agent"),
+            new AgentDefinition
+            {
+                Id = "agent",
+                Name = "agent",
+                Scope = GatewayOwnershipScopes.User,
+                Enabled = true,
+                Sandbox = new AgentSandboxDefinition { Enabled = true },
+                McpBindings = [new AgentMcpBindingDefinition { ConnectorId = "secret", Context = "AgentContext" }],
+            });
         var sandboxDisabledAgent = store.SaveAgent(
             "agent-no-sandbox",
             new GatewayAgentUpsertRequest
@@ -981,26 +997,26 @@ public sealed class WorkspaceDesiredStatePublicationTests
         GatewayState Reload() => GatewayState.FromDatabase(database, NullLogger<GatewayState>.Instance,
             new GatewayMemoryStore(), definitionStore, configuration, new NoOpWorkspaceRuntimeTool());
         var upgraded = Reload();
-        Assert.Equal("OwnContextWithAgentFiles", Assert.Single(upgraded.Agents["agent"].McpBindings!).Context);
+        Assert.Equal("OwnContext", Assert.Single(upgraded.Agents["agent"].McpBindings!).Context);
         Assert.Equal("OwnContext", Assert.Single(upgraded.Agents["agent-no-sandbox"].McpBindings!).Context);
-        Assert.Equal(previous.Revision + 1, upgraded.Agents["agent"].Revision);
+        Assert.Equal(previous.Revision + 2, upgraded.Agents["agent"].Revision);
         Assert.Equal(sandboxDisabledAgent.Revision + 2, upgraded.Agents["agent-no-sandbox"].Revision);
         Assert.Equal(2, upgraded.StartupDriftNotes.Count);
-        Assert.Contains(upgraded.StartupDriftNotes, static note => note.Contains("isolated execution with agent files", StringComparison.Ordinal));
+        Assert.Contains(upgraded.StartupDriftNotes, static note => note.Contains("isolated execution", StringComparison.Ordinal));
         Assert.Equal(
-            "Connector Secret now runs separately for safety. It can still read the agent's files but can't change them.",
+            "Connector Secret now runs separately for safety. Review Agent Files to allow access.",
             Assert.Single(upgraded.AgentOwnerNotices["agent"]));
         Assert.Equal(
-            "Connector Secret now runs separately for safety.",
+            "Connector Secret now runs separately for safety. Review Agent Files to allow access.",
             Assert.Single(upgraded.AgentOwnerNotices["agent-no-sandbox"]));
 
-        // Verify the migrated OwnContextWithAgentFiles binding still mounts the agent workspace read-only (/workspace:ro).
+        // A sandbox selection is not a file access grant.
         var runtimeResolver = new WorkspaceRuntimeContextResolver(
             new SqlitePlatformConfigurationProvider(database, definitionStore),
             configuration,
             database);
         Assert.Equal(
-            Kautuka.Manager.Protos.WorkspaceMcpExecutionContext.IsolatedWithAgentFiles,
+            Kautuka.Manager.Protos.WorkspaceMcpExecutionContext.Isolated,
             McpAgentToolProvider.NormalizeBindingContext(Assert.Single(upgraded.Agents["agent"].McpBindings!).Context));
         WorkspaceRuntimeContext agentWorkspace = runtimeResolver.ResolveAgentWorkspace("agent", "owner");
         List<string> connectorRunArgs = Kautuka.Manager.RuntimeContainer.Hosting.ConnectorContainerSpecBuilder.BuildRun(
@@ -1017,7 +1033,7 @@ public sealed class WorkspaceDesiredStatePublicationTests
                 30,
                 600),
             "secret-test",
-            Kautuka.Manager.Protos.WorkspaceMcpExecutionContext.IsolatedWithAgentFiles,
+            Kautuka.Manager.Protos.WorkspaceMcpExecutionContext.Isolated,
             new Kautuka.Manager.RuntimeContainer.Sandbox.Models.ContainerContext(
                 agentWorkspace.ScopeType,
                 agentWorkspace.ScopeId,
@@ -1036,7 +1052,7 @@ public sealed class WorkspaceDesiredStatePublicationTests
             persistent: true,
             allocatedIp: "10.247.1.10",
             isBraked: false);
-        Assert.Contains($"{agentWorkspace.HostWorkspacePath}:{agentWorkspace.ContainerWorkspacePath}:ro", connectorRunArgs, StringComparer.Ordinal);
+        Assert.DoesNotContain("--volume", connectorRunArgs);
 
         var secondReload = Reload();
         Assert.Equal(upgraded.Agents["agent"].Revision, secondReload.Agents["agent"].Revision);
@@ -1060,7 +1076,7 @@ public sealed class WorkspaceDesiredStatePublicationTests
         Assert.False(adminItem.CanAcknowledgeNotices);
         Assert.DoesNotContain("your agent", Assert.Single(adminItem.Notices!), StringComparison.Ordinal);
         Assert.Equal(
-            ["Connector Secret now runs separately for safety. It can still read the agent's files but can't change them."],
+            ["Connector Secret now runs separately for safety. Review Agent Files to allow access."],
             ownerItem.Notices);
 
         Assert.Contains("isolated execution", Assert.Throws<ArgumentException>(() => upgradedStore.SaveAgent("agent", request, "owner")).Message, StringComparison.Ordinal);
@@ -1069,7 +1085,7 @@ public sealed class WorkspaceDesiredStatePublicationTests
         upgradedStore.SaveAgent("agent", new GatewayAgentUpsertRequest
         {
             Sandbox = new GatewayAgentSandboxPayload { Enabled = true },
-            McpBindings = [new GatewayAgentMcpBindingPayload { ConnectorId = "plain", Context = "AgentContext" }]
+            McpBindings = [new GatewayAgentMcpBindingPayload { ConnectorId = "plain", Context = "OwnContext" }]
         }, "owner");
         upgradedStore.SaveAgent("agent", new GatewayAgentUpsertRequest
         {
@@ -1083,12 +1099,11 @@ public sealed class WorkspaceDesiredStatePublicationTests
         upgradedStore.SaveAgent("agent", new GatewayAgentUpsertRequest
         {
             Sandbox = new GatewayAgentSandboxPayload { Enabled = true },
-            McpBindings = [new GatewayAgentMcpBindingPayload { ConnectorId = "plain", Context = "AgentContext" }],
+            McpBindings = [new GatewayAgentMcpBindingPayload { ConnectorId = "plain", Context = "OwnContext" }],
             AcknowledgedNotices = [.. upgradedStore.GetAgentOwnerNotices("agent")]
         }, "owner");
         Assert.Empty(upgradedStore.GetAgentOwnerNotices("agent"));
-        Assert.Contains("isolated execution", Assert.Throws<ArgumentException>(() =>
-            upgradedStore.SaveMcpServer("plain", new GatewayConnectorUpsertRequest { Name = "Plain", Transport = "container", ContainerImage = "example/plain@sha256:" + new string('a', 64), EnvKeys = ["API_KEY"] }, "user", "owner")).Message, StringComparison.Ordinal);
+        upgradedStore.SaveMcpServer("plain", new GatewayConnectorUpsertRequest { Name = "Plain", Transport = "container", ContainerImage = "example/plain@sha256:" + new string('a', 64), EnvKeys = ["API_KEY"] }, "user", "owner");
     }
 
     [Fact]
@@ -1430,7 +1445,7 @@ public sealed class WorkspaceDesiredStatePublicationTests
             "owner-user",
             TestContext.Current.CancellationToken));
 
-        Assert.Equal("Agent sandbox execution bindings require sandbox to be enabled for that agent.", ex.Message);
+        Assert.Equal("Connectors require isolated execution. Choose a file permission.", ex.Message);
     }
 
     [Fact]
@@ -2226,9 +2241,10 @@ public sealed class WorkspaceDesiredStatePublicationTests
                     Sandbox = new AgentSandboxDefinition { Enabled = true },
                     SkillAttachments =
                     [
-                        new AgentSkillAttachmentDefinition { SkillId = "legacy", Mode = SkillAttachmentMode.Trusted },
+                        new AgentSkillAttachmentDefinition { SkillId = "legacy", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.AgentSandbox },
                         new AgentSkillAttachmentDefinition { SkillId = "own", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.Isolated },
                         new AgentSkillAttachmentDefinition { SkillId = "files", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.WithAgentFiles },
+                        new AgentSkillAttachmentDefinition { SkillId = "edit", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.WithEditableAgentFiles },
                         new AgentSkillAttachmentDefinition { SkillId = "private", Mode = SkillAttachmentMode.Trusted, Context = SkillExecutionContext.Isolated },
                     ],
                 },
@@ -2238,6 +2254,7 @@ public sealed class WorkspaceDesiredStatePublicationTests
                 new SkillDefinition { SkillId = "legacy" },
                 new SkillDefinition { SkillId = "own" },
                 new SkillDefinition { SkillId = "files" },
+                new SkillDefinition { SkillId = "edit" },
                 new SkillDefinition { SkillId = "private", Scope = "user", OwnerUserId = "user-b" },
             ],
         };
@@ -2247,7 +2264,10 @@ public sealed class WorkspaceDesiredStatePublicationTests
         WorkspaceRuntimeContext agent = Assert.Single(desired.Workspaces, item => item.ScopeType == "agent");
         WorkspaceRuntimeContext isolated = Assert.Single(desired.Workspaces, item => item.ScopeType == "skill");
         WorkspaceRuntimeContext withFiles = Assert.Single(desired.Workspaces, item => item.ScopeType == "skill-with-agent-files");
-        Assert.Equal(3, desired.Workspaces.Count);
+        Assert.Equal(4, desired.Workspaces.Count);
+        var editable = Assert.Single(desired.Workspaces, item => item.ScopeType == "skill-edit-agent-files");
+        Assert.Equal(agent.HostWorkspacePath, editable.HostWorkspacePath);
+        Assert.Throws<InvalidOperationException>(() => resolver.ResolveSkillWorkspace("notes", "user-a", "files", SkillExecutionContext.WithEditableAgentFiles));
         Assert.Equal(agent.HostWorkspacePath, withFiles.HostWorkspacePath);
         Assert.NotEqual(agent.HostWorkspacePath, isolated.HostWorkspacePath);
         Assert.Throws<InvalidOperationException>(() => resolver.ResolveSkillWorkspace("notes", "user-b", "own", SkillExecutionContext.Isolated));
@@ -2432,7 +2452,7 @@ public sealed class WorkspaceDesiredStatePublicationTests
                         new AgentMcpBindingDefinition
                         {
                             ConnectorId = "mail",
-                            Context = "agent",
+                            Context = "OwnContextWithEditableAgentFiles",
                         },
                     ],
                 },
@@ -2472,8 +2492,8 @@ public sealed class WorkspaceDesiredStatePublicationTests
         Assert.Contains(desired.ContainerConnectors, connector => connector.ServerId == "mail");
         Assert.Contains(desired.ContainerConnectors, connector => connector.ServerId == "Mail");
         WorkspaceSandboxConnectorBindingsPayload bindings = Assert.Single(desired.SandboxConnectorBindings);
-        Assert.Contains(bindings.ConnectorIds, id => id.EndsWith("::mail", StringComparison.Ordinal));
-        Assert.DoesNotContain(bindings.ConnectorIds, id => id.EndsWith("::Mail", StringComparison.Ordinal));
+        Assert.Contains(bindings.EditableConnectorIds!, id => id.EndsWith("::mail", StringComparison.Ordinal));
+        Assert.DoesNotContain(bindings.EditableConnectorIds!, id => id.EndsWith("::Mail", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -3052,6 +3072,59 @@ public sealed class WorkspaceDesiredStatePublicationTests
     }
 
     [Fact]
+    public async Task VerifiedPrebuiltImageReplacesBundleMetadataAcrossRestart()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        IConfiguration config = CreateConfiguration(temp.SqlitePath);
+        GatewayState state = CreateState(temp.SqlitePath);
+        var definitions = new SqliteAgentDefinitionStore(config);
+        var database = new KautukaDatabase(config);
+        var provider = new SqlitePlatformConfigurationProvider(database, definitions);
+        var catalog = new GatewayCatalogStore(state, definitions, new SqliteTopologyConfigurationWriter(database, provider),
+            new NoOpWorkspaceRuntimeTool(), new NoOpSkillPackageService(), new RecordingDesiredStatePublisher(),
+            new NoOpContinuationStore(), new NoOpConversationAssetStore());
+        string source = new('a', 64);
+        string image = "sha256:" + new string('b', 64);
+        await catalog.SaveMcpServerAsync("documents", new GatewayConnectorUpsertRequest
+        {
+            Name = "Documents",
+            Transport = "container",
+            ContainerImage = "example/base@" + image,
+            BundlePath = "/test/documents.mcpb",
+            ServerType = "uv",
+            RuntimeArtifactType = "oci",
+            RuntimeArtifactSourceDigest = source,
+            RuntimeArtifactBuildStatus = "ready",
+            LocalArtifactDigest = source,
+            LocalImageDigest = image,
+            LocalDiscoveryAttempted = true,
+        }, "user", "owner", TestContext.Current.CancellationToken);
+        Assert.Equal(source, CreateState(temp.SqlitePath).McpServers["documents"].RuntimeArtifactSourceDigest);
+
+        await catalog.SaveMcpServerAsync("documents", new GatewayConnectorUpsertRequest
+        {
+            Name = "Documents",
+            Transport = "container",
+            ContainerImage = "example/docs@" + image,
+            ContainerCommand = "/bin/server",
+            LocalImageDigest = image,
+            LocalDiscoveryAttempted = true,
+            LocalSkills = [new("demo", "Description", "Instructions", new(StringComparer.Ordinal))],
+        }, "user", "owner", TestContext.Current.CancellationToken);
+
+        GatewayMcpServer saved = CreateState(temp.SqlitePath).McpServers["documents"];
+        Assert.Equal("owner", saved.OwnerUserId);
+        Assert.Equal(image, saved.LocalImageDigest);
+        Assert.Single(saved.LocalSkills!);
+        Assert.Null(saved.BundlePath);
+        Assert.Null(saved.ServerType);
+        Assert.Null(saved.RuntimeArtifactType);
+        Assert.Null(saved.RuntimeArtifactBuildStatus);
+        Assert.Null(saved.RuntimeArtifactSourceDigest);
+        Assert.Null(saved.LocalArtifactDigest);
+    }
+
+    [Fact]
     public async Task RemoteSearchPresetsSeedOnceAndPreserveEditsOwnershipAndDeletionAcrossRestart()
     {
         using var temp = new TemporaryGatewayStateDirectory();
@@ -3580,6 +3653,7 @@ public sealed class WorkspaceDesiredStatePublicationTests
         public bool TryResolveRefreshToken(string token, out string? userId) { userId = null; return false; }
         public void RevokeRefreshToken(string token) { }
         public bool TryRotateRefreshToken(string token, out string? userId, out string? replacementToken) { userId = null; replacementToken = null; return false; }
+        public void RevokeBrowserSessions(string userId) { }
         public void RevokeUserSessions(string userId) { }
     }
 

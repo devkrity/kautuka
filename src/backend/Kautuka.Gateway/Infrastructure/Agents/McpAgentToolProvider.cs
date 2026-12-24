@@ -23,7 +23,6 @@ internal sealed partial class McpAgentToolProvider(
     ConnectorOAuthService? connectorOAuth = null,
     IConversationAssetIngestionService? documentIngestion = null,
     GatewayState? gatewayState = null,
-    MailImageHandoff? mailImages = null,
     RemoteMcpCredentialRevisionTracker? credentialRevisions = null,
     ConnectorUserEnablement? connectorEnablement = null) : IAgentToolSurfaceContributor
 {
@@ -61,6 +60,9 @@ internal sealed partial class McpAgentToolProvider(
         {
             return WorkspaceMcpExecutionContext.AgentSandbox;
         }
+
+        if (string.Equals(context, "OwnContextWithEditableAgentFiles", StringComparison.OrdinalIgnoreCase))
+            return WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles;
 
         if (string.Equals(context, "OwnContextWithAgentFiles", StringComparison.OrdinalIgnoreCase))
         {

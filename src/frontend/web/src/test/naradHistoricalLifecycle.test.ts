@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import { createNaradSessionBinding } from '../features/chat/kautuka/createNaradSessionBinding';
 
+import { selectTranscriptTurns } from '../features/chat/kautuka/selectors';
+
 const event = (seq: number, type: string, body: Record<string, unknown> = {}) => ({
   type, protocolVersion: 'narad/v1', eventId: `event-${seq}`, timestamp: '2026-10-16T00:00:00Z',
   sessionId: 'session-1', sessionSequence: seq, rootRunId: 'root-1', runId: 'root-1', sequence: seq, ...body,
@@ -11,6 +13,16 @@ const tool = { toolCallId: 'call-1', toolName: 'invoke_agent_roller', executor: 
 const create = () => createNaradReducer({ sessionId: 'session-1', activeProfiles: Object.values(NARAD_PROFILE_IDS) });
 
 describe('historical Gateway lifecycle compatibility', () => {
+  it('keeps a failed turn visible on replay without assistant text', () => {
+    const reducer = create();
+    reducer.apply(event(1, 'run.started', { trigger: 'user' }));
+    reducer.apply(event(2, 'message.user.recorded', { messageId: 'q', content: 'Edit', messageScope: 'run' }));
+    reducer.apply(event(3, 'message.text.started', { messageId: 'a', role: 'assistant', messageScope: 'run' }));
+    reducer.apply(event(4, 'message.text.completed', { messageId: 'a' }));
+    reducer.apply(event(5, 'run.error', { code: 'empty_response', message: 'No answer' }));
+    expect(selectTranscriptTurns(reducer.getSnapshot())[0]?.failed).toBe(true);
+  });
+
   it('advances authority through a repeated identical open-tool notification', () => {
     const reducer = create();
     reducer.apply(event(1, 'run.started'));

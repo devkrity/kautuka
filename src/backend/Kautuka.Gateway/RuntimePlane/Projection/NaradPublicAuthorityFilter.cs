@@ -13,16 +13,10 @@ internal static class NaradPublicAuthorityFilter
 {
     private const int maxEventJsonLength = 512 * 1024;
 
-    private static readonly HashSet<string> alwaysSuppressedEventTypes = new(StringComparer.Ordinal)
-    {
-        NaradEventTypes.TraceEvent,
-        NaradEventTypes.SessionRevision,
-    };
-
     public static bool TryBuildPublicPayload(NaradPersistedEvent persistedEvent, out JsonObject payload)
     {
         payload = new JsonObject();
-        if (alwaysSuppressedEventTypes.Contains(persistedEvent.EventType))
+        if (persistedEvent.EventType is NaradEventTypes.TraceEvent or NaradEventTypes.SessionRevision)
         {
             return false;
         }
@@ -40,18 +34,23 @@ internal static class NaradPublicAuthorityFilter
         }
 
         payload = JsonNode.Parse(validated)!.AsObject();
-        // Supply the omitted null for legacy unsuccessful completions; preserve identity and never synthesize successful results.
-        if (persistedEvent.EventType == NaradEventTypes.ToolCallFinished && !payload.ContainsKey("response")
-            && payload["outcome"]?.GetValue<string>() is "cancelled" or "error") payload["response"] = null;
+        if (persistedEvent.EventType == NaradEventTypes.RunStopRequested && !payload.ContainsKey("targetRunId")
+            && !string.IsNullOrEmpty(persistedEvent.RunId))
+            payload["targetRunId"] = persistedEvent.RunId;
+        if (persistedEvent.EventType == NaradEventTypes.ToolCallFinished)
+        {
+            // Older exception paths wrote the internal status instead of the Narad outcome.
+            if (payload["outcome"]?.GetValue<string>() == "failed")
+                payload["outcome"] = "error";
+            if (!payload.ContainsKey("response") && payload["outcome"]?.GetValue<string>() is "cancelled" or "error")
+                payload["response"] = null;
+        }
         RedactProtectedFields(payload);
         return true;
     }
 
     private static bool IsPublicProgress(NaradPersistedEvent persistedEvent)
-    {
-        string privacy = NaradEventJsonParser.String(persistedEvent, "privacy") ?? "public";
-        return string.Equals(privacy, "public", StringComparison.Ordinal);
-    }
+        => NaradEventJsonParser.String(persistedEvent, "privacy") is null or "public";
 
     private static void RedactProtectedFields(JsonObject payload)
     {

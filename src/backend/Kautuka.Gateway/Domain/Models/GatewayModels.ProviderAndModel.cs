@@ -91,7 +91,7 @@ internal sealed record GatewayMcpServer(
     bool RequiresCredentialReentry = false,
     IReadOnlyList<Kautuka.Gateway.Domain.Connectors.ConnectorToolDefinition>? LocalToolDefinitions = null,
     string? LocalArtifactDigest = null,
-    string? LocalImageDigest = null);
+    string? LocalImageDigest = null, Kautuka.Gateway.Domain.Connectors.ConnectorSkill[]? LocalSkills = null);
 
 internal sealed record GatewaySkill(
     string Id,

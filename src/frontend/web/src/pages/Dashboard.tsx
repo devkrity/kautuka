@@ -333,7 +333,7 @@ export const Dashboard = () => {
                               id: session.id,
                               title: session.title,
                               updatedAt: session.updatedAt,
-                              messagesCount: session.messages.length,
+                              messagesCount: session.messageCount ?? session.messages.length,
                             }
                           : undefined
                       }

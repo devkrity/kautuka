@@ -5068,6 +5068,8 @@ public sealed partial class ChannelIngressServiceHardeningTests
         public ValueTask<SendOutboundMessageResponse> SendOutboundMessageAsync(SendOutboundMessageRequest request, CancellationToken cancellationToken = default)
         {
             Sent.Add(request.Clone());
+            if (Kautuka.ChannelHost.Grpc.ChannelHostGrpcService.RequestsSessionFile(request))
+                return ValueTask.FromResult(new SendOutboundMessageResponse { RequestFile = true });
             if (request.Content.ActionType == "send_file" && FileReply is not null) return ValueTask.FromResult(FileReply);
             if (SendRpcException is not null) throw SendRpcException;
             if (request.Content.ActionType == "send_semantic_message" && SendFailure is not null)
@@ -5222,7 +5224,7 @@ public sealed partial class ChannelIngressServiceHardeningTests
         public TaskCompletionSource<OutboxAcknowledgement> Acknowledged { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<(string Action, string Payload)> Notifications { get; } = [];
 
-        public void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId)
+        public void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId, string? runId = null)
             => Notifications.Add((actionType, payloadJson));
 
         public ChannelOutboxEntry Enqueue(string channelType, string registrationId, string actionType, string payloadJson,
@@ -5244,6 +5246,13 @@ public sealed partial class ChannelIngressServiceHardeningTests
     private sealed class CapturingChannelOutboxStore : IChannelOutboxStore
     {
         public List<ChannelOutboxEntry> Entries { get; } = [];
+
+        public void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId, string? runId = null)
+        {
+            if (Entries.Any(entry => entry.Id == actionId)) return;
+            ChannelOutboxEntry entry = Enqueue(channelType, registrationId, actionType, payloadJson, ownerUserId: ownerUserId, runId: runId);
+            Entries[^1] = entry with { Id = actionId };
+        }
 
         public ChannelOutboxEntry Enqueue(
             string channelType,

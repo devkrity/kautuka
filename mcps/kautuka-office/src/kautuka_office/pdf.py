@@ -1,6 +1,8 @@
 """Page composition and native edits to PDF objects. Page numbers are one-based."""
 
 from io import BytesIO
+
+from .operations import unique_target
 import json
 import re
 from hashlib import sha256
@@ -36,8 +38,13 @@ def _font(name):
                               "/Encoding": "/WinAnsiEncoding"}.items()})
 
 
+from .themes import component_color
+
+
 def _color(theme, key):
-    rgb = " ".join(f"{int(theme[key][i:i+2], 16)/255:.4f}" for i in (0, 2, 4))
+    value = component_color(theme, key)
+    key = key if key in ("accent", "foreground", "background") else "custom"
+    rgb = " ".join(f"{int(value[i:i+2], 16)/255:.4f}" for i in (0, 2, 4))
     return f"/Kautuka_{key} MP {rgb}"
 
 
@@ -166,17 +173,17 @@ def _page(writer, op, theme):
     page[NameObject("/KautukaDesignV1")] = TextStringObject(_design_digest(page, stream))
 
 
-def _block(commands, fonts, value, top, size, bold, color, minimum, x=48, width=495, align="left"):
+def _block(commands, fonts, value, top, size, bold, color, minimum, x=48, width=495, align="left", custom_face=None):
     def emit(text, y):
         if y < minimum:
-            raise ValueError("Content exceeds the page; divide it into further pages")
+            raise ValueError("Content exceeds the available page height")
         try:
             data = text.encode("cp1252").hex()
         except UnicodeEncodeError as error:
             code = ord(text[error.start])
             raise ValueError(f"The built-in PDF font cannot draw U+{code:04X}. Use a supported character for "
                              "decorative text or an attached image. Preserve any wording supplied by the user.") from error
-        face = "F2" if bold else "F1"
+        face = custom_face or ("F2" if bold else "F1")
         space = width - metric.get_text_width(text) * size / 1000
         left = x + space * {"left": 0, "center": .5, "right": 1}[align]
         commands.append(f"/KautukaLine << /X {x:.3f} /W {width:.3f} /Align /{align} >> DP "
@@ -200,7 +207,7 @@ def _block(commands, fonts, value, top, size, bold, color, minimum, x=48, width=
 
 
 def _preset(writer, page, op, theme, fonts, body, ink, bg, accent):
-    layout = op.get("layout", "poster" if sum(len(str(p)) for p in body) < 260 else "brief")
+    layout = op.get("layout", "brief")
     if layout not in ("brief", "poster"):
         raise ValueError("Use the brief or poster PDF layout")
     poster = layout == "poster"
@@ -228,7 +235,7 @@ def _preset(writer, page, op, theme, fonts, body, ink, bg, accent):
         if isinstance(paragraph, dict):
             if set(paragraph) != {"heading", "text"}:
                 raise ValueError("Each section requires a heading and text")
-            top = _block(commands, fonts, paragraph["heading"], top, 17, True, ink, minimum)
+            top = _block(commands, fonts, paragraph["heading"], top, 17, True, accent, minimum)
             paragraph = paragraph["text"]
         top = _block(commands, fonts, paragraph, top, 19 if poster else 14, False, ink, minimum) - 12
     return commands
@@ -274,8 +281,18 @@ def _compose(writer, page, op, theme, fonts):
             if isinstance(entry, dict):
                 entry = entry["heading"] + "\n" + entry["text"]
             try:
-                baseline = _block(commands, fonts, entry, baseline, frame["size"], frame["bold"],
-                                  _color(theme, frame["color"]), y + frame["size"]*.2, x, width, frame["align"])
+                selected, face = fonts, None
+                if "font" in frame or frame.get("italic"):
+                    selected = _fonts(frame.get("font", theme["font"]))
+                    name = str(selected[int(frame["bold"])]["/BaseFont"])[1:]
+                    if frame.get("italic"):
+                        name = {"Times-Roman": "Times-Italic", "Times-Bold": "Times-BoldItalic"}.get(
+                            name, name + ("Oblique" if frame["bold"] else "-Oblique"))
+                    face = f"C{index}"
+                    selected = (_font(name), _font(name))
+                    page["/Resources"]["/Font"][NameObject("/"+face)] = selected[0]
+                baseline = _block(commands, selected, entry, baseline, frame["size"], frame["bold"],
+                                  _color(theme, frame["color"]), y + frame["size"]*.2, x, width, frame["align"], face)
             except ValueError as error:
                 raise ValueError(f"Frame {index+1} cannot fit its text: {error}") from error
     return commands
@@ -424,6 +441,8 @@ def _restyle_page(page, theme):
         if operator == b"MP" and str(operands[0]).startswith("/Kautuka_"):
             role = str(operands[0]).removeprefix("/Kautuka_")
         elif operator in (b"rg", b"RG"):
+            if role == "custom":
+                continue
             if role not in ("accent", "foreground", "background"):
                 raise ValueError("Cannot resolve an unmarked colour in this PDF")
             operands[:] = [FloatObject(int(theme[role][i:i+2], 16)/255) for i in (0, 2, 4)]
@@ -507,11 +526,17 @@ def render(source, operations, theme):
                 _restyle_page(page, theme)
         elif kind == "page":
             _check_page_text(op, i)
-            _page(writer, op, theme)
+            number = op.get("page", len(writer.pages) + 1)
+            try:
+                _page(writer, op, theme)
+            except ValueError as exc:
+                raise ValueError(f"operations[{i}] (PDF page {number}): {exc}") from exc
         elif kind in ("replace_text","replace_image"):
-            number = op["page"]
+            number = (unique_target(((i, p.extract_text() or "") for i, p in enumerate(writer.pages, 1)),
+                                    op["page_text"], "page") if "page_text" in op else op["page"])
             if type(number) is not int or not 1 <= number <= len(writer.pages):
                 raise ValueError("Unknown page")
+            op["_preview_page"] = number
             page = writer.pages[number-1]
             if kind == "replace_text":
                 _replace_text(page, op["old"], op["new"])

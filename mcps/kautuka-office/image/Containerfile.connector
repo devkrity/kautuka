@@ -1,0 +1,12 @@
+ARG OFFICE_BASE
+FROM ${OFFICE_BASE}
+USER root
+WORKDIR /opt/kautuka/mcpb
+COPY office.mcpb /tmp/office.mcpb
+RUN python -m zipfile -e /tmp/office.mcpb . && chown -R node:node /opt/kautuka/mcpb
+USER node
+ENV UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT=/opt/kautuka/mcpb/.venv
+RUN uv sync --locked --no-dev --no-cache
+ENV HOME=/tmp
+USER 65532:65532
+CMD ["/opt/kautuka/mcpb/.venv/bin/python", "-m", "kautuka_office.server"]

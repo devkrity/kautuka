@@ -31,6 +31,9 @@ internal sealed class AgentToolSurfaceEntry
 
     public string JsonSchema { get; set; } = "{}";
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public string? AgentFileAccess { get; set; }
+
     public string? ArtifactDigest { get; set; }
 
     public string? ImageDigest { get; set; }
@@ -38,6 +41,8 @@ internal sealed class AgentToolSurfaceEntry
     public string? ExecutionConfigHash { get; set; }
 
     public string? EffectiveEndpointHash { get; set; }
+
+    internal AgentToolSurfaceEntry Copy() => (AgentToolSurfaceEntry)MemberwiseClone();
 
     internal static AgentToolSurfaceEntry From(string source, string sourceId, AIFunction tool)
     {

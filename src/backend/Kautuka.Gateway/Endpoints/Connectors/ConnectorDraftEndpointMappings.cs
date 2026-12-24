@@ -60,6 +60,7 @@ internal static class ConnectorDraftEndpointMappings
             Uri requestedEndpoint = new(candidate.HttpUrl!, UriKind.Absolute);
             bool priorPersonal = existing is not null && baseEndpoint is not null && !string.Equals(baseEndpoint.AbsoluteUri, existing.HttpUrl, StringComparison.Ordinal);
             Uri effectiveEndpoint = canManage && priorPersonal ? baseEndpoint! : requestedEndpoint;
+            if (!AllowsTransport(context, candidate, effectiveEndpoint)) return BadRequest("Remote setup requires an HTTPS connector.");
             bool personal = existing is not null && !string.Equals(effectiveEndpoint.AbsoluteUri, existing.HttpUrl, StringComparison.Ordinal);
             bool personalCandidate = !canManage && existing is not null;
             if (!Authorized(user, existing, candidate, body.CredentialScope, personalCandidate)) return Forbidden();
@@ -133,6 +134,7 @@ internal static class ConnectorDraftEndpointMappings
                 catalog.TryGetMcpServer(draft.ConnectorId, out GatewayMcpServer? existing);
                 if (!BaseMatches(existing, draft)) return BadRequest("Connector draft is stale.");
                 Uri endpoint = new(draft.EffectiveEndpoint, UriKind.Absolute);
+                if (!AllowsTransport(context, candidate, endpoint)) return BadRequest("Remote setup requires an HTTPS connector.");
                 Uri? currentEndpoint = await ResolveEffectiveEndpointAsync(user, existing, candidate, resolver, ct).ConfigureAwait(false);
                 bool personal = existing is not null && !string.Equals(endpoint.AbsoluteUri, existing.HttpUrl, StringComparison.Ordinal);
                 if (!Authorized(user, existing, candidate, draft.CredentialScope, existing is not null && !GatewayOwnershipAccess.CanManageConnector(user, existing))) return Forbidden();
@@ -198,6 +200,7 @@ internal static class ConnectorDraftEndpointMappings
                 catalog.TryGetMcpServer(draft.ConnectorId, out GatewayMcpServer? current);
                 Uri? currentEndpoint = await ResolveEffectiveEndpointAsync(user, current, candidate, resolver, ct).ConfigureAwait(false);
                 Uri effective = new(draft.EffectiveEndpoint, UriKind.Absolute);
+                if (!AllowsTransport(context, candidate, effective)) return BadRequest("Remote setup requires an HTTPS connector.");
                 bool personal = current is not null && !string.Equals(effective.AbsoluteUri, current.HttpUrl, StringComparison.Ordinal);
                 bool personalCandidate = current is not null && !GatewayOwnershipAccess.CanManageConnector(user, current);
                 if (!Authorized(user, current, candidate, draft.CredentialScope, personalCandidate)) return Forbidden();
@@ -250,6 +253,14 @@ internal static class ConnectorDraftEndpointMappings
         });
         return app;
     }
+
+    // A desktop-created draft can also reach test/save. Recheck both the declared
+    // and effective destination on every remote operation, including staged retries.
+    private static bool AllowsTransport(HttpContext context, GatewayConnectorUpsertRequest candidate, Uri effective)
+        => context.Features.Get<RemoteConnection>() is null
+            || (string.Equals(candidate.Transport, "http", StringComparison.OrdinalIgnoreCase)
+                && Uri.TryCreate(candidate.HttpUrl, UriKind.Absolute, out Uri? requested)
+                && requested.Scheme == Uri.UriSchemeHttps && effective.Scheme == Uri.UriSchemeHttps);
 
     private static GatewayUser? ActiveUser(IGatewayUserStore users, string id)
         => users.TryGetUserById(id, out GatewayUser? user) && user is { IsActive: true } ? user : null;

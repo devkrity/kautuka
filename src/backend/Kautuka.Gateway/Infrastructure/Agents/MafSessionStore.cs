@@ -187,7 +187,8 @@ internal sealed class MafSessionStore(KautukaDatabase db)
         object? result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
         if (result is string json)
         {
-            return JsonDocument.Parse(json).RootElement.Clone();
+            using var document = JsonDocument.Parse(json);
+            return MafSessionJson.PrepareHistoryForReplay(document.RootElement).Clone();
         }
 
         return null;
@@ -373,7 +374,9 @@ internal sealed class MafSessionStore(KautukaDatabase db)
         CancellationToken ct,
         SessionContextSize? measured = null)
     {
-        JsonElement cleaned = StripApprovalContentItems(state);
+        JsonElement approvalsCleaned = StripApprovalContentItems(state);
+        JsonElement cleaned = MafSessionJson.PrepareHistoryForReplay(approvalsCleaned);
+        if (!cleaned.Equals(approvalsCleaned)) measured = null;
         long? prompt = ReadPromptTokens(cleaned);
         if (measured is null)
         {

@@ -142,7 +142,9 @@ internal sealed partial class BuiltInMcpPackageBootstrapService(
             return contentRootPath;
         }
 
-        return TryResolveRepositoryBundlePath(environment.ContentRootPath, connectorId) ?? contentRootPath;
+        return environment.IsDevelopment()
+            ? TryResolveRepositoryBundlePath(environment.ContentRootPath, connectorId) ?? contentRootPath
+            : contentRootPath;
     }
 
     private static string? TryResolveRepositoryBundlePath(string startPath, string connectorId)

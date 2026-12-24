@@ -1,4 +1,3 @@
-using Kautuka.Gateway.Domain.Assets;
 using Kautuka.Gateway.Domain.Connectors;
 using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Hitl;
@@ -64,9 +63,9 @@ internal static class GatewayServiceCollectionExtensions
         services.AddSingleton<IEffectiveSkillManifestResolver, EffectiveSkillManifestResolver>();
         services.AddSingleton<ISkillPackageService, SkillPackageService>();
         services.AddSingleton<IMcpbPackageService, McpbPackageService>();
-        services.AddSingleton<MailImageHandoff>();
         services.AddSingleton<IAgentToolProvider, RunShellAgentToolProvider>();
         services.AddSingleton<IAgentToolProvider, ChatHistoryToolProvider>();
+        services.AddSingleton<IAgentToolProvider, BuiltInToolProvider>();
         services.AddSingleton<IAgentToolProvider, McpAgentToolProvider>();
         services.AddSingleton<IAgentToolProvider, SkillAgentToolProvider>();
         services.AddSingleton<Lazy<IAgentChatService>>(sp => new Lazy<IAgentChatService>(sp.GetRequiredService<IAgentChatService>));

@@ -18,10 +18,9 @@ internal static class IpAddressLookup
             foreach (JsonElement address in info.EnumerateArray())
             {
                 if (address.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid interface address.");
-                if (!address.TryGetProperty("local", out JsonElement local) || local.ValueKind == JsonValueKind.Null) continue;
-                if (local.ValueKind != JsonValueKind.String) throw new InvalidDataException("Invalid local address.");
+                if (!address.TryGetProperty("local", out JsonElement local) || local.ValueKind != JsonValueKind.String) throw new InvalidDataException("Invalid local address.");
                 string value = local.GetString()!;
-                if (value.Length != 0 && value != "127.0.0.1") addresses.Add(value);
+                if (value != "127.0.0.1") addresses.Add(value);
             }
         }
         return addresses;

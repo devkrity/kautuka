@@ -69,6 +69,8 @@ internal sealed class AgentRuntimeDefinition
 
     public bool? AllowConcurrentInvocation { get; init; }
 
+    public string? Reasoning { get; init; }
+
     public int? MaxParallelTools { get; init; }
 }
 

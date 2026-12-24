@@ -20,6 +20,12 @@ internal sealed class GatewayBearerAuthenticationHandler(
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
+        if (Context.Features.Get<RemoteConnection>() is not null)
+        {
+            return Context.Features.Get<RemotePrincipal>() is { Revoked.IsCancellationRequested: false } remote
+                && !Context.RequestAborted.IsCancellationRequested
+                ? Success(remote.User) : Task.FromResult(AuthenticateResult.NoResult());
+        }
         string authorization = Request.Headers.Authorization.ToString();
         if (!authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
         {
@@ -37,6 +43,11 @@ internal sealed class GatewayBearerAuthenticationHandler(
             return Task.FromResult(AuthenticateResult.Fail("Invalid or expired access credential."));
         }
 
+        return Success(user);
+    }
+
+    private static Task<AuthenticateResult> Success(GatewayUser user)
+    {
         Claim[] claims =
         [
             new(ClaimTypes.NameIdentifier, user.Id),

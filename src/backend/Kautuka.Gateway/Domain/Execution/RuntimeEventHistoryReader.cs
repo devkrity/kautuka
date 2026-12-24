@@ -15,6 +15,11 @@ internal sealed class RuntimeEventHistoryReader(IAgentDefinitionStore agentDefin
             return [];
         }
 
+        return ReadRootAt(storageLocatorKey, rootRunId);
+    }
+
+    private IReadOnlyList<NaradPersistedEvent> ReadRootAt(string storageLocatorKey, string rootRunId)
+    {
         IReadOnlyList<NaradPersistedEvent> events = agentDefinitionStore.ListNaradRootHistoryFull(storageLocatorKey, rootRunId);
         long? previousSequence = null;
         foreach (NaradPersistedEvent persistedEvent in events)
@@ -32,6 +37,14 @@ internal sealed class RuntimeEventHistoryReader(IAgentDefinitionStore agentDefin
         return events;
     }
 
+    public IReadOnlyList<NaradPersistedEvent> ReadToolHistory(string rootRunId, string runId, string? rootAgentId = null)
+    {
+        string? key = string.IsNullOrWhiteSpace(rootAgentId)
+            ? agentDefinitionStore.FindNaradRootStorageLocatorKey(rootRunId)
+            : agentDefinitionStore.GetStorageLocatorKey(rootAgentId);
+        return key is null ? [] : agentDefinitionStore.ListNaradToolHistory(key, rootRunId, runId);
+    }
+
     public IReadOnlyList<NaradPersistedEvent> ReadSessionHistory(string rootAgentId, string sessionId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootAgentId);
@@ -42,7 +55,7 @@ internal sealed class RuntimeEventHistoryReader(IAgentDefinitionStore agentDefin
         var history = new List<NaradPersistedEvent>();
         foreach (string rootRunId in rootRunIds)
         {
-            history.AddRange(ReadRootHistory(rootRunId));
+            history.AddRange(ReadRootAt(storageLocatorKey, rootRunId));
         }
 
         return history;

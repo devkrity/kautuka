@@ -16,6 +16,12 @@ internal sealed class GoogleAiClientProvider(
     INetworkAccessChecker? checker = null,
     Func<INetworkAccessChecker?, HttpMessageHandler>? transportFactory = null) : IAiClientProvider
 {
+    public ValueTask<bool> SupportsImageInputAsync(JsonObject settings, string modelName, CancellationToken ct)
+        => ValueTask.FromResult((modelName.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase)
+            || modelName.StartsWith("models/gemini-", StringComparison.OrdinalIgnoreCase))
+            && (modelName.Contains("flash", StringComparison.OrdinalIgnoreCase)
+                || modelName.Contains("pro", StringComparison.OrdinalIgnoreCase)));
+
     private const string httpTimeoutSettingKey = "http_timeout_seconds";
     private const string openaiCompatPathSuffix = "/v1beta/openai";
     private const string modelsResourcePrefix = "models/";

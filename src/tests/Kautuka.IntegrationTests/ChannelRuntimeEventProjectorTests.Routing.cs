@@ -4,10 +4,47 @@ using System.Text.Json.Nodes;
 using Kautuka.Gateway.Domain.Channels;
 using Kautuka.Protos;
 
+using Microsoft.Extensions.Configuration;
+
 namespace Kautuka.IntegrationTests;
 
 public sealed partial class ChannelRuntimeEventProjectorTests
 {
+    [Fact]
+    public async Task PublicationReplayAcrossProjectorsCreatesOneDurableActionPerDestination()
+    {
+        string root = Directory.CreateTempSubdirectory("kautuka-mirror-").FullName;
+        try
+        {
+            var database = new KautukaDatabase(new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Kautuka:ContainerStateRoot"] = root }).Build());
+            database.EnsureReady();
+            var attachments = new FakeChannelAttachmentRegistry
+            {
+                Registrations = [RoutedChat("slack", true), RoutedChat("telegram", true)],
+            };
+            var prompt = CreateEvent("event", NaradEventTypes.MessageUserRecorded, "session-1", "run-1",
+                JsonSerializer.SerializeToElement(new JsonObject { ["messageId"] = "m1", ["content"] = "Hello" },
+                    KautukaJsonContext.Default.JsonObject));
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                var projector = CreateProjector(new SqliteChannelOutboxStore(database), attachments, new FakeConversationMapStore(null));
+                await projector.ProjectAsync(prompt, TestContext.Current.CancellationToken);
+            }
+
+            var leased = new SqliteChannelOutboxStore(database)
+                .LeasePending("test", 10, TimeSpan.FromMinutes(1), DateTimeOffset.UtcNow);
+            Assert.Equal(2, leased.Count);
+            Assert.Equal(2, leased.Select(item => item.RegistrationId).Distinct().Count());
+            Assert.All(leased, item => Assert.Equal("run-1", item.RunId));
+        }
+        finally
+        {
+            SqliteTestPoolCleanup.ClearPoolsUnderDirectory(root);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static GatewayChannelRegistration RoutedChat(string provider, bool paired = false)
         => new($"{provider}:user-1:default", provider, "user-1", "bot", true, [], "", "")
         {

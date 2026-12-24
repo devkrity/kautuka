@@ -24,6 +24,7 @@ vi.mock('@/features/settings', () => ({
     );
   },
   UsersTab: () => <div>Users</div>,
+  RemoteAccess: ({admin}: {admin: boolean}) => <div>{admin ? 'Manage phones' : 'My phones'}</div>,
   AdvancedTab: () => <div>Advanced</div>,
   OrganizationTab: () => <div>Organization</div>,
 }));
@@ -34,6 +35,11 @@ function LocationProbe() {
 }
 
 describe('SettingsPage agent deep links', () => {
+  it('opens remote access for the administrator on its own tab', () => {
+    render(<MemoryRouter initialEntries={['/settings?tab=remote']}><SettingsPage /></MemoryRouter>);
+    expect(screen.getByRole('tab', {name: 'Remote access'})).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Manage phones')).toBeInTheDocument();
+  });
   it('opens new-agent creation on the canonical Agents tab', async () => {
     const user = userEvent.setup();
     render(

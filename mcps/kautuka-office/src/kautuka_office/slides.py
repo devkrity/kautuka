@@ -2,6 +2,8 @@
 
 from hashlib import sha256
 from io import BytesIO
+
+from .operations import unique_target
 from math import isfinite
 import re
 from textwrap import wrap
@@ -24,7 +26,9 @@ from .text_runs import replace_in_text_nodes
 # Keep role order separate from RGB values. A two-colour theme may use the same
 # colour for the foreground and accent but a subsequent theme can separate them.
 _STYLE = "kautuka-slide-v1:"
-_ROLES = {"a": "accent", "f": "foreground", "b": "background"}
+from .themes import component_color
+
+_ROLES = {"x": None, "a": "accent", "f": "foreground", "b": "background"}
 
 
 def _style_digest(slide, roles):
@@ -58,15 +62,22 @@ def _known_style(slide):
     return None
 
 
-def _restyle(deck, theme):
+def _restyle(deck, theme, uniform_background=False):
     for index, slide in enumerate(deck.slides):
         roles = _known_style(slide)
         colours = slide._element.xpath(".//a:solidFill/a:srgbClr")
         if not roles or len(roles) != len(colours):
             raise ValueError(f"Slide {index} has no matching style record. "
                              "Restyle requires an entire deck of supported connector-generated slides.")
+        # A preset cover inverts ink and paper. Swap both to preserve contrast.
+        if uniform_background and roles.startswith("f"):
+            roles = roles.translate(str.maketrans("fb", "bf"))
+        # The brief preset draws an inverted title panel beside the body.
+        if uniform_background and roles.startswith("bfb") and slide.shapes[0].name == "Brief title panel":
+            roles = "bbf" + roles[3:]
         for colour, role in zip(colours, roles, strict=True):
-            colour.set("val", theme[_ROLES[role]])
+            if role != "x":
+                colour.set("val", theme[_ROLES[role]])
         for root in _drawing_parts(slide):
             for font in root.xpath(".//a:defRPr/a:latin"):
                 font.set("typeface", theme["font"])
@@ -134,6 +145,15 @@ def _chart_for_update(slide, op):
                      "Use the id, not the shape position or display name.")
 
 
+def _series_colors(chart, op, theme):
+    for index, color in enumerate(op.get("series_colors", [])):
+        style = chart.series[index].format
+        rgb = RGBColor.from_string(component_color(theme, color))
+        style.fill.solid()
+        style.fill.fore_color.rgb = rgb
+        style.line.color.rgb = rgb
+
+
 def _chart_data(op):
     cats = op["categories"]
     if not isinstance(cats, list) or not 0 < len(cats) <= 50 or not op["series"]:
@@ -164,8 +184,12 @@ def _title_size(title, width, preferred):
     return min(preferred, int(width / 12700 / longest))
 
 
+def _role(key):
+    return key[0] if key in ("foreground", "background", "accent") else "x"
+
+
 def _text(slide, box, paragraphs, size, theme, color, bold=False, align="left", fill=None, fixed=False,
-          centered_vertically=False):
+          centered_vertically=False, italic=None):
     x, y, w, h = box
     # Reduce the type size only when the supplied copy needs more lines.
     minimum = size if fixed else 14
@@ -180,7 +204,7 @@ def _text(slide, box, paragraphs, size, theme, color, bold=False, align="left", 
     shape = slide.shapes.add_textbox(x, y, w, h)
     if fill:
         shape.fill.solid()
-        shape.fill.fore_color.rgb = RGBColor.from_string(theme[fill])
+        shape.fill.fore_color.rgb = RGBColor.from_string(component_color(theme, fill))
     frame = shape.text_frame
     frame.margin_top = frame.margin_bottom = frame.margin_left = frame.margin_right = 0
     frame.word_wrap = True
@@ -194,8 +218,10 @@ def _text(slide, box, paragraphs, size, theme, color, bold=False, align="left", 
         p.font.name = theme["font"]
         p.font.size = Pt(size)
         p.font.bold = bold
-        p.font.color.rgb = RGBColor.from_string(theme[color])
-    return (fill[0] if fill else "") + color[0] * len(paragraphs)
+        if italic is not None:
+            p.font.italic = italic
+        p.font.color.rgb = RGBColor.from_string(component_color(theme, color))
+    return (_role(fill) if fill else "") + _role(color) * len(paragraphs)
 
 
 def _visual(slide, kind, op, bounds, theme, comparison=False, fit="contain", preset=False):
@@ -211,6 +237,7 @@ def _visual(slide, kind, op, bounds, theme, comparison=False, fit="contain", pre
         plot_format.fill.solid()
         plot_format.fill.fore_color.rgb = RGBColor.from_string(theme["accent"])
         plot_format.line.color.rgb = RGBColor.from_string(theme["accent"])
+        _series_colors(chart, op, theme)
         if preset and len(op["series"]) == 1:
             metric = chart.series[0].name.strip()
             if metric and not re.search(r"(?<!\w)" + re.escape(metric) + r"(?!\w)", op["title"], re.IGNORECASE):
@@ -308,9 +335,9 @@ def _add(deck, op, theme, external):
                 style = MSO_SHAPE.RECTANGLE if kind == "rect" else MSO_SHAPE.OVAL
                 shape = slide.shapes.add_shape(style, *bounds)
                 shape.fill.solid()
-                shape.fill.fore_color.rgb = RGBColor.from_string(theme[frame["fill"]])
+                shape.fill.fore_color.rgb = RGBColor.from_string(component_color(theme, frame["fill"]))
                 shape.line.fill.background()
-                roles += frame["fill"][0]
+                roles += _role(frame["fill"])
             elif kind in ("image", "chart"):
                 _visual(slide, kind, op, bounds, theme, fit=frame.get("fit", "contain"))
             else:
@@ -322,7 +349,8 @@ def _add(deck, op, theme, external):
                     text = op["body"][int(kind.split(":")[1])]
                 roles += _text(
                     slide, bounds, [text] if isinstance(text, str) else text, frame["size"],
-                    theme, frame["color"], frame["bold"], frame["align"], frame.get("fill"), fixed=True,
+                    theme | {"font": frame.get("font", theme["font"])}, frame["color"], frame["bold"],
+                    frame["align"], frame.get("fill"), fixed=True, italic=frame.get("italic"),
                 )
         _remember_style(slide, roles)
         _finish_slide(deck, slide, op)
@@ -357,6 +385,8 @@ def _add(deck, op, theme, external):
     else:
         rule_box, rule_role = (.065,.09,.095,.012), "accent"
     rule = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, *box(*rule_box))
+    if split_brief:
+        rule.name = "Brief title panel"
     rule.fill.solid()
     rule.fill.fore_color.rgb = RGBColor.from_string(theme[rule_role])
     rule.line.fill.background()
@@ -412,20 +442,25 @@ def render(source, operations, theme):
     deck = Presentation(BytesIO(source)) if source is not None else Presentation()
     if source is None:
         deck.slide_width, deck.slide_height = Inches(13.3333), Inches(7.5)
+    # Notes do not affect the drawing roles used to verify a restyle.
+    changes = [op["op"] for op in operations if op["op"] != "notes"]
+    if "restyle" in changes and (source is None or changes != ["restyle"]):
+        raise ValueError("Restyle an existing presentation once, optionally with notes. Make other edits separately.")
     for item in operations:
         op = normalize_slide_layout(item)
         kind = op["op"]
         if kind == "restyle":
-            if source is None or len(operations) != 1:
-                raise ValueError("Restyle an existing presentation in a separate operation.")
-            _restyle(deck, theme)
+            _restyle(deck, theme, op.get("uniform_background", False))
             continue
         if kind == "slide":
             _add(deck, op, theme, external=source is not None and not theme.get("remember"))
             continue
-        index = op["slide"]
+        index = (unique_target(((i, "\n".join(s.text for s in slide.shapes if s.has_text_frame))
+                                for i, slide in enumerate(deck.slides)), op["slide_text"], "slide")
+                 if "slide_text" in op else op["slide"])
         if type(index) is not int or not 0 <= index < len(deck.slides):
             raise ValueError("Unknown slide")
+        item["_preview_page"] = index + 1
         slide = deck.slides[index]
         roles = _known_style(slide) if kind in ("replace_text", "update_chart") else None
         if kind in ("remove_slide", "move_slide"):
@@ -455,7 +490,9 @@ def render(source, operations, theme):
         elif kind == "notes":
             slide.notes_slide.notes_text_frame.text = op["text"]
         elif kind == "update_chart":
-            _chart_for_update(slide, op).replace_data(_chart_data(op))
+            chart = _chart_for_update(slide, op)
+            chart.replace_data(_chart_data(op))
+            _series_colors(chart, op, theme)
         elif kind == "replace_text":
             shapes = [shape for shape in slide.shapes if shape.has_text_frame]
             if "shape" in op:

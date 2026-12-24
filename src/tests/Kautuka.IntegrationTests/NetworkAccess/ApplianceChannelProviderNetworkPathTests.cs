@@ -71,6 +71,38 @@ public sealed class ApplianceChannelProviderNetworkPathTests
     }
 
     [Fact]
+    public void RemoteHostRequiresVerifiedIdentityAndExactTlsProvider()
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("kautuka-remote-policy-");
+        try
+        {
+            using var policy = new NetworkAccessPolicyStore(Path.Combine(directory.FullName, "policy.json"));
+            var registry = new WorkloadRegistry();
+            const string source = NetworkAddressClassifier.ApplianceRemoteHostAddress;
+            const string sink = NetworkAddressClassifier.SinkholeAddress;
+            var controller = new Kautuka.NetworkAccessController.NetworkAccessController(policy, registry);
+            Assert.False(controller.EvaluateContainerConnection(source, sink, 443, true, "login.tailscale.com").Allowed);
+            registry.Register(new RegistryEntry(source, "system", "remotehost", "fixture", "agent-sandbox", null,
+                "agent-sandbox", "normal", "user-agent", null, DateTimeOffset.UtcNow, Purpose: "appliance-remotehost"));
+            foreach (string host in new[] { "controlplane.tailscale.com", "login.tailscale.com", "derp1f.tailscale.com" })
+            {
+                var decision = controller.EvaluateContainerConnection(source, sink, 443, true, host);
+                Assert.True(decision.Allowed);
+                Assert.Equal(Kautuka.NetworkAccessController.NetworkAccessController.ClusterDfpPublic, decision.Cluster);
+            }
+            foreach (string host in new[] { "example.com", "derp999z.tailscale.com", "login.tailscale.com.example.com" })
+                Assert.False(controller.EvaluateContainerConnection(source, sink, 443, true, host).Allowed);
+            Assert.False(controller.EvaluateContainerConnection(source, "1.1.1.1", 443, true, "login.tailscale.com").Allowed);
+            Assert.False(controller.EvaluateContainerConnection(source, sink, 80, true, "login.tailscale.com").Allowed);
+            Assert.False(controller.EvaluateContainerConnection(source, sink, 443, false, "login.tailscale.com").Allowed);
+            policy.SetRule(new NetworkAccessActor("admin", IsAdmin: true),
+                new RuleWriteSpec("agent", "system", "remotehost", null, "login.tailscale.com", "host", 443, false), policy.Revision);
+            Assert.False(controller.EvaluateContainerConnection(source, sink, 443, true, "login.tailscale.com").Allowed);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void VerifiedUpdateServiceCanReachOnlyReleaseProviderTlsThroughTheDnsSinkhole()
     {
         DirectoryInfo directory = Directory.CreateTempSubdirectory("kautuka-update-policy-");

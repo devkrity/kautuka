@@ -149,7 +149,7 @@ internal sealed class GmailMcpStdioServer
             MailToolNames.List,
             "List recent inbox messages, or search the mailbox.",
             """
-            {"type":"object","properties":{"search":{"type":"string","description":"Optional Gmail search. Words search the mailbox. from: and subject: are allowed."},"receivedAfter":{"type":"string","format":"date-time","description":"Only return messages received at or after this ISO-8601 time."},"maxResults":{"type":"integer","minimum":1,"maximum":25,"description":"How many messages to return. Defaults to 15."}},"additionalProperties":false}
+            {"type":"object","properties":{"search":{"type":"string","description":"Optional Gmail search. Words search the mailbox. from: and subject: are allowed."},"receivedAfter":{"type":"string","format":"date-time","description":"Inclusive receipt time in ISO-8601 format with Z or a UTC offset."},"receivedBefore":{"type":"string","format":"date-time","description":"Exclusive receipt time in ISO-8601 format with Z or a UTC offset."},"maxResults":{"type":"integer","minimum":1,"maximum":25,"description":"How many messages to return. Defaults to 15."}},"additionalProperties":false}
             """,
             readOnly: true,
             destructive: false));

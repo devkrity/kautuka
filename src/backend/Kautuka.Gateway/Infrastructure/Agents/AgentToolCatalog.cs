@@ -88,14 +88,15 @@ internal sealed class AgentToolCatalog(
 
     public async ValueTask<AgentRunToolSet> BuildRunToolsAsync(AgentToolContext context, AgentToolSurfaceCatalogue? pinned, CancellationToken ct)
     {
-        AgentDefinition? currentAgent = configProvider.GetCurrent().Agents.FirstOrDefault(agent => string.Equals(agent.Id, context.AgentId, StringComparison.Ordinal));
+        PlatformConfiguration initial = configProvider.GetCurrent();
+        AgentDefinition? currentAgent = initial.Agents.FirstOrDefault(agent => string.Equals(agent.Id, context.AgentId, StringComparison.Ordinal));
         if (currentAgent is null || !currentAgent.Enabled || !GatewayOwnershipAccess.CallerCanUse(context.UserId, currentAgent.Scope, currentAgent.OwnerUserId))
             throw new InvalidOperationException("Agent is no longer available to this caller.");
         context = context with { AgentDefinition = currentAgent };
         AgentToolSurfaceCatalogue catalogue;
         if (pinned is null)
         {
-            string fingerprint = AgentToolingFingerprint.Compute(currentAgent, configProvider.GetCurrent());
+            string fingerprint = AgentToolingFingerprint.Compute(currentAgent, initial);
             var entries = new List<AgentToolSurfaceEntry>();
             var unavailable = new List<string>();
             foreach (IAgentToolProvider provider in providers)

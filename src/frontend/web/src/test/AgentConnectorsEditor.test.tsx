@@ -26,7 +26,7 @@ function createAgent(overrides: Partial<AgentSettingsEntry> = {}): AgentSettings
     superExecMode: 'disabled',
     mcpBindings: [
       { connectorId: 'secret-bundle', context: 'OwnContextWithAgentFiles' },
-      { connectorId: 'plain-bundle', context: 'OwnContext' },
+      { connectorId: 'plain-bundle', context: 'OwnContextWithEditableAgentFiles' },
     ],
     skillAttachments: [],
     persona: { temperature: 0.3, style: 'default', tone: 'friendly', verbosity: 'normal' },
@@ -84,9 +84,11 @@ function createBundleConnector(id: string, name: string, envKeys: string[]): Con
   };
 }
 
-describe('AgentConnectorsEditor credentialed connector execution context', () => {
-  it('shows owner safety notices and omits Within Agent Sandbox for credentialed connectors while keeping it for plain bundles', () => {
+describe('AgentConnectorsEditor connector file access', () => {
+  it('offers the same three file permissions for plain and credentialed connectors', () => {
     const agent = createAgent();
+    agent.builtInTools = [{ group: '@built-in', name: 'send_file_to_chat', label: 'Send files', description: 'Share a copy' }];
+    const changeTool = vi.fn();
     const onPatch = vi.fn<(updater: (previous: AgentSettingsEntry) => AgentSettingsEntry) => void>();
     const connectors = [
       createBundleConnector('secret-bundle', 'Secret Bundle', ['API_TOKEN']),
@@ -110,27 +112,26 @@ describe('AgentConnectorsEditor credentialed connector execution context', () =>
             onPatch={onPatch}
             onModeChange={vi.fn()}
             onTogglePanel={vi.fn()}
-            onToolModeChange={vi.fn()}
+            onToolModeChange={changeTool}
             onAgentToolModeChange={vi.fn()}
           />
         </Tabs>
       </QueryClientProvider>
     );
 
+    screen.getByText('Ask me first').click();
+    expect(changeTool).toHaveBeenCalledWith('@built-in', 'send_file_to_chat', 'ask');
     expect(
       screen.getByText(
         "Connector Secret Bundle now runs separately for safety. It can still read the agent's files but can't change them."
       )
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/This connector uses sign-in or secret keys, so it runs separately for safety/i)
-    ).toBeInTheDocument();
-
-    // Only the plain bundle offers "Within Agent Sandbox"; the credentialed bundle omits it.
-    expect(screen.getAllByRole('button', { name: 'Within Agent Sandbox' })).toHaveLength(1);
-    expect(
-      screen.getAllByRole('button', { name: 'Isolated with access to Agent Files' })
-    ).toHaveLength(2);
+    expect(screen.getByText(/Can edit or delete working files/)).toBeInTheDocument();
+    expect(onPatch).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Within Agent Sandbox' })).toBeNull();
+    for (const name of ['No access', 'Can read', 'Can edit']) {
+      expect(screen.getAllByRole('button', { name })).toHaveLength(2);
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss after saving' }));
     const acknowledged = onPatch.mock.calls[0]?.[0](agent);
     expect(acknowledged?.acknowledgedNotices).toEqual(agent.notices);

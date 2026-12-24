@@ -8,6 +8,8 @@ internal sealed class ApprovalContinuationQueue(KautukaDatabase database, TimePr
     private static readonly TimeSpan idlePollInterval = TimeSpan.FromMilliseconds(250);
     private const int maxAttempts = 8;
 
+    public int ConsumerCount => 2;
+
     public async ValueTask<ApprovalContinuationEnqueueResult> EnqueueAsync(ApprovalContinuationWork work, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -250,6 +252,11 @@ internal sealed class ApprovalContinuationQueue(KautukaDatabase database, TimePr
             FROM approval_continuation_jobs
             WHERE ((status = 'pending' AND available_at <= $now)
                OR (status = 'leased' AND lease_expires_at <= $now))
+              AND NOT EXISTS (
+                SELECT 1 FROM approval_continuation_jobs busy
+                WHERE busy.session_id = approval_continuation_jobs.session_id
+                  AND busy.status = 'leased' AND busy.lease_expires_at > $now
+              )
               AND NOT EXISTS (
                 SELECT 1
                 FROM approval_resolution_events resolution

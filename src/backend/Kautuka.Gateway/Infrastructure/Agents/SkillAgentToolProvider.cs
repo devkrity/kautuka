@@ -49,7 +49,7 @@ internal sealed class SkillAgentToolProvider(
 
         Dictionary<string, EffectiveSkillManifestEntry> manifestById = IndexManifest(manifest);
         Dictionary<string, SkillDefinition> skillsById = IndexSkills(configurationProvider.GetCurrent().Skills, manifestById);
-        if (skillsById.Count == 0)
+        if (skillsById.Count == 0 && !manifest.Any(static m => m.ConnectorSkill is not null))
         {
             return ValueTask.FromResult(new AgentToolSurfaceContribution([], Complete: true));
         }
@@ -57,7 +57,7 @@ internal sealed class SkillAgentToolProvider(
         ToolPolicyDecision exposureDecision = toolExecutionPolicyService.EvaluateExposure(
             ToolPolicyCategory.Skill,
             context.AgentDefinition);
-        if (!exposureDecision.Allowed)
+        if (!exposureDecision.Allowed && !manifest.Any(static m => m.ConnectorSkill is not null))
         {
 #pragma warning disable CA1848, CA1873 // LoggerMessage deferred; policy-denial path is non-hot
             logger.LogInformation(
@@ -66,6 +66,12 @@ internal sealed class SkillAgentToolProvider(
                 exposureDecision.ReasonCode);
 #pragma warning restore CA1848, CA1873
             return ValueTask.FromResult(new AgentToolSurfaceContribution([], Complete: true));
+        }
+
+        if (!exposureDecision.Allowed)
+        {
+            skillsById.Clear();
+            manifestById = IndexManifest([.. manifest.Where(static m => m.ConnectorSkill is not null)]);
         }
 
         // Pre-inspect all skills so we use the real on-disk state (including self-healed scripts)
@@ -141,7 +147,7 @@ internal sealed class SkillAgentToolProvider(
 
         Dictionary<string, EffectiveSkillManifestEntry> manifestById = IndexManifest(manifest);
         Dictionary<string, SkillDefinition> skillsById = IndexSkills(configurationProvider.GetCurrent().Skills, manifestById);
-        if (skillsById.Count == 0)
+        if (skillsById.Count == 0 && !manifest.Any(static m => m.ConnectorSkill is not null))
         {
             return ValueTask.FromResult<IReadOnlyList<AIFunction>>([]);
         }
@@ -149,9 +155,15 @@ internal sealed class SkillAgentToolProvider(
         ToolPolicyDecision exposureDecision = toolExecutionPolicyService.EvaluateExposure(
             ToolPolicyCategory.Skill,
             context.AgentDefinition);
-        if (!exposureDecision.Allowed)
+        if (!exposureDecision.Allowed && !manifest.Any(static m => m.ConnectorSkill is not null))
         {
             return ValueTask.FromResult<IReadOnlyList<AIFunction>>([]);
+        }
+
+        if (!exposureDecision.Allowed)
+        {
+            skillsById.Clear();
+            manifestById = IndexManifest([.. manifest.Where(static m => m.ConnectorSkill is not null)]);
         }
 
         HashSet<string> names = entries
@@ -174,12 +186,12 @@ internal sealed class SkillAgentToolProvider(
         var tools = new List<AIFunction>();
         if (names.Contains("load_skill"))
         {
-            tools.Add(BuildLoadSkillTool(manifestById, skillsById));
+            tools.Add(BuildLoadSkillTool(manifestById, skillsById, context.Disclosure));
         }
 
         if (names.Contains("read_skill_resource"))
         {
-            AIFunction readResourceTool = BuildReadResourceTool(manifestById, skillsById);
+            AIFunction readResourceTool = BuildReadResourceTool(manifestById, skillsById, context.Disclosure);
             tools.Add(requireApprovalForAnySkill ? new ApprovalRequiredAIFunction(readResourceTool) : readResourceTool);
         }
 
@@ -194,12 +206,26 @@ internal sealed class SkillAgentToolProvider(
 
     private AIFunction BuildLoadSkillTool(
         Dictionary<string, EffectiveSkillManifestEntry> manifestById,
-        Dictionary<string, SkillDefinition> skillsById)
+        Dictionary<string, SkillDefinition> skillsById,
+        SkillToolDisclosure? disclosure)
     {
         return AIFunctionFactory.Create(
             ([System.ComponentModel.Description("The canonical skillId to load.")] string skillId) =>
             {
                 EffectiveSkillManifestEntry manifest = GetManifestEntry(manifestById, skillId);
+                if (manifest.ConnectorSkill is { } document)
+                {
+                    var loaded = new JsonObject
+                    {
+                        ["skill_id"] = manifest.SkillId,
+                        ["name"] = manifest.Name,
+                        ["source_scope"] = "connector",
+                        ["instructions_markdown"] = document.Instructions,
+                        ["resources"] = new JsonArray([.. document.References.Keys.Select(static path => JsonValue.Create(path)!)]),
+                    };
+                    disclosure?.Activate(manifest.SkillId, FunctionInvokingChatClient.CurrentContext);
+                    return loaded;
+                }
                 if (!skillsById.TryGetValue(manifest.SkillId, out SkillDefinition? skill))
                 {
                     throw new InvalidOperationException($"Skill '{skillId}' is attached but is not available in configuration.");
@@ -256,7 +282,8 @@ internal sealed class SkillAgentToolProvider(
 
     private AIFunction BuildReadResourceTool(
         Dictionary<string, EffectiveSkillManifestEntry> manifestById,
-        Dictionary<string, SkillDefinition> skillsById)
+        Dictionary<string, SkillDefinition> skillsById,
+        SkillToolDisclosure? disclosure)
     {
         return AIFunctionFactory.Create(
             ([System.ComponentModel.Description("The canonical skillId to read from.")] string skillId,
@@ -268,12 +295,18 @@ internal sealed class SkillAgentToolProvider(
                     throw new InvalidOperationException($"Skill '{skillId}' does not expose resources.");
                 }
 
-                SkillDefinition skill = skillsById[manifest.SkillId];
+                string text = manifest.ConnectorSkill is { } document
+                    ? document.References.TryGetValue(resourcePath, out string? reference) ? reference
+                        : throw new InvalidOperationException("Unknown connector skill resource.")
+                    : skillPackageService.ReadResourceText(skillsById[manifest.SkillId], resourcePath);
+                // A follow-up run can know the resource path from an earlier turn.
+                if (manifest.ConnectorSkill is not null)
+                    disclosure?.Activate(manifest.SkillId, FunctionInvokingChatClient.CurrentContext);
                 return new JsonObject
                 {
                     ["skill_id"] = manifest.SkillId,
                     ["resource_path"] = resourcePath,
-                    ["content"] = skillPackageService.ReadResourceText(skill, resourcePath),
+                    ["content"] = text,
                 };
             },
             "read_skill_resource",

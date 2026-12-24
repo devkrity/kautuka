@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Text;
 
@@ -20,9 +21,15 @@ internal sealed class AgentStreamDeltaWriter(
     private Task? pump;
     private ExceptionDispatchInfo? pendingFailure;
     private bool? reasoning;
+    private long previousFragment;
 
     public async ValueTask WriteAsync(string text, bool isThinking)
     {
+        long now = Stopwatch.GetTimestamp();
+        if (previousFragment != 0)
+            NaradDeliveryMetrics.ProviderGap.Record(Stopwatch.GetElapsedTime(previousFragment, now).TotalMilliseconds);
+        previousFragment = now;
+        NaradDeliveryMetrics.ProviderFragments.Add(1);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -40,7 +47,7 @@ internal sealed class AgentStreamDeltaWriter(
             pending.Append(text);
             if (timer is null)
             {
-                timer = new PeriodicTimer(TimeSpan.FromMilliseconds(80));
+                timer = new PeriodicTimer(TimeSpan.FromMilliseconds(40));
                 pump = FlushPeriodicallyAsync(timer);
             }
         }

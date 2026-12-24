@@ -36,14 +36,31 @@ public sealed partial class NativeToolApprovalTests
         string secondRun = await ReplyAsync("second");
         NaradPersistedEvent[] before = SavedTurns();
         Assert.Equal([$"agent-turn:{firstRun}:1", $"agent-turn:{firstRun}:2",
-                      $"agent-turn:{secondRun}:3", $"agent-turn:{secondRun}:4"], before.Select(ProgressId));
+                      $"agent-turn:{secondRun}:1", $"agent-turn:{secondRun}:2"], before.Select(ProgressId));
 
+        await AssertSavedCallsAsync("call-first", "call-second");
         await fixture.RestartAsync();
         Assert.Equal(before, SavedTurns());
         string thirdRun = await ReplyAsync("third");
         NaradPersistedEvent[] after = SavedTurns();
         Assert.Equal(before, after[..before.Length]);
-        Assert.Equal([$"agent-turn:{thirdRun}:5", $"agent-turn:{thirdRun}:6"], after[before.Length..].Select(ProgressId));
+        Assert.Equal([$"agent-turn:{thirdRun}:1", $"agent-turn:{thirdRun}:2"], after[before.Length..].Select(ProgressId));
+
+        await AssertSavedCallsAsync("call-first", "call-second", "call-third");
+
+        async Task AssertSavedCallsAsync(params string[] expected)
+        {
+            var saved = await fixture.Services.GetRequiredService<MafSessionStore>()
+                .LoadAsync(session.Id, TestContext.Current.CancellationToken);
+            Assert.NotNull(saved);
+            Assert.True(MafSessionStore.TryGetHistory(saved.Value, out var messages));
+            var contents = messages.EnumerateArray().SelectMany(message => message.GetProperty("contents").EnumerateArray())
+                .Where(content => content.TryGetProperty("callId", out _)).ToArray();
+            Assert.Equal(expected, contents.Where(content => content.TryGetProperty("name", out _))
+                .Select(content => content.GetProperty("callId").GetString()));
+            Assert.Equal(expected, contents.Where(content => content.TryGetProperty("result", out _))
+                .Select(content => content.GetProperty("callId").GetString()));
+        }
 
         async Task<string> ReplyAsync(string marker)
         {

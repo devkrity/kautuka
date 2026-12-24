@@ -165,6 +165,7 @@ internal partial class SqlitePlatformConfigurationProvider
                     LocalToolDefinitions = remote.LocalToolDefinitions,
                     LocalArtifactDigest = remote.LocalArtifactDigest,
                     LocalImageDigest = remote.LocalImageDigest,
+                    LocalSkills = remote.LocalSkills,
                     Credentials = remote.Credentials,
                     HttpHeaders = remote.HttpHeaders,
                     ContainerImage = r.ContainerImage,

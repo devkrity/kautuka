@@ -94,7 +94,7 @@ On Linux, the development launcher stages the repository OCI hook, its adjacent 
 
 Sandbox and agent-file connector mounts are checked against the configured workspace base root from Manager desired state. Mount paths outside that root and paths traversing a symbolic link or reparse point are rejected before Podman arguments are rendered. Linux integration tests cover an escaping symlink and both production builders rejecting a workspace path outside the configured root; this remains unit-level evidence, not a live Podman mount test.
 
-Manager uses the agent sandbox's installed connector manifest only to decide whether to reprovision. It builds the Podman launch command and environment from its desired state and applies one host-process environment filter before starting Podman for sandboxes, persistent connectors, and ephemeral or exec launches. Connector container settings (including `PATH`, `PYTHONPATH`, `NODE_PATH`, and `DOCKER_*`, `CONTAINER_*`, or `PODMAN_*` variables) are written to a temporary owner-only `--env-file` so they reach the container without entering the host Podman process environment or command lines, and live-container drift checks evaluate the same container-allowed set. Network proxy and Kautuka-managed package-registry or cache settings are refused with a plain message when saving or testing a connector and shown in startup drift notes and on the connector owner's management card if present in existing database rows. A matching v0.1.27 manifest is reused. A malformed or modified manifest triggers reprovisioning. Connectors with declared environment keys, credential associations, or OAuth require isolated execution. At startup Gateway moves existing agent-sandbox bindings for these connectors to `OwnContextWithAgentFiles` when the agent's sandbox is enabled (keeping read-only `/workspace` access) or `OwnContext` otherwise, records the change in agent revision history, admin drift notes, and the Gateway log, and surfaces a plain-language notice to the agent's owner in Agent Settings while removing the agent-sandbox option for credentialed connectors. The notice remains across unrelated saves until the owner chooses Got it and saves.
+Manager reconciles connector containers separately from agent sandboxes and checks each scoped Agent Files grant. It builds the Podman launch command and environment from its desired state and applies one host-process environment filter before starting Podman for sandboxes, persistent connectors, and ephemeral or exec launches. Connector container settings (including `PATH`, `PYTHONPATH`, `NODE_PATH`, and `DOCKER_*`, `CONTAINER_*`, or `PODMAN_*` variables) are written to a temporary owner-only `--env-file` so they reach the container without entering the host Podman process environment or command lines, and live-container drift checks evaluate the same container-allowed set. Network proxy and Kautuka-managed package-registry or cache settings are refused with a plain message when saving or testing a connector and shown in startup drift notes and on the connector owner's management card if present in existing database rows. A matching v0.1.27 manifest is reused. A malformed or modified manifest triggers reprovisioning. Connectors with declared environment keys, credential associations, or OAuth require isolated execution. At startup Gateway moves existing agent-sandbox bindings for these connectors to `OwnContextWithAgentFiles` when the agent's sandbox is enabled (keeping read-only `/workspace` access) or `OwnContext` otherwise, records the change in agent revision history, admin drift notes, and the Gateway log, and surfaces a plain-language notice to the agent's owner in Agent Settings while removing the agent-sandbox option for credentialed connectors. The notice remains across unrelated saves until the owner chooses Got it and saves.
 
 Administrators can edit sandbox environment settings in Advanced Settings. Values use the existing environment JSON format and reach the sandbox through an owner-only temporary file, including settings such as PATH and PYTHONPATH. Names managed by Kautuka's network and package settings, invalid names, and values containing line breaks are refused with an explanation before saving. Empty text values are preserved. The host Podman process receives none of these values. Connector settings files are removed after initialization confirms that startup has consumed them, before tools are listed or called. Windows applies the private ACL when the file is created.
 
@@ -175,7 +175,7 @@ flowchart LR
   W1 -.->|"DNS queries (:53)"| DNS
   ENV -->|"ext_authz Authorization/Check"| LST
   ENV -->|"Approved egress"| NET["Internet"]
-  HOOK["OCI createRuntime hook<br/>(kautuka_hook.py)"] -.-> W1
+  HOOK["OCI createRuntime hook<br/>(kautuka-oci-hook)"] -.-> W1
 ```
 
 The package proxy runs at `10.247.0.3` on the workload network. Package clients resolve its name to a reserved service address and reach it through Envoy; Manager policy controls the connection. The proxy’s own upstream requests also pass through Envoy and Manager policy. Windows local development has been checked with a PyPI index request and a `uv` package install; this does not establish production or Linux live acceptance.
@@ -193,8 +193,8 @@ The package proxy is not an npm/PyPI-only service. The pinned `git-pkgs/proxy` i
    - CoreDNS inside the egress pod listens on `10.247.0.2:53` for workload queries, returning a fixed synthetic IP (`198.18.250.250`) for all `A` queries and empty `NOERROR` for `AAAA` queries. DNS is never forwarded to external resolvers from the workload side.
    - Envoy resolves upstream domains via its internal loopback listener (`127.0.0.1:10053`), which forwards to the outside network gateway. The resolved-address filter and boundary rules separately restrict where that name may resolve.
    - The TLS path uses Envoy's SNI dynamic forward proxy, which [Envoy 1.40 describes as alpha and not production ready](https://www.envoyproxy.io/docs/envoy/v1.40.0/configuration/listeners/network_filters/sni_dynamic_forward_proxy_filter). Envoy's [network authorization documentation](https://www.envoyproxy.io/docs/envoy/v1.40.0/api-v3/extensions/filters/network/ext_authz/v3/ext_authz.proto) says `include_tls_session` includes ClientHello SNI when available; this does not guarantee an SNI is present for every connection. Its [DNS cache documentation](https://www.envoyproxy.io/docs/envoy/v1.40.0/api-v3/extensions/common/dynamic_forward_proxy/v3/dns_cache.proto) says that when every resolved address is filtered, resolution fails and any previously resolved address is retained. Live acceptance checks cover only the scenarios recorded in their reports and do not remove the upstream alpha limitation.
-3. **OCI Runtime Hook (`scripts/nac/kautuka_hook.py`)**:
-   - Podman triggers `kautuka_hook.py` at the `createRuntime` stage for every container. The installer generates the hook configuration alongside the installed script; there is no separate hook JSON template.
+3. **OCI Runtime Hook (`src/tools/Kautuka.OciHook`)**:
+   - Podman invokes the Native AOT executable `kautuka-oci-hook` at `createRuntime`. Manager and the hook share rule rendering and verification. The executable embeds its firewall templates.
    - The Linux installer requires the packaged hook payload and fails with a direct error if it is missing; the hook is installed executable at the path configured for rootless Podman.
    - Enforces atomic `table inet kautuka_workload` nftables rules in the container's network namespace:
      - Drops all IPv6 traffic (`ipv6_drop`).
@@ -270,7 +270,9 @@ Linux installation includes both the workload and package-proxy nft ruleset temp
 
 The Manager live rules verifier and the Native AOT OCI hook share the nftables canonicalizer. The native hook binds each managed launch to a verified network namespace, claims it under a file lock, and verifies the applied rules before allowing startup. The Linux fixture in `scripts/nac/test-native-hook-runtime.sh` exercises this path through rootless Podman with isolated storage.
 
-Fresh WSL rootfs builds register `/opt/kautuka/manager/current/scripts/kautuka-oci-hook`. The executable lives in the root-owned Manager release directory, so activation and pre-commit rollback select the hook through the same Manager version pointer. The update helper verifies the installed registration and candidate ELF before switching that pointer. Existing Python-hook installations retain their existing registration and preflight.
+Fresh WSL rootfs builds register `/opt/kautuka/manager/current/scripts/kautuka-oci-hook`. The executable lives in the root-owned Manager release directory, so activation and pre-commit rollback select the hook through the same Manager version pointer. The update helper verifies the installed registration and candidate ELF before switching that pointer. Legacy Python registrations fail update preflight. Run the signed Linux installer to migrate the registration before applying updates. It checks the new executable before switching the registration and removes the retired script and loose templates. The installer and recovery utilities still use Python.
+
+For development, build the executable inside Linux on the target architecture with the repository .NET SDK and Native AOT prerequisites (Clang and zlib development files). Run `bash scripts/nac/build-native-hook.sh` from the checkout. The normal Linux launcher builds locally and Windows builds in the default WSL distro. For macOS, build on matching Linux and place the output at `src/tools/Kautuka.OciHook/bin/native/linux-{x64,arm64}/kautuka-oci-hook` before launching. The same prerequisite applies to a prebuilt preview. Manager selects the Podman Machine architecture, verifies the copy by SHA-256 and atomically replaces the executable before activating the registration. Keep the previous working hook until the replacement is ready.
 
 Registry rebuilding happens during topology initialization, not during ordinary workspace supervisor reconciliation. Routine reconciliation preserves verified workload identities.
 Active short-lived connectors remain tracked until cleanup, and the orphan sweep checks current connector activity immediately before removing a candidate.
@@ -379,11 +381,32 @@ The production acceptance runner stages Podman cleanup only after `podman info` 
 
 ## 4. Troubleshooting Hook Refusal Reasons `[Built]`
 
+On Windows and macOS, Manager registers the always-on native hook with `--shared-podman` in Podman Machine.
+A standalone `podman run --network=none --cap-drop=all` can start only after the hook verifies
+a new private network namespace, only the loopback link, acceptable capabilities, and readable
+infrastructure and ownership state. Kautuka annotations, known infrastructure IDs, claimed
+namespaces and host or joined networking disqualify this path. The native appliance hook
+keeps its existing no-address checks for allowlisted appliance services and denies ordinary
+workloads without an assigned address.
+
+The development hook pins the namespace for inspection, enforcement and kernel readback.
+For managed workloads and the package proxy it checks the claim under the ownership lock
+before changing rules. For standalone offline launches it creates a dedicated inet table
+with default drop on input, output and forwarding. Only loopback input and output may pass.
+This also blocks traffic over a later attachment. A verified policy and successful audit write
+are required for an `offline_rules` decision. Keep the hook enabled when troubleshooting.
+
+
 When container startup fails with exit code 126 or 1, check the `reason` field in `hook.log`:
 
 | Refusal Reason | Cause | Operator Action |
 | :--- | :--- | :--- |
 | `missing_pid` | Container state passed by OCI runtime contains no PID or PID <= 0. | Verify container runtime health (`crun` / `runc`). |
+| `loopback_only` | No eligible offline policy could be verified. | For Kautuka workloads check the assigned network. For standalone containers check the private namespace, capabilities and hook state. |
+| `offline_protection_failed` | Namespace inspection or firewall installation failed. | Check the OCI bundle, namespace access and nftables support. |
+| `container_identity_changed` | Process start time or network namespace could not be verified. | Check runtime lifecycle and retry with a fresh container. |
+| `audit_failed` | The hook could not record the decision. | Check disk space and permissions on the hook log. |
+| `inspection_failed` | The development hook could not inspect IPv4 addresses. | Check namespace identity, nsenter and the ip command. |
 | `no_ip` | Container has no IPv4 interface or network namespace setup failed. | Check `podman network inspect kautuka-workload` and Netavark status. |
 | `missing_allowlist` | `infra-allowlist.json` does not exist when starting a NAC container. | Restart `Kautuka.Manager` to regenerate the infrastructure allowlist. |
 | `bad_allowlist_mode` | `infra-allowlist.json` permissions allow group or other access (must be 0600). | Fix permissions: `chmod 600 ~/.local/state/kautuka/nac/infra-allowlist.json`. |

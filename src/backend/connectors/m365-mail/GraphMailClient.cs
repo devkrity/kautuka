@@ -26,29 +26,34 @@ internal sealed class GraphMailClient : IDisposable
     public async Task<JsonArray> ListAsync(string? search, int maxResults, CancellationToken cancellationToken)
         => await ListAsync(search, receivedAfter: null, maxResults, cancellationToken).ConfigureAwait(false);
 
-    public async Task<JsonArray> ListAsync(string? search, string? receivedAfter, int maxResults, CancellationToken cancellationToken)
+    public Task<JsonArray> ListAsync(string? search, string? receivedAfter, int maxResults, CancellationToken cancellationToken)
+        => ListAsync(search, receivedAfter, null, maxResults, cancellationToken);
+
+    public async Task<JsonArray> ListAsync(string? search, string? receivedAfter, string? receivedBefore, int maxResults, CancellationToken cancellationToken)
     {
+        DateTimeOffset? start = ParseBound(receivedAfter, nameof(receivedAfter));
+        DateTimeOffset? before = ParseBound(receivedBefore, nameof(receivedBefore));
+        if (start >= before) throw new MailToolInputException("The end must be after the start.");
         int top = Math.Clamp(maxResults, 1, 25);
         string? receivedFilter = null;
-        DateTimeOffset? receivedAfterUtc = null;
-        if (!string.IsNullOrWhiteSpace(receivedAfter))
+        if (start is { } from)
+            receivedFilter = $"receivedDateTime ge {FormatInstant(from)}";
+        if (before is { } until)
         {
-            if (!DateTimeOffset.TryParse(receivedAfter, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed))
-            {
-                throw new MailToolInputException("receivedAfter must be an ISO-8601 date and time.");
-            }
-            receivedAfterUtc = parsed.ToUniversalTime();
-            receivedFilter = $"receivedDateTime ge {parsed.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)}";
+            string endFilter = $"receivedDateTime lt {FormatInstant(until)}";
+            receivedFilter = receivedFilter is null ? endFilter : $"{receivedFilter} and {endFilter}";
         }
         bool hasSearch = !string.IsNullOrWhiteSpace(search);
         var query = new List<string>();
         if (hasSearch)
         {
             string searchQuery = SanitizeSearch(search!);
-            if (receivedAfterUtc is { } searchAfter)
+            if (start is { } searchAfter)
             {
-                searchQuery += " AND received>=" + searchAfter.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+                searchQuery += " AND received>=" + FormatInstant(searchAfter);
             }
+            if (before is { } searchBefore)
+                searchQuery += " AND received<" + FormatInstant(searchBefore);
             searchQuery = "\"" + searchQuery.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
             query.Add($"$search={Uri.EscapeDataString(searchQuery)}");
             query.Add($"$top={top.ToString(CultureInfo.InvariantCulture)}");
@@ -73,15 +78,33 @@ internal sealed class GraphMailClient : IDisposable
 
         foreach (JsonElement message in value.EnumerateArray())
         {
-            if (receivedAfterUtc is { } after && message.TryGetProperty("receivedDateTime", out JsonElement received)
-                && received.ValueKind == JsonValueKind.String
-                && DateTimeOffset.TryParse(received.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset messageReceived)
-                && messageReceived < after) continue;
+            if (start.HasValue || before.HasValue)
+            {
+                if (!message.TryGetProperty("receivedDateTime", out JsonElement timestamp)
+                    || timestamp.ValueKind != JsonValueKind.String
+                    || !TryParseInstant(timestamp.GetString(), out DateTimeOffset received)
+                    || received < start || received >= before) continue;
+            }
             items.Add((JsonNode)Summarize(message, includeBody: false));
         }
 
         return items;
     }
+
+    private static DateTimeOffset? ParseBound(string? input, string name)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return null;
+        if (TryParseInstant(input, out var instant))
+            return instant;
+        throw new MailToolInputException($"{name} must be an ISO-8601 date and time with a UTC offset.");
+    }
+
+    private static bool TryParseInstant(string? input, out DateTimeOffset instant)
+        => DateTimeOffset.TryParseExact(input, ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz"],
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out instant);
+
+    private static string FormatInstant(DateTimeOffset value)
+        => value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture);
 
     public async Task<JsonObject> ReadAsync(string messageId, CancellationToken cancellationToken)
     {

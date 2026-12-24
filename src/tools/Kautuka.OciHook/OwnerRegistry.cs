@@ -38,10 +38,10 @@ internal static partial class OwnerRegistry
                 bytes.Write(buffer, 0, count);
             }
             string json = new UTF8Encoding(false, true).GetString(bytes.GetBuffer(), 0, checked((int)bytes.Length));
-            if (string.IsNullOrWhiteSpace(json)) return new(new(StringComparer.Ordinal), true, null);
+            if (string.IsNullOrWhiteSpace(json)) return Invalid();
             return Parse(json);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or DecoderFallbackException or InvalidOperationException or FormatException or OverflowException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or DecoderFallbackException or InvalidOperationException or FormatException or OverflowException)
         {
             return Invalid();
         }
@@ -49,13 +49,15 @@ internal static partial class OwnerRegistry
 
     private static Result Parse(string json)
     {
+        using var document = JsonDocument.Parse(json);
+        HookInput.RejectDuplicateProperties(document.RootElement);
         JsonNode? root = JsonNode.Parse(json);
         var entries = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         if (root is JsonArray array)
         {
             foreach (JsonNode? node in array)
-                if (node is JsonObject entry && entry["inode"] is JsonNode inode)
-                    entries[inode.ToString()] = (JsonObject)entry.DeepClone();
+                if (node is not JsonObject entry || entry["inode"] is not JsonNode inode
+                    || !entries.TryAdd(inode.ToString(), entry)) return Invalid();
         }
         else if (root is JsonObject obj)
         {
@@ -76,9 +78,11 @@ internal static partial class OwnerRegistry
         foreach (KeyValuePair<string, JsonObject> pair in entries)
         {
             JsonObject entry = pair.Value;
-            if (entry["pid"] is not JsonValue pidValue || !pidValue.TryGetValue<int>(out int pid) || pid <= 0) continue;
+            if (entry["pid"] is not JsonValue pidValue || !pidValue.TryGetValue<int>(out int pid) || pid <= 0) return Invalid();
             ulong? inode = OptionalUnsigned(entry["inode"]);
             ulong? ticks = OptionalUnsigned(entry["start_ticks"]);
+            if (inode is null or 0 || ticks is null or 0 || inode.Value.ToString(CultureInfo.InvariantCulture) != pair.Key
+                || string.IsNullOrWhiteSpace(OwnerId(entry))) return Invalid();
             if (ProcessIdentity.IsLive(pid, inode, ticks)) live[pair.Key] = entry;
         }
         return new(live, true, null);

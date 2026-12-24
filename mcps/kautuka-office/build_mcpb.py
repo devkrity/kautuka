@@ -14,13 +14,11 @@ def build(destination, filename=None):
     manifest = json.loads((ROOT / "manifest.json").read_text())
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     assert manifest["name"] == project["name"] and manifest["version"] == project["version"]
-    sources = [
-        "manifest.json", "pyproject.toml", "uv.lock", "README.md", "INSTALL.md", "tests/acceptance/README.md",
-        "THIRD_PARTY.md", "THIRD_PARTY_NOTICES.txt",
-        *(f"src/kautuka_office/{name}.py" for name in
-          ("__init__", "attachments", "diagnostics", "sheet_recovery",
-           "frames", "operations", "text_runs", "themes", "specs", "server", "word", "slides", "sheets", "pdf")),
-    ]
+    sources = ["manifest.json", "pyproject.toml", "uv.lock", "README.md", "INSTALL.md",
+               "THIRD_PARTY.md", "THIRD_PARTY_NOTICES.txt"]
+    sources.extend(path.relative_to(ROOT).as_posix() for path in (ROOT / "src/kautuka_office").glob("*.py"))
+    sources.extend(path.relative_to(ROOT).as_posix() for path in (ROOT / "skills").glob("*/SKILL.md"))
+    sources.extend(path.relative_to(ROOT).as_posix() for path in (ROOT / "skills").glob("*/references/*.md"))
     contents = {name: (ROOT / name).read_bytes() for name in sources}
     for name in ("LICENSE", "NOTICE"):
         contents[name] = (ROOT.parents[1] / name).read_bytes()
@@ -31,7 +29,7 @@ def build(destination, filename=None):
             entry = ZipInfo(name, (2000, 1, 1, 0, 0, 0))
             entry.create_system = 3
             entry.external_attr = 0o100644 << 16
-            bundle.writestr(entry, body.replace(b"\r\n", b"\n"), compress_type=ZIP_DEFLATED)
+            bundle.writestr(entry, body if name.startswith("skills/") else body.replace(b"\r\n", b"\n"), compress_type=ZIP_DEFLATED)
     print(f"{sha256(target.read_bytes()).hexdigest()}  {target}")
 
 

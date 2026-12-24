@@ -779,6 +779,7 @@ public sealed class PersonaSettingsEndpointsTests
         public async Task RestartAsync()
         {
             Client.Dispose();
+            await app.StopAsync(TestContext.Current.CancellationToken);
             await app.DisposeAsync();
             app = await BuildAppAsync(root, configureServices, configureBuilder);
             Client = app.GetTestClient();
@@ -896,6 +897,7 @@ public sealed class PersonaSettingsEndpointsTests
         public async ValueTask DisposeAsync()
         {
             Client.Dispose();
+            await app.StopAsync(TestContext.Current.CancellationToken);
             await app.DisposeAsync();
 
             Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", previousEnvironment);

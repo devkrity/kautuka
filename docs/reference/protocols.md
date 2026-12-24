@@ -4,7 +4,7 @@
 
 Gateway endpoint composition lives in `src/backend/Kautuka.Gateway/Endpoints`. The major surfaces are:
 
-- `/api/auth`: setup, login, refresh, logout, current user;
+- `/api/auth`: setup, login, refresh, logout, current user. Logout invalidates all browser access and refresh tokens for the account. Paired phones stay connected until device removal or account-wide revocation.
 - `/api/narad/v1`: Narad discovery, session watch, attach, run, thread commands, and workspace inspect;
 - `/api/approvals`: pending/history/detail (inbox only; not aggregates). Resolve is `POST /api/narad/v1/commands/resolve-interrupt`;
 - `/api/agents/{agentId}/stats` and `/stats/denied`: on-read human approve/deny aggregates for that agent (nested child HITL via `outer_agent_id`), optional `days=7|30|all` window, optional denied filters `toolName` / `agentDefinitionRevision` / `ungrouped=1`;

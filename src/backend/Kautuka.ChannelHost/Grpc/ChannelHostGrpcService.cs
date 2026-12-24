@@ -435,6 +435,7 @@ internal sealed partial class ChannelHostGrpcService(
             {
                 Accepted = result.Accepted,
                 UploadId = result.UploadId,
+                ReceivedSizeBytes = first.Metadata.DeclaredSizeBytes,
                 Status = result.Status,
                 Detail = result.Detail,
             };
@@ -461,6 +462,11 @@ internal sealed partial class ChannelHostGrpcService(
             yield return frame.Content.Memory;
         }
     }
+
+    internal static bool RequestsSessionFile(SendOutboundMessageRequest request)
+        => request.Content?.ActionType == "send_file" && JsonSerializer.Deserialize(request.Content.PayloadJson,
+            ChannelContractsJsonContext.Default.ChannelOutboundFileAction) is
+        { UploadId: "", SessionId.Length: > 0, AssetId.Length: > 0 };
 
     internal static bool FileAddressMatchesEnvelope(SendOutboundMessageRequest request)
     {
@@ -492,6 +498,10 @@ internal sealed partial class ChannelHostGrpcService(
         using IDisposable operationLease = resourceGovernor.AcquireRegistrationOperation(
             request.AttachmentId, nameof(SendOutboundMessage), limit: 8);
         IChannelAdapter adapter = ResolveAdapterForAttachment(request.AttachmentId);
+        // Request bytes only after checking the current recipient. No provider action
+        // has started, so this read must not consume the delivery idempotency key.
+        if (adapter.Capabilities.Files && RequestsSessionFile(request))
+            return new SendOutboundMessageResponse { RequestFile = true };
         authorization = authorizer.BeginOperation(nameof(SendOutboundMessage), authorization);
         if (authorization.IsIdempotentRetry)
         {

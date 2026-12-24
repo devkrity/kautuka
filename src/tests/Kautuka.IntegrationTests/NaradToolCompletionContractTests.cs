@@ -8,6 +8,16 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class NaradToolCompletionContractTests
 {
+    [Fact]
+    public void HistoricalStopGetsItsTargetFromTheRunEnvelope()
+    {
+        var stop = NaradTestSupport.AuthorityEvent("stop-1", NaradEventTypes.RunStopRequested,
+            "session-1", 714, "root-1", "root-1", 74, new JsonObject { ["reason"] = "user_requested" });
+        Assert.True(NaradPublicAuthorityFilter.TryBuildPublicPayload(stop, out var wire));
+        Assert.Equal("root-1", wire["targetRunId"]?.GetValue<string>());
+        Assert.DoesNotContain("targetRunId", stop.EventJson, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("success")]
     [InlineData("error")]
@@ -26,6 +36,7 @@ public sealed class NaradToolCompletionContractTests
     [Theory]
     [InlineData("cancelled")]
     [InlineData("error")]
+    [InlineData("failed")]
     public void HistoricalUnsuccessfulCompletionGetsNullResponseWithoutRewritingIdentityOrJournal(string outcome)
     {
         NaradPersistedEvent original = NaradTestSupport.AuthorityEvent("event-714", NaradEventTypes.ToolCallFinished,
@@ -39,7 +50,7 @@ public sealed class NaradToolCompletionContractTests
         Assert.Equal("event-714", wire["eventId"]!.GetValue<string>());
         Assert.Equal(714, wire["sessionSequence"]!.GetValue<int>());
         Assert.Equal("root-1", wire["runId"]!.GetValue<string>());
-        Assert.Equal(outcome, wire["outcome"]!.GetValue<string>());
+        Assert.Equal(outcome == "failed" ? "error" : outcome, wire["outcome"]!.GetValue<string>());
         Assert.Equal(journal, original.EventJson);
         Assert.False(JsonNode.Parse(original.EventJson)!.AsObject().ContainsKey("response"));
     }

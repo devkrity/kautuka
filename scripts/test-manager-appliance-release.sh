@@ -58,16 +58,17 @@ cmp "$temp/manifest.sig" "$signature"
 if [[ $# -eq 2 ]]; then
     fail() { echo "$*" >&2; exit 1; }
     source <(sed -n '/^validate_appliance_image_payload() {/,/^}/p; /^install_appliance_image_payload() {/,/^}/p' "$script_dir/kautuka-install-linux.sh.in")
-    validate_appliance_image_payload "$2"
+    validate_appliance_image_payload "$2" "$manifest"
     install_appliance_image_payload "$2" "$version"
     [[ "$(stat -c '%u:%g:%a' "$version/service-images")" == '0:0:755' ]]
-    for role in credentialshost channelhost gateway webhost updateservice; do
+    for role in credentialshost channelhost gateway webhost updateservice remotehost; do
+        if [[ "$role" == remotehost && ! -e "$2/$role.tar" ]]; then continue; fi
         cmp "$2/$role.tar" "$version/service-images/$role.tar"
         [[ "$(stat -c '%u:%g:%a' "$version/service-images/$role.tar")" == '0:0:644' ]]
     done
     mkdir "$temp/invalid-images"
     ln -s -- "$2/credentialshost.tar" "$temp/invalid-images/credentialshost.tar"
-    if (validate_appliance_image_payload "$temp/invalid-images"); then
+    if (validate_appliance_image_payload "$temp/invalid-images" "$manifest"); then
         echo 'Installer accepted a symbolic role archive.' >&2
         exit 1
     fi

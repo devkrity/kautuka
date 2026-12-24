@@ -77,6 +77,8 @@ internal sealed class AgentAsToolProvider(
             .Where(agent => agent.ToolExposure.ExposedAsTool)
             .Where(agent => agentToolIds.Any(id => string.Equals(id, agent.Id, StringComparison.Ordinal)))
             .Where(agent => GatewayOwnershipAccess.CallerCanUse(context.UserId, agent.Scope, agent.OwnerUserId))];
+        if (targets.GroupBy(target => SanitizeName(target.Name), StringComparer.OrdinalIgnoreCase).Any(group => group.Count() > 1))
+            throw new InvalidOperationException("Two selected agent tools have the same tool name. Rename one of the agents.");
         if (targets.Length == 0)
         {
             callerDef = null;
@@ -133,7 +135,7 @@ internal sealed class AgentAsToolProvider(
             serializerOptions: null);
     }
 
-    private static string SanitizeName(string name)
+    internal static string SanitizeName(string name)
     {
         var sb = new System.Text.StringBuilder();
         foreach (char c in name)

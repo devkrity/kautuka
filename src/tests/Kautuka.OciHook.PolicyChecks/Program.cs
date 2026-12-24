@@ -20,6 +20,19 @@ if (args.Length != 0 && args[0] == "child")
 
 var empty = new Dictionary<string, HookPolicy.Infrastructure>();
 var owners = new Dictionary<string, string?>();
+const string standalone = """{"pid":1,"id":"test","status":"created","bundle":"/bundle","annotations":{"io.container.manager":"libpod"}}""";
+const string spec = """{"linux":{"namespaces":[{"type":"network"}]},"process":{"capabilities":{"bounding":[]}}}""";
+const string lo = """[{"ifname":"lo","flags":["LOOPBACK"],"link_type":"loopback"}]""";
+if (HookInput.ParseState(standalone).OfflineBundle != "/bundle"
+    || HookInput.ParseState(standalone.Replace("libpod", "other", StringComparison.Ordinal)).OfflineBundle is not null
+    || HookInput.ParseState(standalone.Replace("libpod", "libpod\",\"io.kautuka.role\":\"workload", StringComparison.Ordinal)).OfflineBundle is not null
+    || !OfflinePolicy.IsPrivate(spec)
+    || OfflinePolicy.IsPrivate(spec.Replace("\"network\"", "\"network\",\"path\":\"/shared\"", StringComparison.Ordinal))
+    || OfflinePolicy.IsPrivate(spec.Replace("[]", "[\"CAP_NET_ADMIN\"]", StringComparison.Ordinal))
+    || !OfflinePolicy.OnlyLoopback(lo, lo) || OfflinePolicy.OnlyLoopback(lo, "[]")
+    || OfflinePolicy.Verified("""{"nftables":[]}""", out _))
+    throw new InvalidOperationException("Shared machine offline isolation check failed.");
+
 var workload = new HookPolicy.State("workload", 123, "workload");
 void Check(string expected, HookPolicy.Decision actual)
 {
@@ -36,6 +49,21 @@ Check("reserved_range", HookPolicy.Decide(workload, ["10.247.0.9"], empty, owner
 var infra = new Dictionary<string, HookPolicy.Infrastructure> { ["boundary"] = new("egress-boundary", ["10.247.0.2", "10.248.0.2"], [["10.247.0.2", "10.248.0.2", "10.248.0.3"]]) };
 Check("infra_allowlisted", HookPolicy.Decide(new("boundary", 123), ["10.248.0.3", "10.247.0.2", "10.248.0.2"], infra, owners, "100"));
 
+
+string proxyImage = "sha256:" + new string('a', 64);
+var packageProxy = new HookPolicy.State("proxy", 123, "package-proxy", proxyImage);
+var proxyList = new Dictionary<string, HookPolicy.Infrastructure> { ["proxy"] = new("pkgs-proxy", ["10.247.0.3"], ImageDigest: proxyImage) };
+Check("workload_off_network", HookPolicy.Decide(packageProxy, ["192.0.2.1"], proxyList, owners, "100"));
+Check("infra_ip_mismatch", HookPolicy.Decide(new("boundary", 123), ["10.248.0.2"], infra, owners, "100"));
+Check("bad_workload_ip", HookPolicy.Decide(new("other", 123), ["invalid"], empty, owners, "100"));
+Check("package_proxy_rules", HookPolicy.Decide(packageProxy, ["10.247.0.3"], proxyList, owners, "100"));
+Check("shared_netns", HookPolicy.Decide(packageProxy, ["10.247.0.3"], proxyList, new Dictionary<string, string?> { ["100"] = "other" }, "100"));
+Check("owners_unreadable", HookPolicy.Decide(packageProxy, ["10.247.0.3"], proxyList, owners, "100", ownersValid: false));
+Check("missing_netns_inode", HookPolicy.Decide(packageProxy, ["10.247.0.3"], proxyList, owners, null));
+proxyList["proxy"] = new("other", ["10.247.0.3"]);
+Check("package_proxy_identity_mismatch", HookPolicy.Decide(new("proxy", 123), ["10.247.0.3"], proxyList, owners, "100"));
+proxyList["proxy"] = new("pkgs-proxy", ["10.247.0.3"], ImageDigest: "mutable");
+Check("package_proxy_identity_mismatch", HookPolicy.Decide(packageProxy with { ImageId = "mutable" }, ["10.247.0.3"], proxyList, owners, "100"));
 
 var parsedState = HookInput.ParseState("""{"id":"boundary","pid":123,"annotations":{"io.kautuka.role":"workload"}}""");
 var parsedAllowlist = HookInput.ParseAllowlist("""{"version":1,"entries":[{"id":"boundary","role":"egress-boundary","expected_ipv4":["10.247.0.2","10.248.0.2"],"expected_ipv4_alternates":[["10.247.0.2","10.248.0.2","10.248.0.3"]]}]}""");
@@ -159,6 +187,11 @@ if (OperatingSystem.IsLinux())
         HookProcess.Result[] claims = await Task.WhenAll(firstClaim, secondClaim);
         if (claims.Count(result => result.Stdout == "claimed") != 1 || claims.Count(result => result.Stdout == "conflict") != 1)
             throw new InvalidOperationException("Concurrent conflicting claims were not serialized.");
+        foreach (string invalid in new[] { "", "[{}]", """[{"inode":1},{"inode":1}]""", """{"1":{},"1":{}}""" })
+        {
+            File.WriteAllText(ownerPath, invalid);
+            if (OwnerRegistry.Read(ownerPath).Valid) throw new InvalidOperationException("Ambiguous ownership accepted.");
+        }
         File.WriteAllText(ownerPath, "{" );
         if (OwnerRegistry.Read(ownerPath).Valid) throw new InvalidOperationException("Malformed registry accepted.");
         Reject(() => OwnerRegistry.Claim(ownerPath, lockPath, identity.NetworkNamespaceInode, "one", identity.Pid, identity.StartTicks));
@@ -264,7 +297,7 @@ Check("appliance_observability_identity_mismatch", HookPolicy.Decide(collector w
     new Dictionary<string, HookPolicy.Infrastructure> { [collector.Id] = new("other", [observabilityAddress]) }, owners, "100"));
 string observerHash = Kautuka.Manager.RuntimeContainer.Hosting.NetworkAccess.WorkloadRulesetRenderer.ComputeExpectedCanonicalRulesetHash(observabilityAddress, applianceRole: observabilityRole);
 if (observerHash.Length != 64) throw new InvalidOperationException("Invalid observability ruleset hash.");
-foreach ((string role, string address) in new[] { ("appliance-credentialshost", "10.247.0.7"), ("appliance-channelhost", "10.247.0.8"), ("appliance-updateservice", "10.247.0.9") })
+foreach ((string role, string address) in new[] { ("appliance-credentialshost", "10.247.0.7"), ("appliance-channelhost", "10.247.0.8"), ("appliance-updateservice", "10.247.0.9"), ("appliance-remotehost", "10.247.0.12") })
 {
     var peer = new HookPolicy.State("peer", 123, role, gatewayImage);
     var peerAllowlist = new Dictionary<string, HookPolicy.Infrastructure> { [peer.Id] = new(role, [address], ImageDigest: gatewayImage) };
@@ -278,11 +311,11 @@ foreach ((string role, string address) in new[] { ("appliance-credentialshost", 
         rules.Contains("tcp dport 15004 accept", StringComparison.Ordinal) ||
         rules.Contains("meta l4proto tcp accept", StringComparison.Ordinal))
         throw new InvalidOperationException($"Invalid appliance rules for {role}.");
-    if (role == "appliance-updateservice")
+    if (role is "appliance-updateservice" or "appliance-remotehost")
     {
         if (!rules.Contains("ip daddr 198.18.250.250 tcp dport 443 accept", StringComparison.Ordinal)
             || !rules.Contains("ip daddr 10.247.0.2 meta l4proto { udp, tcp } th dport 53 accept", StringComparison.Ordinal))
-            throw new InvalidOperationException("UpdateService must use the appliance DNS and TLS route.");
+            throw new InvalidOperationException($"{role} must use the appliance DNS and TLS route.");
         _ = Kautuka.Manager.RuntimeContainer.Hosting.NetworkAccess.WorkloadRulesetRenderer.ComputeExpectedCanonicalRulesetHash(address, applianceRole: role);
     }
 }

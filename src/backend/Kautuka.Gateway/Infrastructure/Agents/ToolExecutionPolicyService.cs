@@ -80,11 +80,11 @@ internal sealed class ToolExecutionPolicyService : IToolExecutionPolicyService
             return categoryDecision;
         }
 
-        if (executionContext == WorkspaceMcpExecutionContext.AgentSandbox && !(agent.Sandbox?.Enabled ?? false))
+        if (executionContext == WorkspaceMcpExecutionContext.AgentSandbox)
         {
             return Denied(
                 ToolPolicyReasonCode.SandboxRequired,
-                "Agent sandbox execution context requires sandbox to be enabled.");
+                "Connectors must run in their own containers.");
         }
 
         return Allowed("Allowed by policy.");

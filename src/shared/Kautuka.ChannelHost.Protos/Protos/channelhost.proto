@@ -432,6 +432,8 @@ message SendOutboundMessageResponse {
   string detail = 3;
   string transport_message_id = 4;
   FileDeliveryFailure file_failure = 5;
+  // Request the referenced session file on the authenticated asset stream before dispatch.
+  bool request_file = 6;
 }
 
 // Only confirmed non-publication permits a repeat. Older adapters and uncertain
@@ -485,6 +487,7 @@ message UploadOutboundAssetRequest {
 }
 
 message UploadOutboundAssetResponse {
+  int64 received_size_bytes = 5;
   bool accepted = 1;
   string upload_id = 2;
   string status = 3;

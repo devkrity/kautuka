@@ -3,6 +3,8 @@
 from copy import deepcopy
 from io import BytesIO
 
+from .operations import unique_target
+
 from docx import Document
 from docx.enum.section import WD_SECTION_START
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -11,6 +13,7 @@ from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
 
+from . import word_fields
 from .text_runs import replace_in_text_nodes
 
 
@@ -48,6 +51,7 @@ def inspect(source):
             margins[kind].append({"section": section, "type": variant, "text": text[:1500]})
     return {
         **margins,
+        **word_fields.describe(doc),
         "paragraphs": [{"index": i, "style": p.style.name, "text": p.text[:1500]}
                        for i, p in enumerate(doc.paragraphs[:150])],
         "tables": [{"index": i, "rows": len(t.rows),
@@ -116,10 +120,21 @@ def _plain_matches(root, old):
         while parent is not root and parent.tag in (qn("w:tc"), qn("w:tr"), qn("w:tbl")):
             parent = parent.getparent()
         if (field_depth or parent is not root
-                or p.xpath("./*[not(self::w:pPr or self::w:r)]|./w:r/*[not(self::w:rPr or self::w:t)]")):
+                or p.xpath("./*[not(self::w:pPr or self::w:r)]|./w:r/*[not(self::w:rPr or self::w:t or self::w:br)]")):
             raise ValueError("A matching paragraph contains a field, link, drawing or other complex content. "
                              "Choose plain text paragraphs only.")
-        yield p, text
+        # A break separates editable lines, even inside a single styled run.
+        # Never join words on opposite sides of a break to manufacture a match.
+        lines = [[]]
+        for node in p.xpath("./w:r/w:t | ./w:r/w:br"):
+            if node.tag == qn("w:br"):
+                lines.append([])
+            else:
+                lines[-1].append(node)
+        for nodes in lines:
+            line = "".join(node.text or "" for node in nodes)
+            if old in line:
+                yield nodes, line
 
 
 def _replace(doc, old, new, *, everywhere=False):
@@ -140,12 +155,15 @@ def _replace(doc, old, new, *, everywhere=False):
         raise ValueError("replace_all found no matching text. Inspect the original wording before retrying.")
     if count * len(new) > 15 * 1024 * 1024:
         raise ValueError("The replacement would insert too much text")
-    for paragraph, text in matches:
-        replace_in_text_nodes(paragraph.xpath("./w:r/w:t"), text, old, new, preserve_space=True)
+    for nodes, text in matches:
+        replace_in_text_nodes(nodes, text, old, new, preserve_space=True)
 
 
-def _format_paragraph(paragraph, style, theme):
-    if not isinstance(style, dict) or set(style) - {"size", "bold", "align", "color", "space_after"}:
+from .themes import component_color
+
+
+def _format_paragraph(paragraph, style, theme, run_index=None):
+    if not isinstance(style, dict) or set(style) - {"size", "bold", "align", "color", "space_after", "font", "italic", "underline", "fill"}:
         raise ValueError("Paragraph formatting accepts size, bold, align, color and space_after")
     alignments = {"left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER,
                   "right": WD_ALIGN_PARAGRAPH.RIGHT}
@@ -158,17 +176,34 @@ def _format_paragraph(paragraph, style, theme):
             raise ValueError(f"{key} requires a whole point value from {low} to {high}")
     if "bold" in style and type(style["bold"]) is not bool:
         raise ValueError("Use true or false for bold")
-    if "color" in style and style["color"] not in ("foreground", "accent"):
-        raise ValueError("Use a theme role for paragraph colour")
+    if run_index is not None and style.keys() & {"align", "space_after"}:
+        raise ValueError("Alignment and spacing apply to a whole paragraph.")
     if "space_after" in style:
         paragraph.paragraph_format.space_after = Pt(style["space_after"])
-    for run in paragraph.runs:
+    runs = paragraph.runs
+    if run_index is not None:
+        if not 0 <= run_index < len(runs):
+            raise ValueError("Unknown text run")
+        runs = [runs[run_index]]
+    if "fill" in style:
+        props = paragraph._p.get_or_add_pPr() if run_index is None else runs[0]._r.get_or_add_rPr()
+        shade = props.find(qn("w:shd"))
+        if shade is None:
+            shade = OxmlElement("w:shd")
+            props.append(shade)
+        shade.set(qn("w:fill"), component_color(theme, style["fill"]))
+    for run in runs:
+        if "font" in style:
+            run.font.name = style["font"]
+        for key in ("italic", "underline"):
+            if key in style:
+                setattr(run.font, key, style[key])
         if "size" in style:
             run.font.size = Pt(style["size"])
         if "bold" in style:
             run.bold = style["bold"]
         if "color" in style:
-            run.font.color.rgb = RGBColor.from_string(theme[style["color"]])
+            run.font.color.rgb = RGBColor.from_string(component_color(theme, style["color"]))
 
 
 def _inherit_paragraph_format(paragraph, reference):
@@ -199,16 +234,50 @@ def render(source, operations, theme):
         section = doc.sections[0]
         section.left_margin = section.right_margin = Inches(.95)
     styles = {"title": "Title", "subtitle": "Subtitle", "paragraph": "Normal", "bullet": "List Bullet"}
+    pending_fields = []
     for op in operations:
         kind = op["op"]
         anchor = None
+        if "after_heading" in op:
+            heading = unique_target(((i, p.text) for i, p in enumerate(doc.paragraphs)
+                                     if p.style.name.startswith("Heading ")),
+                                    op["after_heading"], "heading", exact=True)
+            op = dict(op, after=heading)
+        if "paragraph_text" in op:
+            target = unique_target(((i, p.text) for i, p in enumerate(doc.paragraphs)),
+                                   op["paragraph_text"], "paragraph")
+            op = dict(op, index=target)
         if "after" in op:
             idx = op["after"]
             if type(idx) is not int or not 0 <= idx < len(doc.paragraphs):
                 raise ValueError("Unknown paragraph anchor")
             anchor = doc.paragraphs[idx]._p
         element = None
-        if kind in styles or kind == "heading":
+        if kind == "format_paragraph":
+            if not 0 <= op["index"] < len(doc.paragraphs):
+                raise ValueError("Unknown paragraph")
+            _format_paragraph(doc.paragraphs[op["index"]], op["format"], theme, op.get("run"))
+        elif kind == "format_cell":
+            if op["table"] >= len(doc.tables):
+                raise ValueError("Unknown table")
+            table = doc.tables[op["table"]]
+            if op["row"] >= len(table.rows) or op["column"] >= len(table.columns):
+                raise ValueError("Unknown table cell")
+            cell = table.cell(op["row"], op["column"])
+            style = dict(op["format"])
+            if "fill" in style:
+                props = cell._tc.get_or_add_tcPr()
+                for old in props.findall(qn("w:shd")):
+                    props.remove(old)
+                shade = OxmlElement("w:shd")
+                shade.set(qn("w:fill"), component_color(theme, style.pop("fill")))
+                props.append(shade)
+                for para in cell.paragraphs:
+                    for old in para._p.xpath("./w:pPr/w:shd"):
+                        old.getparent().remove(old)
+            for para in cell.paragraphs:
+                _format_paragraph(para, style, theme)
+        elif kind in styles or kind == "heading":
             style = styles.get(kind) or f"Heading {int(op.get('level', 1))}"
             text = op["text"] if "text" in op else op["title"]
             reference = None
@@ -250,7 +319,7 @@ def render(source, operations, theme):
                 rows = [headers, *rows]
             if not rows or not rows[0] or any(len(r) != len(rows[0]) for r in rows):
                 raise ValueError("A table requires rectangular rows and a header")
-            preceding = doc.paragraphs[-1] if doc.paragraphs else None
+            preceding = doc.paragraphs[-1] if anchor is None and doc.paragraphs else None
             if preceding is not None and preceding._p.getnext() is doc._element.body.sectPr:
                 if preceding.style.name.startswith("Heading") or len(preceding.text) <= 100 and preceding.text.endswith(":"):
                     preceding.paragraph_format.keep_with_next = True
@@ -363,6 +432,18 @@ def render(source, operations, theme):
                 settings.set(qn("w:equalWidth"), "1")
                 settings.set(qn("w:num"), str(columns))
                 settings.set(qn("w:space"), "400")
+        elif kind in ("table_of_contents", "bibliography"):
+            paragraph = doc.add_paragraph()
+            if op.get("title"):
+                label = paragraph.add_run(op["title"])
+                label.bold = True
+                label.add_break()
+            pending_fields.append((paragraph, kind))
+            element = paragraph._p
+        elif kind == "register_source":
+            word_fields.source(doc, op)
+        elif kind in ("bookmark", "citation", "cross_reference"):
+            word_fields.inline(doc, op)
         elif kind == "page_break":
             element = doc.add_page_break()._p
         elif kind == "restyle":
@@ -373,6 +454,8 @@ def render(source, operations, theme):
             if element is None:
                 raise ValueError("Only new blocks can have an anchor")
             anchor.addnext(element)
+    for paragraph, kind in pending_fields:
+        word_fields.finish(doc, paragraph, kind)
     out = BytesIO()
     doc.save(out)
     return out.getvalue()

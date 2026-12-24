@@ -106,6 +106,84 @@ public sealed class EffectiveSkillManifestResolverTests
         Assert.Throws<InvalidOperationException>(() => resolver.Resolve(configuration, agent, actingUserId: null));
     }
 
+    [Theory]
+    [InlineData(true, "owner", true, true)]
+    [InlineData(true, "owner", false, false)]
+    [InlineData(false, "owner", true, false)]
+    [InlineData(true, "someone-else", true, false)]
+    public void ConnectorDocumentationRequiresCurrentGrant(bool enabled, string caller, bool sameImage, bool expected)
+    {
+        var current = new EffectiveSkillManifestResolver(new Kautuka.Gateway.Infrastructure.Agents.ToolExecutionPolicyService());
+        string digest = new('a', 64);
+        PlatformConfiguration configuration = new()
+        {
+            McpServers = [new()
+            {
+                Id = "bundle", Name = "Documents", Scope = "user", OwnerUserId = "owner",
+                Enabled = enabled, Transport = McpTransport.Container,
+                LocalArtifactDigest = digest, RuntimeArtifactSourceDigest = sameImage ? digest : new string('b', 64),
+                LocalImageDigest = "sha256:" + digest,
+                LocalSkills = [new("pptx", "Slides", "Instructions", new(StringComparer.Ordinal))],
+            }],
+        };
+        AgentDefinition agent = new()
+        {
+            Id = "example",
+            SuperExecMode = "disabled",
+            McpBindings = [new() { ConnectorId = "bundle", Context = "OwnContext" }],
+        };
+        var result = current.Resolve(configuration, agent, caller);
+        if (!expected)
+        {
+            Assert.Empty(result);
+            return;
+        }
+        var skill = Assert.Single(result);
+        Assert.False(skill.HasScripts);
+        Assert.Equal("mcp:bundle:pptx", skill.SkillId);
+        Assert.Equal("Instructions", skill.ConnectorSkill?.Instructions);
+        Assert.Empty(current.Resolve(configuration, new AgentDefinition { Id = "example" }, caller));
+    }
+
+    [Theory]
+    [InlineData(null, true, false, false, true)]
+    [InlineData(null, false, false, false, false)]
+    [InlineData(null, true, true, false, false)]
+    [InlineData(null, true, false, true, false)]
+    [InlineData("bundle.mcpb", true, false, false, false)]
+    [InlineData("bundle.mcpb", true, true, true, true)]
+    [InlineData("bundle.mcpb", false, true, true, false)]
+    public void ContainerSkillsRequireVerifiedImageAndMatchingPackageWhenBundled(
+        string? bundle, bool validImage, bool localSource, bool runtimeSource, bool expected)
+    {
+        var resolver = new EffectiveSkillManifestResolver(new Kautuka.Gateway.Infrastructure.Agents.ToolExecutionPolicyService());
+        string digest = new('a', 64);
+        string image = validImage ? "sha256:" + new string('b', 64) : "latest";
+        PlatformConfiguration configuration = new()
+        {
+            McpServers = [new()
+            {
+                Id = "example", Name = "Example", Scope = "user", OwnerUserId = "owner",
+                Enabled = true, Transport = McpTransport.Container, BundlePath = bundle,
+                LocalArtifactDigest = localSource ? digest : null, RuntimeArtifactSourceDigest = runtimeSource ? digest : null,
+                LocalImageDigest = image,
+                LocalSkills = [new("demo", "Description", "Instructions", new(StringComparer.Ordinal))],
+            }],
+        };
+        AgentDefinition agent = new()
+        {
+            Id = "agent",
+            SuperExecMode = "disabled",
+            McpBindings = [new() { ConnectorId = "example", Context = "OwnContext" }],
+        };
+        Assert.Empty(resolver.Resolve(configuration, agent, "someone-else"));
+        var result = resolver.Resolve(configuration, agent, "owner");
+        if (expected)
+            Assert.Equal(localSource ? digest : image, Assert.Single(result).PackageHash);
+        else
+            Assert.Empty(result);
+    }
+
     private static SkillDefinition CreateSkill(
         string skillId,
         bool hasResources,

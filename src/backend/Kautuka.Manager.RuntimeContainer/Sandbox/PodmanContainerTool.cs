@@ -54,7 +54,7 @@ public sealed class PodmanContainerTool(
     {
         ArgumentNullException.ThrowIfNull(context);
         context = NormalizeDesiredRuntimeContext(context, requireDesired: true);
-        if (context.HasReadOnlyWorkspace())
+        if (context.UsesAgentFiles())
             throw new InvalidOperationException("A skill cannot rebuild the agent workspace.");
         string containerName = BuildContainerName(context);
         await using var lease = (await containerLocks.AcquireAsync(containerName, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
@@ -68,7 +68,7 @@ public sealed class PodmanContainerTool(
     {
         ArgumentNullException.ThrowIfNull(context);
         context = NormalizeDesiredRuntimeContext(context);
-        if (context.HasReadOnlyWorkspace())
+        if (context.UsesAgentFiles())
             throw new InvalidOperationException("A skill cannot delete the agent workspace.");
         string containerName = BuildContainerName(context);
         await using var lease = (await containerLocks.AcquireAsync(containerName, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
@@ -165,6 +165,8 @@ public sealed class PodmanContainerTool(
 
     private Task PrimeDirectoriesAsync(ContainerContext context)
     {
+        if (context.CanEditAgentFiles())
+            Hosting.ConnectorFileAccess.Prepare(context);
         if (primedWorkspaces.ContainsKey(context.HostWorkspacePath))
         {
             return Task.CompletedTask;
@@ -889,7 +891,9 @@ public sealed class PodmanContainerTool(
             Egress = hasUserAgentIdentity ? "normal" : "deny-all",
             Persistent = true,
             WorkingDirectory = context.ContainerWorkspacePath,
-            Mounts = [new Hosting.NetworkAccess.WorkloadMount(context.HostWorkspacePath, context.ContainerWorkspacePath, ReadOnly: context.HasReadOnlyWorkspace())],
+            Mounts = context.CanEditAgentFiles()
+                ? [.. Hosting.ConnectorFileAccess.Mounts(context).Select(m => new Hosting.NetworkAccess.WorkloadMount(m.HostPath, m.ContainerPath, m.ReadOnly))]
+                : [new Hosting.NetworkAccess.WorkloadMount(context.HostWorkspacePath, context.ContainerWorkspacePath, ReadOnly: context.HasReadOnlyWorkspace())],
             AllowedMountRoots = context.WorkspaceBaseRoot is null ? [] : [context.WorkspaceBaseRoot],
             // The hardened default user is 65532, while /home/node in the base image
             // belongs to UID 1000. Mount the home path itself so the sandbox user can

@@ -49,6 +49,7 @@ internal static class GmailToolExecutor
                 JsonArray messages = await client.ListAsync(
                     ReadOptionalText(arguments, "search"),
                     ReadOptionalText(arguments, "receivedAfter"),
+                    ReadOptionalText(arguments, "receivedBefore"),
                     ReadMaxResults(arguments),
                     cancellationToken).ConfigureAwait(false);
                 return MailView.FromList(messages);
@@ -96,13 +97,16 @@ internal static class GmailToolExecutor
         {
             return new MailToolResult(true, ex.Message);
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return new MailToolResult(true, "Could not reach Google. Check the appliance network and try again.");
-        }
-        catch (JsonException)
-        {
-            return new MailToolResult(true, "Google returned a mail response that could not be read.");
+            string detail = ex.Message;
+            if (environment.TryGetValue(GoogleApp.AccessTokenEnvironmentKey, out string? credential)
+                && !string.IsNullOrEmpty(credential))
+            {
+                detail = detail.Replace(credential, "[redacted]", StringComparison.Ordinal);
+            }
+
+            return new MailToolResult(true, $"{ex.GetType().Name}: {detail}");
         }
     }
 

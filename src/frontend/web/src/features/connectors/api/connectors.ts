@@ -198,7 +198,17 @@ export async function importMcpbConnectorBundle(file: File): Promise<ConnectorMc
   const formData = new FormData();
   formData.append('file', file, file.name);
 
-  const response = await apiClient.post('/connectors/import/mcpb', formData);
+  const response = await apiClient.post('/connectors/import/mcpb', formData, {
+    validateStatus: (status) => (status >= 200 && status < 300) || status === 400,
+  });
+  if (response.status === 400) {
+    return normalizeMcpbImportResult({
+      ...response.data,
+      outcome: 'failed',
+      connector: null,
+      message: readApiString(response.data, 'error') ?? readApiString(response.data, 'message'),
+    });
+  }
   return normalizeMcpbImportResult(response.data);
 }
 

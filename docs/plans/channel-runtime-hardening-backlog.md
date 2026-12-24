@@ -12,6 +12,14 @@
 
 **Wait-generation approval:** CRH-011 uses the existing identities without a new generation field. `WaitId` is the wait-generation identity and is fresh for every persisted pause. `ApprovalRequestId` is the immutable approval-generation identity; a direct approval wait binds `CorrelationId == ApprovalRequestId`, and at most one active wait may exist for that correlation. A later approval cycle requires a new approval request ID and a new wait ID. Reuse with divergent payload or lineage fails closed.
 
+## Channel and container network checks
+
+- [x] Reproduced the Slack denial with the default-off service and no explicit grant. ChannelHost checks service permissions directly. This path does not create, expire or dismiss approval requests. Telegram had an explicit grant. Android administrators see the effective service state in Channels and Slack logs identify the control on the first denied connection.
+- [ ] Verify live recovery after the owner enables Slack under **Settings → Advanced → Service network access**. Confirm disabling a channel stops retries. Keep network policy changes under owner control.
+- [x] Keep the Windows development hook active for every Podman launch. Require a private namespace and verified IPv4/IPv6 loopback-only firewall for eligible standalone offline containers. Keep denying managed loopback-only launches, ambiguous identity and inspection failures.
+- [x] Exercise a delayed interface on Fedora. A disposable control pair exchanged traffic. With the offline policy installed, loopback worked and both directions over the new interface were blocked. See [hook diagnostics](../operations/network-access.md).
+- [ ] During the next performance review, evaluate whether Podman network events can trigger targeted reconciliation. Compare CPU use, Podman calls and time to detect network changes against the current approach. Preserve pre-start enforcement and periodic verification for missed events.
+
 ## Purpose
 
 Turn the working polling-based Slack and Telegram baseline into a boring, explicit, restart-safe, standards-aligned system that is easy to audit. Remove tactical lifecycle seams rather than accumulating compatibility patches. Build a permanent Playwright acceptance system with standalone provider simulators so browser, channel, approval, AAAT, and canonical-event behavior can be verified repeatedly without asking a person to perform routine regression testing.

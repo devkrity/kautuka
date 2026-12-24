@@ -53,10 +53,12 @@ public sealed class ModelProbeServiceTests
             null!,
             NullLogger<ModelProbeService>.Instance);
 
+        var client = new UnknownFinishReasonChatClient();
         Kautuka.Gateway.Domain.Models.GatewayModelCapabilities capabilities = await service
-            .ProbeCapabilitiesAsync(new UnknownFinishReasonChatClient())
+            .ProbeCapabilitiesAsync(client)
             .ConfigureAwait(true);
 
+        Assert.Equal(1, client.DisposeCount);
         Assert.Null(capabilities.Streaming);
         Assert.Null(capabilities.ToolCalling);
         Assert.Null(capabilities.StructuredJson);
@@ -85,7 +87,9 @@ public sealed class ModelProbeServiceTests
 
         public object? GetService(Type serviceType, object? key = null) => null;
 
-        public void Dispose() { }
+        public int DisposeCount { get; private set; }
+
+        public void Dispose() => DisposeCount++;
 
         private static ArgumentOutOfRangeException CreateFailure()
             => new("value", "Unknown ChatFinishReason value returned by the Ollama OpenAI-compatible endpoint.");

@@ -6,6 +6,9 @@
  * Usage:
  *   node scripts/launch-kautuka.mjs            # build + start all services
  *   node scripts/launch-kautuka.mjs --skip-build
+ *   node scripts/launch-kautuka.mjs --skip-build --managed-preview
+ *     Reuse staged connectors and Debug binaries built with
+ *     dotnet build src/Kautuka.slnx -p:BaseOutputPath=bin/mobile-managed/
  */
 
 import { spawn } from "node:child_process";
@@ -22,6 +25,7 @@ import { createLaunchConsoleLogs } from "./launcher-console-logs.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..");
+const managedPreview = process.argv.includes("--managed-preview");
 const telegramDiagnosticsPath = process.argv.includes("--telegram-diagnostics")
   ? path.join(repoRoot, ".artifacts", `telegram-callback-${Date.now()}.jsonl`)
   : null;
@@ -184,7 +188,11 @@ function spawnService(service) {
 
   const child = spawn(
     "dotnet",
-    ["run", "--no-build", "--project", projectPath],
+    [
+      "run", "--no-build",
+      ...(managedPreview ? ["--property:BaseOutputPath=bin/mobile-managed/"] : []),
+      "--project", projectPath,
+    ],
     {
       cwd: repoRoot,
       stdio: ["ignore", "pipe", "pipe"],
@@ -337,7 +345,15 @@ async function main() {
     );
   }
 
+  if (managedPreview && !skipBuild) {
+    throw new Error("--managed-preview requires --skip-build and prebuilt preview binaries.");
+  }
   if (!skipBuild) {
+    if (process.platform === "linux") {
+      await runCommand("native OCI hook", "bash", ["scripts/nac/build-native-hook.sh"]);
+    } else if (process.platform === "win32") {
+      await runCommand("native OCI hook", "wsl.exe", ["--", "bash", "scripts/nac/build-native-hook.sh"]);
+    }
     process.stdout.write("[launch-kautuka] building solution...\n");
     await runCommand("dotnet build", "dotnet", [
       "build",
@@ -358,16 +374,18 @@ async function main() {
     );
   }
 
-  process.stdout.write("[launch-kautuka] staging Microsoft 365 mail connector...\n");
-  await runCommand("stage m365 mail", "node", ["scripts/stage-m365-mail-mcpb.mjs"]);
-  process.stdout.write("[launch-kautuka] staging Google mail connector...\n");
-  await runCommand("stage google mail", "node", ["scripts/stage-google-mail-mcpb.mjs"]);
-  process.stdout.write("[launch-kautuka] staging built-in web-tools MCP bundle...\n");
-  try {
-    const webToolsCommand = webToolsMcpbCommand(process.platform, repoRoot);
-    await runCommand("stage built-in web-tools MCP bundle", webToolsCommand.command, webToolsCommand.args);
-  } catch (error) {
-    process.stderr.write(`[launch-kautuka] warning: web-tools MCP bundle staging failed; continuing with any previously staged bundle: ${error instanceof Error ? error.message : String(error)}\n`);
+  if (!managedPreview) {
+    process.stdout.write("[launch-kautuka] staging Microsoft 365 mail connector...\n");
+    await runCommand("stage m365 mail", "node", ["scripts/stage-m365-mail-mcpb.mjs"]);
+    process.stdout.write("[launch-kautuka] staging Google mail connector...\n");
+    await runCommand("stage google mail", "node", ["scripts/stage-google-mail-mcpb.mjs"]);
+    process.stdout.write("[launch-kautuka] staging built-in web-tools MCP bundle...\n");
+    try {
+      const webToolsCommand = webToolsMcpbCommand(process.platform, ".");
+      await runCommand("stage built-in web-tools MCP bundle", webToolsCommand.command, webToolsCommand.args);
+    } catch (error) {
+      process.stderr.write(`[launch-kautuka] warning: web-tools MCP bundle staging failed; continuing with any previously staged bundle: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
   }
 
   process.stdout.write("[launch-kautuka] starting services...\n");
@@ -387,7 +405,7 @@ async function main() {
   for (const service of SERVICES) {
     spawnService(service);
     const child = children.at(-1);
-    await waitForPort({ ...service, process: child.process }, 120_000, child.useWindowsTcp);
+    await waitForPort({ ...service, process: child.process }, managedPreview ? 600_000 : 120_000, child.useWindowsTcp);
     const readyOn = child.useWindowsTcp && service.windowsPort
       ? `port ${service.windowsPort}`
       : service.readySocket

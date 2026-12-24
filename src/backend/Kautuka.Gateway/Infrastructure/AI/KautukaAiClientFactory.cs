@@ -27,6 +27,15 @@ internal sealed class KautukaAiClientFactory(
         .Select(group => group.First())
         .ToDictionary(provider => ProviderTypeCatalogSettings.NormalizeType(provider.ProviderType), provider => provider, StringComparer.OrdinalIgnoreCase);
 
+    internal ValueTask<bool> SupportsImageInputAsync(ProviderDefinition definition, ModelDefinition model, CancellationToken ct)
+    {
+        if (model.Settings.TryGetValue("imageInput", out object? configured))
+            return ValueTask.FromResult(bool.TryParse(configured?.ToString(), out bool enabled) && enabled);
+        return providers.TryGetValue(ProviderTypeCatalogSettings.NormalizeType(definition.Type), out IAiClientProvider? provider)
+            ? provider.SupportsImageInputAsync(ToSettingsObject(definition), model.ModelName, ct)
+            : ValueTask.FromResult(false);
+    }
+
     /// <summary>
     /// Sync path — extracts api_key directly from settings JSON (validation/test flow).
     /// </summary>

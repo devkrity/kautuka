@@ -720,6 +720,20 @@ public sealed partial class ChannelRuntimeEventProjectorTests
             JsonSerializer.SerializeToElement(envelope, KautukaJsonContext.Default.JsonObject));
     }
 
+    [Theory]
+    [InlineData("invalid_tool_arguments", "not executed")]
+    [InlineData("empty_response", "without returning")]
+    [InlineData("run_failed", "run failed")]
+    public void FailedRunPublishesSafeReasonWithoutProviderPayload(string code, string expected)
+    {
+        var error = CreateEvent("evt-error", NaradEventTypes.RunError, "session-1", "run-1",
+            NaradEventBodies.RunError(code, "private arguments"));
+        Assert.True(ChannelNaradProjectionPayload.TryBuild(error, out string wireType, out string payload));
+        Assert.Equal(ChannelNaradProjectionPayload.WireEventTypes.RunFinished, wireType);
+        Assert.Contains(expected, payload, StringComparison.Ordinal);
+        Assert.DoesNotContain("private arguments", payload, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ChannelProjectionExplainsNetworkApprovalWithoutARelativeLink()
     {
@@ -1661,6 +1675,13 @@ public sealed partial class ChannelRuntimeEventProjectorTests
     private sealed class CapturingChannelOutboxStore : IChannelOutboxStore
     {
         public List<ChannelOutboxEntry> Entries { get; } = [];
+
+        public void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId, string? runId = null)
+        {
+            if (Entries.Any(entry => entry.Id == actionId)) return;
+            ChannelOutboxEntry entry = Enqueue(channelType, registrationId, actionType, payloadJson, ownerUserId: ownerUserId, runId: runId);
+            Entries[^1] = entry with { Id = actionId };
+        }
 
         public ChannelOutboxEntry Enqueue(string channelType, string registrationId, string actionType, string payloadJson, DateTimeOffset? availableAtUtc = null, string? runId = null, string? traceParent = null, string? traceState = null, string? ownerUserId = null)
         {

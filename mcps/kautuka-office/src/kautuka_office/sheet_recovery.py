@@ -23,7 +23,7 @@ def hints(arguments):
 
     tips = []
     if not arguments.get("source") or any("source" in op for op in edits):
-        tips.append("Put the inspected filename in top-level source, beside filename.")
+        tips.append("Pass top-level source and operations. Use the inspected filename as source.")
     for op in edits:
         kind = op["op"]
         if kind == "remove_row":
@@ -31,6 +31,10 @@ def hints(arguments):
             break
         if (op.keys() - {"op"} != SHEET_FIELDS[kind]
                 or ("key" in op and not isinstance(op["key"], str))):
-            tips.append(_RECORD_SYNTAX[kind])
+            if kind == "update_record" and any(isinstance(k, str) and k.isdecimal() for k in op):
+                tips.append('Remove numeric field names. Use "value" for the new number. '
+                            'Keep only op, sheet, table, key, equals, column and value.')
+            else:
+                tips.append(_RECORD_SYNTAX[kind])
             break
     return tips

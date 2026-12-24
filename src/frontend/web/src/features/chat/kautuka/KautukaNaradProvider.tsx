@@ -61,6 +61,7 @@ export type KautukaNaradContextValue = Readonly<{
   attachSnapshot: AttachCoordinatorSnapshot;
   intents: KautukaNaradIntents;
   localDeliveryPending: boolean;
+  failures: ReadonlyMap<string, string>;
 }>;
 
 export type KautukaNaradProviderProps = Readonly<{
@@ -71,11 +72,15 @@ export type KautukaNaradProviderProps = Readonly<{
 
 const KautukaNaradContext = React.createContext<KautukaNaradContextValue | null>(null);
 
-function createPublishingReducer(store: NaradClientStore, onWatch: () => void): NaradReducer {
+function createPublishingReducer(store: NaradClientStore, onWatch: () => void, onFailure: (id: string, message: string) => void): NaradReducer {
   return {
     getSnapshot: () => store.getSnapshot(),
     apply: (value) => {
       const result = store.apply(value);
+      if (result.applied && value && typeof value === 'object' && 'type' in value && value.type === 'run.error') {
+        const event = value as { runId?: string; rootRunId?: string; message?: string };
+        if (event.runId && event.runId === event.rootRunId && event.message) onFailure(event.runId, event.message);
+      }
       if (classifyWireRecord(value) === 'watch') onWatch();
       return result;
     },
@@ -109,6 +114,8 @@ export const KautukaNaradProvider: React.FC<KautukaNaradProviderProps> = ({
     resyncRequired: false,
     liveError: null,
   });
+  // Narad exposes the run state in snapshots but the public explanation only on the event.
+  const [failureState, setFailureState] = React.useState(() => ({ sessionId, items: new Map<string, string>() }));
   const [localDeliveryPending, setLocalDeliveryPending] = React.useState(false);
 
   const sessionBinding = React.useMemo(
@@ -206,6 +213,13 @@ export const KautukaNaradProvider: React.FC<KautukaNaradProviderProps> = ({
       if (!lifecycle.signal.aborted && (sessionBinding.store.getSnapshot().sessionGap || coordinatorRef.current?.getSnapshot().resyncRequired)) {
         queueMicrotask(() => { if (!lifecycle.signal.aborted) void requestRecoveryRef.current(); });
       }
+    }, (id, message) => {
+      if (lifecycle.signal.aborted) return;
+      setFailureState(previous => {
+        const items = new Map(previous.sessionId === sessionId ? previous.items : undefined);
+        items.set(id, message);
+        return { sessionId, items };
+      });
     });
     const coordinator = createAttachCoordinator(transport, publishingReducer, {
       sessionId,
@@ -357,8 +371,9 @@ export const KautukaNaradProvider: React.FC<KautukaNaradProviderProps> = ({
       attachSnapshot,
       intents,
       localDeliveryPending,
+      failures: failureState.sessionId === sessionId ? failureState.items : new Map<string, string>(),
     }),
-    [attachSnapshot, connectionStatus, intents, localDeliveryPending],
+    [attachSnapshot, connectionStatus, intents, localDeliveryPending, failureState, sessionId],
   );
 
   return (

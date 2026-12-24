@@ -40,6 +40,10 @@ internal static class GatewayConnectorEndpointMappings
             string initialUserRevision = revisions.Get(revisionKey, user.Id, includeSystem: false);
             string initialCombinedRevision = revisions.Get(revisionKey, user.Id, includeSystem: true);
             bool savedConnector = TryGetAccessibleConnector(request, user, catalog, out GatewayMcpServer? saved);
+            // Phones may retest a visible saved destination only, without overriding its environment.
+            if (context.Features.Get<Kautuka.Gateway.Hosting.RemoteConnection>() is not null
+                && (!savedConnector || saved is null || hasCallerEnvironment))
+                return Results.NotFound();
             if (savedConnector && saved is not null)
             {
                 if (!UsesStoredDestination(request, saved))
@@ -156,13 +160,13 @@ internal static class GatewayConnectorEndpointMappings
                 && string.Equals(saved.Transport, "container", StringComparison.OrdinalIgnoreCase))
             {
                 string? digest = string.IsNullOrWhiteSpace(saved.BundlePath) ? null : result.SourceDigest;
-                if (!IsCanonicalImageDigest(result.ImageDigest) || (!string.IsNullOrWhiteSpace(saved.BundlePath) && !IsCanonicalSourceDigest(digest)))
+                if (!ConnectorImportRequests.IsCanonicalImageDigest(result.ImageDigest) || (!string.IsNullOrWhiteSpace(saved.BundlePath) && !ConnectorImportRequests.IsCanonicalSourceDigest(digest)))
                     return Results.Json(new GatewayErrorResponse("Connector tools could not be saved without an immutable artifact digest."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status400BadRequest);
                 if (mayRefreshWebTools && !string.Equals(digest, saved.RuntimeArtifactSourceDigest, StringComparison.OrdinalIgnoreCase))
                     return ConnectorEnablementConflict("The Web Tools bundle changed during discovery. Test it again.");
                 try
                 {
-                    await catalog.SaveVerifiedLocalToolsAsync(saved.Id, saved.UpdatedAt, result.ToolDefinitions, digest, result.ImageDigest!, ct).ConfigureAwait(false);
+                    await catalog.SaveVerifiedLocalToolsAsync(saved.Id, saved.UpdatedAt, result.ToolDefinitions, digest, result.ImageDigest!, result.Skills, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
                 {
@@ -262,11 +266,11 @@ internal static class GatewayConnectorEndpointMappings
             string? ownerUserId = GatewayOwnershipAccess.ResolveCatalogOwnerUserId(scope, user);
 
             McpConnectorTestResult validation = await mcpConnectorTestService
-                .TestAsync(BuildImportValidationRequest(inspection.ServerId, inspection.Connector, user.Id), ct)
+                .TestAsync(ConnectorImportRequests.BuildImportValidationRequest(inspection.ServerId, inspection.Connector, user.Id, hosted: false), ct)
                 .ConfigureAwait(false);
 
-            if (validation.Success && validation.ToolDefinitions is not null && (!IsCanonicalImageDigest(validation.ImageDigest)
-                || (!string.IsNullOrWhiteSpace(inspection.Connector.BundlePath) && !IsCanonicalSourceDigest(validation.SourceDigest))))
+            if (validation.Success && validation.ToolDefinitions is not null && (!ConnectorImportRequests.IsCanonicalImageDigest(validation.ImageDigest)
+                || (!string.IsNullOrWhiteSpace(inspection.Connector.BundlePath) && !ConnectorImportRequests.IsCanonicalSourceDigest(validation.SourceDigest))))
                 return Results.Json(new GatewayErrorResponse("Connector tools could not be saved without an immutable image digest."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status400BadRequest);
 
             if (!validation.Success && !validation.NetworkApprovalRequired)
@@ -285,7 +289,7 @@ internal static class GatewayConnectorEndpointMappings
 
             GatewayMcpServer saved = await catalog.SaveMcpServerAsync(
                 inspection.ServerId,
-                BuildActivatedImportRequest(inspection.Connector, validation),
+                ConnectorImportRequests.BuildActivatedImportRequest(inspection.Connector, validation, hosted: false),
                 scope,
                 ownerUserId,
                 ct).ConfigureAwait(false);
@@ -382,13 +386,13 @@ internal static class GatewayConnectorEndpointMappings
                 McpConnectorTestResult result = await testService.TestAsync(probe, ct).ConfigureAwait(false);
                 string? sourceDigest = string.IsNullOrWhiteSpace(visible.BundlePath) ? null : result.SourceDigest;
                 if (!result.Success) return ConnectorEnablementConflict(result.Message);
-                if (result.ToolDefinitions is null || !IsCanonicalImageDigest(result.ImageDigest)
-                    || (!string.IsNullOrWhiteSpace(visible.BundlePath) && !IsCanonicalSourceDigest(sourceDigest)))
+                if (result.ToolDefinitions is null || !ConnectorImportRequests.IsCanonicalImageDigest(result.ImageDigest)
+                    || (!string.IsNullOrWhiteSpace(visible.BundlePath) && !ConnectorImportRequests.IsCanonicalSourceDigest(sourceDigest)))
                     return ConnectorEnablementConflict("Connector tools could not be verified against an immutable image.");
                 try
                 {
                     visible = await catalog.SaveVerifiedLocalToolsAsync(serverId, visible.UpdatedAt, result.ToolDefinitions,
-                        sourceDigest, result.ImageDigest!, ct).ConfigureAwait(false);
+                        sourceDigest, result.ImageDigest!, result.Skills, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or ArgumentException) { return ConnectorEnablementConflict(ex.Message); }
             }
@@ -493,17 +497,17 @@ internal static class GatewayConnectorEndpointMappings
             bool disablingExisting = hasExisting && existing!.Enabled && request.Enabled == false;
             if (!disablingExisting && !string.Equals(request.Transport, "http", StringComparison.OrdinalIgnoreCase))
             {
-                GatewayConnectorTestRequest candidate = BuildImportValidationRequest(serverId, request, user.Id);
+                GatewayConnectorTestRequest candidate = ConnectorImportRequests.BuildImportValidationRequest(serverId, request, user.Id, hosted: false);
                 candidate = await MergeResolvedCredentialsAsync(candidate, user, existing, credentialResolver, connectorOAuth, ct).ConfigureAwait(false);
                 candidate.UserId = user.Id;
                 candidate.SaveDiscovery = true;
                 discovery = await testService.TestAsync(candidate, ct).ConfigureAwait(false);
-                if (discovery.Success && discovery.ToolDefinitions is not null && (!IsCanonicalImageDigest(discovery.ImageDigest)
-                    || (!string.IsNullOrWhiteSpace(request.BundlePath) && !IsCanonicalSourceDigest(discovery.SourceDigest))))
+                if (discovery.Success && discovery.ToolDefinitions is not null && (!ConnectorImportRequests.IsCanonicalImageDigest(discovery.ImageDigest)
+                    || (!string.IsNullOrWhiteSpace(request.BundlePath) && !ConnectorImportRequests.IsCanonicalSourceDigest(discovery.SourceDigest))))
                     return Results.Json(new GatewayErrorResponse("Connector tools could not be saved without an immutable image digest."), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status400BadRequest);
                 if (!discovery.Success && !discovery.NetworkApprovalRequired)
                     return Results.Json(new GatewayErrorResponse(discovery.Message), KautukaJsonContext.Default.GatewayErrorResponse, statusCode: StatusCodes.Status400BadRequest);
-                request = BuildActivatedImportRequest(request, discovery);
+                request = ConnectorImportRequests.BuildActivatedImportRequest(request, discovery, hosted: false);
             }
 
             GatewayMcpServer saved;
@@ -806,82 +810,10 @@ internal static class GatewayConnectorEndpointMappings
 
     private static bool HasCurrentLocalTools(GatewayMcpServer server)
         => !string.Equals(server.Transport, "container", StringComparison.OrdinalIgnoreCase)
-            || (server.LocalToolDefinitions is not null && IsCanonicalImageDigest(server.LocalImageDigest)
+            || (server.LocalToolDefinitions is not null && ConnectorImportRequests.IsCanonicalImageDigest(server.LocalImageDigest)
                 && (string.IsNullOrWhiteSpace(server.BundlePath)
                     || (!string.IsNullOrWhiteSpace(server.LocalArtifactDigest)
                         && string.Equals(server.LocalArtifactDigest, server.RuntimeArtifactSourceDigest, StringComparison.OrdinalIgnoreCase))));
-
-    private static GatewayConnectorTestRequest BuildImportValidationRequest(string serverId, GatewayConnectorUpsertRequest connector, string userId)
-        => new()
-        {
-            Id = serverId,
-            UserId = userId,
-            SaveDiscovery = true,
-            Transport = connector.Transport ?? "container",
-            LocalCommand = connector.LocalCommand,
-            LocalArgs = connector.LocalArgs,
-            ContainerImage = connector.ContainerImage,
-            ContainerCommand = connector.ContainerCommand,
-            ContainerArgs = connector.ContainerArgs,
-            ContainerSidecarName = connector.ContainerSidecarName,
-            BundlePath = connector.BundlePath,
-            ServerType = connector.ServerType,
-            ReadinessTimeoutSeconds = connector.ReadinessTimeoutSeconds,
-            JitCooldownSeconds = connector.JitCooldownSeconds,
-            McpProtocolVersion = connector.McpProtocolVersion,
-            EnvKeys = connector.EnvKeys,
-            TestEnv = connector.DiscoveryEnv is null ? null : connector.DiscoveryEnv
-                .Where(pair => connector.EnvKeys?.Contains(pair.Key, StringComparer.Ordinal) == true)
-                .ToDictionary(static pair => pair.Key, static pair => pair.Value, StringComparer.Ordinal),
-        };
-
-    private static GatewayConnectorUpsertRequest BuildActivatedImportRequest(
-        GatewayConnectorUpsertRequest connector,
-        McpConnectorTestResult validation)
-        => new()
-        {
-            Scope = connector.Scope,
-            Name = connector.Name,
-            Description = connector.Description,
-            IconUrl = connector.IconUrl,
-            PresetId = connector.PresetId,
-            Transport = connector.Transport,
-            HttpUrl = connector.HttpUrl,
-            LocalCommand = connector.LocalCommand,
-            LocalArgs = connector.LocalArgs,
-            ContainerImage = connector.ContainerImage,
-            ContainerCommand = connector.ContainerCommand,
-            ContainerArgs = connector.ContainerArgs,
-            ContainerSidecarName = connector.ContainerSidecarName,
-            BundlePath = connector.BundlePath,
-            ServerType = connector.ServerType,
-            RuntimeArtifactType = connector.RuntimeArtifactType,
-            RuntimeArtifactSourceDigest = validation.Success && !string.IsNullOrWhiteSpace(connector.BundlePath) ? validation.SourceDigest : connector.RuntimeArtifactSourceDigest,
-            RuntimeArtifactBuildStatus = connector.RuntimeArtifactType is null ? connector.RuntimeArtifactBuildStatus : "ready",
-            ReadinessTimeoutSeconds = connector.ReadinessTimeoutSeconds,
-            JitCooldownSeconds = connector.JitCooldownSeconds,
-            HealthcheckUrl = connector.HealthcheckUrl,
-            HealthcheckIntervalMilliseconds = connector.HealthcheckIntervalMilliseconds,
-            McpProtocolVersion = connector.McpProtocolVersion,
-            EnvKeys = connector.EnvKeys,
-            Credentials = connector.Credentials,
-            HttpHeaders = connector.HttpHeaders,
-            ConfirmLegacyAuthReplacement = connector.ConfirmLegacyAuthReplacement,
-            Enabled = connector.Enabled,
-            ToolCount = validation.ToolCount,
-            ToolNames = validation.ToolNames?.ToArray(),
-            LocalToolDefinitions = validation.ToolDefinitions,
-            LocalArtifactDigest = validation.Success && !string.IsNullOrWhiteSpace(connector.BundlePath) ? validation.SourceDigest : null,
-            LocalImageDigest = validation.ImageDigest,
-            LocalDiscoveryAttempted = true,
-        };
-
-    private static bool IsCanonicalImageDigest(string? digest)
-        => digest is { Length: 71 } && digest.StartsWith("sha256:", StringComparison.Ordinal)
-            && digest.AsSpan(7).ToString().All(Uri.IsHexDigit);
-
-    private static bool IsCanonicalSourceDigest(string? digest)
-        => digest is { Length: 64 } && digest.All(Uri.IsHexDigit);
 
     private static async Task<IFormFile?> GetArchiveAsync(HttpRequest request, CancellationToken cancellationToken)
     {

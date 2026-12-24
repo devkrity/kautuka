@@ -25,6 +25,37 @@ namespace Kautuka.IntegrationTests;
 public sealed class SkillEndpointTests
 {
     [Fact]
+    public async Task ConcurrentMobileSkillImportsCreateOnePrivateSkillAndRedactResponses()
+    {
+        await using var fixture = await SkillApiFixture.CreateAsync(remoteImports: true);
+        string token = await fixture.LoginAsBootstrapAdminAsync();
+        async Task<(int Status, string Body)> ImportAsync(byte[] bytes, string? field = null)
+        {
+            using var content = new MultipartFormDataContent();
+            content.Add(new ByteArrayContent(bytes), "file", "private-name.zip");
+            if (field is not null) content.Add(new StringContent("system"), field);
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/skills/import") { Content = content };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await fixture.Client.SendAsync(request, TestContext.Current.CancellationToken);
+            return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        }
+
+        Assert.Equal(400, (await ImportAsync(CreateWrappedArchive(), "scope")).Status);
+        Assert.Equal(400, (await ImportAsync(CreateWrappedArchive(), "sourceMetadata")).Status);
+        var invalid = await ImportAsync(CreateArchiveWithoutInstructions());
+        Assert.Equal(400, invalid.Status);
+        Assert.Empty(invalid.Body);
+        var results = await Task.WhenAll(ImportAsync(CreateWrappedArchive()), ImportAsync(CreateReplacementArchive()));
+        Assert.Equal([200, 409], results.Select(r => r.Status).Order());
+        Assert.Empty(results.Single(r => r.Status == 409).Body);
+        using var saved = JsonDocument.Parse(results.Single(r => r.Status == 200).Body);
+        Assert.True(Assert.Single(saved.RootElement.EnumerateObject()).Value.GetBoolean());
+        var ownership = fixture.ReadStoredSkillOwnership("validated-skill");
+        Assert.Equal("user", ownership.Scope);
+        Assert.False(string.IsNullOrWhiteSpace(ownership.OwnerUserId));
+    }
+
+    [Fact]
     public async Task ValidateEndpointReadsSkillArchiveMetadata()
     {
         await using var fixture = await SkillApiFixture.CreateAsync();
@@ -515,7 +546,7 @@ public sealed class SkillEndpointTests
             return (skill.Scope, skill.OwnerUserId);
         }
 
-        public static async Task<SkillApiFixture> CreateAsync()
+        public static async Task<SkillApiFixture> CreateAsync(bool remoteImports = false)
         {
             string root = Path.Combine(Path.GetTempPath(), "kautuka-skill-api-tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
@@ -550,6 +581,21 @@ public sealed class SkillEndpointTests
             builder.Services.Configure<HostOptions>(o => o.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.Ignore);
 
             WebApplication app = builder.Build();
+            if (remoteImports)
+            {
+                // Inject the verified features normally set by the mTLS listener after
+                // resolving the test account. Client headers cannot select this mode.
+                app.Use(async (context, next) =>
+                {
+                    if (context.RequestServices.GetRequiredService<IGatewayAuthGuard>().TryAuthorize(context, out var user) &&
+                        user is not null && context.Request.Path == "/api/skills/import")
+                    {
+                        context.Features.Set(new RemoteConnection());
+                        context.Features.Set(new RemotePrincipal(user, "fixture", CancellationToken.None));
+                    }
+                    await next(context);
+                });
+            }
             var database = app.Services.GetRequiredService<KautukaDatabase>();
             GatewayAppBootstrap.ConfigureApp(app, database);
             await app.StartAsync();

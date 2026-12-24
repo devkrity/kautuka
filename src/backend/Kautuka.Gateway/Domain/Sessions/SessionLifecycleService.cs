@@ -6,7 +6,7 @@ namespace Kautuka.Gateway.Domain.Sessions;
 
 internal interface ISessionLifecycleService
 {
-    ValueTask<GatewaySession> CreateSessionAsync(string targetType, string targetId, string ownerUserId, CancellationToken cancellationToken, string? originator = null);
+    ValueTask<GatewaySession> CreateSessionAsync(string targetType, string targetId, string ownerUserId, CancellationToken cancellationToken, string? originator = null, string? requestId = null);
 
     ValueTask<GatewaySession> EnsureSessionAsync(string targetType, string targetId, string sessionId, string ownerUserId, CancellationToken cancellationToken, string? originator = null);
 }
@@ -16,9 +16,13 @@ internal sealed class SessionLifecycleService(
     IPlatformConfigurationProvider configProvider,
     IMediator mediator) : ISessionLifecycleService
 {
-    public async ValueTask<GatewaySession> CreateSessionAsync(string targetType, string targetId, string ownerUserId, CancellationToken cancellationToken, string? originator = null)
+    public async ValueTask<GatewaySession> CreateSessionAsync(string targetType, string targetId, string ownerUserId, CancellationToken cancellationToken, string? originator = null, string? requestId = null)
     {
-        GatewaySession session = sessionStore.CreateSession(targetType, targetId, ownerUserId, originator);
+        bool created = true;
+        GatewaySession session = requestId is null
+            ? sessionStore.CreateSession(targetType, targetId, ownerUserId, originator)
+            : sessionStore.CreateSessionOnce(targetType, targetId, ownerUserId, originator, requestId, out created);
+        if (!created) return session;
         await PublishRetentionRequestedAsync(targetType, targetId, ownerUserId, session.Id).ConfigureAwait(false);
         return session;
     }

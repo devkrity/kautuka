@@ -13,7 +13,10 @@ internal sealed record LiveContainerExpectation(
     long PidsLimit,
     IReadOnlyList<string> RequiredTmpfs,
     IReadOnlyList<string> RequiredEnvAssignments,
-    string? CurrentImageId);
+    string? CurrentImageId)
+{
+    public IReadOnlyList<WorkspaceSidecarVolumeBinding>? ConnectorMounts { get; init; }
+}
 
 internal static class LiveContainerSpec
 {
@@ -31,7 +34,10 @@ internal static class LiveContainerSpec
             PidsLimit: 256,
             ["/tmp", "/home/node"],
             env,
-            currentImageId);
+            currentImageId)
+        {
+            ConnectorMounts = context.CanEditAgentFiles() ? Hosting.ConnectorFileAccess.Mounts(context) : null,
+        };
     }
 
     internal static LiveContainerExpectation ForConnector(
@@ -94,7 +100,9 @@ internal static class LiveContainerSpec
             return "it publishes a host port";
         }
 
-        if (!MountMatches(host, expected) || !ResolvedBindsMatch(container, expected))
+        if (expected.ConnectorMounts is { } mounts
+            ? !SidecarBindsMatch(host, mounts) || !container.TryGetProperty("Mounts", out var resolved) || !Hosting.ConnectorFileAccess.Matches(resolved, mounts)
+            : !MountMatches(host, expected) || !ResolvedBindsMatch(container, expected))
         {
             return "its mounts do not match the workspace";
         }
@@ -419,7 +427,7 @@ internal static class LiveContainerSpec
         return true;
     }
 
-    private static bool MountSourceMatches(string expected, string observed)
+    internal static bool MountSourceMatches(string expected, string observed)
     {
         string left = NormalizeMountPath(expected);
         string right = NormalizeMountPath(observed);

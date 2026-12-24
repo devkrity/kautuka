@@ -23,7 +23,7 @@ internal sealed partial class SqliteAgentDefinitionStore
             return [];
         }
 
-        using var connection = OpenConnection(rootStorageLocatorKey);
+        using var connection = OpenNaradConnection(rootStorageLocatorKey, write: true);
         using (SqliteCommand markRootMirrors = connection.CreateCommand())
         {
             markRootMirrors.CommandText = """
@@ -77,7 +77,7 @@ internal sealed partial class SqliteAgentDefinitionStore
         DateTimeOffset now = DateTimeOffset.UtcNow;
         string nowValue = now.ToString("O");
         string leaseExpiresAt = now.Add(leaseDuration).ToString("O");
-        using var connection = OpenConnection(rootStorageLocatorKey);
+        using var connection = OpenNaradConnection(rootStorageLocatorKey, write: true);
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
 
         string? streamKey;
@@ -188,7 +188,7 @@ internal sealed partial class SqliteAgentDefinitionStore
 
     public bool IsNaradEventDelivered(string rootStorageLocatorKey, string eventId, bool includeParentProjection)
     {
-        using var connection = OpenConnection(rootStorageLocatorKey);
+        using var connection = OpenNaradConnection(rootStorageLocatorKey);
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
             SELECT COUNT(*) FROM runtime_event_outbox
@@ -214,7 +214,7 @@ internal sealed partial class SqliteAgentDefinitionStore
         ArgumentException.ThrowIfNullOrWhiteSpace(leaseOwner);
         ArgumentException.ThrowIfNullOrWhiteSpace(safeError);
 
-        using var connection = OpenConnection(rootStorageLocatorKey);
+        using var connection = OpenNaradConnection(rootStorageLocatorKey, write: true);
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
             UPDATE runtime_event_outbox
@@ -259,7 +259,7 @@ internal sealed partial class SqliteAgentDefinitionStore
             return [];
         }
 
-        using var connection = OpenConnection(rootStorageLocatorKey);
+        using var connection = OpenNaradConnection(rootStorageLocatorKey);
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
             SELECT o.event_id, o.source_storage_locator_key, o.attempt_count, o.last_error, o.dead_lettered_at,
@@ -315,7 +315,17 @@ internal sealed partial class SqliteAgentDefinitionStore
                 continue;
             }
 
-            using var connection = OpenConnection(storageLocatorKey);
+            if (HasPendingEvents(storageLocatorKey))
+            {
+                pendingStorageLocatorKeys.Add(storageLocatorKey);
+            }
+        }
+
+        return pendingStorageLocatorKeys;
+
+        bool HasPendingEvents(string storageLocatorKey)
+        {
+            using var connection = OpenNaradConnection(storageLocatorKey);
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = """
                 SELECT 1
@@ -325,13 +335,8 @@ internal sealed partial class SqliteAgentDefinitionStore
                   AND dismissed_at IS NULL
                 LIMIT 1;
                 """;
-            if (command.ExecuteScalar() is not null)
-            {
-                pendingStorageLocatorKeys.Add(storageLocatorKey);
-            }
+            return command.ExecuteScalar() is not null;
         }
-
-        return pendingStorageLocatorKeys;
     }
 
     private void MarkNaradEventOutboxState(string rootStorageLocatorKey, string eventId, string leaseOwner, bool published)
@@ -340,7 +345,7 @@ internal sealed partial class SqliteAgentDefinitionStore
         ArgumentException.ThrowIfNullOrWhiteSpace(eventId);
         ArgumentException.ThrowIfNullOrWhiteSpace(leaseOwner);
 
-        using var connection = OpenConnection(rootStorageLocatorKey);
+        using var connection = OpenNaradConnection(rootStorageLocatorKey, write: true);
         using SqliteCommand command = connection.CreateCommand();
         if (published)
         {
@@ -390,7 +395,7 @@ internal sealed partial class SqliteAgentDefinitionStore
         ArgumentException.ThrowIfNullOrWhiteSpace(rootStorageLocatorKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(eventId);
 
-        using var connection = OpenConnection(rootStorageLocatorKey);
+        using var connection = OpenNaradConnection(rootStorageLocatorKey, write: true);
         using SqliteCommand command = connection.CreateCommand();
         if (dismiss)
         {

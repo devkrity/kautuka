@@ -6,7 +6,7 @@ namespace Kautuka.Gateway.Domain.Stores;
 internal sealed partial class GatewayCatalogStore
 {
     private const string exposedAgentToolLeafValidationMessage = "Agents exposed as tools cannot invoke other agents as tools. Remove agent tool selections or disable Expose as tool.";
-    private const string sandboxConnectorBindingValidationMessage = "Agent sandbox execution bindings require sandbox to be enabled for that agent.";
+    private const string sandboxConnectorBindingValidationMessage = "Connectors require isolated execution. Choose a file permission.";
     private const string sandboxSkillAttachmentValidationMessage = "Active skill attachments require sandbox to be enabled for that agent.";
     private const string defaultMcpBindingContext = "OwnContext";
 
@@ -42,13 +42,18 @@ internal sealed partial class GatewayCatalogStore
         GatewayAgentToolExposurePayload toolExposurePayload = GatewayAgentSettingsMapper.NormalizeToolExposure(request.ToolExposure, existingAgent?.ToolExposure);
         GatewayAgentRuntimePayload runtimePayload = GatewayAgentSettingsMapper.NormalizeRuntime(request.Runtime, existingAgent?.Runtime);
 
+        if (runtimePayload.Reasoning is { } level &&
+            (!state.Models.TryGetValue(modelId, out var selectedModel)
+             || !state.Providers.TryGetValue(selectedModel.ProviderId, out var selectedProvider)
+             || !ReasoningControls.Accepts(selectedProvider.Type, selectedModel.ModelName, level)))
+            throw new ArgumentException("Choose a supported reasoning level or inherit the model setting.");
+
         if (toolExposurePayload.ExposedAsTool && approvalConfigPayload.AgentToolIds.Length > 0)
         {
             throw new ArgumentException(exposedAgentToolLeafValidationMessage);
         }
 
-        if (!sandboxPayload.Enabled
-            && mcpBindings.Any(static binding => string.Equals(binding.Context, "AgentContext", StringComparison.OrdinalIgnoreCase)
+        if (mcpBindings.Any(static binding => string.Equals(binding.Context, "AgentContext", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(binding.Context, "agent", StringComparison.OrdinalIgnoreCase)))
         {
             throw new ArgumentException(sandboxConnectorBindingValidationMessage);

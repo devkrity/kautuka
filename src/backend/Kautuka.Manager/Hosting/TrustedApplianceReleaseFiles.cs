@@ -140,7 +140,7 @@ internal static class TrustedApplianceReleaseFiles
 
     internal static SafeFileHandle OpenApplianceImageArchive(SafeFileHandle directory, string role)
     {
-        if (role is not ("credentialshost" or "channelhost" or "gateway" or "webhost" or "updateservice"))
+        if (role is not ("credentialshost" or "channelhost" or "gateway" or "webhost" or "updateservice" or "remotehost"))
             throw new InvalidDataException("Invalid appliance service role.");
         return OpenChecked(directory, role + ".tar", FileFlags, FileType);
     }

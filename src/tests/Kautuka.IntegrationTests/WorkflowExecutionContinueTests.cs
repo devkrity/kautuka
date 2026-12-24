@@ -109,7 +109,11 @@ public sealed class WorkflowExecutionContinueTests
             () => service.ContinueAsync("wfi-1", "approve", TestContext.Current.CancellationToken),
             TestContext.Current.CancellationToken);
         Task winner = await Task.WhenAny(continueTask, Task.Delay(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken));
+        Task drain = service.DrainScheduledAsync(TestContext.Current.CancellationToken);
+        bool wasDrained = drain.IsCompleted;
         hang.Set();
+        await drain.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.False(wasDrained);
         await continueTask.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
 
         Assert.Same(continueTask, winner);

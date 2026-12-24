@@ -25,6 +25,7 @@ public sealed class RunStopCommandServiceTests
         Assert.Equal($"run-stop:{runId}", stop.EventId);
         Assert.Equal(NaradEventTypes.RunStopRequested, stop.EventType);
         Assert.Equal(NaradRecordClasses.Authority, stop.RecordClass);
+        Assert.Equal(runId, NaradPersistedEventReader.String(stop, "targetRunId"));
         Assert.Equal("Admin User", NaradPersistedEventReader.String(stop, "actor"));
         Assert.Equal("chat", NaradPersistedEventReader.String(stop, "channel"));
         Assert.Equal("user_requested", NaradPersistedEventReader.String(stop, "reason"));

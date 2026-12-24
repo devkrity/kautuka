@@ -75,15 +75,34 @@ internal interface IAgentDefinitionStore
         long afterRootSequence,
         int limit);
 
+    IReadOnlyList<NaradPersistedEvent> ListNaradToolHistory(string storageLocatorKey, string rootRunId, string runId)
+        => ListNaradRootHistoryFull(storageLocatorKey, rootRunId);
+
     IReadOnlyList<NaradPersistedEvent> ListNaradRootHistoryFull(string storageLocatorKey, string rootRunId);
 
     IReadOnlyList<NaradPersistedEvent> ListNaradRootHistory(string storageLocatorKey, string rootRunId);
 
     long ReadNaradSessionProjectionRevision(string storageLocatorKey, string sessionId);
 
+    NaradTranscriptWindow ReadNaradTranscriptWindow(string storageLocatorKey, string sessionId,
+        int limit, long? before, long? ifRevision)
+        => throw new NotSupportedException("Use authority history for this store.");
+
     bool IsNaradRootRunAdmissionClosed(string storageLocatorKey, string rootRunId);
 
     IReadOnlyList<string> ListNaradRootRunIdsForSession(string storageLocatorKey, string sessionId);
+
+    IReadOnlyDictionary<string, string> ListActiveNaradRoots(string storageLocatorKey, string[] sessionIds)
+    {
+        var active = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string sessionId in sessionIds)
+        {
+            string? root = ListNaradRootRunIdsForSession(storageLocatorKey, sessionId)
+                .LastOrDefault(id => !IsNaradRootRunAdmissionClosed(storageLocatorKey, id));
+            if (root is not null) active[sessionId] = root;
+        }
+        return active;
+    }
 
     IReadOnlyList<string> ListInterruptedNaradRootRuns(string startedBefore);
 

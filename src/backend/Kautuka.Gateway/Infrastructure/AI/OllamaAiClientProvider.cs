@@ -4,7 +4,9 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
+using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Runtime;
 using Kautuka.NetworkAccess.Client;
 
@@ -20,6 +22,26 @@ internal sealed class OllamaAiClientProvider(
     INetworkAccessChecker? checker = null,
     Func<INetworkAccessChecker?, HttpMessageHandler>? transportFactory = null) : IAiClientProvider
 {
+    public async ValueTask<bool> SupportsImageInputAsync(JsonObject settings, string modelName, CancellationToken ct)
+    {
+        // Metadata is optional. Keep the tool's text result if an older server cannot answer.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            var (declared, _) = await IntrospectModelAsync(settings, modelName, null, timeout.Token).ConfigureAwait(false);
+            return declared.SupportsImageInput == true;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     private const string httpTimeoutSettingKey = "http_timeout_seconds";
 
     /// <summary>
@@ -55,7 +77,9 @@ internal sealed class OllamaAiClientProvider(
         var http = CreateHttpClient(ResolveHttpTimeout(settings), address, bodyCancellation);
         try
         {
-            return new StreamingClient(new OllamaApiClient(http, modelName, ollamaJsonContext), bodyCancellation, http);
+            var native = new OllamaApiClient(http, modelName, ollamaJsonContext);
+            native.IncomingJsonSerializerOptions.TypeInfoResolver = ollamaJsonContext.WithAddedModifier(ObserveChatErrors);
+            return new StreamingClient(native, bodyCancellation, http);
         }
         catch
         {
@@ -63,6 +87,39 @@ internal sealed class OllamaAiClientProvider(
             throw;
         }
 #pragma warning restore CA2000
+    }
+
+    // Ollama can finish a successful HTTP response with an NDJSON error frame.
+    // OllamaSharp 5.5.6 reads chat frames directly, without its generic error check.
+    // Extend just the SDK contract to avoid buffering or double-parsing the stream.
+    private static void ObserveChatErrors(JsonTypeInfo contract)
+    {
+        if (contract.Type != typeof(OllamaSharp.Models.Chat.ChatResponseStream)
+            || contract.Properties.Any(static property => property.Name == "error"))
+            return;
+
+        var error = JsonMetadataServices.CreatePropertyInfo<string>(contract.Options, new JsonPropertyInfoValues<string>
+        {
+            DeclaringType = contract.Type,
+            PropertyName = "error",
+            IsProperty = true,
+            IsPublic = true,
+            PropertyTypeInfo = JsonMetadataServices.CreateValueInfo<string>(contract.Options, JsonMetadataServices.StringConverter),
+        });
+        error.Set = static (_, value) =>
+        {
+            if (value is not string message || string.IsNullOrWhiteSpace(message)) return;
+
+            // A provider diagnostic can echo document text or private tool arguments.
+            if (message.Contains("invalid arguments in call to tool", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("failed to parse tool call", StringComparison.OrdinalIgnoreCase))
+                throw new ModelToolCallException("invalid_tool_arguments",
+                    RunFailureNotice.For("invalid_tool_arguments"));
+
+            throw new ModelToolCallException("provider_stream_error",
+                RunFailureNotice.For("provider_stream_error"));
+        };
+        contract.Properties.Add(error);
     }
 
     public IEmbeddingGenerator<string, Embedding<float>>? TryCreateEmbeddingGenerator(
@@ -164,11 +221,17 @@ internal sealed class OllamaAiClientProvider(
             ? f.GetString()
             : null;
 
-        // Ollama doesn't declare thinking capability via API; we detect it from model family name.
-        bool isThinkingModel = IsKnownThinkingFamily(family, modelName);
+        var controls = ReasoningControls.FromOllama(root);
+        bool isThinkingModel = controls.Levels.Length > 0 || IsKnownThinkingFamily(family, modelName);
 
         return (new DeclaredCapabilities
         {
+            SupportsImageInput = root.TryGetProperty("capabilities", out JsonElement capabilities)
+                && capabilities.ValueKind == JsonValueKind.Array
+                    ? capabilities.EnumerateArray().Any(static c => c.ValueKind == JsonValueKind.String && c.ValueEquals("vision"))
+                    : null,
+            ReasoningLevels = controls.Levels,
+            DefaultReasoning = controls.Default,
             ModelFamily = family,
             ModelDigest = digest,
             IsThinkingModel = isThinkingModel ? true : null,

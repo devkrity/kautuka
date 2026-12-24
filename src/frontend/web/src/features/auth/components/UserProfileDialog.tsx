@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Banner, settingsQueryKeys, useAgents } from '@/features/settings';
+import { Banner, RemoteAccess, settingsQueryKeys, useAgents } from '@/features/settings';
 import { queryClient } from '@/lib/queryClient';
 import { CheckCircle2, PauseCircle, RotateCcw, Settings2, Trash2, UserRound } from 'lucide-react';
 import React from 'react';
@@ -509,7 +509,11 @@ export function UserProfileDialog({
           <TabsList aria-label="Profile settings" className="shrink-0">
             <TabsTrigger value="account">Account</TabsTrigger>
             <TabsTrigger value="channels">Channels</TabsTrigger>
+            <TabsTrigger value="devices">Devices</TabsTrigger>
           </TabsList>
+          <TabsContent value="devices" className="min-h-0 flex-1 overflow-y-auto">
+            <RemoteAccess />
+          </TabsContent>
           <TabsContent value="account" className="min-h-0 flex-1 overflow-y-auto">
         <div className="space-y-4">
           <PersonalTimeZoneSection />

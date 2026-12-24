@@ -428,10 +428,11 @@ internal sealed partial class AgentChatService
             }
 
             AgentRuntime runtime = runtimeResult.Runtime;
+            using IDisposable ownedClient = runtime.ChatClient;
             if (!isContinuationResume && requestContext?.CompactionNotice is { } compactionNotice)
             {
                 await foreach (NaradPersistedEvent delta in EmitDomainAsync(earlyEventWriter,
-                    new GatewayChatTokenDelta($"[{compactionNotice} This reply is using the existing history.]\n\n", false),
+                    new GatewayChatTokenDelta($"[{compactionNotice}]\n\n", false),
                     runtimeEventContext, assistantMessageLifecycle, ct).ConfigureAwait(false))
                 {
                     yield return delta;
@@ -467,6 +468,7 @@ internal sealed partial class AgentChatService
                     ContinuationRunId: continuationRunId)
                 : continuationRequest with { ContinuationRunId = continuationRunId };
 
+            using var producerLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
             Task<AgentRunExecutionSummary> producer = ProduceAgentStreamAsync(
                 channel.Writer,
                 runtime,
@@ -481,7 +483,7 @@ internal sealed partial class AgentChatService
                 runStartTicks,
                 runStartedAt,
                 stopSignal,
-                ct,
+                producerLifetime.Token,
                 userId,
                 runtimeEventContext,
                 assistantMessageLifecycle,
@@ -490,20 +492,30 @@ internal sealed partial class AgentChatService
                 malformedRetries: continuationRequest.MalformedRetriesUsed);
 
             RestoreRunActivity();
-            await foreach (NaradPersistedEvent evt in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            AgentRunExecutionSummary summary;
+            bool drained = false;
+            try
             {
-                if (evt.EventType == NaradEventTypes.RunPaused)
-                    paused = true;
-                else if (NaradStreamObservation.IsRootTerminal(evt.EventType))
-                    paused = false;
-                yield return evt;
-                RestoreRunActivity();
+                await foreach (NaradPersistedEvent evt in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+                {
+                    if (evt.EventType == NaradEventTypes.RunPaused)
+                        paused = true;
+                    else if (NaradStreamObservation.IsRootTerminal(evt.EventType))
+                        paused = false;
+                    yield return evt;
+                    RestoreRunActivity();
+                }
+
+                drained = true;
             }
-
-            RestoreRunActivity();
-
-            AgentRunExecutionSummary summary = await producer.ConfigureAwait(false);
-            paused = summary.Result is "pending_approval" or "waiting_on_child";
+            finally
+            {
+                // The producer still owns the run resources when a reader leaves early.
+                RestoreRunActivity();
+                if (!drained) await producerLifetime.CancelAsync().ConfigureAwait(false);
+                summary = await producer.ConfigureAwait(false);
+                paused = summary.Result is "pending_approval" or "waiting_on_child";
+            }
 
             GetAgentRunMetrics().RecordRunCompleted(
                 new AgentRunMetricContext(
@@ -719,6 +731,7 @@ internal sealed partial class AgentChatService
         var completedToolCalls = continuationRequest?.PriorToolCalls is { Count: > 0 } priorToolCalls
             ? [.. priorToolCalls]
             : new List<GatewayToolCall>();
+        bool providerLengthLimit = false;
         bool suppressToolFailureAssistantOutput = !ChatExecutionHelpers.CanEmitAssistantOutput(completedToolCalls);
         var generatedAssets = new List<GatewayConversationAsset>();
         long tokenIn = 0, tokenOut = 0;
@@ -878,7 +891,12 @@ internal sealed partial class AgentChatService
                     GetRuntimeEventPublisher(),
                     turnContext,
                     writer,
-                    deltas.CompleteSegmentAsync)
+                    deltas.CompleteSegmentAsync,
+                    timing =>
+                    {
+                        providerLengthLimit = timing.ReachedLength;
+                        timing.Record(runActivity);
+                    })
                 : null;
             AgentRunHostCallTracer.RestoreCurrent(runActivity);
             await foreach (AgentResponseUpdate update in NativeApprovalBoundaryStreamDrainer.DrainAfterBoundaryAsync(
@@ -895,11 +913,8 @@ internal sealed partial class AgentChatService
 
                     if (content is TextReasoningContent reasoning && !string.IsNullOrEmpty(reasoning.Text))
                     {
-                        if (suppressToolFailureAssistantOutput)
-                        {
-                            continue;
-                        }
-
+                        // A failed action does not stop the provider from working.
+                        // Keep its progress visible while the outcome is unresolved.
                         hasNativeThinking = true;
                         contentProgressSinceCheckpoint = true;
                         fullThinking.Append(reasoning.Text);
@@ -907,13 +922,8 @@ internal sealed partial class AgentChatService
                     }
                     else if (content is TextContent textContent && !string.IsNullOrEmpty(textContent.Text))
                     {
-                        if (suppressToolFailureAssistantOutput)
-                        {
-                            continue;
-                        }
-
                         if (hasNativeThinking
-                            && ChatReasoningEcho.IsNativeReasoningEcho(textContent.Text, fullThinking.ToString()))
+                            && (suppressToolFailureAssistantOutput || ChatReasoningEcho.IsNativeReasoningEcho(textContent.Text, fullThinking.ToString())))
                         {
                             continue;
                         }
@@ -935,7 +945,7 @@ internal sealed partial class AgentChatService
                                 fullThinking.Append(thinkPart);
                                 await deltas.WriteAsync(thinkPart, true).ConfigureAwait(false);
                             }
-                            if (!string.IsNullOrEmpty(textPart))
+                            if (!suppressToolFailureAssistantOutput && !string.IsNullOrEmpty(textPart))
                             {
                                 contentProgressSinceCheckpoint = true;
                                 fullText.Append(textPart);
@@ -966,10 +976,6 @@ internal sealed partial class AgentChatService
                         if (!deferToolCallStartForHitl)
                         {
                             ChatExecutionHelpers.RecordToolCallStart(completedToolCalls, callId, toolName, agentId, argsJson);
-                        }
-
-                        if (!deferToolCallStartForHitl)
-                        {
                             await EmitToolCallStartAsync(callId, toolName, argsJson, ct).ConfigureAwait(false);
                         }
 
@@ -1404,7 +1410,10 @@ internal sealed partial class AgentChatService
                         }
                         else
                         {
-                            runState = emptyReply
+                            runState = providerLengthLimit && (emptyReply || (unresolvedToolFailure && !reportMixedOutcome))
+                                ? new GatewayRunState(GatewayRunPhases.Failed, ErrorCode: "model_length_limit",
+                                    ErrorMessage: "The model reached its token limit before returning an answer.")
+                                : emptyReply
                                 ? new GatewayRunState(GatewayRunPhases.Failed, ErrorCode: "empty_response",
                                     ErrorMessage: "The model ended its reply without returning an answer or delivering any output.")
                                 : unresolvedToolFailure && !reportMixedOutcome

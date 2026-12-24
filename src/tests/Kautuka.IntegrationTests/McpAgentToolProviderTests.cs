@@ -1,6 +1,7 @@
 using Kautuka.Gateway.Domain.Execution;
 
 using System.Text;
+using System.Text.Json;
 
 using Grpc.Core;
 using Grpc.Net.Client;
@@ -25,6 +26,47 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class McpAgentToolProviderTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RemoteToolErrorKeepsOriginalTextAndFailureFlag(bool includeDetails)
+    {
+        const string message = "TypeError: expected str, got list\noperations[2].body";
+        using var details = JsonDocument.Parse("""{"code":42}""");
+        object? result = Kautuka.Gateway.Infrastructure.Agents.McpToolInvocationCodec.ToInvokeResult(
+            includeDetails ? details.RootElement : null, true, [message, "second block"]);
+        var error = Assert.IsType<System.Text.Json.Nodes.JsonObject>(result);
+        Assert.True(ToolResultInspection.IsReportedFailure(error));
+        Assert.Equal(message, ToolResultInspection.ReportedErrorText(error));
+        Assert.Null(ToolResultInspection.ReportedErrorText(details.RootElement));
+        Assert.Equal(message, error["content"]![0]!["text"]!.GetValue<string>());
+        Assert.Equal("second block", error["content"]![1]!["text"]!.GetValue<string>());
+        if (includeDetails)
+        {
+            Assert.Equal(42, error["structured_content"]!["code"]!.GetValue<int>());
+        }
+    }
+
+    [Fact]
+    public void MixedRemoteContentPreservesTextAndStructure()
+    {
+        using var detail = JsonDocument.Parse("""{"count":1}""");
+        var value = McpToolInvocationCodec.ToInvokeResult(detail.RootElement, false, ["original text"]);
+        var response = Assert.IsType<System.Text.Json.Nodes.JsonObject>(value);
+        Assert.Equal("original text", response["content"]![0]!["text"]!.ToString());
+        Assert.Equal(1, response["structured_content"]!["count"]!.GetValue<int>());
+        Assert.False(ToolResultInspection.IsReportedFailure(response));
+        Assert.Null(ToolResultInspection.ReportedErrorText(response));
+    }
+
+    [Theory]
+    [InlineData("{bad")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("{\"a\":1,\"a\":2}")]
+    public void MalformedToolInputIsNeverAnEmptyInvocation(string input)
+        => Assert.ThrowsAny<JsonException>(() => Kautuka.Manager.Protos.McpToolArguments.Parse(input));
+
     [Fact]
     public void ConnectorExecutionHashIgnoresMetadataTimestampButTracksExecutionSettings()
     {
@@ -117,13 +159,9 @@ public sealed class McpAgentToolProviderTests
             new ToolExecutionPolicyService(), NullLogger<McpAgentToolProvider>.Instance, connectorOAuth: oauth);
         AgentToolContext context = CreateContainerToolContext(agent, "user-alpha");
         AgentToolSurfaceContribution result = await provider.ContributeAsync(context, TestContext.Current.CancellationToken);
-        AgentToolSurfaceEntry tool = Assert.Single(result.Entries);
-        Assert.Equal("fetch", tool.Name);
-        Assert.Equal("{\"type\":\"object\"}", tool.JsonSchema);
+        Assert.Empty(result.Entries);
         Assert.Equal(0, grpc.ListToolsCallCount);
-        var executable = Assert.Single(await provider.HydrateAsync(context, result.Entries, TestContext.Current.CancellationToken));
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => executable.InvokeAsync(new Microsoft.Extensions.AI.AIFunctionArguments(), TestContext.Current.CancellationToken).AsTask());
-        Assert.Contains("isolated execution", error.Message, StringComparison.Ordinal);
+        Assert.Empty(await provider.HydrateAsync(context, result.Entries, TestContext.Current.CancellationToken));
         Assert.Null(grpc.LastCall);
     }
 
@@ -254,7 +292,7 @@ public sealed class McpAgentToolProviderTests
 
     [Theory]
     [InlineData("OwnContextWithAgentFiles", WorkspaceMcpExecutionContext.IsolatedWithAgentFiles)]
-    [InlineData("AgentContext", WorkspaceMcpExecutionContext.AgentSandbox)]
+    [InlineData("OwnContextWithEditableAgentFiles", WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles)]
     public async Task SavedConnectorToolUsesConfiguredExecutionContext(string binding, WorkspaceMcpExecutionContext expected)
     {
         var grpc = new CapturingWorkspaceGrpcService { RecordCalls = true };
@@ -264,6 +302,23 @@ public sealed class McpAgentToolProviderTests
         var tool = Assert.Single(await provider.BuildToolsAsync(CreateContainerToolContext(agent, "user-1"), CancellationToken.None));
         _ = await tool.InvokeAsync(new Microsoft.Extensions.AI.AIFunctionArguments(), CancellationToken.None);
         Assert.Equal(expected, grpc.LastCall?.ExecutionContext);
+        if (expected == WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles)
+        {
+            Assert.Contains("Working files are writable", tool.Description, StringComparison.Ordinal);
+            var context = CreateContainerToolContext(agent, "user-1");
+            var prior = await provider.ContributeAsync(context, TestContext.Current.CancellationToken);
+            var stale = Assert.Single(prior.Entries).Copy();
+            stale.AgentFileAccess = WorkspaceMcpExecutionContext.IsolatedWithAgentFiles.ToString();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                provider.HydrateAsync(context, [stale], TestContext.Current.CancellationToken).AsTask());
+            stale.AgentFileAccess = null;
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                provider.HydrateAsync(context, [stale], TestContext.Current.CancellationToken).AsTask());
+        }
+        if (expected == WorkspaceMcpExecutionContext.Isolated)
+            Assert.Contains("Agent Files unavailable", tool.Description, StringComparison.Ordinal);
+        if (expected == WorkspaceMcpExecutionContext.IsolatedWithAgentFiles)
+            Assert.Contains("read-only", tool.Description, StringComparison.Ordinal);
         Assert.Equal("/workspace", grpc.LastCall?.WorkspaceContext?.ContainerWorkspacePath);
         Assert.Equal(0, grpc.ListToolsCallCount);
     }
@@ -965,6 +1020,30 @@ public sealed class McpAgentToolProviderTests
 
         Assert.True(decision.Allowed);
         Assert.Equal(ToolPolicyReasonCode.Allowed, decision.ReasonCode);
+    }
+
+    [Fact]
+    public async Task ConcurrentMetadataReadsAreIsolatedAndCredentialChangesMiss()
+    {
+        var cache = new ToolMetadataCache();
+        var key = new ToolMetadataKey("server", "config", "endpoint", "agent", "user", "one");
+        var ready = new TaskCompletionSource<AgentToolSurfaceEntry[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int loads = 0;
+        Task<AgentToolSurfaceEntry[]> Load()
+        {
+            loads++;
+            return ready.Task;
+        }
+        var ct = TestContext.Current.CancellationToken;
+        var first = cache.GetAsync(key, Load, ct);
+        var second = cache.GetAsync(key, Load, ct);
+        ready.SetResult([new AgentToolSurfaceEntry { Name = "clock" }]);
+        (await first)[0].Name = "changed";
+        Assert.Equal("clock", (await second)[0].Name);
+        Assert.Equal(1, loads);
+        await cache.GetAsync(key with { CredentialRevision = "two" }, Load, ct);
+        await cache.GetAsync(key with { UserId = "another" }, Load, ct);
+        Assert.Equal(3, loads);
     }
 
     [Fact]
@@ -1834,6 +1913,40 @@ public sealed class McpAgentToolProviderTests
                     Name = "Roll Dice",
                 },
             ]);
+    }
+
+    [Fact]
+    public async Task OfficeRunnerAndOtherConnectorHaveDistinctModelFacingNames()
+    {
+        var agent = new AgentDefinition
+        {
+            Id = "multi",
+            Scope = "system",
+            SuperExecMode = "disabled",
+            McpBindings = [new() { ConnectorId = "office", Context = "OwnContext" },
+                           new() { ConnectorId = "other", Context = "OwnContext" }],
+        };
+        var provider = new McpAgentToolProvider(
+            new StaticPlatformConfigurationProvider(new PlatformConfiguration
+            {
+                Agents = [agent],
+                McpServers = [Server("office", "office_run_code"), Server("other", "run_code")],
+            }),
+            CreateHeldSecretResolver("unused", "unused"), new CapturingMcpHttpClientFactory(),
+            new CapturingWorkspaceGrpcService(), new ToolExecutionPolicyService(),
+            NullLogger<McpAgentToolProvider>.Instance);
+        var tools = await provider.BuildToolsAsync(CreateContainerToolContext(agent, "user-alpha"), TestContext.Current.CancellationToken);
+        Assert.Equal(["office_run_code", "run_code"], tools.Select(t => t.Name).Order(StringComparer.Ordinal));
+
+        static McpServerDefinition Server(string id, string name) => new()
+        {
+            Id = id,
+            Name = id,
+            Scope = GatewayOwnershipScopes.System,
+            Transport = McpTransport.Container,
+            LocalImageDigest = "sha256:" + new string('a', 64),
+            LocalToolDefinitions = [new ConnectorToolDefinition(name, name, "{}")],
+        };
     }
 
     private static AgentToolContext CreateContainerToolContext(AgentDefinition agent, string? userId = null)

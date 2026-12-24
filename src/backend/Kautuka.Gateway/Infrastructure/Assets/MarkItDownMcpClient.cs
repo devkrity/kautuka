@@ -40,17 +40,9 @@ internal sealed class MarkItDownMcpClient(
 
             MarkItDownMcpClientLog.ParsingRequested(logger, fileName, connectorId, connector.Enabled);
 
-            var listResult = await connectorClient
-                .ListMcpConnectorToolsAsync(connectorId, [], timeoutSeconds, cancellationToken, allowInternalSystemConnector: true)
-                .ConfigureAwait(false);
-
-            if (!listResult.Ok)
-            {
-                MarkItDownMcpClientLog.ListToolsFailed(logger, connectorId, listResult.Message);
-                return Failed($"Internal parser connector unavailable: {listResult.Message}");
-            }
-
-            string toolName = ResolveToolName(listResult.ToolNames);
+            string toolName = gatewayState.SystemSettings.DocumentIngestionInternalParserToolName;
+            if (string.IsNullOrWhiteSpace(toolName))
+                return Failed("DocumentIngestion.InternalParserToolName is not configured.");
             string inputJson = BuildToolInputJson(fileName, base64);
 
             var callResult = await connectorClient
@@ -148,23 +140,6 @@ internal sealed class MarkItDownMcpClient(
         using var buffer = new MemoryStream();
         await content.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
         return buffer.ToArray();
-    }
-
-    private string ResolveToolName(IReadOnlyList<string> availableTools)
-    {
-        string configuredToolName = gatewayState.SystemSettings.DocumentIngestionInternalParserToolName;
-        if (!string.IsNullOrWhiteSpace(configuredToolName)
-            && availableTools.Any(tool => string.Equals(tool, configuredToolName, StringComparison.OrdinalIgnoreCase)))
-        {
-            return configuredToolName;
-        }
-
-        string? inferred = availableTools.FirstOrDefault(tool =>
-            tool.Contains("markdown", StringComparison.OrdinalIgnoreCase)
-            || tool.Contains("convert", StringComparison.OrdinalIgnoreCase)
-            || tool.Contains("parse", StringComparison.OrdinalIgnoreCase));
-
-        return inferred ?? configuredToolName;
     }
 
     private static string BuildToolInputJson(string fileName, string base64)
@@ -305,9 +280,6 @@ internal static partial class MarkItDownMcpClientLog
 
     [LoggerMessage(EventId = 2, Level = LogLevel.Debug, Message = "[InternalParser] Parsing '{FileName}' via connector '{ConnectorId}' (enabled={Enabled})")]
     public static partial void ParsingRequested(ILogger logger, string fileName, string connectorId, bool enabled);
-
-    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "[InternalParser] Tool listing failed for connector '{ConnectorId}': {Message}")]
-    public static partial void ListToolsFailed(ILogger logger, string connectorId, string message);
 
     [LoggerMessage(EventId = 4, Level = LogLevel.Warning, Message = "[InternalParser] Tool call failed for connector '{ConnectorId}' tool '{ToolName}': {Message}")]
     public static partial void ToolCallFailed(ILogger logger, string connectorId, string toolName, string message);

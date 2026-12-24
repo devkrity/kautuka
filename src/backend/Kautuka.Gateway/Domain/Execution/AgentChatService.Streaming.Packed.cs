@@ -106,7 +106,7 @@ internal sealed partial class AgentChatService
                 item.ToolName,
                 item.ArgumentsJson,
                 io.Runtime.EffectiveBehavior.Tooling,
-                ct, approvalStore.GetById(item.RequestId)?.McpServerId).AsTask(), ct);
+                ct, approvalStore.GetById(item.RequestId)?.McpServerId, item.RequestId).AsTask(), ct);
         for (int index = 0; index < pack.Count; index++)
         {
             ToolApprovalResponseInfo current = pack[index];
@@ -206,10 +206,10 @@ internal sealed partial class AgentChatService
                 ChatExecutionHelpers.RecordToolCallStart(io.CompletedToolCalls, current.ToolCallId, current.ToolName,
                     io.AgentId, current.ArgumentsJson);
             }
-            string? deliveryError = await PublishToolOutputAsync(io, current.ToolCallId, current.ToolName,
+            string? modelResultOverride = await PublishToolOutputAsync(io, current.ToolCallId, current.ToolName,
                 ToolResultInspection.ReadSavedResult(current.ResultJson), current.RequestId,
                 current.ToolLifecycleAlreadyJournaled).ConfigureAwait(false);
-            pack[index] = current with { ResultJson = deliveryError ?? current.ResultJson, ToolLifecycleAlreadyJournaled = true };
+            pack[index] = current with { ResultJson = modelResultOverride ?? current.ResultJson, ToolLifecycleAlreadyJournaled = true };
         }
 
         ToolApprovalResponseInfo nextHead = pack[0];
@@ -233,7 +233,8 @@ internal sealed partial class AgentChatService
             };
         }
 
-        ChatExecutionHelpers.RecordToolCallResult(io.CompletedToolCalls, current.ToolCallId, current.ResultJson);
+        // A user decision closes the call without executing it. It cannot recover an earlier failure.
+        ToolCallOutcomeReducer.RecordDenied(io.CompletedToolCalls, current.ToolCallId, current.ResultJson);
         io.SuppressToolFailureAssistantOutput = !ChatExecutionHelpers.CanEmitAssistantOutput(io.CompletedToolCalls);
         // Start was emitted in the packed start pass (or already present for non-defer tools).
         // Always close the open call — deny/expired is finished(denied), never a lone finish.
@@ -507,12 +508,12 @@ internal sealed partial class AgentChatService
                         autoResponse.ToolName,
                         autoResponse.ArgumentsJson,
                         io.Runtime.EffectiveBehavior.Tooling,
-                        io.CancellationToken, approvalStore.GetById(autoResponse.RequestId)?.McpServerId).AsTask(), io.CancellationToken).ConfigureAwait(false);
-                    string? deliveryError = await PublishToolOutputAsync(io, autoResponse.ToolCallId, autoResponse.ToolName,
+                        io.CancellationToken, approvalStore.GetById(autoResponse.RequestId)?.McpServerId, autoResponse.RequestId).AsTask(), io.CancellationToken).ConfigureAwait(false);
+                    string? modelResultOverride = await PublishToolOutputAsync(io, autoResponse.ToolCallId, autoResponse.ToolName,
                         ToolResultInspection.ReadSavedResult(executed), autoResponse.RequestId).ConfigureAwait(false);
                     if (wait is not null)
                     {
-                        GetRunWaitStateStore().PutPackedToolResult(wait.WaitId, autoResponse.RequestId, deliveryError ?? executed, journaledStart: true,
+                        GetRunWaitStateStore().PutPackedToolResult(wait.WaitId, autoResponse.RequestId, modelResultOverride ?? executed, journaledStart: true,
                             activeElapsed: runBudget.CaptureElapsed(continuationRequest?.ActiveElapsed ?? TimeSpan.Zero));
                     }
                 }

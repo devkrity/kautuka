@@ -36,23 +36,21 @@ internal static class NaradStreamDelivery
             // the client has already (or will) load prior authority via history pages.
             // Folding only (after..boundary) rebuilt graphs mid-run and emitted graph.delta
             // with baseRevision chains the client never saw → "Graph revision gap requires resync."
-            IReadOnlyList<NaradPersistedEvent> projectionHistory = LoadBackfillThroughBoundary(
-                definitionStore,
-                storageLocatorKey,
-                session.Id,
-                afterSessionSequence: 0,
-                boundaryRevision);
+            // A client with its own reducer only needs the missing public authority.
+            // Subscribe before measuring the boundary, even for an empty tail.
+            long start = includeHydrate ? 0 : afterSessionSequence;
+            IReadOnlyList<NaradPersistedEvent> projectionHistory = start >= boundaryRevision ? [] :
+                LoadBackfillThroughBoundary(definitionStore, storageLocatorKey, session.Id, start, boundaryRevision);
 
             ValidateBackfill(projectionHistory);
 
-            IReadOnlyList<NaradPersistedEvent> authorityBackfill = FilterAfterSessionSequence(
-                projectionHistory,
-                afterSessionSequence);
+            IReadOnlyList<NaradPersistedEvent> authorityBackfill = includeHydrate
+                ? FilterAfterSessionSequence(projectionHistory, afterSessionSequence) : projectionHistory;
 
-            NaradSessionProjection projection = NaradSessionProjection.Fold(
+            NaradSessionProjection? projection = includeHydrate ? NaradSessionProjection.Fold(
                 session.Id,
                 projectionHistory,
-                rootRunId => admissionGate.IsAdmissionClosed(agent.Id, rootRunId));
+                rootRunId => admissionGate.IsAdmissionClosed(agent.Id, rootRunId)) : null;
 
             NaradSseWriteContext writer = new(context, NaradProfileDiscovery.DefaultHeartbeatIntervalMs);
             try
@@ -66,19 +64,14 @@ internal static class NaradStreamDelivery
 
                 await writer.WriteCommentAsync("subscribed", cancellationToken).ConfigureAwait(false);
 
-                if (includeHydrate)
+                if (projection is not null)
                 {
                     await WriteHydrateAttachAsync(writer, session.Id, projectionHistory, projection, cancellationToken).ConfigureAwait(false);
                 }
 
-                var deliveredEventIds = new HashSet<string>(StringComparer.Ordinal);
+
                 foreach (NaradPersistedEvent persistedEvent in authorityBackfill)
                 {
-                    if (!deliveredEventIds.Add(persistedEvent.EventId))
-                    {
-                        continue;
-                    }
-
                     await WriteAuthorityEventAsync(writer, persistedEvent, cancellationToken).ConfigureAwait(false);
                 }
 
@@ -112,20 +105,13 @@ internal static class NaradStreamDelivery
                         break;
                     }
 
-                    if (!deliveredEventIds.Add(liveEvent.EventId))
-                    {
-                        continue;
-                    }
-
                     lastDeliveredSequence = Math.Max(lastDeliveredSequence, liveEvent.SessionSequence);
-                    await WriteLiveEventAsync(
-                        writer,
-                        session.Id,
-                        projection,
-                        liveEvent,
-                        rootRunId => admissionGate.IsAdmissionClosed(agent.Id, rootRunId),
-                        includeHydrate,
-                        cancellationToken).ConfigureAwait(false);
+                    if (projection is null)
+                        await WriteAuthorityEventAsync(writer, liveEvent, cancellationToken).ConfigureAwait(false);
+                    else
+                        await WriteLiveEventAsync(writer, session.Id, projection, liveEvent,
+                            rootRunId => admissionGate.IsAdmissionClosed(agent.Id, rootRunId),
+                            includeHydrate, cancellationToken).ConfigureAwait(false);
                     if (includeWatch && RuntimeEventStreamHub.IsSessionWatchInvalidationBoundary(liveEvent))
                     {
                         await WriteWatchRevisionAsync(writer, session.Id, liveEvent, cancellationToken).ConfigureAwait(false);
@@ -359,16 +345,6 @@ internal static class NaradStreamDelivery
         string storageLocatorKey,
         string sessionId)
     {
-        IReadOnlyList<string> rootRunIds = definitionStore.ListNaradRootRunIdsForSession(storageLocatorKey, sessionId);
-        for (int index = rootRunIds.Count - 1; index >= 0; index--)
-        {
-            string rootRunId = rootRunIds[index];
-            if (!definitionStore.IsNaradRootRunAdmissionClosed(storageLocatorKey, rootRunId))
-            {
-                return rootRunId;
-            }
-        }
-
-        return rootRunIds.Count > 0 ? rootRunIds[^1] : null;
+        return definitionStore.ListActiveNaradRoots(storageLocatorKey, [sessionId]).GetValueOrDefault(sessionId);
     }
 }

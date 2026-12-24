@@ -4,7 +4,7 @@ import type { Connector } from '@/features/connectors';
 import type { Skill } from '@/features/skills';
 import type { AgentToolPolicyProjection } from '@/features/settings';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, screen } from '@testing-library/dom';
+import { fireEvent, screen, within } from '@testing-library/dom';
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
@@ -230,10 +230,16 @@ describe('AgentForm skills controls', () => {
     ]);
   });
 
-  it('offers all three execution contexts for an attached skill', async () => {
+  it.each([
+    ['AgentContext', 'Isolated', 'OwnContext'],
+    ['OwnContext', 'Can read', 'OwnContextWithReadOnlyAgentFiles'],
+    ['OwnContextWithReadOnlyAgentFiles', 'Can edit', 'OwnContextWithEditableAgentFiles'],
+    ['OwnContextWithEditableAgentFiles', 'No access', 'OwnContext'],
+    ['OwnContextWithEditableAgentFiles', 'In agent sandbox', 'AgentContext'],
+  ] as const)('changes skill placement from %s via %s', async (context, choice, expected) => {
     let current: AgentSettingsEntry = {
       ...createAgent(),
-      skillAttachments: [{ skillId: 'repo-inspector', mode: 'require_approval', context: 'AgentContext' }],
+      skillAttachments: [{ skillId: 'repo-inspector', mode: 'require_approval', context }],
     };
     renderWithQueryClient(
       <AgentForm
@@ -257,10 +263,11 @@ describe('AgentForm skills controls', () => {
 
     await userEvent.click(screen.getByRole('tab', { name: 'Skills' }));
     expect(screen.getByRole('button', { name: /^Isolated$/ })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Within Agent Sandbox' })).toBeEnabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Isolated with access to Agent Files' }));
+    expect(screen.getByRole('button', { name: 'In agent sandbox' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Can edit' }) !== null).toBe(context !== 'AgentContext');
+    await userEvent.click(screen.getByRole('button', { name: choice }));
     expect(current.skillAttachments).toEqual([
-      { skillId: 'repo-inspector', mode: 'require_approval', context: 'OwnContextWithAgentFiles' },
+      { skillId: 'repo-inspector', mode: 'require_approval', context: expected },
     ]);
   });
 
@@ -292,7 +299,7 @@ describe('AgentForm skills controls', () => {
     ).toBeInTheDocument();
   });
 
-  it('groups connectors and updates bundle execution context', async () => {
+  it('groups connectors and updates bundle file access', async () => {
     let current = {
       ...createAgent(),
       mcpBindings: [{ connectorId: 'bundle-web-tools', context: 'OwnContext' }],
@@ -310,7 +317,7 @@ describe('AgentForm skills controls', () => {
         personaDefinitions={personaDefinitions}
         mcpServers={connectors}
         skills={skills}
-        isToolPanelOpen={() => false}
+        isToolPanelOpen={(id) => id === 'bundle-web-tools'}
         getConnectorMode={(connectorId) => (connectorId === 'bundle-web-tools' ? 'on' : 'off')}
         getToolMode={() => 'on'}
         getAgentToolMode={() => 'off'}
@@ -327,13 +334,15 @@ describe('AgentForm skills controls', () => {
     expect(screen.getByText('MCP Bundles')).toBeInTheDocument();
     expect(screen.getByText('Container MCPs')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Within Agent Sandbox' }));
+    expect(screen.queryByRole('button', { name: /agent sandbox/i })).not.toBeInTheDocument();
+    const files = within(screen.getByRole('group', { name: 'Kautuka Web Tools Bundle · Agent Files' }));
+    await userEvent.click(files.getByRole('button', { name: 'Can edit' }));
 
     expect(onPatch).toHaveBeenCalled();
-    expect(current.mcpBindings).toEqual([{ connectorId: 'bundle-web-tools', context: 'AgentContext' }]);
+    expect(current.mcpBindings).toEqual([{ connectorId: 'bundle-web-tools', context: 'OwnContextWithEditableAgentFiles' }]);
   });
 
-  it('disables agent sandbox execution context when sandbox is disabled', async () => {
+  it('keeps connector file access separate from the disabled agent sandbox', async () => {
     let current: AgentSettingsEntry = {
       ...createAgent(),
       sandbox: {
@@ -355,7 +364,7 @@ describe('AgentForm skills controls', () => {
         personaDefinitions={personaDefinitions}
         mcpServers={connectors}
         skills={skills}
-        isToolPanelOpen={() => false}
+        isToolPanelOpen={(id) => id === 'bundle-web-tools'}
         getConnectorMode={(connectorId) => (connectorId === 'bundle-web-tools' ? 'on' : 'off')}
         getToolMode={() => 'on'}
         getAgentToolMode={() => 'off'}
@@ -369,13 +378,10 @@ describe('AgentForm skills controls', () => {
 
     await userEvent.click(screen.getByRole('tab', { name: 'Connectors' }));
 
-    const sandboxOption = screen.getByRole('button', { name: 'Within Agent Sandbox' });
-    expect(sandboxOption).toBeDisabled();
-
-    await userEvent.click(sandboxOption);
-
-    expect(onPatch).not.toHaveBeenCalled();
-    expect(current.mcpBindings).toEqual([{ connectorId: 'bundle-web-tools', context: 'OwnContext' }]);
+    expect(screen.queryByRole('button', { name: /agent sandbox/i })).not.toBeInTheDocument();
+    const files = within(screen.getByRole('group', { name: 'Kautuka Web Tools Bundle · Agent Files' }));
+    await userEvent.click(files.getByRole('button', { name: 'Can read' }));
+    expect(current.mcpBindings).toEqual([{ connectorId: 'bundle-web-tools', context: 'OwnContextWithAgentFiles' }]);
   });
 
   it('disables skill controls when sandbox is disabled', async () => {

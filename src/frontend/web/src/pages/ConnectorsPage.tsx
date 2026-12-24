@@ -246,6 +246,9 @@ export const ConnectorsPage: React.FC = () => {
     <div className="page-shell">
       {importOpen && canImportConnectors && (
         <ImportModal
+          hasSystemOffice={connectors.some(
+            (c) => c.id === 'kautuka-office' && (c.serverType === 'node' || c.serverType === 'uv') && c.scope === 'system'
+          )}
           canManageConnector={canManageConnector}
           canManageSystemCredentials={currentUser?.role === ROLE_ADMIN}
           existingIds={existingIds}

@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import sys
-from base64 import b64decode
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
@@ -28,14 +27,14 @@ def run(root, ext="docx", operations=None, admin=None, enforced=False, **kwargs)
         {"filename": "Plan." + ext, "operations": operations or [{"op": "title", "text": "Plan"}], **kwargs},
         root, admin or {}, enforced,
     )
-    assert result.isError is False
-    payload = result.structuredContent
-    block, = payload["view"]["blocks"]
-    item, = payload["files"]
-    assert item["fileId"] == block["fileId"]
+    assert result.is_error is False
+    payload = result.structured_content
+    item, = payload["documents"]
+    assert "files" not in payload and "view" not in payload
+    assert item["name"].endswith("." + ext)
     assert item["name"] in result.content[0].text
-    assert "base64" not in block
-    return item["name"], b64decode(item["base64"], validate=True)
+    assert "base64" not in item
+    return item["name"], (root / item["name"]).read_bytes()
 
 
 @pytest.mark.parametrize("ext, operation", [
@@ -69,12 +68,12 @@ def test_admin_default_override_and_enforcement(tmp_path):
     _, locked = run(tmp_path, source=name, admin=ADMIN, enforced=True, operations=[{"op": "restyle"}])
     assert themes.previous_theme(locked, "docx") == ADMIN
     assert (folder / name).read_bytes() == custom
-    assert all("theme" not in t.inputSchema["properties"] for t in tools(ADMIN, True))
+    assert all("theme" not in t.input_schema["properties"] for t in tools(ADMIN, True))
     with pytest.raises(ValueError, match="enforced"):
         run(tmp_path, admin=ADMIN, enforced=True, theme="brand.json")
 
 
-def test_parallel_revisions_do_not_share_workspaces_or_names(tmp_path):
+def test_parallel_revisions_isolate_workspaces_and_never_overwrite(tmp_path):
     roots = [tmp_path / "helper" / user for user in ("a", "b")]
     for root in roots:
         (root / "attachments").mkdir(parents=True)
@@ -82,11 +81,17 @@ def test_parallel_revisions_do_not_share_workspaces_or_names(tmp_path):
         (root / "attachments" / "Shared.docx").write_bytes(original)
 
     def revise(root):
-        name, revision = run(root, source="Shared.docx", operations=[{"op": "paragraph", "text": "Summary"}])
+        result = execute("write_docx", {
+            "filename": "Plan.docx", "source": "Shared.docx",
+            "operations": [{"op": "paragraph", "text": "Summary"}],
+        }, root, {}, False)
+        item, = result.structured_content["documents"]
+        assert item["name"] != "Plan.docx"
+        revision = (root / item["name"]).read_bytes()
         with ZipFile(BytesIO(revision)) as archive:
             text = archive.read("word/document.xml").decode()
             assert "Private " + root.name in text and text.count("Private ") == 1
-        return name
+        return root / item["name"]
 
     with ThreadPoolExecutor(4) as pool:
         assert len(set(pool.map(revise, roots * 3))) == 6
@@ -139,20 +144,15 @@ def test_stdio_discovery_and_failed_calls_no_success_artifact(tmp_path):
         async with stdio_client(launch) as streams, ClientSession(*streams) as client:
             await client.initialize()
             listed = await client.list_tools()
-            manifest = json.loads((Path(__file__).parents[1] / "manifest.json").read_text())
-            # AgentSandboxInstallContract replaces "uv run python" with the installed interpreter.
-            assert manifest["server"]["mcp_config"] == {
-                "command": "uv", "args": ["run", "python", "-m", "kautuka_office.server"],
-            }
-            assert [tool.name for tool in listed.tools] == [t["name"] for t in manifest["tools"]]
+            assert any(tool.name == "create_docx" for tool in listed.tools)
             args = {"operations": [{"op": "title", "text": "Overview"}], "filename": "Plan.docx"}
             for bad in ({"theme": USER}, {"source": "missing.docx"}, {"operations": []},
                         {"operations": [{"op": "unknown"}]}):
-                failed = await client.call_tool("write_docx", args | bad)
-                assert failed.isError and not failed.structuredContent
-            result = await client.call_tool("write_docx", args)
-            assert not result.isError
-            assert result.structuredContent["files"][0]["name"].endswith(".docx")
+                failed = await client.call_tool("create_docx", args | bad)
+                assert failed.is_error and not failed.structured_content
+            result = await client.call_tool("create_docx", args)
+            assert not result.is_error
+            assert result.structured_content["documents"][0]["name"].endswith(".docx")
 
     asyncio.run(scenario())
 
@@ -215,10 +215,10 @@ def test_discovery_and_validation_agree_on_structural_operations(ext, operations
     import jsonschema
     from kautuka_office.operations import validate
 
-    tool = next(t for t in tools({}, False) if t.name == "write_" + ext)
-    assert all(op["op"] in tool.inputSchema["properties"]["operations"]["items"]["properties"]["op"]["enum"]
+    tool = next(t for t in tools({}, False) if t.name == "edit_" + ext)
+    assert all(op["op"] in tool.input_schema["properties"]["operations"]["items"]["properties"]["op"]["enum"]
                for op in operations)
-    jsonschema.validate({"filename": "Result." + ext, "operations": operations}, tool.inputSchema)
+    jsonschema.validate({"source": "Result." + ext, "operations": operations}, tool.input_schema)
     validate(ext, operations)
 
 

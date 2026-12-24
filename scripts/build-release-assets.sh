@@ -1032,6 +1032,17 @@ chmod -R a+rX,go-w "$stage_dir/bin" "$stage_dir/services"
 
 if [[ -n "$appliance_image_prefix" ]]; then
   log_phase "Building digest-pinned appliance service images"
+  # Remain compatible with installed managers that accept exactly five roles.
+  if [[ "${KAUTUKA_BUILD_REMOTEHOST:-0}" == 1 ]]; then
+    log_phase "Building the optional restricted RemoteHost"
+    mkdir -p "$stage_dir/services/remotehost"
+    (
+      cd "$source_root/src/remotehost"
+      export CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOWORK=off GOTOOLCHAIN=local
+      go build -mod=readonly -trimpath -buildvcs=false -tags "$(tr -d '\r\n' < build-tags.txt)" \
+        -o "$stage_dir/services/remotehost/kautuka-remotehost" .
+    )
+  fi
   bash "$source_root/scripts/build-appliance-service-images.sh" \
     "$stage_dir/services" "$stage_dir/service-images" "$appliance_runtime_base" "$appliance_image_prefix" "$version"
 fi

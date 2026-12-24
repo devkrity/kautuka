@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/dom';
 import { render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  importMcpbConnectorBundle,
   createRemoteMcpDraft,
   fetchConnector,
   saveConnector,
@@ -23,6 +24,38 @@ vi.mock('@/features/connectors/api/connectors', () => ({
 
 describe('ImportModal JSON preview', () => {
   beforeEach(() => vi.resetAllMocks());
+
+  it.each([true, false])('requires explicit Office import with admin=%s', (admin) => {
+    vi.stubGlobal('__OFFICE_UPGRADE__', {
+      name: 'kautuka-office-2.1.0.mcpb',
+      version: '2.1.0',
+      digest: 'test',
+      data: 'UEs=',
+    });
+    try {
+      render(
+        <ImportModal
+          existingIds={new Set(['kautuka-office'])}
+          hasSystemOffice
+          canManageSystemCredentials={admin}
+          onImported={vi.fn()}
+          onClose={vi.fn()}
+        />
+      );
+      fireEvent.click(screen.getByRole('button', { name: /MCPB bundle \(/ }));
+      const select = screen.queryByRole('button', { name: 'Select Kautuka Office 2.1.0' });
+      if (admin) {
+        expect(select).toBeInTheDocument();
+        fireEvent.click(select!);
+        expect(screen.getByText('kautuka-office-2.1.0.mcpb')).toBeInTheDocument();
+      } else {
+        expect(select).toBeNull();
+      }
+      expect(importMcpbConnectorBundle).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it('returns to the import result when a remote review is canceled', async () => {
     const onClose = vi.fn();

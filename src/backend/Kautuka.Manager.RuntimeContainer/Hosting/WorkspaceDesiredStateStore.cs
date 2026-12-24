@@ -679,7 +679,9 @@ public sealed record WorkspaceMcpContainerConnectorDefinition(
 public sealed record WorkspaceSandboxConnectorBindingsDefinition(
     string ScopeType,
     string ScopeId,
-    IReadOnlyList<string> ConnectorIds);
+    IReadOnlyList<string> ConnectorIds,
+    IReadOnlyList<string>? EditableConnectorIds = null,
+    IReadOnlyList<string>? ReadableConnectorIds = null);
 
 public sealed record WorkspaceDesiredStateSnapshot(
     ManagerRuntimeSettings? RuntimeSettings,

@@ -1,6 +1,5 @@
 """Optional custom composition, independently of the four default layouts."""
 
-from base64 import b64decode
 from io import BytesIO
 
 import pytest
@@ -43,7 +42,7 @@ def test_decorations_draw_behind_content_in_stable_order(ext):
     [TITLE, BODY | {"box": [4, 33, 99, 60]}], [TITLE, BODY | {"box": [True, 50, 20, 40]}],
     [TITLE, BODY | {"box": [0, 50, 1, 0]}], [TITLE, BODY | {"box": [0, 50, float("nan"), 1]}],
     [TITLE | {"size": 120}, BODY], [TITLE | {"size": 5}, BODY], [TITLE | {"bold": "no"}, BODY],
-    [TITLE | {"align": "bottom"}, BODY], [TITLE | {"color": "ff0000"}, BODY],
+    [TITLE | {"align": "bottom"}, BODY], [TITLE | {"color": "ff000z"}, BODY],
     [TITLE | {"color": "accent", "fill": "accent"}, BODY], [TITLE | {"text": "Other"}, BODY],
     [{"part": "rect", "box": [0, 0, 100, 100], "fill": "foreground"}, TITLE | {"color": "foreground"}, BODY],
     [{"part": "ellipse", "box": [1, 1, 2, 2]}] * 11 + [TITLE, BODY],
@@ -88,13 +87,13 @@ def test_native_composition_remains_editable(ext, tmp_path):
         op["notes"] = "Review both items."
     args = {"filename": "Design." + ext, "operations": [op]}
     result = execute("write_" + ext, args, tmp_path, {}, False)
-    item, = result.structuredContent["files"]
-    data = b64decode(item["base64"])
+    item, = result.structured_content["documents"]
+    data = (tmp_path / item["name"]).read_bytes()
     (folder / item["name"]).write_bytes(data)
     edit = {"op": "replace_text", "old": "Review", "new": "Draft"}
     edit.update({"slide": 0} if ext == "pptx" else {"page": 1})
     revised = execute("write_" + ext, args | {"source": item["name"], "operations": [edit]}, tmp_path, {}, False)
-    fresh = BytesIO(b64decode(revised.structuredContent["files"][0]["base64"]))
+    fresh = BytesIO((tmp_path / revised.structured_content["documents"][0]["name"]).read_bytes())
     if ext == "pptx":
         slide = Presentation(fresh).slides[0]
         assert slide.notes_slide.notes_text_frame.text == "Review both items."
@@ -112,7 +111,7 @@ def test_frame_chart_keeps_native_values(tmp_path):
     op = {"op": "slide", "title": "Stock", "categories": ["A", "B"], "series": [{"name": "Stock", "values": [2, 3]}],
           "frames": [TITLE, {"part": "chart", "box": [4, 36, 92, 60]}]}
     result = execute("write_pptx", {"filename": "Stock.pptx", "operations": [op]}, tmp_path, {}, False)
-    deck = Presentation(BytesIO(b64decode(result.structuredContent["files"][0]["base64"])))
+    deck = Presentation(BytesIO((tmp_path / result.structured_content["documents"][0]["name"]).read_bytes()))
     assert tuple(deck.slides[0].shapes[1].chart.series[0].values) == (2, 3)
 
 @pytest.mark.parametrize("ext", ["pdf", "pptx"])
@@ -128,7 +127,7 @@ def test_photo_can_fill_a_panel_without_stretching_or_discarding_original(ext, t
     }
     args = {"filename": "River." + ext, "operations": [op]}
     result = execute("write_" + ext, args, tmp_path, {}, False)
-    document = BytesIO(b64decode(result.structuredContent["files"][0]["base64"]))
+    document = BytesIO((tmp_path / result.structured_content["documents"][0]["name"]).read_bytes())
     if ext == "pdf":
         page = PdfReader(document).pages[0]
         assert page["/Resources"]["/XObject"]["/Photo"].get_data() == photo.read_bytes()

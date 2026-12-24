@@ -11,6 +11,67 @@ namespace Kautuka.IntegrationTests;
 [Collection(ProcessEnvironmentTestGroup.Name)]
 public sealed class MicrosoftMailConnectorTests
 {
+    [Theory]
+    [InlineData("1970-01-02T10:00:00.100+10:00", "1970-01-02T10:00:00.102+10:00", "start,inside")]
+    [InlineData("1970-01-02T00:00:00.1001Z", "1970-01-02T00:00:00.1021Z", "inside,end")]
+    [InlineData("1970-01-02T00:00:00.102Z", null, "end")]
+    [InlineData(null, "1970-01-02T00:00:00.100Z", "early")]
+    public async Task ListHonoursExactReceiptWindow(string? start, string? end, string expectedIds)
+    {
+        var handler = new ScriptedHandler
+        {
+            Respond = request =>
+            {
+                string query = Uri.UnescapeDataString(request.RequestUri!.Query);
+                Assert.Contains("$search=\"invoice", query, StringComparison.Ordinal);
+                Assert.Equal(start is not null, query.Contains(" AND received>=", StringComparison.Ordinal));
+                Assert.Equal(end is not null, query.Contains(" AND received<", StringComparison.Ordinal));
+                if (start is not null) Assert.Contains(" AND received>=1970-01-02T00:00:00.", query, StringComparison.Ordinal);
+                if (end is not null) Assert.Contains(" AND received<1970-01-02T00:00:00.", query, StringComparison.Ordinal);
+                return JsonResponse("""
+                    {"value":[
+                      {"id":"early","receivedDateTime":"1970-01-02T00:00:00.099Z"},
+                      {"id":"start","receivedDateTime":"1970-01-02T10:00:00.100+10:00"},
+                      {"id":"inside","receivedDateTime":"1970-01-02T00:00:00.101Z"},
+                      {"id":"end","receivedDateTime":"1970-01-02T00:00:00.102Z"},
+                      {"id":"bad","receivedDateTime":"garbage"},{"id":"no-offset","receivedDateTime":"1970-01-02T00:00:00.101"},
+                      {"id":"missing"}]}
+                    """);
+            },
+        };
+        using var client = new GraphMailClient("fixture", handler);
+        var items = await client.ListAsync("invoice", start, end, 10, TestContext.Current.CancellationToken);
+        Assert.Equal(expectedIds, string.Join(',', items.Select(item => item!["id"]!.GetValue<string>())));
+    }
+
+    [Theory]
+    [InlineData("2026-05-01T00:00:00", null)]
+    [InlineData(null, "05/01/2026")]
+    [InlineData("2026-05-01T00:00:00Z", "2026-05-01T10:00:00+10:00")]
+    public async Task InvalidReceiptWindowMakesNoRequest(string? start, string? end)
+    {
+        var handler = new ScriptedHandler { Respond = static _ => throw new InvalidOperationException("Unexpected HTTP request.") };
+        using var client = new GraphMailClient("fixture", handler);
+        await Assert.ThrowsAsync<MailToolInputException>(() => client.ListAsync(null, start, end, 10, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ToolFailurePreservesExceptionDetailWithoutAccessToken()
+    {
+        var handler = new ScriptedHandler
+        {
+            Respond = static _ => throw new HttpRequestException("Connection failed for synthetic-credential"),
+        };
+        using JsonDocument arguments = JsonDocument.Parse("{}");
+        MailToolResult result = await MailToolExecutor.CallAsync(
+            MailToolNames.List, arguments.RootElement,
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["KAUTUKA_M365_ACCESS_TOKEN"] = "synthetic-credential" },
+            handler, TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+        Assert.True(result.IsError);
+        Assert.Equal("HttpRequestException: Connection failed for [redacted]", result.Text);
+    }
+
     [Fact]
     public async Task BeginDoesNotCallMicrosoftWhenClientIdIsUnconfigured()
     {

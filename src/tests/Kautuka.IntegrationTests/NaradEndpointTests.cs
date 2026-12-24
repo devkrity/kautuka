@@ -34,7 +34,29 @@ public sealed class NaradEndpointTests
         Assert.False(body.GetProperty("features").GetProperty("workflow").GetBoolean());
         string?[] profiles = [.. body.GetProperty("activeProfiles").EnumerateArray().Select(static item => item.GetString())];
         Assert.Contains("narad.ui/v1", profiles);
+        Assert.Contains("narad.sessions/v1", profiles);
         Assert.DoesNotContain("narad.workflow/v1", profiles);
+    }
+
+    [Fact]
+    public async Task SessionDirectoryUsesCanonicalRootAndRejectsInvalidFilters()
+    {
+        await using WebApplication app = await BuildAppAsync(
+            [AuthorityEvent("evt-1", NaradEventTypes.RunStarted, "session-1", 1, "run-1", "run-1", 1)]);
+        using HttpClient client = app.GetTestClient();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        const string path = "/api/narad/v1/sessions";
+        JsonElement page = await client.GetFromJsonAsync<JsonElement>(path + "?agentId=agent-1", ct);
+        JsonElement session = Assert.Single(page.GetProperty("sessions").EnumerateArray());
+        Assert.Equal("session-1", session.GetProperty("id").GetString());
+        Assert.Equal("run-1", session.GetProperty("activeRootRunId").GetString());
+        Assert.True(session.GetProperty("resumable").GetBoolean());
+        Assert.False(session.TryGetProperty("messages", out _));
+        JsonElement metadata = await client.GetFromJsonAsync<JsonElement>(path + "/session-1", ct);
+        Assert.True(JsonElement.DeepEquals(session, metadata));
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(new Uri(path + "?cursor=oops", UriKind.Relative), ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(new Uri(path + "?agentId=other", UriKind.Relative), ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(new Uri(path + "/absent", UriKind.Relative), ct)).StatusCode);
     }
 
     [Fact]
@@ -128,6 +150,28 @@ public sealed class NaradEndpointTests
             JsonNode.Parse(frame.Data)!["eventId"]?.GetValue<string>() == "evt-1");
         Assert.NotNull(firstAuthority);
         Assert.Equal("evt-1", firstAuthority.Id);
+    }
+
+    [Fact]
+    public async Task AuthorityOnlyAttachSkipsCoveredEventsAndDoesNotRequirePriorGraphState()
+    {
+        NaradPersistedEvent[] seed =
+        [
+            // This prefix cannot be folded, and an up-to-date client never requests it.
+            AuthorityEvent("old", NaradEventTypes.RunStarted, "session-1", 1, "root", "root", 1) with { EventJson = "{" },
+            AuthorityEvent("next", NaradEventTypes.RunFinished, "session-1", 2, "root", "root", 2),
+        ];
+        await using var app = await BuildAppAsync(seed);
+        using var client = app.GetTestClient();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        using var response = await client.GetAsync(
+            new Uri("/api/narad/v1/sessions/session-1/stream?agentId=agent-1&hydrate=false&afterSessionSequence=1", UriKind.Relative),
+            HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        response.EnsureSuccessStatusCode();
+        var frames = await ReadSseFramesAsync(await response.Content.ReadAsStreamAsync(timeout.Token), 2, timeout.Token);
+        Assert.Equal("next", frames[1].Id);
+        Assert.DoesNotContain(frames, frame => frame.Id == "old");
     }
 
     [Fact]

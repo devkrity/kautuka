@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 using Kautuka.ChannelContracts.Assets;
 using Kautuka.Gateway.Domain.Assets;
@@ -9,6 +10,14 @@ namespace Kautuka.IntegrationTests;
 
 public sealed class ViewAttachmentReaderTests
 {
+    private static async Task<string> ReadAsync(string toolName, string json, string root, string sessionId,
+        IConversationAssetIngestionService ingestion, bool documentParsingEnabled, CancellationToken ct)
+    {
+        var result = JsonNode.Parse(json)!.AsObject();
+        await ViewAttachmentReader.ApplyAsync(toolName, result, root, sessionId, ingestion, documentParsingEnabled, ct);
+        return result.ToJsonString();
+    }
+
     [Fact]
     public async Task ReadAttachmentReturnsTheFullParsedDocument()
     {
@@ -21,7 +30,7 @@ public sealed class ViewAttachmentReaderTests
             {"content":[{"type":"text","text":"Attachment invoice.pdf."}],"structured_content":{"view":{"blocks":[{"type":"file","fileId":"attachment","name":"invoice.pdf","mediaType":"application/pdf","role":"primary","path":"view-files/abc123def456/invoice.pdf"}]}}}
             """;
 
-        string read = await ViewAttachmentReader.ApplyAsync(
+        string read = await ReadAsync(
             "mail_read_attachment",
             resultJson,
             root,
@@ -51,38 +60,23 @@ public sealed class ViewAttachmentReaderTests
         Directory.CreateDirectory(Path.Combine(root, "view-files", "abc123def456"));
         byte[] jpeg = [0xFF, 0xD8, 0xFF, 0xD9];
         await File.WriteAllBytesAsync(Path.Combine(root, "view-files", "abc123def456", "photo.jpg"), jpeg, TestContext.Current.CancellationToken).ConfigureAwait(true);
-        var images = new MailImageHandoff();
         string resultJson = """
             {"content":[{"type":"text","text":"Attachment photo.jpg."}],"structured_content":{"view":{"blocks":[{"type":"file","name":"photo.jpg","mediaType":"image/jpeg","role":"primary","path":"view-files/abc123def456/photo.jpg"}]}}}
             """;
 
-        string read = await ViewAttachmentReader.ApplyAsync(
-            toolName,
-            resultJson,
-            root,
-            "session-1",
-            new ScriptedIngestion("unused"),
-            documentParsingEnabled: true,
-            TestContext.Current.CancellationToken,
-            images,
-            "call-photo").ConfigureAwait(true);
-
-        Assert.Contains("[photo.jpg]", read, StringComparison.Ordinal);
-        Assert.DoesNotContain("base64", read, StringComparison.Ordinal);
-        Assert.True(images.TryTake("call-photo", out MailImageHandoff.Pending held));
-        Assert.Equal(jpeg, held.Bytes);
-        images.Hold("call-photo", held.Name, held.MediaType, held.Bytes);
-        List<ChatMessage> messages =
-        [
-            new(ChatRole.Tool, [new FunctionResultContent("call-photo", read)]),
-        ];
-        IEnumerable<ChatMessage> attached = MailImageChatClient.Attach(messages, images);
+        var payload = JsonNode.Parse(resultJson)!.AsObject();
+        await ViewAttachmentReader.ApplyAsync(toolName, payload, root, "session-1", new ScriptedIngestion("unused"),
+            documentParsingEnabled: true, TestContext.Current.CancellationToken).ConfigureAwait(true);
+        Assert.Contains("[photo.jpg]", payload.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("base64", payload.ToJsonString(), StringComparison.Ordinal);
+        List<ChatMessage> messages = [new(ChatRole.Tool, [new FunctionResultContent("call-photo", payload)])];
+        IEnumerable<ChatMessage> attached = ConnectorImageChatClient.Attach(messages, true);
         ChatMessage picture = Assert.Single(attached, static message => message.Role == ChatRole.User);
         DataContent content = Assert.IsType<DataContent>(Assert.Single(picture.Contents));
         Assert.Equal("image/jpeg", content.MediaType);
         Assert.Equal("photo.jpg", content.Name);
         Assert.Equal(jpeg, content.Data.ToArray());
-        Assert.False(images.TryTake("call-photo", out _));
+        Assert.False(ConnectorImageHandoff.TryTake(payload, out _));
         Directory.Delete(root, recursive: true);
     }
 
@@ -97,7 +91,7 @@ public sealed class ViewAttachmentReaderTests
         await File.WriteAllTextAsync(outside, "secret", TestContext.Current.CancellationToken).ConfigureAwait(true);
         try
         {
-            string notes = await ViewAttachmentReader.ApplyAsync(
+            string notes = await ReadAsync(
                 "mail_read_attachment",
                 """
                 {"content":[{"type":"text","text":"Attachment notes.txt."}],"structured_content":{"view":{"blocks":[{"type":"file","name":"notes.txt","mediaType":"text/plain","role":"primary","path":"view-files/abc123def456/notes.txt"}]}}}
@@ -109,7 +103,7 @@ public sealed class ViewAttachmentReaderTests
                 TestContext.Current.CancellationToken).ConfigureAwait(true);
             Assert.Contains("hello from the file", notes, StringComparison.Ordinal);
 
-            string escaped = await ViewAttachmentReader.ApplyAsync(
+            string escaped = await ReadAsync(
                 "mail_read_attachment",
                 "{\"content\":[{\"type\":\"text\",\"text\":\"Attachment secret.txt.\"}],\"structured_content\":{\"view\":{\"blocks\":[{\"type\":\"file\",\"name\":\"secret.txt\",\"mediaType\":\"text/plain\",\"role\":\"primary\",\"path\":\"view-files/../../" + outsideName + "\"}]}}}",
                 root,

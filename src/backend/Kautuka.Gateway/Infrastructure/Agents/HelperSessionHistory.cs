@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Compaction;
 using Microsoft.Extensions.AI;
@@ -20,6 +22,38 @@ internal static class HelperSessionHistory
         {
             AdditionalProperties = new AdditionalPropertiesDictionary { [SummaryKey] = true },
         };
+    }
+
+    // A restored transcript can include another copy of an assistant message
+    // even after intervening exchanges. A new call with identical arguments is still a new
+    // decision. Preserve it unless identity and the entire message both match.
+    internal static void RemoveReplayedMessages(InMemoryChatHistoryProvider history, AgentSession session)
+    {
+        var messages = history.GetMessages(session);
+        var seen = new Dictionary<string, ChatMessage>(StringComparer.Ordinal);
+        List<ChatMessage>? cleaned = null;
+        for (int i = 0; i < messages.Count; i++)
+        {
+            ChatMessage current = messages[i];
+
+            if (current.Role == ChatRole.Assistant && !string.IsNullOrEmpty(current.MessageId)
+                && !seen.TryAdd(current.MessageId, current)
+                && SameMessage(seen[current.MessageId], current))
+            {
+                cleaned ??= [.. messages.Take(i)];
+                continue;
+            }
+            cleaned?.Add(current);
+        }
+        if (cleaned is not null) history.SetMessages(session, cleaned);
+    }
+
+    private static bool SameMessage(ChatMessage first, ChatMessage second)
+    {
+        if (ReferenceEquals(first, second)) return true;
+        var type = KautukaJsonContext.Default.ChatMessage;
+        return JsonElement.DeepEquals(JsonSerializer.SerializeToElement(first, type),
+            JsonSerializer.SerializeToElement(second, type));
     }
 
     internal static void SeedSummary(InMemoryChatHistoryProvider history, AgentSession session, GatewaySession stored)

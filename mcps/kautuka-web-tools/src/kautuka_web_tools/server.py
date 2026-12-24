@@ -8,7 +8,7 @@ import mcp.types as types
 from mcp.server.lowlevel import NotificationOptions, Server
 from mcp.server.models import InitializationOptions
 
-from kautuka_web_tools.pipeline import FetchError, LimitError, PipelineError, ValidationError, fetch_and_prepare, summarize_payload
+from kautuka_web_tools.pipeline import PipelineError, fetch_and_prepare, summarize_payload
 
 
 SERVER_ID = "kautuka-web-tools"
@@ -581,19 +581,14 @@ async def handle_call_tool(name: str, arguments: dict[str, Any]) -> types.CallTo
 
     try:
         payload = await fetch_and_prepare(url.strip(), arguments)
-    except ValidationError as exc:
-        return error_result(str(exc))
-    except LimitError as exc:
-        return error_result(str(exc))
-    except FetchError as exc:
-        return error_result(str(exc))
+        return types.CallToolResult(
+            content=[types.TextContent(type="text", text=summarize_payload(payload))],
+            structuredContent=payload,
+        )
     except PipelineError as exc:
         return error_result(str(exc))
-
-    return types.CallToolResult(
-        content=[types.TextContent(type="text", text=summarize_payload(payload))],
-        structuredContent=payload,
-    )
+    except Exception as exc:
+        return error_result(f"{type(exc).__name__}: {exc}")
 
 
 def error_result(message: str) -> types.CallToolResult:

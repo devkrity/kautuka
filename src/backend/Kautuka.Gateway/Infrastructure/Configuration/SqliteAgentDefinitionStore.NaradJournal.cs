@@ -36,7 +36,7 @@ internal sealed partial class SqliteAgentDefinitionStore
         ArgumentNullException.ThrowIfNull(draft);
         NaradJournalValidation.ValidateAuthorityDraft(draft);
 
-        using var connection = OpenConnection(rootStorageLocatorKey);
+        using var connection = OpenNaradConnection(rootStorageLocatorKey, write: true);
         using SqliteTransaction transaction = connection.BeginTransaction();
 
         NaradPersistedEvent? existing = ReadNaradEventById(connection, transaction, draft.EventId);
@@ -57,7 +57,7 @@ internal sealed partial class SqliteAgentDefinitionStore
 
         if (modelTurnStart)
         {
-            draft = NumberModelTurnStart(draft, AllocateModelTurnOrdinal(connection, transaction, draft.SessionId));
+            draft = NumberModelTurnStart(draft, AllocateModelTurnOrdinal(connection, transaction, draft.RunId!));
         }
 
         long sessionSequence = AllocateNaradSequence(connection, transaction, naradSessionSequenceScope, draft.SessionId);
@@ -101,30 +101,30 @@ internal sealed partial class SqliteAgentDefinitionStore
         return draft with { Body = document.RootElement.Clone() };
     }
 
-    private static long AllocateModelTurnOrdinal(SqliteConnection connection, SqliteTransaction transaction, string sessionId)
+    private static long AllocateModelTurnOrdinal(SqliteConnection connection, SqliteTransaction transaction, string runId)
     {
         using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
-        // Seed once from the session's pre-upgrade starts. Old runs numbered independently.
+        // Resume the same run after an approval or restart without reusing its progress IDs.
         command.CommandText = """
             INSERT INTO runtime_event_sequences (sequence_scope, sequence_key, next_sequence)
-            VALUES ('model-turn', $sessionId, COALESCE(
+            VALUES ('model-turn-run', $runId, COALESCE(
                 (SELECT next_sequence + 1 FROM runtime_event_sequences
-                    WHERE sequence_scope = 'model-turn' AND sequence_key = $sessionId),
+                    WHERE sequence_scope = 'model-turn-run' AND sequence_key = $runId),
                 (SELECT 2 + MAX(
                     COUNT(*),
                     COALESCE(MAX(CAST(substr(json_extract(event_json, '$.label'),
                         length(CASE WHEN json_extract(event_json, '$.label') GLOB 'Nested agent turn *'
                             THEN 'Nested agent turn ' ELSE 'Agent turn ' END) + 1) AS INTEGER)), 0))
                 FROM narad_runtime_journal
-                WHERE session_id = $sessionId AND event_type = $eventType
+                WHERE run_id = $runId AND event_type = $eventType
                     AND json_extract(event_json, '$.category') = $category
                     AND json_extract(event_json, '$.status') = 'active'
                     AND json_extract(event_json, '$.sourceEventId') IS NULL)))
             ON CONFLICT(sequence_scope, sequence_key) DO UPDATE SET next_sequence = excluded.next_sequence
             RETURNING next_sequence - 1;
             """;
-        command.Parameters.AddWithValue("$sessionId", sessionId);
+        command.Parameters.AddWithValue("$runId", runId);
         command.Parameters.AddWithValue("$eventType", NaradEventTypes.ProgressRecorded);
         command.Parameters.AddWithValue("$category", NaradProgressCategories.AgentTurn);
         return Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
@@ -204,7 +204,7 @@ internal sealed partial class SqliteAgentDefinitionStore
 
     private void RepairNaradParentSessionProjections(string storageLocatorKey, CancellationToken cancellationToken)
     {
-        using var connection = OpenConnection(storageLocatorKey);
+        using var connection = OpenNaradConnection(storageLocatorKey, write: true);
         connection.DefaultTimeout = 1;
         using SqliteCommand command = connection.CreateCommand();
         // A mirrored source event does not have an outbox row in the mirror database.
@@ -263,7 +263,7 @@ internal sealed partial class SqliteAgentDefinitionStore
         ArgumentNullException.ThrowIfNull(persistedEvent);
         NaradJournalValidation.ValidateAuthorityPersistedEvent(persistedEvent);
 
-        using var connection = OpenConnection(sourceStorageLocatorKey);
+        using var connection = OpenNaradConnection(sourceStorageLocatorKey, write: true);
         using SqliteTransaction transaction = connection.BeginTransaction();
         NaradPersistedEvent? existing = ReadNaradEventById(connection, transaction, persistedEvent.EventId);
         if (existing is not null)
@@ -328,6 +328,43 @@ internal sealed partial class SqliteAgentDefinitionStore
         return ReadNaradRootHistoryWindow(storageLocatorKey, rootRunId, afterRootSequence, limit);
     }
 
+    public IReadOnlyList<NaradPersistedEvent> ListNaradToolHistory(string storageLocatorKey, string rootRunId, string runId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(rootRunId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(runId);
+        using var connection = OpenNaradConnection(storageLocatorKey);
+        using var transaction = connection.BeginTransaction(deferred: true);
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // Preserve gap detection using the unique canonical index without materializing text deltas.
+        command.CommandText = """
+            SELECT COUNT(*) = MAX(sequence) AND MIN(sequence) = 1
+            FROM narad_runtime_journal
+            WHERE root_run_id = $root AND sequence > 0
+              AND json_extract(event_json, '$.sourceEventId') IS NULL;
+            """;
+        command.Parameters.AddWithValue("$root", rootRunId);
+        if (command.ExecuteScalar() is not 1L)
+            throw new InvalidDataException("Cannot verify canonical root history for tool replay.");
+
+        command.CommandText = """
+            SELECT event_id, protocol_version, event_type, session_id, session_sequence,
+                   root_run_id, run_id, sequence, workflow_id, workflow_sequence,
+                   record_class, event_json, occurred_at
+            FROM narad_runtime_journal
+            WHERE root_run_id = $root AND run_id = $run
+              AND event_type IN ($started, $finished)
+              AND json_extract(event_json, '$.sourceEventId') IS NULL
+            ORDER BY sequence;
+            """;
+        command.Parameters.AddWithValue("$run", runId);
+        command.Parameters.AddWithValue("$started", NaradEventTypes.ToolCallStarted);
+        command.Parameters.AddWithValue("$finished", NaradEventTypes.ToolCallFinished);
+        var events = ReadNaradPersistedEvents(command);
+        foreach (var item in events) NaradJournalValidation.ValidateAuthorityPersistedEvent(item);
+        return events;
+    }
+
     public IReadOnlyList<NaradPersistedEvent> ListNaradRootHistoryFull(string storageLocatorKey, string rootRunId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(storageLocatorKey);
@@ -352,7 +389,7 @@ internal sealed partial class SqliteAgentDefinitionStore
             return 0;
         }
 
-        using var connection = OpenConnection(storageLocatorKey);
+        using var connection = OpenNaradConnection(storageLocatorKey);
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
             SELECT COALESCE(MAX(session_sequence), 0)
@@ -374,7 +411,7 @@ internal sealed partial class SqliteAgentDefinitionStore
             return false;
         }
 
-        using var connection = OpenConnection(storageLocatorKey);
+        using var connection = OpenNaradConnection(storageLocatorKey);
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
             SELECT event_type
@@ -400,7 +437,7 @@ internal sealed partial class SqliteAgentDefinitionStore
             return [];
         }
 
-        using var connection = OpenConnection(storageLocatorKey);
+        using var connection = OpenNaradConnection(storageLocatorKey);
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
             SELECT root_run_id
@@ -422,6 +459,38 @@ internal sealed partial class SqliteAgentDefinitionStore
         return rootRunIds;
     }
 
+    public IReadOnlyDictionary<string, string> ListActiveNaradRoots(string storageLocatorKey, string[] sessionIds)
+    {
+        var active = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (sessionIds.Length == 0 || !File.Exists(GetDatabasePath(storageLocatorKey))) return active;
+        using var connection = OpenNaradConnection(storageLocatorKey);
+        using var command = connection.CreateCommand();
+        // Mirror the single-session admission rule. A late child event must never
+        // reactivate a closed root, and a paused root remains eligible.
+        command.CommandText = """
+            WITH roots AS (
+                SELECT session_id, root_run_id, MIN(session_sequence) AS started
+                FROM narad_runtime_journal
+                WHERE session_id IN (SELECT value FROM json_each($ids))
+                  AND run_id = root_run_id
+                GROUP BY session_id, root_run_id
+            )
+            SELECT session_id, root_run_id,
+                (SELECT event_type FROM narad_runtime_journal j
+                 WHERE j.root_run_id = roots.root_run_id AND j.run_id = roots.root_run_id
+                 ORDER BY j.sequence DESC, j.event_id DESC LIMIT 1)
+            FROM roots ORDER BY session_id, started DESC;
+            """;
+        command.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(sessionIds, KautukaJsonContext.Default.StringArray));
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            if (!NaradEventTypes.IsRootRunTerminalEventType(reader.GetString(2)))
+                active.TryAdd(reader.GetString(0), reader.GetString(1));
+        }
+        return active;
+    }
+
     public string? FindNaradRootStorageLocatorKey(string rootRunId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootRunId);
@@ -433,22 +502,27 @@ internal sealed partial class SqliteAgentDefinitionStore
                 continue;
             }
 
-            using var connection = OpenConnection(storageLocatorKey);
-            using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = """
-                SELECT 1
-                FROM narad_runtime_journal
-                WHERE root_run_id = $rootRunId
-                LIMIT 1;
-                """;
-            command.Parameters.AddWithValue("$rootRunId", rootRunId);
-            if (command.ExecuteScalar() is not null)
+            if (ContainsRootRun(storageLocatorKey))
             {
                 return storageLocatorKey;
             }
         }
 
         return null;
+
+        bool ContainsRootRun(string storageLocatorKey)
+        {
+            using var connection = OpenNaradConnection(storageLocatorKey);
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT 1
+                FROM narad_runtime_journal
+                WHERE root_run_id = $rootRunId AND run_id = root_run_id
+                LIMIT 1;
+                """;
+            command.Parameters.AddWithValue("$rootRunId", rootRunId);
+            return command.ExecuteScalar() is not null;
+        }
     }
 
     public string? FindNaradRootRunIdForRun(string storageLocatorKey, string runId)
@@ -462,7 +536,7 @@ internal sealed partial class SqliteAgentDefinitionStore
             return null;
         }
 
-        using var connection = OpenConnection(storageLocatorKey);
+        using var connection = OpenNaradConnection(storageLocatorKey);
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
             SELECT root_run_id
@@ -491,13 +565,20 @@ internal sealed partial class SqliteAgentDefinitionStore
                 continue;
             }
 
-            using var connection = OpenConnection(storageLocatorKey);
+            CollectInterruptedRuns(storageLocatorKey);
+        }
+
+        return [.. rootRunIds];
+
+        void CollectInterruptedRuns(string storageLocatorKey)
+        {
+            using var connection = OpenNaradConnection(storageLocatorKey);
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = """
                 SELECT DISTINCT started.root_run_id
                 FROM narad_runtime_journal started
                 WHERE started.event_type = $runStarted
-                  AND started.root_run_id IS NOT NULL
+                  AND started.run_id = started.root_run_id
                   AND started.occurred_at < $startedBefore
                   AND NOT EXISTS (
                     SELECT 1
@@ -518,8 +599,6 @@ internal sealed partial class SqliteAgentDefinitionStore
                 rootRunIds.Add(reader.GetString(0));
             }
         }
-
-        return [.. rootRunIds];
     }
 
     private List<NaradPersistedEvent> ReadNaradSessionHistoryWindow(
@@ -536,7 +615,7 @@ internal sealed partial class SqliteAgentDefinitionStore
             return [];
         }
 
-        using var connection = OpenConnection(storageLocatorKey);
+        using var connection = OpenNaradConnection(storageLocatorKey);
         using SqliteCommand command = connection.CreateCommand();
         // Add source order to old projections on delivery, keeping their saved envelopes intact.
         command.CommandText = """
@@ -581,7 +660,7 @@ internal sealed partial class SqliteAgentDefinitionStore
             return [];
         }
 
-        using var connection = OpenConnection(storageLocatorKey);
+        using var connection = OpenNaradConnection(storageLocatorKey);
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
             SELECT event_id, protocol_version, event_type, session_id, session_sequence,

@@ -28,7 +28,24 @@ internal sealed class ApprovalContinuationDispatcherService(
     IRuntimeEventPublisher? runtimeEventPublisher = null,
     IRunStopRegistry? runStopRegistry = null) : BackgroundService
 {
-    private readonly string leaseOwner = $"gateway-{Environment.ProcessId}-{Guid.NewGuid():N}";
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        async Task ConsumeAsync()
+        {
+            try
+            {
+                await DispatchAsync($"gateway-{Environment.ProcessId}-{Guid.NewGuid():N}", shutdown.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                await shutdown.CancelAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        await Task.WhenAll(Enumerable.Range(0, queue.ConsumerCount).Select(_ => ConsumeAsync())).ConfigureAwait(false);
+    }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
         "Reliability",
@@ -38,7 +55,7 @@ internal sealed class ApprovalContinuationDispatcherService(
         "Reliability",
         "CA2025:Ensure tasks using IDisposable instances complete before the instances are disposed",
         Justification = "The per-lease finally awaits the heartbeat before either cancellation source is disposed.")]
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    private async Task DispatchAsync(string leaseOwner, CancellationToken stoppingToken)
     {
         try
         {
@@ -675,7 +692,7 @@ internal sealed class ApprovalContinuationDispatcherService(
                     item.Row.ToolName,
                     item.Row.ArgumentsJson,
                     ReadPinnedTooling(waitState),
-                    ct, item.Row.McpServerId).AsTask()), ct), ct))).ToList(),
+                    ct, item.Row.McpServerId, item.Row.Id).AsTask()), ct), ct))).ToList(),
             maxParallel,
             cancellationToken).ConfigureAwait(false);
 
@@ -843,7 +860,7 @@ internal sealed class ApprovalContinuationDispatcherService(
             approval.ToolName,
             approval.ArgumentsJson,
             ReadPinnedTooling(waitState),
-            cancellationToken, approval.McpServerId).AsTask()), cancellationToken).ConfigureAwait(false);
+            cancellationToken, approval.McpServerId, approval.Id).AsTask()), cancellationToken).ConfigureAwait(false);
         runWaitStateStore.PutPackedToolResult(waitState.WaitId, work.RequestId, executedJson, journaledStart: false);
         ApprovalContinuationDispatcherServiceLog.ExecutedPackedToolBeforeModel(
             logger,

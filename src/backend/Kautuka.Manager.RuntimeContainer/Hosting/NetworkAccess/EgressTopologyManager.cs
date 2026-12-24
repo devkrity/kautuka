@@ -1423,7 +1423,7 @@ public sealed class EgressTopologyManager : IHostedService, IAsyncDisposable, IW
     }
 
     private static bool UsesApplianceProviderEgress(string? role)
-        => role is "appliance-channelhost" or "appliance-updateservice";
+        => role is "appliance-channelhost" or "appliance-updateservice" or "appliance-remotehost";
 
     private bool IsPreviouslyAuthorizedPackageProxy(JsonElement inspected, JsonElement labels, string containerId)
     {

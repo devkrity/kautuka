@@ -52,7 +52,7 @@ internal sealed partial class SessionTurnQueueWorker(SessionTurnQueueStore queue
                 {
                     LogQueueFailure(logger, ex.GetType().Name);
                 }
-                await Task.Delay(500, stoppingToken).ConfigureAwait(false);
+                await queue.WaitForWorkAsync(stoppingToken).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
@@ -96,6 +96,7 @@ internal sealed partial class SessionTurnQueueWorker(SessionTurnQueueStore queue
             // A failed completion checkpoint must not report a successful run as failed.
             // Recovery inspects the stable run identity before attempting any execution.
             queue.Complete(job);
+            queue.SignalWork();
             await execution.QueueChangedAsync(job, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }

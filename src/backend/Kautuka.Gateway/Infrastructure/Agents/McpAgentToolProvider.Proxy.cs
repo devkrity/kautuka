@@ -68,7 +68,15 @@ internal sealed partial class McpAgentToolProvider
                 continue;
             }
 
-            entries.AddRange(listed);
+            var active = activeDefs.First(item => item.Definition.Id == id);
+            foreach (var definition in listed)
+            {
+                // Discovery results may be shared. A file grant belongs only to this agent's run.
+                var entry = definition.Copy();
+                if (active.Definition.Transport == McpTransport.Container)
+                    entry.AgentFileAccess = active.Binding.ExecutionContext.ToString();
+                entries.Add(entry);
+            }
         }
 
         McpAgentToolProviderLog.TotalToolsAvailable(logger, context.AgentId, entries.Count);
@@ -114,11 +122,22 @@ internal sealed partial class McpAgentToolProvider
             var tools = new List<AIFunction>();
             foreach (AgentToolSurfaceEntry entry in group)
             {
+                if (server.Transport == McpTransport.Container
+                    && (entry.AgentFileAccess is null
+                        ? binding.ExecutionContext == WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles
+                        : entry.AgentFileAccess != binding.ExecutionContext.ToString()))
+                    throw new InvalidOperationException("Connector file permission changed. Start a new run.");
                 tools.Add(CreateBoundProxy(
                     group.Key,
                     binding,
                     entry.Name,
-                    entry.Description,
+                    server.Transport != McpTransport.Container ? entry.Description : binding.ExecutionContext switch
+                    {
+                        WorkspaceMcpExecutionContext.Isolated => entry.Description + " Agent Files unavailable in isolation, even if listed in chat.",
+                        WorkspaceMcpExecutionContext.IsolatedWithAgentFiles => entry.Description + " Agent Files mounted read-only.",
+                        WorkspaceMcpExecutionContext.IsolatedWithEditableAgentFiles => entry.Description + " Working files are writable. Chat attachments are read-only.",
+                        _ => entry.Description,
+                    },
                     McpToolInvocationCodec.ParseToolJsonSchema(entry.JsonSchema),
                     entry.ArtifactDigest,
                     entry.ImageDigest,
@@ -154,6 +173,7 @@ internal sealed partial class McpAgentToolProvider
             jsonSchema,
             async (arguments, cancellationToken) =>
             {
+                context.Disclosure?.CheckInvocation(toolName, FunctionInvokingChatClient.CurrentContext);
                 PlatformConfiguration config = configProvider.GetCurrent();
                 if (gatewayState is not null && !string.IsNullOrEmpty(context.UserId)
                     && !gatewayState.Users.Values.Any(user => user.IsActive && string.Equals(user.Id, context.UserId, StringComparison.Ordinal)))
@@ -259,10 +279,23 @@ internal sealed partial class McpAgentToolProvider
             expectedExecutionHash: executionConfigHash).ConfigureAwait(false);
         await using (client.ConfigureAwait(false))
         {
-            Dictionary<string, object?> toolInput = McpToolInvocationCodec.ParseInput(
+            Dictionary<string, object?> toolInput = McpToolArguments.Parse(
                 McpToolInvocationCodec.SerializeToolArguments(arguments));
-            CallToolResult result = await client.CallToolAsync(toolName, toolInput, cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
+            CallToolResult result;
+            try
+            {
+                result = await client.CallToolAsync(toolName, toolInput, cancellationToken: cancellationToken)
+                                .ConfigureAwait(false);
+            }
+            catch (ModelContextProtocol.McpProtocolException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A tools/call JSON-RPC error belongs to this invocation, not connector health.
+                result = new CallToolResult
+                {
+                    IsError = true,
+                    Content = [new TextContentBlock { Text = ex.Message }],
+                };
+            }
             IReadOnlyList<string> textBlocks = [.. result.Content.OfType<TextContentBlock>().Select(static block => block.Text)];
             if (result.IsError == true)
             {
@@ -270,7 +303,15 @@ internal sealed partial class McpAgentToolProvider
                 GatewayFailureDiagnostics.RecordOutcome(logger, "connector.call", "mcp_tool_error", serverDef.Id,
                     capture ? string.Join("\n", textBlocks) : null, capture);
             }
-            return McpToolInvocationCodec.ToInvokeResult(result.StructuredContent, result.IsError, textBlocks);
+            object? response = McpToolInvocationCodec.ToInvokeResult(result.StructuredContent, result.IsError, textBlocks);
+            if (result.IsError != true && result.Content.OfType<ImageContentBlock>().FirstOrDefault() is { } image)
+            {
+                var payload = response as JsonObject ?? new JsonObject { ["result"] = response as JsonNode };
+                if (!Infrastructure.AI.ConnectorImageChatClient.AttachImage(payload, image.MimeType, image.DecodedData))
+                    payload["image_status"] = "Preview unavailable. Use a PNG or JPEG up to 240 KiB.";
+                return payload;
+            }
+            return response;
         }
     }
 
@@ -338,23 +379,21 @@ internal sealed partial class McpAgentToolProvider
         }
 
         string resultJson = string.IsNullOrWhiteSpace(callResponse.ResultJson) ? "{}" : callResponse.ResultJson;
-        if (documentIngestion is not null)
-        {
-            resultJson = await ViewAttachmentReader.ApplyAsync(
-                toolName,
-                resultJson,
-                ResolveHostArtifactDirectory(context),
-                context.SessionId,
-                documentIngestion,
-                gatewayState?.SystemSettings.DocumentIngestionEnabled ?? true,
-                cancellationToken,
-                mailImages,
-                FunctionInvokingChatClient.CurrentContext?.CallContent.CallId).ConfigureAwait(false);
-        }
-
         try
         {
-            return JsonNode.Parse(resultJson);
+            JsonNode? result = JsonNode.Parse(resultJson);
+            if (documentIngestion is not null && result is JsonObject payload && payload["is_error"]?.GetValueKind() != JsonValueKind.True
+                && payload["structured_content"] is JsonObject structured && structured["view"] is JsonObject
+                && configProvider.GetCurrent().Agents.FirstOrDefault(agent => agent.Id == context.AgentId) is { Enabled: true } current
+                && GatewayOwnershipAccess.CallerCanUse(context.UserId, current.Scope, current.OwnerUserId)
+                && BuiltInToolProvider.CanReadWithoutPrompt(current.ApprovalPolicy, context.AgentDefinition.ApprovalPolicy))
+            {
+                await ViewAttachmentReader.ApplyAsync(
+                    toolName, payload, ResolveHostArtifactDirectory(context), context.SessionId,
+                    documentIngestion, gatewayState?.SystemSettings.DocumentIngestionEnabled ?? true,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            return Infrastructure.AI.ConnectorImageChatClient.Extract(result);
         }
         catch (JsonException)
         {

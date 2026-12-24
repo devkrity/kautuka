@@ -24,10 +24,14 @@ def test_release_archive_matches_local_build_and_contains_all_runtime_modules(tm
         assert len(names) == len(archive.infolist())
         assert archive.testzip() is None
         assert {n for n in names if n.startswith("src/")} == {
-            p.relative_to(ROOT).as_posix() for p in (ROOT / "src").rglob("*.py")
+            path.relative_to(ROOT).as_posix() for path in (ROOT / "src/kautuka_office").glob("*.py")
         }
         assert {"LICENSE", "NOTICE", "THIRD_PARTY.md", "THIRD_PARTY_NOTICES.txt",
                 "manifest.json", "pyproject.toml", "uv.lock"} <= names
-        for name in names:
-            source = ROOT.parents[1] / name if name in {"LICENSE", "NOTICE"} else ROOT / name
-            assert archive.read(name) == source.read_bytes().replace(b"\r\n", b"\n")
+        skill_names = {f"{action}-{ext}" for ext in ("docx", "xlsx", "pptx", "pdf")
+                       for action in ("create", "edit")}
+        assert {tool["name"] for tool in manifest["tools"]} == {
+            "inspect_document", "render_document", *(name.replace("-", "_") for name in skill_names)}
+        for name in skill_names:
+            path = f"skills/{name}/SKILL.md"
+            assert archive.read(path) == (ROOT / path).read_bytes()

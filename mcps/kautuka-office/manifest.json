@@ -2,28 +2,74 @@
   "manifest_version": "0.4",
   "name": "kautuka-office",
   "display_name": "Kautuka Office",
-  "version": "0.1.0",
-  "description": "Create and revise Word documents, Excel workbooks, PowerPoint presentations and PDFs. To edit attachments, choose Isolated with access to Agent Files.",
+  "version": "4.1.0",
+  "description": "Inspect, create, revise and preview Word, Excel, PowerPoint and PDF files. Includes eight MCP skills. Saving requires Can edit.",
   "license": "Apache-2.0",
-  "author": { "name": "Kautuka" },
+  "author": {
+    "name": "Kautuka"
+  },
   "homepage": "https://github.com/devkrity/kautuka",
   "tools": [
-    { "name": "inspect_document", "description": "Inspect an attached Office document or PDF." },
-    { "name": "write_docx", "description": "Create or revise a Word document." },
-    { "name": "write_xlsx", "description": "Create or revise an Excel workbook." },
-    { "name": "write_pptx", "description": "Create or revise a PowerPoint presentation." },
-    { "name": "write_pdf", "description": "Create, revise, merge or split PDF files." }
+    {
+      "name": "inspect_document",
+      "description": "Inspect structure and content."
+    },
+    {
+      "name": "render_document",
+      "description": "Preview pages, slides or cells."
+    },
+    {
+      "name": "create_docx",
+      "description": "Create a new Word document."
+    },
+    {
+      "name": "edit_docx",
+      "description": "Edit an existing Word document."
+    },
+    {
+      "name": "create_xlsx",
+      "description": "Create a new Excel workbook."
+    },
+    {
+      "name": "edit_xlsx",
+      "description": "Edit an existing Excel workbook."
+    },
+    {
+      "name": "create_pptx",
+      "description": "Create a new PowerPoint presentation."
+    },
+    {
+      "name": "edit_pptx",
+      "description": "Edit an existing PowerPoint presentation."
+    },
+    {
+      "name": "create_pdf",
+      "description": "Create a new PDF document."
+    },
+    {
+      "name": "edit_pdf",
+      "description": "Edit an existing PDF document."
+    }
   ],
   "compatibility": {
-    "platforms": ["linux"],
-    "runtimes": { "python": ">=3.14,<3.15" }
+    "platforms": [
+      "linux"
+    ],
+    "runtimes": {
+      "python": ">=3.14,<3.15"
+    }
   },
   "server": {
     "type": "uv",
     "entry_point": "src/kautuka_office/server.py",
     "mcp_config": {
       "command": "uv",
-      "args": ["run", "python", "-m", "kautuka_office.server"]
+      "args": [
+        "run",
+        "python",
+        "-m",
+        "kautuka_office.server"
+      ]
     }
   }
 }

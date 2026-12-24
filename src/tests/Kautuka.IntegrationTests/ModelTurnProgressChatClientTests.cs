@@ -10,6 +10,19 @@ namespace Kautuka.IntegrationTests;
 public sealed class ModelTurnProgressChatClientTests
 {
     [Fact]
+    public async Task MissingFunctionRequiresAnExactDiagnosticAndAnAbsentTool()
+    {
+        var context = new NaradEventContext("agent", "session", "user", "run", "run");
+        using var scope = ModelTurnProgressContext.Begin(new RecordingNaradEventPublisher(), context);
+        await ModelTurnProgressContext.RecordTurnStartedAsync([AIFunctionFactory.Create(() => "ok", "present")],
+            TestContext.Current.CancellationToken);
+
+        Assert.False(ModelTurnProgressContext.IsMissingFunction("present", "Error: Requested function \"present\" not found."));
+        Assert.False(ModelTurnProgressContext.IsMissingFunction("unknown", "Error: Requested function \"other\" not found."));
+        Assert.True(ModelTurnProgressContext.IsMissingFunction("unknown", "Error: Requested function \"unknown\" not found."));
+    }
+
+    [Fact]
     public async Task StreamingTurnPublishesPublicAgentTurnProgressWithToolCount()
     {
         var publisher = new RecordingNaradEventPublisher();
@@ -182,7 +195,7 @@ public sealed class ModelTurnProgressChatClientTests
             mirrored.Select(static item => item.EventId));
     }
 
-    private sealed class RecordingNaradEventPublisher : IRuntimeEventPublisher
+    internal sealed class RecordingNaradEventPublisher : IRuntimeEventPublisher
     {
         private readonly TestNaradEventPublisher inner = new();
         private long ordinal;

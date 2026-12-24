@@ -88,6 +88,7 @@ export function normalizeAgentRuntime(input?: Record<string, unknown> | null): A
     action === 'inform' || action === 'retry' || action === 'abort' ? action : null;
   const maxParallel = readNullableInt(input?.maxParallelTools);
   return {
+    ...(typeof input?.reasoning === 'string' && input.reasoning ? { reasoning: input.reasoning } : {}),
     maxRunDurationSeconds: readNullableInt(input?.maxRunDurationSeconds),
     hitlExpirySeconds: readNullableInt(input?.hitlExpirySeconds),
     hitlExpiryAction,

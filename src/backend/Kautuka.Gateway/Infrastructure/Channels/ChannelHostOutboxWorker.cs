@@ -21,7 +21,8 @@ internal sealed partial class ChannelHostOutboxWorker(
     IChannelAttachmentRegistry attachments,
     GatewayState state,
     ILogger<ChannelHostOutboxWorker> logger,
-    ChannelIngressService? channelIngress = null) : BackgroundService
+    ChannelIngressService? channelIngress = null,
+    IChannelOutboundAssetUploadService? fileTransfer = null) : BackgroundService
 {
     private const string workerId = "gateway-outbox";
     private const int batchSize = 16;

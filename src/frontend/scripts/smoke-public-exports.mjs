@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Smoke: import public Narad exports from the installed git packages.
+ * Smoke: import public Narad exports from the installed npm packages.
  */
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -23,6 +23,10 @@ const exportsToSmoke = [
   {
     name: '@devkrity/narad',
     assert: (mod) => {
+      if (mod.NARAD_PROFILE_IDS?.sessions !== 'narad.sessions/v1'
+        || typeof mod.createSessionClient !== 'function' || typeof mod.collectSessions !== 'function') {
+        throw new Error('Narad session directory SDK missing');
+      }
       if (typeof mod.createNaradReducer !== 'function') {
         throw new Error('createNaradReducer missing');
       }

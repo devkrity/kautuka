@@ -13,7 +13,7 @@ On 13 December 2026 the pinned `kautuka-office-0.1.0.mcpb` passed both checks be
 
 ## What the source explains
 
-The [Windows development setup](../../../../src/backend/Kautuka.Manager.RuntimeContainer/Hosting/NetworkAccess/WindowsPodmanDevEgressOptions.cs#L56) stages an always-on runtime hook on the default Podman Machine. The [hook](../../../../scripts/nac/kautuka_hook.py#L656) excludes loopback and refuses an empty IPv4 list with `no_ip`. That rule explains the expected outcome for the offline probe. The exact hook reason was inferred from source without reading the live machine's audit log.
+The original probe predated the [native OCI hook](../../../../src/tools/Kautuka.OciHook/Program.cs). The shared Podman Machine now permits standalone offline containers only after verifying loopback isolation. Managed Office connectors still require their assigned network and verified workload rules. See [network access](../../../../docs/operations/network-access.md).
 
 A second Windows Manager using different ports or a separate state directory would still recreate the [shared egress pod](../../../../src/backend/Kautuka.Manager.RuntimeContainer/Hosting/NetworkAccess/EgressTopologyManager.cs#L1772) and synchronize the [machine allowlist](../../../../src/backend/Kautuka.Manager.RuntimeContainer/Hosting/NetworkAccess/EgressTopologyManager.cs#L1939). The repository's [isolated rootless Podman acceptance path](../../../../src/tests/Kautuka.NetworkAccess.Acceptance/Program.cs#L532) requires Linux. No shared infrastructure was reconfigured for this check.
 

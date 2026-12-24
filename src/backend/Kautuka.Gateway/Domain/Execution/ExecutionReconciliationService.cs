@@ -20,6 +20,7 @@ internal sealed class ExecutionReconciliationService(
     ILogger<ExecutionReconciliationService> logger) : BackgroundService
 {
     private static readonly TimeSpan interval = TimeSpan.FromSeconds(15);
+    private long nextEmptySweep;
     private readonly string startupCutoff = DateTimeOffset.UtcNow.ToString("O");
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -72,7 +73,9 @@ internal sealed class ExecutionReconciliationService(
                 continue;
             }
 
+            using IDisposable decision = await RunStopCommandService.EnterDecisionAsync(wait.RootRunId, cancellationToken).ConfigureAwait(false);
             IReadOnlyList<NaradPersistedEvent> history = ReadReconciliationRootHistory(wait.RootRunId);
+            if (HasRootTerminal(history, wait.RootRunId)) continue;
             if (HasLiveContinuationLease(history)) continue;
             NaradRunOpenState openState = NaradRunHistoryState.Analyze(history);
             bool hasMatchingOpenInterrupt = openState.OpenInterrupts.Any(interrupt =>
@@ -94,7 +97,15 @@ internal sealed class ExecutionReconciliationService(
             quarantineStore.Resolve("run_wait", wait.WaitId);
         }
 
-        foreach (string rootRunId in agentDefinitionStore.ListInterruptedNaradRootRuns(startupCutoff))
+        // The cutoff is fixed. Back off only after a successful empty scan.
+        // Pending candidates and failed reads still retry on every cycle.
+        IReadOnlyList<string> interrupted = [];
+        if (Environment.TickCount64 >= nextEmptySweep)
+        {
+            interrupted = agentDefinitionStore.ListInterruptedNaradRootRuns(startupCutoff);
+            if (interrupted.Count == 0) nextEmptySweep = Environment.TickCount64 + 300_000;
+        }
+        foreach (string rootRunId in interrupted)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (protectedRootRunIds.Contains(rootRunId)
@@ -246,7 +257,7 @@ internal sealed class ExecutionReconciliationService(
         IReadOnlyList<RunWaitState> recoverableWaits)
     {
         IReadOnlyList<NaradPersistedEvent> rootHistory = ReadRecoveryRootHistory(rootRunId);
-        if (HasLiveContinuationLease(rootHistory)) return false;
+        if (HasRootTerminal(rootHistory, rootRunId) || HasLiveContinuationLease(rootHistory)) return false;
         NaradPersistedEvent? runStarted = rootHistory.FirstOrDefault(runtimeEvent =>
             string.Equals(runtimeEvent.EventType, NaradEventTypes.RunStarted, StringComparison.Ordinal)
             && string.Equals(runtimeEvent.RunId, rootRunId, StringComparison.Ordinal));
@@ -344,13 +355,19 @@ internal sealed class ExecutionReconciliationService(
         return false;
     }
 
+    private static bool HasRootTerminal(IReadOnlyList<NaradPersistedEvent> history, string rootRunId)
+        => history.Any(item => item.RunId == rootRunId && NaradEventTypes.IsRootRunTerminalEventType(item.EventType));
+
     private async Task FailInterruptedExecutionAsync(
         string rootRunId,
         IReadOnlyList<AgentToolInvocation> recoverableInvocations,
         IReadOnlyList<RunWaitState> recoverableWaits,
         CancellationToken cancellationToken)
     {
+        // Admission may have changed between discovery and recovery. Serialize with stop and delivery.
+        using IDisposable decision = await RunStopCommandService.EnterDecisionAsync(rootRunId, cancellationToken).ConfigureAwait(false);
         IReadOnlyList<NaradPersistedEvent> rootHistory = ReadRecoveryRootHistory(rootRunId);
+        if (HasRootTerminal(rootHistory, rootRunId) || HasLiveContinuationLease(rootHistory)) return;
         NaradPersistedEvent? runStarted = rootHistory.FirstOrDefault(runtimeEvent =>
             string.Equals(runtimeEvent.EventType, NaradEventTypes.RunStarted, StringComparison.Ordinal)
             && string.Equals(runtimeEvent.RunId, rootRunId, StringComparison.Ordinal));

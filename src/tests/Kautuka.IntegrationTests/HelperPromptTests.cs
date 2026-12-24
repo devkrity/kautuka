@@ -59,6 +59,22 @@ public sealed class HelperPromptTests
     }
 
     [Fact]
+    public async Task ReplayAfterAnotherExchangePreservesDistinctAssistantDecisions()
+    {
+        var history = new InMemoryChatHistoryProvider();
+        var agent = new ApprovalClient().AsAIAgent(new ChatClientAgentOptions { ChatHistoryProvider = history });
+        AgentSession session = await agent.CreateSessionAsync(TestContext.Current.CancellationToken);
+        var first = new ChatMessage(ChatRole.Assistant, "same") { MessageId = "a" };
+        var second = new ChatMessage(ChatRole.Assistant, "same") { MessageId = "b" };
+        var different = new ChatMessage(ChatRole.Assistant, "different") { MessageId = "a" };
+        history.SetMessages(session, [first, new ChatMessage(ChatRole.User, "next"), second, first.Clone(), different]);
+
+        HelperSessionHistory.RemoveReplayedMessages(history, session);
+
+        Assert.Equal(["same", "next", "same", "different"], history.GetMessages(session).Select(m => m.Text));
+    }
+
+    [Fact]
     public void EmptyOwnerInstructionsDoNotProduceAnOwnerBoundary()
     {
         string text = HelperPromptComposer.BuildBase(new(), new AgentDefinition { Name = "Helper", SystemPrompt = " " }, new(), null, new(), new(), [], "", "");

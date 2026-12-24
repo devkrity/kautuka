@@ -29,10 +29,12 @@ internal static class SqliteGatewaySchemaBootstrapper
         beforePreferencesSchemaId,
         beforeKnowledgeSchemaId,
         beforeDocumentsSchemaId,
+        beforeBrowserSessionsSchemaId,
     };
     private const string beforeKnowledgeSchemaId = "gateway-2026-12-12.2";
     private const string beforeDocumentsSchemaId = "gateway-2026-12-12.3";
-    public const string SchemaId = "gateway-2026-12-12.4";
+    private const string beforeBrowserSessionsSchemaId = "gateway-2026-12-12.4";
+    public const string SchemaId = "gateway-2026-12-20.1";
 
     public static void EnsureCurrent(SqliteConnection connection)
     {
@@ -93,6 +95,7 @@ internal static class SqliteGatewaySchemaBootstrapper
     {
         IReadOnlyDictionary<SchemaObjectKey, string> expected = CreateExpectedSchema();
         return MatchesSchemaWithoutMarker(connection, expected)
+            || MatchesSchemaWithoutMarker(connection, CreateExpectedSchema(SqliteEmbeddedSql.GatewayBeforeBrowserSessions))
             || MatchesSchemaWithoutMarker(connection, CreateExpectedSchema(SqliteEmbeddedSql.GatewayBeforeDocuments))
             || MatchesSchemaWithoutMarker(connection, CreateExpectedSchema(SqliteEmbeddedSql.GatewayBeforeKnowledge))
             || MatchesSchemaWithoutMarker(connection, CreateExpectedSchema(SqliteEmbeddedSql.GatewayBeforePreferences))
@@ -193,11 +196,15 @@ internal static class SqliteGatewaySchemaBootstrapper
         }
     }
 
+    // Only the embedded reference is immutable. Always compare with the live database.
+    private static readonly Lazy<IReadOnlyDictionary<SchemaObjectKey, string>> canonicalSchema =
+        new(static () => CreateExpectedSchema());
+
     public static void ValidateExisting(SqliteConnection connection)
     {
         ArgumentNullException.ThrowIfNull(connection);
 
-        IReadOnlyDictionary<SchemaObjectKey, string> expected = CreateExpectedSchema();
+        IReadOnlyDictionary<SchemaObjectKey, string> expected = canonicalSchema.Value;
         IReadOnlyDictionary<SchemaObjectKey, string> actual = ReadSchema(connection);
         List<string> differences = [];
 
@@ -272,6 +279,7 @@ internal static class SqliteGatewaySchemaBootstrapper
         EnsureSearchStore(connection, "personal_memory", SqliteEmbeddedSql.PersonalMemory);
         EnsureObject(connection, "table", "helper_memory_preferences", SqliteEmbeddedSql.HelperMemoryPreferences);
         EnsureSearchStore(connection, "organization_knowledge", SqliteEmbeddedSql.OrganizationKnowledge);
+        EnsureObject(connection, "table", "auth_browser_generations", SqliteEmbeddedSql.BrowserSessions);
         EnsureSearchStore(connection, "organization_documents", SqliteEmbeddedSql.OrganizationDocuments);
         EnsureObject(connection, "index", "idx_memory_extraction_jobs_active_target", """
             CREATE INDEX idx_memory_extraction_jobs_active_target

@@ -6,6 +6,9 @@ namespace Kautuka.Gateway.Infrastructure.Configuration;
 /// </summary>
 internal sealed class ApprovalPolicy
 {
+    // Distinguishes an explicit Trusted selection (no filter) from pre-reader definitions.
+    public int BuiltInToolsVersion { get; init; } = 1;
+
     /// <summary>
     /// List of MCP server IDs whose tools always require approval.
     /// </summary>
@@ -18,7 +21,10 @@ internal sealed class ApprovalPolicy
     /// Per-connector function filters. When a connector ID appears here AND in <see cref="RequireMcpIds"/>,
     /// only tool calls matching one of the glob patterns require approval instead of all tools.
     /// </summary>
-    public IReadOnlyDictionary<string, IReadOnlyList<string>> RequireMcpFunctionFilters { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> RequireMcpFunctionFilters { get; init; } = new Dictionary<string, IReadOnlyList<string>>
+    {
+        [BuiltInToolProvider.Group] = [BuiltInToolProvider.ReadFile],
+    };
 
     /// <summary>
     /// Per-connector disabled tool lists. Tools listed here are hidden from the agent entirely

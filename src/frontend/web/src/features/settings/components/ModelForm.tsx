@@ -1,3 +1,4 @@
+import { ReasoningSelect } from './ReasoningSelect';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -173,7 +174,7 @@ export const ModelForm: React.FC<{
                 value={form.providerId}
                 onChange={(e) => {
                   onSetCapabilities(null);
-                  onChange({ ...form, providerId: e.target.value });
+                  onChange({ ...form, reasoning: undefined, providerId: e.target.value });
                 }}
               >
                 <option value="">Select provider...</option>
@@ -198,10 +199,18 @@ export const ModelForm: React.FC<{
           variant={variant}
           onModelNameChange={(value) => {
             onSetCapabilities(null);
-            onChange({ ...form, modelName: value });
+            onChange({ ...form, reasoning: undefined, modelName: value });
           }}
           onRefresh={() => onDiscover(form.providerId, form.modelName)}
         />
+        {variant === 'settings' && (
+          <ReasoningSelect
+            providerId={form.providerId}
+            modelName={form.modelName}
+            value={form.reasoning}
+            onChange={(reasoning) => onChange({ ...form, reasoning })}
+          />
+        )}
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div>
@@ -254,7 +263,7 @@ export const ModelForm: React.FC<{
           </Alert>
         )}
 
-        {editingId && formCapabilities && variant === 'settings' && (
+        {formCapabilities && variant === 'settings' && (
           <div className="settings-subpanel-compact text-sm">
             <div className="mb-1 font-medium">Capability advisory</div>
             <CapabilityAdvisory capabilities={formCapabilities} />
@@ -282,17 +291,17 @@ export const ModelForm: React.FC<{
           <Button variant="secondary" onClick={onCancel}>
             {cancelLabel}
           </Button>
-          {editingId && (
+          {variant === 'settings' && (
             <Button
               variant="secondary"
               onClick={() => onProbe(editingId)}
-              disabled={probingId === editingId}
-              title="Run a quick capability check on this model"
+              disabled={saving || probingId !== null || !form.providerId || !form.modelName.trim()}
+              title="Send test prompts to the selected model without saving changes"
             >
               {probingId === editingId ? 'Checking...' : 'Check Capabilities'}
             </Button>
           )}
-          <Button onClick={onSave} disabled={saving}>
+          <Button onClick={onSave} disabled={saving || probingId !== null}>
             {saving ? (
               <span className="inline-flex items-center gap-2">
                 <LoaderCircle className="h-4 w-4 animate-spin" />

@@ -6,6 +6,7 @@ export type Tab =
   | 'models'
   | 'agents'
   | 'users'
+  | 'remote'
   | 'advanced'
   | 'organization';
 
@@ -98,6 +99,7 @@ export interface AgentRuntimeSettings {
   hitlExpiryAction?: HitlExpiryAction | null;
   allowMultipleToolCalls?: boolean | null;
   allowConcurrentInvocation?: boolean | null;
+  reasoning?: string | null;
   maxParallelTools?: number | null;
 }
 
@@ -175,6 +177,7 @@ export interface AgentSettingsEntry {
   ownerUserId: string;
   systemPrompt: string;
   superExecMode: 'disabled' | 'trusted' | 'ask';
+  builtInTools?: { group: string; name: string; label: string; description: string }[];
   mcpBindings: AgentMcpBindingEntry[];
   skillAttachments: AgentSkillAttachment[];
   approvalConfig?: ApprovalPolicyConfig;

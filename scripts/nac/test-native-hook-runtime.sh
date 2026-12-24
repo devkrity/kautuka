@@ -61,6 +61,7 @@ jq -e --arg cid "$cid" --argjson pid "$pid" '.[] | select(.id == $cid and .pid =
 "${runtime[@]}" rm --force "$test_name" >/dev/null
 
 image_id=$("${runtime[@]}" image inspect --format '{{.Id}}' "$image")
+[[ "$image_id" == sha256:* ]] || image_id="sha256:$image_id"
 proxy=$("${runtime[@]}" --hooks-dir "$test_root/hooks" create --pull=never --name "$test_name" \
   --network "$test_name:ip=10.247.0.3" --annotation io.kautuka.role=package-proxy \
   --annotation "io.kautuka.image-id=$image_id" --cap-drop ALL --read-only "$image" sleep 60)
@@ -73,3 +74,22 @@ jq -e --arg cid "$proxy" '
     (.rules_sha256 | test("^[0-9a-f]{64}$")))
 ' "$log" >/dev/null
 printf 'Native hook verified rootless Podman workload and package-proxy rules (%s, %s)\n' "$cid" "$proxy"
+
+# Only the development registration can admit an offline, unrelated container.
+offline=("${runtime[@]}" --hooks-dir "$test_root/hooks" run --rm --pull=never
+  --network=none --cap-drop ALL --security-opt no-new-privileges --read-only)
+if "${offline[@]}" "$image" sleep 0; then
+  echo 'Strict deployment admitted an offline workload.' >&2
+  exit 1
+fi
+jq '.hook.args = [.hook.path, "--shared-podman"]' "$test_root/hooks/kautuka.json" > "$test_root/shared.json"
+mv "$test_root/shared.json" "$test_root/hooks/kautuka.json"
+"${offline[@]}" "$image" sleep 0
+tail -1 "$log" | jq -e '.action=="allow" and .reason=="offline_rules" and (.rules_sha256|test("^[0-9a-f]{64}$"))' >/dev/null
+for option in --annotation=io.kautuka.role=workload --cap-add=NET_ADMIN; do
+  if "${offline[@]}" "$option" "$image" sleep 0; then
+    echo 'Unexpected offline admission.' >&2
+    exit 1
+  fi
+  tail -1 "$log" | jq -e '.action=="refuse" and .reason=="loopback_only"' >/dev/null
+done

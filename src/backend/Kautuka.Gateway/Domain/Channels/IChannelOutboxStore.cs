@@ -4,7 +4,7 @@ internal interface IChannelOutboxStore
 {
     bool ContainsAction(string actionId) => false;
 
-    void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId)
+    void EnqueueOnce(string actionId, string channelType, string registrationId, string actionType, string payloadJson, string ownerUserId, string? runId = null)
         => throw new NotSupportedException("This outbox does not support caller-supplied action identities.");
 
     ChannelOutboxEntry Enqueue(

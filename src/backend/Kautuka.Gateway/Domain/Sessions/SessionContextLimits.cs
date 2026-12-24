@@ -44,15 +44,16 @@ internal readonly record struct SessionContextLimits(int WindowTokens, int Thres
             return false;
         }
 
+        limits = ForModel(modelDef, config.Memory);
+        return true;
+    }
+
+    internal static SessionContextLimits ForModel(ModelDefinition modelDef, MemorySettings settings)
+    {
         int thresholdPercent = ReadPositiveInt(modelDef.Settings, "autoCompactThresholdPercent")
             ?? ReadPositiveInt(modelDef.Settings, "auto_compact_threshold_percent")
             ?? defaultAutoCompactThresholdPercent;
-
-        int contextWindowTokens = ResolveWindow(modelDef, config.Memory);
-
-        int boundedThresholdPercent = Math.Clamp(thresholdPercent, 1, 100);
-        limits = new(contextWindowTokens, boundedThresholdPercent);
-        return true;
+        return new(ResolveWindow(modelDef, settings), Math.Clamp(thresholdPercent, 1, 100));
     }
 
     internal static int ResolveWindow(ModelDefinition model, MemorySettings settings)

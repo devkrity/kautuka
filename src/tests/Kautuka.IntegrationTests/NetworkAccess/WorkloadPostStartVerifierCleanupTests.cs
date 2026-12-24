@@ -247,6 +247,7 @@ public sealed class WorkloadPostStartVerifierCleanupTests
             var commands = new List<string[]>();
             string? failureDetail = null;
             bool started = false;
+            Func<string, bool>? retained = null;
             var runner = new PodmanCommandRunner((args, _) =>
             {
                 commands.Add([.. args]);
@@ -263,6 +264,7 @@ public sealed class WorkloadPostStartVerifierCleanupTests
             });
             PodmanCommandResult StartContainer()
             {
+                Assert.True(retained!(ContainerId), "Reconciliation could remove a connector before verification.");
                 started = true;
                 return new PodmanCommandResult(0, CanonicalContainerId, string.Empty, ProcessTerminationReason.Completed);
             }
@@ -279,28 +281,17 @@ public sealed class WorkloadPostStartVerifierCleanupTests
                 workloadLaunchGate: new WorkloadLaunchGate(
                     new OpenStartupState(),
                     new NetworkAccessPolicyStore(Path.Combine(stateDirectory, "policy.json"))));
+            retained = service.IsTrackedContainerName;
             await using (service.ConfigureAwait(false))
             {
                 var connector = new WorkspaceMcpContainerConnectorDefinition(
                     "connector-cleanup-test", "localhost/test:latest", "node", [], true, false, null, null, [], 30, 600);
                 var workspaceContext = new ContainerContext(
                     "agent", "agent-1", "user-1", Path.GetTempPath(), "/workspace", "image", 30, "512m", 1, [], new Dictionary<string, string>());
-                MethodInfo ensure = typeof(WorkspaceContainerConnectorExecutionService)
-                    .GetMethod("EnsureConnectorContainerRunningAsync", BindingFlags.Instance | BindingFlags.NonPublic)
-                    ?? throw new InvalidOperationException("EnsureConnectorContainerRunningAsync was not found.");
 
-                InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task)ensure.Invoke(service, [
-                    connector,
-                    "connector-cleanup-runtime",
-                    ContainerId,
-                    WorkspaceMcpExecutionContext.Isolated,
-                    null,
-                    TestContext.Current.CancellationToken,
-                    false,
-                    workspaceContext,
-                    null,
-                ])!);
+                InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() => service.EnsureConnectorContainerRunningAsync(connector, "connector-cleanup-runtime", ContainerId, WorkspaceMcpExecutionContext.Isolated, null, TestContext.Current.CancellationToken, identityContext: workspaceContext));
                 failureDetail = failure.ToString();
+                Assert.False(service.IsTrackedContainerName(ContainerId));
             }
 
             Assert.True(commands.Any(static args => args[0] == "rm"), "No rm call; exception: " + failureDetail + Environment.NewLine + string.Join(Environment.NewLine, commands.Select(static args => string.Join(' ', args))));

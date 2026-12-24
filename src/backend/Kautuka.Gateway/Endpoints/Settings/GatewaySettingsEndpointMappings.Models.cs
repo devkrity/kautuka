@@ -27,6 +27,43 @@ internal static partial class GatewaySettingsEndpointMappings
                 KautukaJsonContext.Default.GatewayModelsResponse);
         });
 
+        app.MapPost("/api/settings/models/reasoning", async Task<IResult> (JsonElement body, IGatewayAuthGuard auth, HttpContext context) =>
+        {
+            if (!auth.TryAuthorize(context, out GatewayUser? user) || user is null) return Results.Unauthorized();
+            var config = context.RequestServices.GetRequiredService<IPlatformConfigurationProvider>().GetCurrent();
+            string id = body.GetStringProperty("modelId", "");
+            var saved = config.Models.FirstOrDefault(m => m.Id == id);
+            if (saved is null && auth.RequireAdmin(context, out _) is { } denied) return denied;
+            string providerId = saved?.ProviderId ?? body.GetStringProperty("providerId", "");
+            string name = saved?.ModelName ?? body.GetStringProperty("modelName", "").Trim();
+            var provider = config.Providers.FirstOrDefault(p => p.Id == providerId);
+            if (provider is null || name.Length is 0 or > 512) return Results.BadRequest();
+            var controls = ReasoningControls.Known(provider.Type, name);
+            if (provider.Type == "ollama")
+            {
+                using var scope = Kautuka.NetworkAccess.Client.NetworkAccessContext.BeginScope(
+                    userId: user.Id, agentId: "gateway", purpose: "ai-discovery", service: "ai-model");
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                try
+                {
+                    var factory = context.RequestServices.GetRequiredService<KautukaAiClientFactory>();
+                    var (info, _) = await factory.IntrospectModelAsync(provider, name, timeout.Token).ConfigureAwait(false);
+                    controls = new(info.ReasoningLevels ?? [], info.DefaultReasoning);
+                }
+                catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
+                {
+                    return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+                }
+            }
+            var levels = JsonSerializer.SerializeToNode(controls.Levels, KautukaJsonContext.Default.StringArray);
+            return Results.Json(new System.Text.Json.Nodes.JsonObject
+            {
+                ["levels"] = levels,
+                ["default"] = controls.Default,
+            }, KautukaJsonContext.Default.JsonObject);
+        });
+
         app.MapPost("/api/settings/models/discover", async (JsonElement body, IModelProbeService modelProbeService, IGatewayAuthGuard auth, HttpContext context) =>
         {
             IResult? unauthorized = auth.RequireAdmin(context, out GatewayUser? adminUser);
@@ -88,6 +125,11 @@ internal static partial class GatewaySettingsEndpointMappings
                 return unauthorized;
             }
 
+            if (body.GetObjectProperty("settings")["reasoning"] is { } raw &&
+                (raw is not System.Text.Json.Nodes.JsonValue value || !value.TryGetValue<string>(out var level)
+                 || !catalog.TryGetProvider(body.GetStringProperty("providerId", ""), out var provider) || provider is null
+                 || !ReasoningControls.Accepts(provider.Type, body.GetStringProperty("modelName", ""), level)))
+                return Results.BadRequest(new GatewayErrorResponse("Unsupported reasoning setting."));
             GatewayModel model = catalog.SaveModel(body);
             return Results.Json(
                 new GatewayModelResponse(new GatewayModelListItem(

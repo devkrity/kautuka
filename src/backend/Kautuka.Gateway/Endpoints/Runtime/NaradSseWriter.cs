@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using Kautuka.Gateway.Domain.Execution;
 using System.Text.Json.Nodes;
 
 namespace Kautuka.Gateway.Endpoints.Runtime;
@@ -73,6 +75,7 @@ internal sealed class NaradSseWriteContext : IAsyncDisposable
     private async Task WriteDataAsync(JsonObject payload, string? eventId, CancellationToken cancellationToken)
     {
         await writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        long start = Stopwatch.GetTimestamp();
         try
         {
             if (!string.IsNullOrWhiteSpace(eventId))
@@ -83,6 +86,7 @@ internal sealed class NaradSseWriteContext : IAsyncDisposable
             await httpContext.Response.WriteAsync($"event: {NaradSseWriter.EventName}\n", cancellationToken).ConfigureAwait(false);
             await httpContext.Response.WriteAsync($"data: {payload.ToJsonString()}\n\n", cancellationToken).ConfigureAwait(false);
             await httpContext.Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
+            NaradDeliveryMetrics.SseFlush.Record(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         }
         finally
         {

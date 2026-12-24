@@ -446,7 +446,7 @@ public sealed class UpdateServiceIntegrationTests
                 new TestHostApplicationLifetime(),
                 NullLogger<UpdateServiceIntegration>.Instance);
 
-            bool resumed = await integration.TryContinuePendingActivationAsync(updateServiceCurrent, TestContext.Current.CancellationToken).ConfigureAwait(true);
+            bool resumed = await integration.TryContinuePendingActivationAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
 
             Assert.False(resumed);
             Assert.Equal(
@@ -1055,39 +1055,13 @@ public sealed class UpdateServiceIntegrationTests
     }
 
     [Fact]
-    public async Task EnsureActivationLauncherAsyncUsesAbsoluteSudoPath()
+    public void ApplyReleaseHelperUsesAbsoluteSudoPath()
     {
-        string tempRoot = CreateTempDirectory();
-
-        try
-        {
-            var configuration = new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["Kautuka:Mode"] = "dev",
-                    ["Kautuka:HostPaths:VisibleRoot"] = Path.Combine(tempRoot, "visible"),
-                    ["Kautuka:HostPaths:InternalStateRoot"] = Path.Combine(tempRoot, "runtime"),
-                    ["Kautuka:HostPaths:LogsRoot"] = Path.Combine(tempRoot, "logs"),
-                    ["Kautuka:ContainerStateRoot"] = Path.Combine(tempRoot, "runtime"),
-                })
-                .Build();
-
-            var integration = new UpdateServiceIntegration(
-                new UpdateServiceRuntimePaths(configuration),
-                Options.Create(new UpdateOptions()),
-                new RecordingManagerStatusClient(new ManagerStatusResponse()),
-                new TestHostApplicationLifetime(),
-                NullLogger<UpdateServiceIntegration>.Instance);
-
-            string launcherPath = await InvokeEnsureActivationLauncherAsync(integration).ConfigureAwait(true);
-            string launcherContents = await File.ReadAllTextAsync(launcherPath, TestContext.Current.CancellationToken).ConfigureAwait(true);
-
-            Assert.Contains("exec /usr/bin/sudo -n \"$helper_path\" kautuka-updateservice.service", launcherContents, StringComparison.Ordinal);
-        }
-        finally
-        {
-            Directory.Delete(tempRoot, recursive: true);
-        }
+        var options = new UpdateOptions { ApplyReleaseHelperUseSudo = true, ApplyReleaseHelperPath = "/usr/local/lib/kautuka/apply-release" };
+        var start = UpdateServiceIntegration.BuildApplyReleaseStartInfo(options, Path.GetTempPath(), ["verify", "release one"]);
+        Assert.Equal("/usr/bin/sudo", start.FileName);
+        Assert.False(start.UseShellExecute);
+        Assert.Equal(["-n", options.ApplyReleaseHelperPath, "verify", "release one"], start.ArgumentList);
     }
 
     [Fact]
@@ -2393,17 +2367,6 @@ public sealed class UpdateServiceIntegrationTests
         }
 
         return plan;
-    }
-
-    private static async Task<string> InvokeEnsureActivationLauncherAsync(UpdateServiceIntegration integration)
-    {
-        MethodInfo method = typeof(UpdateServiceIntegration)
-            .GetMethod("EnsureActivationLauncherAsync", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("EnsureActivationLauncherAsync method was not found.");
-
-        object? result = method.Invoke(integration, [TestContext.Current.CancellationToken]);
-        ValueTask<string> task = Assert.IsType<ValueTask<string>>(result);
-        return await task.ConfigureAwait(true);
     }
 
     private static void InvokeSyncProvisionedConfiguration(string extractedRoot, string destinationUpdateSource, string destinationManifestKey)

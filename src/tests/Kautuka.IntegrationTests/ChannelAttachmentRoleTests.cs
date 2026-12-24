@@ -6,6 +6,7 @@ using Grpc.Core;
 using Kautuka.Gateway.Domain.Channels;
 using Kautuka.Gateway.Domain.Memory;
 using Kautuka.Gateway.Domain.Stores;
+using Kautuka.Gateway.Endpoints.Runtime;
 using Kautuka.Gateway.Infrastructure.Channels;
 using Kautuka.Gateway.Infrastructure.Credentials;
 using Kautuka.Protos;
@@ -99,6 +100,11 @@ public sealed class ChannelAttachmentRoleTests
 
         var routed = ChannelOutboundDestinations.OwnerMirrors(registry, "user-1", "a");
         Assert.Equal(2, routed.Count);
+        string[] labels = NaradSessionMappings.OwnerMirrors(registry, "user-1", "a")!;
+        Assert.Equal(2, labels.Length);
+        Assert.Contains("Telegram", labels);
+        Assert.Contains("another linked channel", labels);
+        Assert.Empty(NaradSessionMappings.OwnerMirrors(registry, "unknown", "a")!);
         Assert.Contains(routed, item => item.Registration.Id == "telegram:user-1:agent:a");
         Assert.Contains(routed, item => item.Registration.Id == "direct:user-1:default");
         Assert.False(registry.TryResolveAgentBot("user-1", "missing", out _, out _));

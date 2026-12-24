@@ -11,6 +11,35 @@ MARKER = re.compile(rb"<!--kautuka-theme:([A-Za-z0-9+/=]{1,2048})-->")
 PART = "docProps/core.xml"
 
 
+def component_color(theme, key):
+    if key in ("accent", "background", "foreground"):
+        return theme[key]
+    return validate({"foreground": key})["foreground"]
+
+
+def check_styles(operations, enforced):
+    for op in operations:
+        charts = op.get("charts")
+        for chart in [op, op.get("chart"), *(charts if isinstance(charts, list) else [])]:
+            if isinstance(chart, dict) and "series_colors" in chart:
+                if len(chart["series_colors"]) != len(chart.get("series", [])):
+                    raise ValueError("Provide one series_colors entry for each series, in order.")
+                for color in chart["series_colors"]:
+                    if enforced and color not in ("foreground", "background", "accent"):
+                        raise ValueError("Administrator theme requires a theme colour role.")
+                    component_color(DEFAULT, color)
+        for style in [op.get("format", {}), *op.get("frames", [])]:
+            if "font" in style:
+                if enforced:
+                    raise ValueError("Administrator theme fixes the font.")
+                validate({"font": style["font"]})
+            for key in ("color", "fill"):
+                if key in style and style[key] not in ("accent", "foreground", "background"):
+                    if enforced:
+                        raise ValueError("Administrator theme requires a theme colour role.")
+                    component_color(DEFAULT, style[key])
+
+
 def relative_luminance(color):
     """Linear-light sRGB luminance for a six-digit theme colour."""
     value = color.lstrip("#")
@@ -20,7 +49,7 @@ def relative_luminance(color):
 
 
 def contrasting_role(theme, backdrop):
-    fill = relative_luminance(theme[backdrop])
+    fill = relative_luminance(component_color(theme, backdrop))
 
     def contrast(role):
         ink = relative_luminance(theme[role])

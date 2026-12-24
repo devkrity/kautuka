@@ -371,6 +371,10 @@ public sealed class WorkloadRegistryTrustLifecycleTests
                     return Task.FromResult(new PodmanCommandResult(0, imageDigest, string.Empty, ProcessTerminationReason.Completed));
                 }
 
+                // No connector file grants exist in this sandbox-only fixture.
+                if (args[0] == "ps" && args.Contains("label=kautuka.role=connector", StringComparer.Ordinal))
+                    return Task.FromResult(new PodmanCommandResult(0, string.Empty, string.Empty, ProcessTerminationReason.Completed));
+
                 if (args.Any(static argument => argument.Contains(".installed.json", StringComparison.Ordinal)))
                 {
                     return Task.FromResult(new PodmanCommandResult(0, "{\"NormalizationVersion\":3,\"Contracts\":[]}", string.Empty, ProcessTerminationReason.Completed));
@@ -483,7 +487,7 @@ public sealed class WorkloadRegistryTrustLifecycleTests
             new PodmanContainerTool(runner), NullLogger<WorkspaceContainerConnectorExecutionService>.Instance);
         MethodInfo inspect = typeof(WorkspaceContainerConnectorExecutionService)
             .GetMethod("InspectContainerStateAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        Task task = (Task)inspect.Invoke(service, ["connector", null, null, TestContext.Current.CancellationToken])!;
+        Task task = (Task)inspect.Invoke(service, ["connector", null, null, TestContext.Current.CancellationToken, WorkspaceMcpExecutionContext.Isolated])!;
         await task;
         object result = task.GetType().GetProperty("Result")!.GetValue(task)!;
         Assert.Equal(id, result.GetType().GetProperty("CanonicalContainerId")!.GetValue(result));
@@ -562,7 +566,7 @@ public sealed class WorkloadRegistryTrustLifecycleTests
             .GetMethod("InspectContainerStateAsync", BindingFlags.Instance | BindingFlags.NonPublic)
             ?? throw new InvalidOperationException("InspectContainerStateAsync was not found.");
 
-        Task inspectionTask = (Task)inspect.Invoke(service, [containerName, null, null, TestContext.Current.CancellationToken])!;
+        Task inspectionTask = (Task)inspect.Invoke(service, [containerName, null, null, TestContext.Current.CancellationToken, WorkspaceMcpExecutionContext.Isolated])!;
         await inspectionTask;
         object inspection = inspectionTask.GetType().GetProperty("Result")!.GetValue(inspectionTask)!;
         // The mutable name now points at B. Cleanup must use the identity captured from A.

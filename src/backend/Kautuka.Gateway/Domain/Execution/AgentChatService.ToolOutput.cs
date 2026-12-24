@@ -32,12 +32,13 @@ internal sealed partial class AgentChatService
         using IDisposable decision = await RunStopCommandService.EnterDecisionAsync(
             io.RuntimeEventContext.RootRunId, io.CancellationToken).ConfigureAwait(false);
         io.CancellationToken.ThrowIfCancellationRequested();
-        bool failed = ToolResultInspection.IsReportedFailure(rawResult);
+        bool missingFunction = ModelTurnProgressContext.IsMissingFunction(toolName, rawResult);
+        bool failed = missingFunction || ToolResultInspection.IsReportedFailure(rawResult);
         ChatToolResultProcessor.ProcessedToolResult result = failed
             ? new(ChatToolResultProcessor.SerializeToolResult(rawResult, toolName), [])
             : ChatToolResultProcessor.ProcessToolResult(rawResult, toolName, workspaceRoot);
         List<string> unavailable = [];
-        Dictionary<string, string> viewAssets = new(StringComparer.Ordinal);
+        Dictionary<string, GatewayConversationAsset> viewAssets = new(StringComparer.Ordinal);
         if (result.Assets.Count > 0)
         {
             IReadOnlyList<GatewayConversationAsset> assets = await CreateAssistantAssetsAsync(
@@ -67,36 +68,78 @@ internal sealed partial class AgentChatService
                     block["unavailable"] = true;
                     unavailable.Add(name);
                 }
-                else if (block["path"]?.ToString() is { } sourcePath && viewAssets.TryGetValue(sourcePath, out string? persistedId))
+                else if (block["path"]?.ToString() is { } sourcePath && viewAssets.TryGetValue(sourcePath, out GatewayConversationAsset? persisted))
                 {
-                    block["assetId"] = persistedId;
+                    block["assetId"] = persisted.Id;
+                    block["name"] = persisted.FileName;
+                    if (blocks.Count == 1 && result.View["title"]?.ToString() == name)
+                        result.View["title"] = persisted.FileName;
                 }
             }
         }
 
+        GatewayConversationAsset? shared = null;
+        if (!failed && toolName == BuiltInToolProvider.Send && result.ResultJson is { } json
+            && JsonNode.Parse(json) is JsonObject sent && sent["assetId"]?.ToString() is { } assetId)
+        {
+            if (assetStore.ListSessionAssets(io.SessionId, io.UserId, [assetId]) is [var reference]
+                && reference.Origin == "agentOutput" && reference.FileName == sent["sent"]?.ToString())
+            {
+                shared = reference;
+                if (!io.GeneratedAssets.Any(item => item.Id == reference.Id))
+                {
+                    io.GeneratedAssets.Add(reference);
+                    io.CheckpointGeneratedAssets.Add(reference);
+                }
+                result = result with
+                {
+                    View = new JsonObject
+                    {
+                        ["title"] = reference.FileName,
+                        ["blocks"] = new JsonArray(new JsonObject
+                        {
+                            ["type"] = "file",
+                            ["role"] = "primary",
+                            ["name"] = reference.FileName,
+                            ["assetId"] = reference.Id,
+                            ["contentType"] = reference.ContentType,
+                            ["sizeBytes"] = reference.SizeBytes,
+                        }),
+                    }
+                };
+            }
+            else unavailable.Add(sent["sent"]?.ToString() ?? "file");
+        }
+
         string? deliveryError = null;
+        string? receipt = null;
         GatewayChatStreamEvent terminal;
         if (unavailable.Count > 0)
         {
             string message = "Chat could not deliver: " + string.Join(", ", unavailable.Distinct(StringComparer.Ordinal)) + ".";
-            deliveryError = PackedToolApproval.CreateOutcomeResultJson(toolName, "error", message);
+            deliveryError = CreateFileReceipt(rawResult, result.View, viewAssets, message)
+                ?? PackedToolApproval.CreateOutcomeResultJson(toolName, "error", message);
             ChatExecutionHelpers.RecordToolCallFailure(io.CompletedToolCalls, callId, deliveryError);
             terminal = new GatewayChatToolFailure(callId, toolName, "asset_delivery_failed", message);
         }
         else if (failed)
         {
-            GatewayChatToolFailure failure = GatewayChatToolFailure.ExecutionFailed(callId, toolName);
+            GatewayChatToolFailure failure = missingFunction
+                ? new GatewayChatToolFailure(callId, toolName, "tool_not_found", "The requested tool was not available for this turn.")
+                : new GatewayChatToolFailure(callId, toolName, GatewayChatToolFailure.ExecutionFailedCode,
+                    ToolResultInspection.ReportedErrorText(rawResult) ?? GatewayChatToolFailure.ExecutionFailedMessage);
             ChatExecutionHelpers.RecordToolCallFailure(io.CompletedToolCalls, callId, result.ResultJson ?? failure.Message);
             terminal = failure;
         }
         else
         {
-            ChatExecutionHelpers.RecordToolCallResult(io.CompletedToolCalls, callId, result.ResultJson);
-            terminal = new GatewayChatToolResult(callId, result.ResultJson, FileDelivered: result.Assets.Count > 0);
+            receipt = CreateFileReceipt(rawResult, result.View, viewAssets);
+            ChatExecutionHelpers.RecordToolCallResult(io.CompletedToolCalls, callId, receipt ?? result.ResultJson);
+            terminal = new GatewayChatToolResult(callId, receipt ?? result.ResultJson, FileDelivered: shared is not null || result.Assets.Count > 0);
         }
 
         io.SuppressToolFailureAssistantOutput = !ChatExecutionHelpers.CanEmitAssistantOutput(io.CompletedToolCalls);
-        if (!lifecycleJournaled || !GetRuntimeEventHistoryReader().ReadRootHistory(io.RuntimeEventContext.RootRunId)
+        if (!lifecycleJournaled || !GetRuntimeEventHistoryReader().ReadToolHistory(io.RuntimeEventContext.RootRunId, io.RuntimeEventContext.RunId, io.RuntimeEventContext.RootAgentId)
             .Any(item => item.RunId == io.RuntimeEventContext.RunId && item.EventType == NaradEventTypes.ToolCallFinished
                 && NaradPersistedEventReader.String(item, "toolCallId") == callId))
         {
@@ -116,12 +159,35 @@ internal sealed partial class AgentChatService
         {
             io.HasDeliveredToolFile = true;
         }
-        return deliveryError;
+        return deliveryError ?? receipt;
+    }
+
+    internal static string? CreateFileReceipt(object? rawResult, JsonObject? view,
+        Dictionary<string, GatewayConversationAsset> viewAssets, string? deliveryError = null)
+    {
+        if (rawResult is not JsonObject payload || payload["structured_content"] is not JsonObject structured
+            || view?["blocks"] is not JsonArray { Count: > 0 } blocks
+            || !blocks.All(block => block is JsonObject file && file["type"]?.ToString() == "file"
+                && file["role"]?.ToString() == "primary"))
+            return null;
+
+        // Use view order even when the store renames duplicate files. The UI still owns the
+        // view object. Only the delivery fields are removed from the live model result.
+        JsonArray names = [];
+        foreach (JsonObject file in blocks.OfType<JsonObject>())
+        {
+            if (file["path"]?.ToString() is { } path && viewAssets.TryGetValue(path, out GatewayConversationAsset? saved))
+                names.Add((JsonNode?)saved.FileName);
+        }
+        if (deliveryError is null && names.Count != blocks.Count)
+            return null;
+
+        return ChatToolView.CompleteDelivery(payload, structured, names, deliveryError);
     }
 
     private bool HasPublishedFileReceipt(string rootRunId, string runId)
     {
-        foreach (NaradPersistedEvent item in GetRuntimeEventHistoryReader().ReadRootHistory(rootRunId))
+        foreach (NaradPersistedEvent item in GetRuntimeEventHistoryReader().ReadToolHistory(rootRunId, runId))
         {
             if (item.RunId != runId || item.EventType != NaradEventTypes.ToolCallFinished)
                 continue;
@@ -140,7 +206,7 @@ internal sealed partial class AgentChatService
         IReadOnlyList<ChatToolResultProcessor.PendingConversationAsset> pendingAssets,
         string? approvalId,
         List<string> unavailable,
-        Dictionary<string, string> viewAssets,
+        Dictionary<string, GatewayConversationAsset> viewAssets,
         CancellationToken cancellationToken)
     {
         var createdAssets = new List<GatewayConversationAsset>(pendingAssets.Count);
@@ -156,7 +222,7 @@ internal sealed partial class AgentChatService
             {
                 createdAssets.Add(existing);
                 if (pendingAsset.SourcePath is { } existingPath)
-                    viewAssets.TryAdd(existingPath, existing.Id);
+                    viewAssets.TryAdd(existingPath, existing);
                 continue;
             }
             try
@@ -176,7 +242,7 @@ internal sealed partial class AgentChatService
                     cancellationToken).ConfigureAwait(false);
                 createdAssets.Add(createdAsset);
                 if (pendingAsset.SourcePath is { } createdPath)
-                    viewAssets.TryAdd(createdPath, createdAsset.Id);
+                    viewAssets.TryAdd(createdPath, createdAsset);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException)
             {

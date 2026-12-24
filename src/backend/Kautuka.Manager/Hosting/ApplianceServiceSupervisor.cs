@@ -28,7 +28,8 @@ internal sealed partial class ApplianceServiceSupervisor(
     WorkspaceSidecarSupervisor? verificationSidecars = null,
     int publishedWebPort = WorkloadRulesetRenderer.WebHostPort,
     ApplianceRecoveryPage? recoveryPage = null,
-    bool confineManagerPeers = false) : BackgroundService
+    bool confineManagerPeers = false,
+    bool enableRemoteHost = false, bool offerRemoteSetup = false) : BackgroundService
 {
     private const string ManagedLabel = "io.kautuka.appliance.service";
     private const string ReleaseLabel = "io.kautuka.appliance.release";
@@ -39,6 +40,7 @@ internal sealed partial class ApplianceServiceSupervisor(
     private const string WebHostRole = "webhost";
     private const string ObservabilityRole = "observability";
     private const string UpdateRole = "updateservice";
+    private const string RemoteRole = "remotehost";
     private static readonly TimeSpan reconcileDelay = TimeSpan.FromSeconds(5);
     private readonly Service credentials = new(CredentialsRole, "credentialsHost", superviseObservability);
     private readonly Service channel = new(ChannelRole, "channelHost", networked: true);
@@ -46,6 +48,15 @@ internal sealed partial class ApplianceServiceSupervisor(
     private readonly Service webHost = new(WebHostRole, "webhost", networked: true);
     private readonly Service observability = new(ObservabilityRole, ApplianceTelemetry.StateName, networked: true);
     private readonly Service updater = new(UpdateRole, "updateService", networked: true);
+    private readonly Service remoteHost = new(RemoteRole, "remotehost", networked: true);
+    private bool RemoteCapable => (enableRemoteHost || offerRemoteSetup) && !verificationMode && release.Deployment.Images.ContainsKey(RemoteRole);
+    internal bool RemoteEnabled => RemoteCapable && (enableRemoteHost || HasRemoteConsent(socketRoot));
+
+    private static bool HasRemoteConsent(string root)
+    {
+        var marker = new FileInfo(Path.Combine(root, "gateway-remote", "owner-enabled"));
+        return marker.Exists && marker.LinkTarget is null && marker.Length == 0;
+    }
     private long nextServiceRetryUtcTicks;
     private DateTimeOffset nextTelemetryProvisioningUtc;
     private volatile bool cohortReady;
@@ -85,10 +96,27 @@ internal sealed partial class ApplianceServiceSupervisor(
         try
         {
             await EnsureRecoveryPageAsync(stoppingToken).ConfigureAwait(false);
+            // A previous Manager may have exited without draining its children.
+            // Never adopt a live relay before checking the current opt-in, signed
+            // release, Gateway readiness and network boundary. This also handles
+            // downgrades to releases which no longer ship a relay.
+            while (!await DrainPreviousRemoteHostAsync(stoppingToken).ConfigureAwait(false))
+                await Task.Delay(reconcileDelay, stoppingToken).ConfigureAwait(false);
+            if (RemoteCapable && !enableRemoteHost && OperatingSystem.IsLinux())
+            {
+                // A previous process may have left a signal in the runtime directory.
+                // Only a Gateway with a saved owner grant can renew it.
+                var directory = Directory.CreateDirectory(Path.Combine(socketRoot, "gateway-remote"),
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                File.Delete(Path.Combine(RequireMountSource(directory.FullName, directory: true), "owner-enabled"));
+            }
             var imageIds = await new ApplianceRoleImageImporter(podman)
                 .EnsureAsync(release.Deployment, versionDirectory, stoppingToken, requireVerificationFence: verificationMode).ConfigureAwait(false);
             foreach (Service service in new[] { credentials, channel, gateway, webHost, updater })
                 service.RuntimeImageId = imageIds[service.Role];
+            if (RemoteCapable) remoteHost.RuntimeImageId = imageIds[RemoteRole];
+            else if (enableRemoteHost && !verificationMode)
+                LogReconcileFailed(logger, RemoteRole, "The selected signed release does not include RemoteHost.");
             while (!stoppingToken.IsCancellationRequested)
             {
                 bool networkUnverified = superviseObservability && topology?.IsStartupGateOpen != true;
@@ -181,6 +209,11 @@ internal sealed partial class ApplianceServiceSupervisor(
             await StopActiveAsync(webHost, token).ConfigureAwait(false);
         if (!webHost.Ready)
             await EnsureRecoveryPageAsync(token).ConfigureAwait(false);
+        // Remote connectivity is optional. Local operation must not depend on a tailnet.
+        if (RemoteEnabled && gateway.Ready && topology?.IsStartupGateOpen == true)
+            await TryReconcileAsync(remoteHost, FindContainer(remoteHost), token).ConfigureAwait(false);
+        else
+            await StopActiveAsync(remoteHost, token).ConfigureAwait(false);
         cohortReady = credentials.IsHealthy && channel.IsHealthy && gateway.IsHealthy && webHost.IsHealthy
             && (!superviseUpdateService || updater.IsHealthy);
 
@@ -254,6 +287,7 @@ internal sealed partial class ApplianceServiceSupervisor(
             gateway.ContainerName, webHost.ContainerName];
         if (superviseObservability) args.Add(observability.ContainerName);
         if (superviseUpdateService) args.Add(updater.ContainerName);
+        if (RemoteCapable) args.Add(remoteHost.ContainerName);
 
         try
         {
@@ -279,7 +313,15 @@ internal sealed partial class ApplianceServiceSupervisor(
         verificationPackageReady = false;
         telemetryReady = false;
         telemetryProbeFailed = false;
-        Service[] services = [webHost, gateway, updater, channel, credentials, observability];
+        return await StopOwnedServicesAsync([remoteHost, webHost, gateway, updater, channel, credentials, observability],
+            showRecoveryPage, token).ConfigureAwait(false);
+    }
+
+    internal Task<bool> DrainPreviousRemoteHostAsync(CancellationToken token) =>
+        StopOwnedServicesAsync([remoteHost], showRecoveryPage: false, token);
+
+    private async Task<bool> StopOwnedServicesAsync(Service[] services, bool showRecoveryPage, CancellationToken token)
+    {
         var running = new Dictionary<Service, string>();
         bool stopped = true;
         try
@@ -355,7 +397,7 @@ internal sealed partial class ApplianceServiceSupervisor(
             return true;
         }
         catch (Exception ex) when (!token.IsCancellationRequested &&
-            ex is IOException or InvalidDataException or InvalidOperationException or JsonException or KeyNotFoundException)
+            ex is IOException or InvalidDataException or InvalidOperationException or JsonException or KeyNotFoundException or UnauthorizedAccessException)
         {
             service.ResetReadiness();
             LogReconcileFailed(logger, service.Role, ex.Message);
@@ -366,7 +408,7 @@ internal sealed partial class ApplianceServiceSupervisor(
     private async Task ReconcileAsync(Service service, JsonElement? inspection, CancellationToken token)
     {
         await EnsureRunningAsync(service, inspection, token).ConfigureAwait(false);
-        if (service.Role == ObservabilityRole) return;
+        if (service.Role is ObservabilityRole or RemoteRole) return;
         string socket = Path.Combine(socketRoot, service.Role, service.Role + ".sock");
         string transport = Path.Combine(stateRoot, service.StateName, "transport");
         string security = Path.Combine(stateRoot, "security", "channel");
@@ -407,6 +449,7 @@ internal sealed partial class ApplianceServiceSupervisor(
             WebHostRole => webHost,
             ObservabilityRole when superviseObservability => observability,
             UpdateRole when superviseUpdateService => updater,
+            RemoteRole when RemoteEnabled => remoteHost,
             _ => throw new ArgumentOutOfRangeException(nameof(role)),
         }, inspection: null, token);
 
@@ -531,6 +574,25 @@ internal sealed partial class ApplianceServiceSupervisor(
             ]);
         }
         else args.Add("--network=none");
+
+        if (service.Role == RemoteRole)
+        {
+            if (!RemoteEnabled || !OperatingSystem.IsLinux())
+                throw new InvalidOperationException("RemoteHost requires an enabled signed appliance role.");
+            string state = Directory.CreateDirectory(Path.Combine(stateRoot, RemoteRole),
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute).FullName;
+            string peerSocket = RequireMountSource(Path.Combine(socketRoot, "gateway-remote"), directory: true);
+            args.AddRange([
+                "--dns", WorkloadRulesetRenderer.EgressPodIp,
+                "--volume", $"{RequireMountSource(state, directory: true)}:/data:Z",
+                "--volume", $"{peerSocket}:/run/kautuka/gateway-remote:ro,z",
+            ]);
+            string key = Path.Combine(stateRoot, "security", RemoteRole, "auth-key");
+            if (enableRemoteHost && File.Exists(key))
+                args.AddRange(["--volume", $"{RequireMountSource(key, directory: false)}:/run/kautuka/remotehost/auth-key:ro,Z"]);
+            args.Add(image);
+            return args;
+        }
 
         // .NET certificate validation accesses the per-user store even when a
         // peer uses custom trust. Numeric container users may receive an empty
@@ -678,6 +740,19 @@ internal sealed partial class ApplianceServiceSupervisor(
 
     private void AddGatewayPeerMounts(List<string> args, string dataRoot)
     {
+        if (RemoteCapable && OperatingSystem.IsLinux())
+        {
+            string issuer = Path.Combine(stateRoot, "security", "mobile-enrollment.json");
+            if (enableRemoteHost && File.Exists(issuer) && (File.GetUnixFileMode(issuer) & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite)) == 0)
+                args.AddRange(["--volume", $"{RequireMountSource(issuer, directory: false)}:/run/kautuka/mobile-enrollment.json:ro,Z"]);
+            string remote = Directory.CreateDirectory(Path.Combine(socketRoot, "gateway-remote"),
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute).FullName;
+            args.AddRange([
+                "--env", "Kautuka__RemoteAccess__Enabled=true",
+                "--env", $"Kautuka__RemoteAccess__GuidedOnly={!enableRemoteHost}",
+                "--volume", $"{RequireMountSource(remote, directory: true)}:/run/kautuka/gateway-remote:z",
+            ]);
+        }
         string workspacePath = Path.Combine(stateRoot, "workspaces");
         Directory.CreateDirectory(workspacePath);
         string workspaceRoot = RequireMountSource(workspacePath, directory: true);
@@ -737,7 +812,7 @@ internal sealed partial class ApplianceServiceSupervisor(
         => confineManagerPeers ? service.Role switch
         {
             GatewayRole or ChannelRole or UpdateRole => ManagerSocketSelinux.ClientType,
-            CredentialsRole or WebHostRole => ManagerSocketSelinux.ServicePeerType,
+            CredentialsRole or WebHostRole or RemoteRole => ManagerSocketSelinux.ServicePeerType,
             _ => null,
         } : null;
 

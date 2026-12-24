@@ -21,7 +21,7 @@ using Xunit.Sdk;
 namespace Kautuka.IntegrationTests;
 
 [Collection(ProcessEnvironmentTestGroup.Name)]
-public sealed class WorkflowEndpointTests
+public sealed partial class WorkflowEndpointTests
 {
     [Fact]
     public async Task TestStepUsesTemporaryWorkflowTestSessionAndCreatesNoWorkflowRun()
@@ -433,6 +433,19 @@ public sealed class WorkflowEndpointTests
         public HttpClient Client { get; }
         public IServiceProvider Services => app.Services;
 
+        // Exercise the endpoint guards after admission without wiring a TLS listener or external relay.
+        public HttpClient MobileClient(bool otherOwner = false)
+        {
+            var user = Services.GetRequiredService<GatewayState>().Users["admin"];
+            if (otherOwner) user = user with { Id = "other-owner" };
+            var handler = app.GetTestServer().CreateHandler(context =>
+            {
+                context.Features.Set(new Kautuka.Gateway.Hosting.RemoteConnection());
+                context.Features.Set(new Kautuka.Gateway.Hosting.RemotePrincipal(user, "test-device", CancellationToken.None));
+            });
+            return new HttpClient(handler) { BaseAddress = Client.BaseAddress };
+        }
+
         public static async Task<WorkflowApiFixture> CreateAsync(IChatGatewayService? chat = null)
         {
             string root = Path.Combine(Path.GetTempPath(), "kautuka-workflow-api-tests", Guid.NewGuid().ToString("N"));
@@ -540,6 +553,7 @@ public sealed class WorkflowEndpointTests
         public async ValueTask DisposeAsync()
         {
             Client.Dispose();
+            await app.StopAsync(TestContext.Current.CancellationToken);
             await app.DisposeAsync();
 
             Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", previousEnvironment);

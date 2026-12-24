@@ -10,6 +10,18 @@ namespace Kautuka.IntegrationTests;
 public sealed class SessionTurnQueueStoreTests
 {
     [Fact]
+    public async Task DurableEnqueueWakesWorkerEvenBeforeWaitStarts()
+    {
+        using var fixture = new Fixture();
+        SessionTurnQueueStore store = fixture.Open();
+        Assert.True(store.Enqueue("turn", "session", "agent", Payload("waiting")));
+        Task wake = store.WaitForWorkAsync(TestContext.Current.CancellationToken);
+        Assert.True(wake.IsCompletedSuccessfully);
+        await wake;
+        Assert.True(fixture.Open().HasQueued("session"));
+    }
+
+    [Fact]
     public void MessageSessionMappingsAreImmutableAndScopedAcrossRestart()
     {
         using var fixture = new Fixture();
@@ -131,6 +143,22 @@ public sealed class SessionTurnQueueStoreTests
         Assert.True(store.Enqueue("over-limit", "session", "agent", Payload("new message")));
         Assert.False(store.Enqueue("turn-0", "session", "agent", Payload("must not replay removed work")));
         Assert.Throws<SessionQueueRejectedException>(() => store.Enqueue("oversized", "other-session", "agent", new string('x', 1024 * 1024 + 1)));
+    }
+
+    [Fact]
+    public void NaradReceiptSurvivesCompletedPayloadClearingAndRestart()
+    {
+        using var fixture = new Fixture();
+        SessionTurnQueueStore store = fixture.Open();
+        static System.Text.Json.JsonElement Request(string message) => System.Text.Json.JsonSerializer.SerializeToElement(
+            new { session_id = "session", target_id = "agent", user_id = "owner", narad_request_id = "phone-1", message });
+        Assert.True(store.Admit("turn", Request("first")));
+        QueuedSessionTurn job = Assert.Single(store.ListHeads());
+        store.Complete(store.TryLease(job)!);
+        SessionTurnQueueStore restarted = fixture.Open();
+        Assert.False(restarted.Admit("turn", Request("first")));
+        Assert.Throws<SessionTurnConflictException>(() => restarted.Admit("turn", Request("changed")));
+        Assert.Empty(restarted.ListHeads());
     }
 
     [Fact]

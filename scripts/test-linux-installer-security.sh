@@ -16,6 +16,31 @@ bash "$script_dir/generate-linux-installer.sh" \
   --manifest-url 'https://github.com/devkrity/kautuka/releases/download/v0.1.20-preview.1/kautuka-platform-release.json' \
   --manifest-public-key "$tmp/public.pem"
 bash -n "$tmp/generated-kautuka-install-linux.sh"
+(
+  source "$tmp/generated-kautuka-install-linux.sh"
+  images="$tmp/role-fixtures"
+  mkdir "$images"
+  for role in credentialshost channelhost gateway webhost updateservice; do
+    printf 'fixture' > "$images/$role.tar"
+  done
+  printf '%s\n' '{"applianceDeployment":{"services":{}}}' > "$tmp/local.json"
+  printf '%s\n' '{"applianceDeployment":{"services":{"remotehost":{}}}}' > "$tmp/mobile.json"
+  validate_appliance_image_payload "$images" "$tmp/local.json"
+  expect_rejection() {
+    if (validate_appliance_image_payload "$images" "$1") 2>/dev/null; then
+      echo 'Installer accepted a mismatched or unsafe relay archive.' >&2
+      exit 1
+    fi
+  }
+  expect_rejection "$tmp/mobile.json"
+  ln -s gateway.tar "$images/remotehost.tar"
+  expect_rejection "$tmp/mobile.json"
+  expect_rejection "$tmp/local.json"
+  unlink "$images/remotehost.tar"
+  printf 'fixture' > "$images/remotehost.tar"
+  expect_rejection "$tmp/local.json"
+  validate_appliance_image_payload "$images" "$tmp/mobile.json"
+)
 bash "$script_dir/generate-linux-installer.sh" \
   --output "$tmp/wsl-bootstrap.sh" --version '0.1.20-preview.1' \
   --release-channel preview --release-tag 'v0.1.20-preview.1' --manifest-public-key "$tmp/public.pem"
@@ -69,8 +94,8 @@ helper_install_line="$(grep -nF 'install_apply_release_helper "$tmp_root/extract
   echo 'error: Linux installer must prepare signed appliance images before stopping services and selecting the release.' >&2
   exit 1
 }
-native_hook_check_line="$(grep -nF "fail 'signed appliance release requires an executable native OCI hook'" "$tmp/generated-kautuka-install-linux.sh" | cut -d: -f1)"
-native_hook_registration_line="$(grep -nF " '/opt/kautuka/manager/current/scripts/kautuka-oci-hook' " "$tmp/generated-kautuka-install-linux.sh" | cut -d: -f1)"
+native_hook_check_line="$(grep -nF 'require_native_hook "$version_root"' "$tmp/generated-kautuka-install-linux.sh" | cut -d: -f1)"
+native_hook_registration_line="$(grep -nF 'install_oci_hook_registration "$hooks_dir" "$current_link/scripts/kautuka-oci-hook"' "$tmp/generated-kautuka-install-linux.sh" | cut -d: -f1)"
 [[ "$image_handoff_line" -lt "$native_hook_check_line" && "$native_hook_check_line" -lt "$appliance_stop_line" &&
    "$activation_line" -lt "$native_hook_registration_line" ]] || {
   echo 'error: Linux installer must validate the native hook before shutdown and register it for the selected release.' >&2

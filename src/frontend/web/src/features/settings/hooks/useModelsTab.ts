@@ -1,5 +1,5 @@
 import { settingsAdmin } from '@/features/settings';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DiscoveredModelEntry, ModelEntry, ProviderEntry } from '../types/settingsTypes';
 import { apiError } from '../utils/settingsUtils';
 
@@ -49,6 +49,7 @@ const parsePercentage = (value: string): number | null => {
 };
 
 export interface ModelFormState {
+  reasoning?: string;
   id: string;
   providerId: string;
   modelName: string;
@@ -101,7 +102,10 @@ export function useModelsTab() {
     void load();
   }, []);
 
+  const discoveryVersion = useRef(0);
+  const draftVersion = useRef(0);
   const discoverModelNames = async (providerId: string, currentModelName?: string) => {
+    const version = ++discoveryVersion.current;
     if (!providerId) {
       setAvailableModelNames([]);
       return;
@@ -110,6 +114,7 @@ export function useModelsTab() {
     setDiscoveringModels(true);
     try {
       const response = await settingsAdmin.discoverModels({ providerId });
+      if (version !== discoveryVersion.current) return;
       const discovered: DiscoveredModelEntry[] = response.data.models
         .filter(
           (item): item is DiscoveredModelEntry =>
@@ -147,6 +152,7 @@ export function useModelsTab() {
         setAvailableModelNames(uniqueNames);
       }
     } catch {
+      if (version !== discoveryVersion.current) return;
       setAvailableModelNames(
         currentModelName?.trim()
           ? [
@@ -162,15 +168,27 @@ export function useModelsTab() {
           : []
       );
     } finally {
-      setDiscoveringModels(false);
+      if (version === discoveryVersion.current) setDiscoveringModels(false);
     }
   };
 
   useEffect(() => {
     if (editingId === null || !form.providerId) {
+      setDiscoveringModels(false);
       return;
     }
-    void discoverModelNames(form.providerId, form.modelName);
+    // Discovery is provider-scoped. Keep the original saved name available if unlisted.
+    const original = models.find((m) => m.id === editingId && m.providerId === form.providerId);
+    void discoverModelNames(form.providerId, original?.modelName);
+    return () => {
+      discoveryVersion.current++;
+    };
+  }, [editingId, form.providerId, models]);
+
+  useEffect(() => {
+    return () => {
+      draftVersion.current++;
+    };
   }, [editingId, form.providerId, form.modelName]);
 
   useEffect(() => {
@@ -193,6 +211,12 @@ export function useModelsTab() {
       id: model.id,
       providerId: model.providerId,
       modelName: model.modelName,
+      reasoning:
+        typeof model.settings?.reasoning === 'string'
+          ? model.settings.reasoning
+          : model.settings?.disableThinking === true
+            ? 'off'
+            : '',
       custom_output_text: readCustomOutputText(model.settings?.custom_output_text),
       contextWindowTokens: readNumericSetting(model.settings?.contextWindowTokens),
       autoCompactThresholdPercent: readNumericSetting(model.settings?.autoCompactThresholdPercent),
@@ -219,7 +243,18 @@ export function useModelsTab() {
     setSaving(true);
     setResult(null);
     try {
-      const settings: Record<string, unknown> = {};
+      const settings: Record<string, unknown> = {
+        ...models.find((m) => m.id === editingId)?.settings,
+      };
+      for (const key of [
+        'disableThinking',
+        'reasoning',
+        'contextWindowTokens',
+        'autoCompactThresholdPercent',
+        'custom_output_text',
+      ])
+        delete settings[key];
+      if (form.reasoning) settings.reasoning = form.reasoning;
       const providerType = providers.find((provider) => provider.id === form.providerId)?.type;
       if (providerType === PROVIDER_KIND_TEST && form.custom_output_text.trim()) {
         settings.custom_output_text = form.custom_output_text.trim();
@@ -281,6 +316,30 @@ export function useModelsTab() {
       await load();
     } catch (err) {
       setResult({ success: false, message: apiError(err) });
+    }
+  };
+
+  const probeDraft = async () => {
+    if (editingId === null || !form.providerId || !form.modelName.trim()) return;
+    const version = ++draftVersion.current;
+    setProbingId(editingId);
+    setResult(null);
+    try {
+      const { data } = await settingsAdmin.probeModelCandidate({
+        providerId: form.providerId,
+        modelName: form.modelName.trim(),
+      });
+      if (version !== draftVersion.current) return;
+      setFormCapabilities(data.capabilities ?? null);
+      const error = data.capabilities?.probeError || data.warningMessage;
+      setResult({
+        success: !!data.capabilities && !error,
+        message: error || (data.capabilities ? 'Check complete. No changes saved.' : 'No results returned.'),
+      });
+    } catch (err) {
+      if (version === draftVersion.current) setResult({ success: false, message: apiError(err) });
+    } finally {
+      setProbingId(null);
     }
   };
 
@@ -350,6 +409,7 @@ export function useModelsTab() {
     cancelEdit,
     save,
     remove,
+    probeDraft,
     probeModel,
     discoverModelNames,
     providerLabel,

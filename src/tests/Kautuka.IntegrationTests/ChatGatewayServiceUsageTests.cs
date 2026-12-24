@@ -550,6 +550,7 @@ public sealed class ChatGatewayServiceUsageTests
         Assert.Equal([70, 62], usageQueue.Facts.Select(static fact => fact.TokenOut));
         Assert.All(usageQueue.Facts, static fact => Assert.Equal(1, fact.ModelTurnCount));
         Assert.All(usageQueue.Facts, static fact => Assert.Equal("chat", fact.SourceChannel));
+        Assert.Equal(750, usageQueue.Facts[0].TotalDurationMs);
         Assert.Equal(2616, usageQueue.Facts.Sum(static fact => fact.TokenIn ?? 0));
     }
 
@@ -1332,6 +1333,22 @@ public sealed class ChatGatewayServiceUsageTests
                 "agent-turn:run-1:1",
                 NaradProgressCategories.AgentTurn,
                 "Agent turn 1",
+                "active",
+                "public",
+                "no tool calls",
+                NaradEventBodies.Usage(1230, 70)),
+            "session-1",
+            "run-1",
+            "run-1",
+            0,
+            0) with
+        { OccurredAt = "2026-12-19T00:00:00Z" };
+        yield return NaradTestEventFactory.FromBody(
+            NaradEventTypes.ProgressRecorded,
+            NaradEventBodies.ProgressRecorded(
+                "agent-turn:run-1:1",
+                NaradProgressCategories.AgentTurn,
+                "Agent turn 1",
                 "completed",
                 "public",
                 "no tool calls",
@@ -1340,7 +1357,8 @@ public sealed class ChatGatewayServiceUsageTests
             "run-1",
             "run-1",
             1,
-            1);
+            1) with
+        { OccurredAt = "2026-12-19T00:00:00.750Z" };
         yield return NaradTestEventFactory.FromBody(
             NaradEventTypes.ProgressRecorded,
             NaradEventBodies.ProgressRecorded(
@@ -1456,7 +1474,7 @@ public sealed class ChatGatewayServiceUsageTests
 
     private sealed class FixedSessionLifecycleService(GatewaySession session) : ISessionLifecycleService
     {
-        public ValueTask<GatewaySession> CreateSessionAsync(string targetType, string targetId, string ownerUserId, CancellationToken cancellationToken, string? originator = null)
+        public ValueTask<GatewaySession> CreateSessionAsync(string targetType, string targetId, string ownerUserId, CancellationToken cancellationToken, string? originator = null, string? requestId = null)
             => ValueTask.FromResult(session);
 
         public ValueTask<GatewaySession> EnsureSessionAsync(string targetType, string targetId, string sessionId, string ownerUserId, CancellationToken cancellationToken, string? originator = null)
@@ -1708,7 +1726,7 @@ public sealed class ChatGatewayServiceUsageTests
         public string? LastCreateOriginator { get; private set; }
         public string? LastEnsureOriginator { get; private set; }
 
-        public ValueTask<GatewaySession> CreateSessionAsync(string targetType, string targetId, string ownerUserId, CancellationToken cancellationToken, string? originator = null)
+        public ValueTask<GatewaySession> CreateSessionAsync(string targetType, string targetId, string ownerUserId, CancellationToken cancellationToken, string? originator = null, string? requestId = null)
         {
             LastCreateOriginator = originator;
             return ValueTask.FromResult(new GatewaySession(

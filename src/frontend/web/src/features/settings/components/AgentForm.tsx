@@ -1,3 +1,4 @@
+import { AgentReasoningSelect } from './ReasoningSelect';
 import { ExternalLink } from 'lucide-react';
 import { Alert } from '@/components/ui/alert';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -27,8 +28,6 @@ import { AgentRuntimeEditor } from './AgentRuntimeEditor';
 import { AgentChannelsTab } from './AgentChannelsTab';
 import { normalizeSystemRuntimeLimits } from '../utils/settingsUtils';
 
-const agentSandboxExecutionContext = 'AgentContext';
-const defaultBundleExecutionContext = 'OwnContext';
 
 interface AgentFormProps {
   variant?: 'wizard' | 'settings';
@@ -325,7 +324,13 @@ export function AgentForm({
                     title="Agent model"
                     className="input w-full"
                     value={agent.modelId}
-                    onChange={(e) => onPatch((prev) => ({ ...prev, modelId: e.target.value }))}
+                    onChange={(e) =>
+                      onPatch((prev) => ({
+                        ...prev,
+                        modelId: e.target.value,
+                        runtime: { ...prev.runtime, reasoning: null },
+                      }))
+                    }
                   >
                     <option value="">Select model...</option>
                     {modelOptions.map((m) => (
@@ -334,6 +339,11 @@ export function AgentForm({
                       </option>
                     ))}
                   </select>
+                  <AgentReasoningSelect
+                    model={selectedModel}
+                    agent={agent}
+                    onPatch={onPatch}
+                  />
                   {!hasSelectedCapabilities && agent.modelId && (
                     <p className="mt-1 text-xs text-muted-foreground">
                       No capability data for this model. Run Check in Models.
@@ -395,14 +405,6 @@ export function AgentForm({
                     onPatch((prev) => ({
                       ...prev,
                       sandbox: { ...prev.sandbox, enabled: value === 'on' },
-                      mcpBindings:
-                        value === 'on'
-                          ? prev.mcpBindings
-                          : prev.mcpBindings.map((binding) =>
-                              binding.context === agentSandboxExecutionContext
-                                ? { ...binding, context: defaultBundleExecutionContext }
-                                : binding
-                            ),
                     }))
                   }
                   options={[

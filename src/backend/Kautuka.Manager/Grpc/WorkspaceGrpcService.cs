@@ -501,8 +501,9 @@ public sealed partial class WorkspaceGrpcService(
         WorkspaceMcpContainerConnectorDefinition probeConnector = WorkspaceGrpcContractMapper.FromProbe(request);
         DateTimeOffset discoveryStarted = DateTimeOffset.UtcNow;
 
+        var skills = new List<WorkspaceMcpSkill>();
         (bool ok, IReadOnlyList<McpClientTool> tools, WorkspaceMcpConnectorUnavailabilityReason? reason, string? failureMessage, string? imageDigest) = await this.connectorExecutionService
-            .ProbeConnectorAsync(probeConnector, request.TimeoutSeconds <= 0 ? 30 : request.TimeoutSeconds, context.CancellationToken, request.UserId, request.SaveDiscovery)
+            .ProbeConnectorAsync(probeConnector, request.TimeoutSeconds <= 0 ? 30 : request.TimeoutSeconds, context.CancellationToken, request.UserId, request.SaveDiscovery, skills)
             .ConfigureAwait(false);
 
         bool approvalRequired = request.SaveDiscovery && !ok && !string.IsNullOrWhiteSpace(request.UserId)
@@ -519,6 +520,7 @@ public sealed partial class WorkspaceGrpcService(
             SourceDigest = ok && !string.IsNullOrWhiteSpace(probeConnector.BundlePath) && File.Exists(probeConnector.BundlePath)
                 ? McpbImageMaterializer.ComputeSha256Hex(probeConnector.BundlePath) : string.Empty,
         };
+        if (ok) response.Skills.AddRange(skills);
         response.Tools.AddRange(tools.Select(static t => new WorkspaceMcpToolMessage
         {
             Name = t.Name,
@@ -599,7 +601,7 @@ public sealed partial class WorkspaceGrpcService(
                 request.ConnectorId,
                 environment,
                 request.ToolName,
-                string.IsNullOrWhiteSpace(request.ToolInputJson) ? "{}" : request.ToolInputJson,
+                request.ToolInputJson.Length == 0 ? "{}" : request.ToolInputJson,
                 request.TimeoutSeconds <= 0 ? 30 : request.TimeoutSeconds,
                 request.AllowInternalSystemConnector,
                 workspaceContext,
@@ -682,7 +684,9 @@ public sealed partial class WorkspaceGrpcService(
                 new WorkspaceSandboxConnectorBindingsDefinition(
                     binding.ScopeType,
                     binding.ScopeId,
-                    [.. binding.ConnectorIds.Where(static connectorId => !string.IsNullOrWhiteSpace(connectorId)).Distinct(StringComparer.Ordinal)]))];
+                    [.. binding.ConnectorIds.Where(static connectorId => !string.IsNullOrWhiteSpace(connectorId)).Distinct(StringComparer.Ordinal)],
+                    [.. binding.EditableConnectorIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+                    [.. binding.ReadableConnectorIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]))];
 
             if (this.logger.IsEnabled(LogLevel.Information))
             {
@@ -694,6 +698,7 @@ public sealed partial class WorkspaceGrpcService(
                     desiredConnectors.Count);
             }
 
+            bool hadFileGrants = this.desiredStateStore.Snapshot.DesiredSandboxConnectorBindings.Any(b => b.EditableConnectorIds is { Count: > 0 } || b.ReadableConnectorIds is { Count: > 0 });
             WorkspaceDesiredStateApplyResult applyResult = this.desiredStateStore.ApplyDesiredState(
                 request.DesiredStateVersion,
                 request.SyncReason,
@@ -706,6 +711,11 @@ public sealed partial class WorkspaceGrpcService(
             // Gateway must be able to republish the durable desired state while the
             // appliance is fenced after recovery. Persist that source of truth, but
             // never reconcile containers or connector side effects in maintenance.
+            if (!KautukaMaintenanceMode.IsActive && !applyResult.IsStale
+                && ((hadFileGrants && applyResult.RequiresReconciliation) || this.connectorExecutionService.FileGrantAuditPending))
+            {
+                await this.connectorExecutionService.RevokeRemovedFileGrantsAsync(context.CancellationToken).ConfigureAwait(false);
+            }
             if (KautukaMaintenanceMode.ShouldRunDesiredStateSideEffects(applyResult.RequiresReconciliation, KautukaMaintenanceMode.IsActive))
             {
                 await this.connectorExecutionService

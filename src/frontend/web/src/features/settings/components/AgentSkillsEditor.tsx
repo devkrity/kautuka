@@ -5,9 +5,7 @@ import type { Skill, SkillAttachmentMode } from '@/features/skills';
 import { cn } from '@/lib/utils';
 import type { AgentSettingsEntry } from '../types/settingsTypes';
 import { SkillCard } from './shared/SkillCard';
-import { executionContextOptions } from './shared/executionContextOptions';
-
-type ExecutionContext = (typeof executionContextOptions)[number]['value'];
+import { SkillExecutionControls, type ExecutionContext } from './shared/SkillExecutionControls';
 
 interface AgentSkillsEditorProps {
   agent: AgentSettingsEntry;
@@ -89,11 +87,10 @@ export function AgentSkillsEditor({
                       <p>Enable sandbox to attach and run skills.</p>
                     ) : selectedMode !== 'disabled' ? (
                       <div className="space-y-2">
-                        <div className="text-sm font-medium">Execution Context</div>
-                        <SegmentedControl
-                          value={executionContext}
+                        <SkillExecutionControls
+                          executionContext={executionContext}
+                          skillName={skill.name}
                           onChange={(option) => setAttachment(skill.id, selectedMode, option)}
-                          options={executionContextOptions.map((option) => ({ ...option }))}
                         />
                         {skill.hasScripts && selectedMode === 'require_approval' && (
                           <p>Script execution requires approval.</p>

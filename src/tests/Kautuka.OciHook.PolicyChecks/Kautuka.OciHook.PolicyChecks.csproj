@@ -16,6 +16,7 @@
     <Compile Include="../../tools/Kautuka.OciHook/HookProcess.cs" Link="HookProcess.cs" />
     <Compile Include="../../tools/Kautuka.OciHook/ProcessIdentity.cs" Link="ProcessIdentity.cs" />
     <Compile Include="../../tools/Kautuka.OciHook/OwnerRegistry.cs" Link="OwnerRegistry.cs" />
+    <Compile Include="../../tools/Kautuka.OciHook/OfflinePolicy.cs" Link="OfflinePolicy.cs" />
     <Compile Include="../../tools/Kautuka.OciHook/IpAddressLookup.cs" Link="IpAddressLookup.cs" />
     <Compile Include="../../tools/Kautuka.OciHook/BoundaryRulesetRenderer.cs" Link="BoundaryRulesetRenderer.cs" />
     <Compile Include="../../backend/Kautuka.Manager.RuntimeContainer/Hosting/NetworkAccess/WorkloadRulesetRenderer.cs" Link="WorkloadRulesetRenderer.cs" />

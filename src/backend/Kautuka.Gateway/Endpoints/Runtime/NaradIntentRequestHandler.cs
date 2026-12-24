@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -55,6 +57,10 @@ internal sealed partial class NaradIntentRequestHandler(
             return NaradIntentResponses.Rejected("Request body exceeds maximum size.");
         }
 
+        string? requestId = body.TryGetStringProperty("requestId");
+        if (body.TryGetProperty("requestId", out _) && (string.IsNullOrWhiteSpace(requestId) || requestId.Length > 128))
+            return NaradIntentResponses.Rejected("Invalid request identifier.");
+
         NaradUserMessage? userMessage;
         IReadOnlyList<string> requestedAssetIds;
         try
@@ -94,7 +100,9 @@ internal sealed partial class NaradIntentRequestHandler(
             expectedRevision: null,
             async (currentRevision, ct) =>
             {
-                string runId = Guid.NewGuid().ToString("N");
+                string runId = requestId is null
+                    ? Guid.NewGuid().ToString("N")
+                    : BuildTurnId(user.Id, agent.Id, sessionId, requestId);
                 string userMessageId = NaradEventBodies.BuildUserMessageId(runId, runId);
                 IReadOnlyList<string> assetIds = requestedAssetIds;
                 JsonObject requestBody = new()
@@ -111,9 +119,17 @@ internal sealed partial class NaradIntentRequestHandler(
                     ["assetIds"] = new JsonArray([.. assetIds.Select(static id => JsonValue.Create(id))]),
                 };
 
-                if (!intentQueue.TryEnqueue(new NaradIntentExecutionWork(JsonSerializer.SerializeToElement(requestBody, KautukaJsonContext.Default.JsonObject))))
+                if (requestId is not null) requestBody["narad_request_id"] = requestId;
+                try
                 {
-                    return NaradIntentResponses.Rejected("Intent queue is full; retry later.", StatusCodes.Status503ServiceUnavailable);
+                    if (!intentQueue.TryEnqueue(new NaradIntentExecutionWork(JsonSerializer.SerializeToElement(requestBody, KautukaJsonContext.Default.JsonObject))))
+                    {
+                        return NaradIntentResponses.Rejected("Intent queue is full; retry later.", StatusCodes.Status503ServiceUnavailable);
+                    }
+                }
+                catch (SessionTurnConflictException)
+                {
+                    return NaradIntentResponses.Conflict("This request identifier belongs to a different message.");
                 }
 
                 try
@@ -133,6 +149,12 @@ internal sealed partial class NaradIntentRequestHandler(
             ThreadCommandStatus.Accepted => gate.Value ?? NaradIntentResponses.Accepted(gate.CurrentRevision),
             _ => NaradIntentResponses.Rejected("Command rejected."),
         };
+    }
+
+    private static string BuildTurnId(string owner, string agent, string session, string requestId)
+    {
+        string key = $"{owner.Length}:{owner}{agent.Length}:{agent}{session.Length}:{session}{requestId}";
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16));
     }
 
     [LoggerMessage(1, LogLevel.Warning, "Accepted message queue display could not refresh. failureType={FailureType}")]

@@ -81,6 +81,29 @@ public sealed class ApprovalResolutionSideEffectDurabilityTests
     }
 
     [Fact]
+    public async Task LeasedSessionDoesNotBlockAnotherSessionOrPermitConcurrentResume()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        var database = CreateDatabase(temp.SqlitePath);
+        var store = CreateGatewayApprovalStore(database);
+        store.CreateRequest(MakeRequest() with { Id = "first", SessionId = "a" });
+        store.CreateRequest(MakeRequest() with { Id = "second", SessionId = "a", RunId = "two" });
+        store.CreateRequest(MakeRequest() with { Id = "third", SessionId = "b", RunId = "three" });
+        var queue = new ApprovalContinuationQueue(database, TimeProvider.System);
+        var ct = TestContext.Current.CancellationToken;
+        var work = new ApprovalContinuationWork("first", "a", "agent", "helper", "owner", true,
+            HitlResolutionSource.Browser, null, "owner");
+        await queue.EnqueueAsync(work, ct);
+        ApprovalContinuationLease first = Assert.IsType<ApprovalContinuationLease>(queue.TryClaimForTest("one"));
+        await queue.EnqueueAsync(work with { RequestId = "second" }, ct);
+        Assert.Null(queue.TryClaimForTest("two"));
+        await queue.EnqueueAsync(work with { RequestId = "third", SessionId = "b" }, ct);
+        Assert.Equal("third", queue.TryClaimForTest("two")?.Work.RequestId);
+        await queue.CompleteAsync(first, ct);
+        Assert.Equal("second", queue.TryClaimForTest("one")?.Work.RequestId);
+    }
+
+    [Fact]
     public void ContinuationClaimBlockedUntilResolutionPublished()
     {
         using var temp = new TemporaryGatewayStateDirectory();

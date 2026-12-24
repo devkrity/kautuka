@@ -32,7 +32,8 @@ internal sealed class ApplianceRoleImageImporter
     {
         ArgumentNullException.ThrowIfNull(descriptor);
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
-        if (descriptor.SchemaVersion != 1 || descriptor.HookAbi <= 0 || descriptor.Images.Count != Roles.Length || Roles.Any(role => !descriptor.Images.ContainsKey(role)))
+        string[] roles = descriptor.Images.ContainsKey("remotehost") ? [.. Roles, "remotehost"] : Roles;
+        if (descriptor.SchemaVersion != 1 || descriptor.HookAbi <= 0 || descriptor.Images.Count != roles.Length || roles.Any(role => !descriptor.Images.ContainsKey(role)))
             throw new InvalidDataException("Invalid verified appliance deployment.");
         string architecture = RuntimeInformation.OSArchitecture switch
         {
@@ -41,7 +42,7 @@ internal sealed class ApplianceRoleImageImporter
             _ => throw new PlatformNotSupportedException("Unsupported appliance image platform."),
         };
         using SafeFileHandle releaseDirectory = TrustedApplianceReleaseFiles.OpenApplianceReleaseDirectory(releaseVersionDirectory);
-        string[] references = Roles.Select(role => descriptor.Images[role]).ToArray();
+        string[] references = roles.Select(role => descriptor.Images[role]).ToArray();
         if (references.Any(reference => !IsDigestReference(reference)))
             throw new InvalidDataException("Invalid signed image reference.");
 
@@ -56,13 +57,13 @@ internal sealed class ApplianceRoleImageImporter
         DriveInfo? imageStore = null;
         try
         {
-            for (int index = 0; index < Roles.Length; index++)
+            for (int index = 0; index < roles.Length; index++)
             {
                 string reference = references[index];
                 PodmanCommandResult exists = await runner.RunAsync(["image", "exists", reference], 30, cancellationToken).ConfigureAwait(false);
                 if (exists.ExitCode == 1)
                 {
-                    string role = Roles[index];
+                    string role = roles[index];
                     try
                     {
                         images ??= TrustedApplianceReleaseFiles.OpenApplianceImagesDirectory(releaseDirectory);

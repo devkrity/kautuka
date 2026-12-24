@@ -2,7 +2,6 @@
 import asyncio
 import json
 import sys
-from base64 import b64decode
 from pathlib import Path
 
 import pytest
@@ -17,8 +16,8 @@ def attach(root, ext, operations):
     folder = root / "attachments"
     folder.mkdir()
     create = server.execute(f"write_{ext}", {"filename": name, "operations": operations}, root, {}, False)
-    assert len(create.content) == 1 and not create.isError
-    data = b64decode(create.structuredContent["files"][0]["base64"])
+    assert [item.type for item in create.content] == ["text", "image"] and not create.is_error
+    data = (root / create.structured_content["documents"][0]["name"]).read_bytes()
     (folder / name).write_bytes(data)
     return "attachments/" + name, data
 
@@ -33,15 +32,15 @@ def attach(root, ext, operations):
 def test_report_and_source_unchanged(tmp_path, extension, create):
     source, data = attach(tmp_path, extension, [create])
     result = server.execute("inspect_document", {"source": source}, tmp_path, {}, False)
-    assert not result.structuredContent and not result.isError
+    assert not result.structured_content and not result.is_error
     report, guide = result.content
     assert report.text == json.dumps({"source": source, "theme": server.themes.previous_theme(data, extension),
                                      "document": server.engine(extension).inspect(data)}, ensure_ascii=False)
     assert "Private" in report.text and "Private" not in guide.text and len(guide.text.encode()) <= 1024
     hint = json.loads(guide.text)
-    assert hint["tool"] == "write_" + extension
+    assert hint["tool"] == "edit_" + extension
     args = hint["arguments"]
-    assert args["source"] == source and args["filename"] == "Updated." + extension
+    assert args["source"] == source and "filename" not in args
     assert all("source" not in operation for operation in args["operations"])
     if extension == "docx":
         row = next(x for x in args["operations"] if x["op"] == "append_row")

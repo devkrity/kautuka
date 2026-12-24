@@ -183,7 +183,10 @@ internal sealed partial class AgentChatService
                 functionCalls.Add(packCall);
             }
 
-            functionResults.Add(new FunctionResultContent(packResponse.ToolCallId, resultPayload));
+            var functionResult = new FunctionResultContent(packResponse.ToolCallId, resultPayload);
+            if (packResponse.Approved)
+                ConnectorImageHandoff.RestoreApproval(functionResult, sessionId, userId, packResponse.RequestId);
+            functionResults.Add(functionResult);
         }
 
         if (functionCalls.Count > 0)

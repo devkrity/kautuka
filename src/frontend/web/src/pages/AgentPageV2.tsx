@@ -1,3 +1,4 @@
+import { watchNaradDirectory } from '@/lib/watchNaradDirectory';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { PageState } from '@/components/layout/PageState';
 import { WorkspaceSidebar } from '@/components/layout/WorkspaceSidebar';
@@ -37,6 +38,7 @@ import {
   useKautukaNaradSelector,
   useSessionContextUsage,
   useKautukaTranscriptTurns,
+  fetchConversationAssetBlob,
   useSessionAssets,
   type ActivityEntry,
   type ChatMetrics,
@@ -148,10 +150,22 @@ const openViewFile = async (agentId: string, path: string, action: 'open' | 'dow
   }
 };
 
+async function openSharedFile(sessionId: string, assetId: string, name: string, action?: 'open' | 'download') {
+  try {
+    const url = '/api/sessions/' + encodeURIComponent(sessionId) + '/assets/' + encodeURIComponent(assetId);
+    const blob = await fetchConversationAssetBlob(url);
+    if (action === 'download') triggerBrowserDownload(blob, name);
+    else await openDownloadedFile(blob, name);
+  } catch {
+    toast.error('This file is unavailable. It may have been moved or deleted.');
+  }
+}
+
 const OpenViewCard: React.FC<{
+  sessionId: string | null;
   agentId: string;
   view: KautukaTranscriptTurn['views'][number];
-}> = ({ agentId, view }) => {
+}> = ({ agentId, sessionId, view }) => {
   const intents = useKautukaNaradIntents();
   const openFile = (path: string, action?: 'open' | 'download') => openViewFile(agentId, path, action);
   const record = view.blocks.find((block) => block.type === 'record');
@@ -195,7 +209,9 @@ const OpenViewCard: React.FC<{
       {files.some((file) => file.role === 'primary') ? (
         <div className="flex flex-wrap gap-2 px-3 py-3">
           {files.filter((file) => file.role === 'primary').map((file) => (
-            <FileChip key={`${view.viewId}-${file.name}`} file={file} onOpen={openFile} />
+            <FileChip key={`${view.viewId}-${file.name}`} file={file} onOpen={file.assetId && sessionId
+                ? (action) => openSharedFile(sessionId, file.assetId!, file.name, action)
+                : file.path ? (action) => openFile(file.path!, action) : undefined} />
           ))}
         </div>
       ) : null}
@@ -234,7 +250,7 @@ const OpenViewCard: React.FC<{
 
 const FileChip: React.FC<{
   file: Extract<KautukaTranscriptTurn['views'][number]['blocks'][number], { type: 'file' }>;
-  onOpen(path: string, action?: 'open' | 'download'): Promise<void>;
+  onOpen?: (action?: 'open' | 'download') => Promise<void>;
 }> = ({ file, onOpen }) => {
   const extension = file.name.includes('.') ? file.name.split('.').pop()?.slice(0, 4).toUpperCase() : 'FILE';
   return (
@@ -242,8 +258,8 @@ const FileChip: React.FC<{
       <button
         type="button"
         className="inline-flex min-w-0 items-center gap-2 px-2.5 py-1.5 text-left hover:bg-accent disabled:opacity-60"
-        disabled={!file.path}
-        onClick={() => file.path && void onOpen(file.path)}
+        disabled={!onOpen}
+        onClick={() => void onOpen?.()}
       >
         <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{extension}</span>
         <span className="truncate text-sm">{file.name}</span>
@@ -253,8 +269,8 @@ const FileChip: React.FC<{
         aria-label={'Download ' + file.name}
         title={'Download ' + file.name}
         className="shrink-0 border-l border-border px-2.5 hover:bg-accent disabled:opacity-60"
-        disabled={!file.path}
-        onClick={() => file.path && void onOpen(file.path, 'download')}
+        disabled={!onOpen}
+        onClick={() => void onOpen?.('download')}
       >
         <Download className="h-4 w-4" />
       </button>
@@ -287,12 +303,13 @@ const TurnCard: React.FC<{
     if (root !== 'view-files' || !/^[a-f0-9]{12}$/.test(folder) || file !== name || extra !== undefined) return;
     return () => void openViewFile(agentId, path, 'download');
   };
+  const { failures } = useKautukaNaradContext();
   const assistantContent =
     turn.assistant?.content?.trim() ||
     (isLatestActive ? liveText : '');
   const reasoning = turn.assistant?.thinking?.trim() || null;
   const hasActivity = turn.activityEntries.length > 0;
-  const showAssistant = Boolean(assistantContent) || Boolean(reasoning) || isLatestActive || hasActivity;
+  const showAssistant = turn.failed || Boolean(assistantContent) || Boolean(reasoning) || isLatestActive || hasActivity;
   const rootRunLive = isLatestActive && Boolean(runStatusLabel);
   const traceRunId = turn.rootRunId?.trim() || null;
   const usageLabel = turn.usage
@@ -379,8 +396,13 @@ const TurnCard: React.FC<{
               The assistant is working...
             </div>
           ) : null}
+          {turn.failed && (
+            <p role="alert" className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+              {failures?.get(turn.rootRunId ?? '') || 'The helper could not complete this request.'}
+            </p>
+          )}
           {turn.views.map((view) => (
-            <OpenViewCard key={view.viewId} agentId={agentId} view={view} />
+            <OpenViewCard sessionId={sessionId} key={view.viewId} agentId={agentId} view={view} />
           ))}
           {hasActivity ? (
             <ActivityLedger
@@ -1022,24 +1044,28 @@ export const AgentPageV2: React.FC = () => {
     loadedAgentIdRef.current = agentId;
 
     let cancelled = false;
-    const generation = ++sessionRequestGenerationRef.current;
-    void listSessionsForAgent(agentId).then((nextSessions) => {
-      if (cancelled || generation !== sessionRequestGenerationRef.current) return;
-      setSessions(nextSessions);
-      setSessionId((current) => {
-        if (newSessionDraftRef.current) return null;
-        if (requestedSessionId && nextSessions.some((session) => session.id === requestedSessionId)) {
-          return requestedSessionId;
+    const refresh = () => {
+      const generation = ++sessionRequestGenerationRef.current;
+      void listSessionsForAgent(agentId).then((nextSessions) => {
+        if (cancelled || generation !== sessionRequestGenerationRef.current) return;
+        setSessions(nextSessions);
+        setSessionId((current) => {
+          if (newSessionDraftRef.current) return null;
+          if (requestedSessionId && nextSessions.some((session) => session.id === requestedSessionId)) {
+            return requestedSessionId;
+          }
+          if (current && nextSessions.some((session) => session.id === current)) return current;
+          return nextSessions[0]?.id ?? null;
+        });
+      }).catch((err: unknown) => {
+        if (!cancelled && generation === sessionRequestGenerationRef.current) {
+          setError(err instanceof Error ? err.message : 'Failed to load sessions');
         }
-        if (current && nextSessions.some((session) => session.id === current)) return current;
-        return nextSessions[0]?.id ?? null;
       });
-    }).catch((err: unknown) => {
-      if (!cancelled && generation === sessionRequestGenerationRef.current) {
-        setError(err instanceof Error ? err.message : 'Failed to load sessions');
-      }
-    });
-    return () => { cancelled = true; };
+    };
+    refresh();
+    const stop = watchNaradDirectory(refresh);
+    return () => { cancelled = true; stop(); };
   }, [requestedSessionId, selectedAgent?.id]);
 
   const handleSelectAgent = (agentId: string) => {

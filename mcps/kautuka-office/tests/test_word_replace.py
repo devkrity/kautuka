@@ -1,6 +1,5 @@
 """Word literal replacement across defined native story parts."""
 
-from base64 import b64decode
 from io import BytesIO
 from zipfile import ZipFile
 
@@ -62,7 +61,7 @@ def test_defined_stories_keep_links_styles_and_repeated_matches(tmp_path):
     result = execute("write_docx", dict(filename="Revision.docx", source=source.name, operations=[
         dict(op="replace_all", old="North Pier", new="East Pier")
     ]), tmp_path, {}, False)
-    fresh = b64decode(result.structuredContent["files"][0]["base64"])
+    fresh = (tmp_path / result.structured_content["documents"][0]["name"]).read_bytes()
     revised = Document(BytesIO(fresh))
     runs = revised.paragraphs[0].runs
     assert runs[0].bold and runs[0].text == "Meet at East"
@@ -162,3 +161,15 @@ def test_complex_match_prevents_partial_replacement(complexity):
     assert doc.paragraphs[0].text == "North Pier"
     with pytest.raises(ValueError, match="complex"):
         _replace(original)
+
+
+def test_replace_within_line_preserves_break_and_run_format():
+    doc = Document()
+    paragraph = doc.add_paragraph("Pier 6\nTime: Mon")
+    paragraph.add_run("day").bold = True
+    original = _save(doc)
+    changed = Document(BytesIO(_replace(original, "Monday", "Friday", "replace_text")))
+    assert changed.paragraphs[0].text == "Pier 6\nTime: Friday"
+    assert changed.paragraphs[0].runs[-1].bold
+    with pytest.raises(ValueError, match="0 body/table matches"):
+        _replace(original, "6Time", "Other", "replace_text")

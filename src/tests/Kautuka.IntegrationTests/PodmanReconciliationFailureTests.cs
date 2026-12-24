@@ -107,9 +107,7 @@ public sealed class PodmanReconciliationFailureTests
                     new McpbImageMaterializer(runner, NullLogger<McpbImageMaterializer>.Instance),
                     new PodmanContainerTool(runner), NullLogger<WorkspaceContainerConnectorExecutionService>.Instance);
                 var connector = new WorkspaceMcpContainerConnectorDefinition("test", "localhost/test:local", "node", [], true, false, null, null, [], 30, 600);
-                MethodInfo method = typeof(WorkspaceContainerConnectorExecutionService).GetMethod("EnsureConnectorContainerRunningAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-                await Assert.ThrowsAsync<ContainerInspectionUnavailableException>(() => (Task)method.Invoke(service,
-                    [connector, "test", "test-container", WorkspaceMcpExecutionContext.Isolated, null, TestContext.Current.CancellationToken, false, context, null])!);
+                await Assert.ThrowsAsync<ContainerInspectionUnavailableException>(() => service.EnsureConnectorContainerRunningAsync(connector, "test", "test-container", WorkspaceMcpExecutionContext.Isolated, null, TestContext.Current.CancellationToken, identityContext: context));
             }
             else
             {

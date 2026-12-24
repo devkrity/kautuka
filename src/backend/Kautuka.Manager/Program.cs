@@ -163,7 +163,9 @@ if (applianceEnabled)
         verificationMode: verifyAppliance,
         verificationSidecars: verifyAppliance ? sp.GetRequiredService<WorkspaceSidecarSupervisor>() : null,
         publishedWebPort: publishedWebPort, recoveryPage: new ApplianceRecoveryPage(publishedWebPort),
-        confineManagerPeers: confineManagerPeers));
+        confineManagerPeers: confineManagerPeers,
+        enableRemoteHost: builder.Configuration.GetValue<bool>("Kautuka:RemoteAccess:Enabled"),
+        offerRemoteSetup: builder.Configuration["Kautuka:RemoteAccess:Enabled"] is null));
     AddApplianceVerificationService(sp => sp.GetRequiredService<ApplianceServiceSupervisor>());
     builder.Services.AddSingleton<Func<(string ReleaseId, bool VerificationMode, bool Ready, bool TelemetryIntakeFailed)>>(sp =>
     {
@@ -186,6 +188,12 @@ if (OperatingSystem.IsWindows())
         await Console.Error.WriteLineAsync(
             $"Windows Podman NAC mTLS setup failed; workload startup will remain closed: {ex.Message}").ConfigureAwait(false);
     }
+}
+
+if (OperatingSystem.IsMacOS())
+{
+    await WindowsPodmanDevEgressOptions.InstallMachineHookAsync(
+        podmanCommandRunner, Path.Combine(managerDataRoot, "networkAccess"), CancellationToken.None).ConfigureAwait(false);
 }
 
 builder.Services.AddSingleton<WorkspaceRuntimePaths>();

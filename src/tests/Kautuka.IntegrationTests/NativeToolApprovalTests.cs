@@ -99,6 +99,59 @@ public sealed partial class NativeToolApprovalTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ModelCanRetryMatchingInputsWithDistinctCallsAndFreshApprovals(bool approval)
+    {
+        using var workspace = new ObservationDirectory();
+        int invocations = 0;
+        var provider = new ChatEntryClient(true, "recovered", repeat: true);
+        AIFunction tool = AIFunctionFactory.Create(() =>
+        {
+            invocations++;
+            return invocations == 5
+                ? new JsonObject { ["result"] = "recovered" }
+                : new JsonObject { ["isError"] = true, ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "Temporary failure" }) };
+        }, "count");
+        if (approval) tool = new ApprovalRequiredAIFunction(tool);
+        await using var fixture = await PersonaSettingsEndpointsTests.PersonaApiFixture.CreateAsync(services =>
+        {
+            services.AddSingleton<IPlatformConfigurationProvider>(new FixedConfiguration());
+            services.AddSingleton(new KautukaAiClientFactory([new FakeProvider(provider)], null!));
+            services.AddSingleton<IAgentToolCatalog>(new Catalogue(tool));
+            services.AddSingleton<IWorkspaceRuntimeTool>(new Workspace(workspace.Root));
+            services.AddSingleton<IModelCapabilityService>(new Capabilities());
+            services.AddSingleton<IAgentExecutionReadinessService>(new Ready());
+        });
+        string token = await fixture.LoginAsBootstrapAdminAsync();
+        using JsonDocument helper = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/agents/helper", new { name = "Helper", modelId = "model" }, token);
+        string owner = fixture.Services.GetRequiredService<GatewayState>().Users["admin"].Id;
+        var sessions = fixture.Services.GetRequiredService<IGatewaySessionStore>();
+        GatewaySession session = sessions.CreateSession("agent", "helper", owner);
+        var chat = fixture.Services.GetRequiredService<IChatGatewayService>();
+        using JsonDocument request = JsonDocument.Parse(new JsonObject { ["target_id"] = "helper", ["session_id"] = session.Id, ["user_id"] = owner, ["message"] = "Please count", ["source"] = "chat" }.ToJsonString());
+        var events = new List<Narad.Contracts.NaradPersistedEvent>();
+        await foreach (var item in chat.StreamChatAsync(request.RootElement, cancellationToken: TestContext.Current.CancellationToken)) events.Add(item);
+        var approvals = fixture.Services.GetRequiredService<IGatewayApprovalStore>();
+        for (int attempt = 0; approval && attempt < 5; attempt++)
+        {
+            GatewayToolApprovalRequest pending = Assert.Single(approvals.ListPending(owner, false));
+            Assert.True(approvals.Resolve(pending.Id, true, null, owner, "browser"));
+            var response = new ToolApprovalResponseInfo(pending.Id, pending.ToolCallId, pending.ToolName,
+                pending.ArgumentsJson, true, null, RunId: pending.RunId);
+            await foreach (var item in chat.StreamChatWithApprovalAsync("agent", "helper", session.Id, response,
+                owner, cancellationToken: TestContext.Current.CancellationToken)) events.Add(item);
+        }
+        Assert.Equal(5, invocations);
+        Assert.Contains(events, item => item.EventType == Narad.Contracts.NaradEventTypes.ReasoningDelta
+            && item.EventJson.Contains("progress-after-failure", StringComparison.Ordinal));
+        Assert.True(provider.SawResult);
+        Assert.Empty(approvals.ListPending(owner, false));
+        var terminal = Assert.Single(events, item => Narad.Contracts.NaradEventTypes.IsRootRunTerminalEventType(item.EventType));
+        Assert.Equal(Narad.Contracts.NaradEventTypes.RunFinished, terminal.EventType);
+    }
+
+    [Theory]
     [InlineData(false, false, "chat", false)]
     [InlineData(false, true, "chat", false)]
     [InlineData(true, false, "chat", false)]
@@ -361,10 +414,12 @@ public sealed partial class NativeToolApprovalTests
     private sealed class ObservationClient : IChatClient
     {
         public string Answer { get; set; } = "Hello.";
+        public Action? OnRequest { get; init; }
         public Exception? Error { get; set; }
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
             Assert.NotEmpty(options?.Tools ?? []);
+            OnRequest?.Invoke();
             if (Error is not null) throw Error;
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, Answer)));
         }
@@ -382,7 +437,7 @@ public sealed partial class NativeToolApprovalTests
         public Task<AgentExecutionReadiness> CheckAsync(CancellationToken cancellationToken) => Task.FromResult(new AgentExecutionReadiness(true, "READY", "ready", []));
     }
 
-    private sealed class ChatEntryClient(bool streaming, string expectedResult) : IChatClient
+    private sealed class ChatEntryClient(bool streaming, string expectedResult, bool repeat = false) : IChatClient
     {
         public string Setup { get; private set; } = "";
         public bool SawResult { get; private set; }
@@ -390,13 +445,16 @@ public sealed partial class NativeToolApprovalTests
         {
             Setup = options?.Instructions + "\n" + string.Join("\n", messages.Where(message => message.Role == ChatRole.System).Select(message => message.Text));
             Assert.NotEmpty(options?.Tools ?? []);
-            var result = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().LastOrDefault();
-            if (result is not null)
+            var results = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToArray();
+            if (results.LastOrDefault() is { } result && (!repeat || results.Length >= 5))
             {
                 string text = result.Result?.ToString() ?? "";
                 SawResult = text.Contains(expectedResult, StringComparison.Ordinal);
                 return new(new ChatMessage(ChatRole.Assistant, SawResult ? $"The tool returned {expectedResult}." : "The action was declined."));
             }
+            if (repeat && results.Length > 0)
+                return new(new ChatMessage(ChatRole.Assistant, [new TextReasoningContent("progress-after-failure"),
+                    new FunctionCallContent(Guid.NewGuid().ToString("N"), "count", new Dictionary<string, object?>())]));
             return new(new ChatMessage(ChatRole.Assistant, [new FunctionCallContent(Guid.NewGuid().ToString("N"), "count", new Dictionary<string, object?>())]));
         }
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
@@ -460,17 +518,71 @@ public sealed partial class NativeToolApprovalTests
         public void Dispose() { }
     }
 
+    [Fact]
+    public async Task ChangingAgentModelUsesExactUpstreamTagOnNextRunInSameSession()
+    {
+        using var workspace = new ObservationDirectory();
+        var provider = new ModelEchoProvider();
+        await using var fixture = await PersonaSettingsEndpointsTests.PersonaApiFixture.CreateAsync(services =>
+        {
+            services.AddSingleton(new KautukaAiClientFactory([provider], null!));
+            services.AddSingleton<IAgentToolCatalog>(new Catalogue(AIFunctionFactory.Create(() => "unused", "count")));
+            services.AddSingleton<IWorkspaceRuntimeTool>(new Workspace(workspace.Root));
+            services.AddSingleton<IModelCapabilityService>(new Capabilities());
+            services.AddSingleton<IAgentExecutionReadinessService>(new Ready());
+        });
+        string token = await fixture.LoginAsBootstrapAdminAsync();
+        using var saved = await fixture.SendJsonAsync(HttpMethod.Post, "/api/settings/providers/save",
+            new { id = "local", type = "ollama", settings = new { base_url = "http://localhost:11434" } }, token);
+        string owner = fixture.Services.GetRequiredService<GatewayState>().Users["admin"].Id;
+        var sessions = fixture.Services.GetRequiredService<IGatewaySessionStore>();
+        var chat = fixture.Services.GetRequiredService<IChatGatewayService>();
+        GatewaySession? session = null;
+        foreach (var (id, tag) in new[] { ("first", "mistral-small:24b"), ("second", "nemotron:latest"), ("first", "mistral-small:24b") })
+        {
+            using var model = await fixture.SendJsonAsync(HttpMethod.Post, "/api/settings/models/save",
+                new { id, providerId = "local", modelName = tag, settings = new { } }, token);
+            using var agent = await fixture.SendJsonAsync(HttpMethod.Put, "/api/settings/agents/helper",
+                new { name = "My Assistant", modelId = id }, token);
+            session ??= sessions.CreateSession("agent", "helper", owner);
+            using var request = JsonDocument.Parse(new JsonObject
+            {
+                ["target_id"] = "helper",
+                ["session_id"] = session.Id,
+                ["user_id"] = owner,
+                ["message"] = "Which model?",
+                ["source"] = "chat"
+            }.ToJsonString());
+            var events = new List<Narad.Contracts.NaradPersistedEvent>();
+            await foreach (var item in chat.StreamChatAsync(request.RootElement, cancellationToken: TestContext.Current.CancellationToken))
+                events.Add(item);
+            Assert.DoesNotContain(events, item => item.EventType == Narad.Contracts.NaradEventTypes.RunError);
+            Assert.Contains(events, item => item.EventType == Narad.Contracts.NaradEventTypes.RunFinished);
+            Assert.NotEmpty(provider.Invocations);
+            Assert.All(provider.Invocations, name => Assert.Equal(tag, name));
+            provider.Invocations.Clear();
+        }
+    }
+
+    private sealed class ModelEchoProvider : IAiClientProvider
+    {
+        public string ProviderType => "ollama";
+        public List<string> Invocations { get; } = [];
+        public IChatClient TryCreate(JsonObject settings, string modelName, string? apiKey)
+            => new ObservationClient { OnRequest = () => Invocations.Add(modelName) };
+    }
+
     private sealed class FakeProvider(IChatClient client, string providerType = "ollama") : IAiClientProvider
     {
         public string ProviderType => providerType;
         public IChatClient TryCreate(JsonObject settings, string modelName, string? apiKey) => client;
     }
-    private sealed class FixedConfiguration : IPlatformConfigurationProvider
+    private sealed class FixedConfiguration(string modelName = "test") : IPlatformConfigurationProvider
     {
         public PlatformConfiguration GetCurrent() => new()
         {
             Agents = [new AgentDefinition { Id = "helper", Name = "Helper", ModelId = "model" }],
-            Models = [new ModelDefinition { Id = "model", ProviderId = "provider", ModelName = "test" }],
+            Models = [new ModelDefinition { Id = "model", ProviderId = "provider", ModelName = modelName }],
             Providers = [new ProviderDefinition { Id = "provider", Type = "ollama", Settings = new() { ["base_url"] = "http://localhost:11434/" } }],
         };
     }

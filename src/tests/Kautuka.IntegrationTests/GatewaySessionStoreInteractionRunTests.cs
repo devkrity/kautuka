@@ -17,6 +17,39 @@ namespace Kautuka.IntegrationTests;
 public sealed class GatewaySessionStoreInteractionRunTests
 {
     [Fact]
+    public void DirectoryReadsDurableMetadataWithoutHydratingSessionsOrAssets()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        GatewayState state = CreateState(temp.SqlitePath);
+        const string at = "2026-12-18T00:00:00Z";
+        var session = new GatewaySession("session-b", "agent", "agent-alpha", "owner", "Title", at, at, [], false, null);
+        state.CreateAgentRuntimeSession(session);
+        state.CreateAgentRuntimeSession(session with { Id = "session-a" });
+        state.CreateAgentRuntimeSession(session with { Id = "session-c", OwnerUserId = "other" });
+        state.CreateAgentRuntimeSession(session with { Id = "session-d", Originator = "WORKFLOW_TEST" });
+        state.CreateAgentRuntimeSession(session with { Id = "session-e", ArchivedAt = at });
+        GatewayMessage[] messages = [
+            new("first", "user", "Private question", at, false, null, null, Sequence: 1),
+            new("last", "assistant", "Private response", "2026-12-18T00:01:00Z", false, null, null, Sequence: 2),
+        ];
+        state.AppendAgentRuntimeSessionMessages(session with { Messages = messages }, messages);
+        // A cold directory uses the per-agent database directly, even if the wider
+        // runtime projection has never loaded this session.
+        var store = new GatewaySessionStore(state, new NoOpGatewayContinuationStore(), new NoOpConversationAssetStore(),
+            new NoOpAgentMemoryEmbeddingQueue(), new SessionTitleService(), NullLogger<GatewaySessionStore>.Instance);
+        SessionDirectoryEntry first = Assert.Single(store.ListSessionDirectory("agent-alpha", "owner", false, null, null, 1));
+        Assert.Equal("session-b", first.Id);
+        Assert.Equal(2, first.MessageCount);
+        Assert.Equal(messages[1].Timestamp, first.LastRunAt);
+        SessionDirectoryEntry second = Assert.Single(store.ListSessionDirectory("agent-alpha", "owner", false, first.UpdatedAt, first.Id, 2));
+        Assert.Equal("session-a", second.Id);
+        Assert.Equal(0, second.MessageCount);
+        Assert.Null(second.LastRunAt);
+        Assert.Equal(["session-e", "session-b", "session-a"],
+            store.ListSessionDirectory("agent-alpha", "owner", true, null, null, 20).Select(row => row.Id));
+    }
+
+    [Fact]
     public void InteractionRunCanBeCreatedAndResolvedAgainstSession()
     {
         using var temp = new TemporaryGatewayStateDirectory();
@@ -91,6 +124,27 @@ public sealed class GatewaySessionStoreInteractionRunTests
 
         Assert.Single(publisher.RetentionRequests);
         Assert.Contains(publisher.RetentionRequests, item => item.TargetType == "agent" && item.TargetId == "agent-alpha" && item.OwnerUserId == "user-123" && item.SessionId == agentSession.Id && item.RetainCount == 2);
+    }
+
+    [Fact]
+    public void ConcurrentSessionCreateIsScopedToOwnerAndRejectsDifferentTargets()
+    {
+        using var temp = new TemporaryGatewayStateDirectory();
+        GatewayState state = CreateState(temp.SqlitePath);
+        var store = new GatewaySessionStore(state, new NoOpGatewayContinuationStore(), new NoOpConversationAssetStore(),
+            new NoOpAgentMemoryEmbeddingQueue(), new SessionTitleService(), NullLogger<GatewaySessionStore>.Instance);
+        int createdCount = 0;
+        var ids = new System.Collections.Concurrent.ConcurrentBag<string>();
+        Parallel.For(0, 12, _ =>
+        {
+            GatewaySession session = store.CreateSessionOnce("agent", "agent-alpha", "user-123", "chat", "mobile-1", out bool created);
+            ids.Add(session.Id);
+            if (created) Interlocked.Increment(ref createdCount);
+        });
+        Assert.Equal(1, createdCount);
+        string id = Assert.Single(ids.Distinct(StringComparer.Ordinal));
+        Assert.NotEqual(id, store.CreateSessionOnce("agent", "agent-alpha", "user-456", "chat", "mobile-1", out _).Id);
+        Assert.Throws<SessionRequestConflictException>(() => store.CreateSessionOnce("agent", "agent-beta", "user-123", "chat", "mobile-1", out _));
     }
 
     [Fact]

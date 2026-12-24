@@ -66,9 +66,21 @@ internal static partial class GatewayAppBootstrap
         bool networkListenerRequested =
             !string.IsNullOrWhiteSpace(configuredAddress) || !IPAddress.IsLoopback(publicInterface);
 
+        // The native Windows launcher uses loopback for existing services.
+        // Mobile traffic always gets a separate TLS Unix socket, never a TCP port.
+        if (!networkListenerRequested && OperatingSystem.IsWindows()
+            && builder.Configuration.GetValue<bool>("Kautuka:RemoteAccess:Enabled"))
+        {
+            if (!System.Net.Sockets.Socket.OSSupportsUnixDomainSockets)
+                throw new PlatformNotSupportedException("Mobile access requires Unix domain sockets.");
+            string root = KautukaHostNetworkPolicy.ResolveSocketRoot(builder.Configuration);
+            RemoteAccess.Configure(builder, Path.Combine(root, "gateway-remote", "gateway-remote.sock"));
+        }
+
         if (!networkListenerRequested && network.Gateway.IsUnixSocket)
         {
             builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(network.Gateway, _ => { }));
+            if (!OperatingSystem.IsWindows()) RemoteAccess.Configure(builder);
             return;
         }
 
@@ -174,7 +186,7 @@ internal static partial class GatewayAppBootstrap
                         {
                             new MethodConfig
                             {
-                                Names = { MethodName.Default },
+                                Names = { new MethodName { Service = "kautuka.manager.v1.ManagerService", Method = "GetHostStatus" } },
                                 RetryPolicy = new RetryPolicy
                                 {
                                     MaxAttempts = 4,
@@ -353,7 +365,7 @@ internal static partial class GatewayAppBootstrap
                     {
                         new MethodConfig
                         {
-                            Names = { MethodName.Default },
+                            Names = { new MethodName { Service = "kautuka.credentials.v1.CredentialsService", Method = "GetHealth" } },
                             RetryPolicy = new RetryPolicy
                             {
                                 MaxAttempts = 4,
@@ -445,6 +457,7 @@ internal static partial class GatewayAppBootstrap
         // public WebHost admission remains fenced.
         app.UseAdmissionFence(static path => path.Equals("/api/runtime/system-health", StringComparison.OrdinalIgnoreCase));
 
+        RemoteAccess.Map(app);
         app.UseKautukaRequestCorrelation();
         app.UseRateLimiter();
         app.UseAuthentication();

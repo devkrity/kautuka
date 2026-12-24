@@ -10,6 +10,20 @@ namespace Kautuka.IntegrationTests;
 public sealed class ToolInvocationSettingsPersistenceTests
 {
     [Fact]
+    public void EditorsSeeTheReaderDefaultAndAllExistingGroupApprovals()
+    {
+        var initial = GatewayAgentSettingsMapper.NormalizeApprovalConfig(null);
+        Assert.Equal(["read_file"], initial.RequireMcpFunctionFilters["@built-in"]);
+        var all = GatewayAgentSettingsMapper.NormalizeStoredApprovalConfig(new JsonObject
+        {
+            ["requireMcpIds"] = new JsonArray("@built-in"),
+        });
+        Assert.Equal(BuiltInToolProvider.Catalog.Select(tool => tool.Name), all.RequireMcpFunctionFilters["@built-in"]);
+        var trusted = GatewayAgentSettingsMapper.NormalizeStoredApprovalConfig(new JsonObject());
+        Assert.Empty(trusted.RequireMcpFunctionFilters);
+    }
+
+    [Fact]
     public void MapperOmitsNullOverridesAndPersistsExplicitFalse()
     {
         JsonObject omitted = GatewayAgentSettingsMapper.ToJsonObject(new GatewayAgentRuntimePayload());

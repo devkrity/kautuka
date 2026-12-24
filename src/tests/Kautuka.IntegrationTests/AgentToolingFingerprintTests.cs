@@ -5,6 +5,27 @@ namespace Kautuka.IntegrationTests;
 public sealed class AgentToolingFingerprintTests
 {
     [Fact]
+    public void FileReaderStartsAtAskAndPreservesAnExplicitTrustedSelection()
+    {
+        var agent = new AgentDefinition { Id = "agent-alpha", Name = "Agent Alpha" };
+        var saved = AgentDefinitionSerializer.Serialize(agent);
+        var old = AgentDefinitionSerializer.Deserialize(saved with { ApprovalConfigJson = """{"requireMcpFunctionFilters":{"@built-in":["send_file_to_chat"]}}""" });
+        var all = AgentDefinitionSerializer.Deserialize(saved with { ApprovalConfigJson = """{"requireMcpIds":["@built-in"]}""" });
+        Assert.True(NeedsApproval(all));
+        Assert.True(ToolExecutionPolicyService.EvaluateMcpToolApprovalCore(all.ApprovalPolicy, "@built-in", "send_file_to_chat").RequiresApproval);
+        Assert.True(NeedsApproval(agent));
+        Assert.True(NeedsApproval(old));
+        Assert.False(BuiltInToolProvider.CanReadWithoutPrompt(old.ApprovalPolicy, agent.ApprovalPolicy));
+        Assert.Contains("send_file_to_chat", old.ApprovalPolicy.RequireMcpFunctionFilters["@built-in"]);
+        var trusted = AgentDefinitionSerializer.Deserialize(saved with { ApprovalConfigJson = """{"builtInToolsVersion":1,"requireMcpFunctionFilters":{}}""" });
+        Assert.True(BuiltInToolProvider.CanReadWithoutPrompt(trusted.ApprovalPolicy, trusted.ApprovalPolicy));
+        Assert.False(BuiltInToolProvider.CanReadWithoutPrompt(trusted.ApprovalPolicy, old.ApprovalPolicy));
+        Assert.False(NeedsApproval(AgentDefinitionSerializer.Deserialize(AgentDefinitionSerializer.Serialize(trusted))));
+        static bool NeedsApproval(AgentDefinition a) => ToolExecutionPolicyService.EvaluateMcpToolApprovalCore(
+            a.ApprovalPolicy, BuiltInToolProvider.Group, BuiltInToolProvider.ReadFile).RequiresApproval;
+    }
+
+    [Fact]
     public void PersonaSystemPromptAndTestConnectionMetadataDoNotChangeFingerprint()
     {
         AgentDefinition baseline = CreateAgent();
@@ -35,6 +56,9 @@ public sealed class AgentToolingFingerprintTests
     [InlineData("""[{"skillId":"roll-dice","mode":2}]""", SkillExecutionContext.Isolated)]
     [InlineData("""[{"skillId":"roll-dice","mode":2,"context":null}]""", SkillExecutionContext.Isolated)]
     [InlineData("""[{"skillId":"roll-dice","mode":2,"context":"AgentContext"}]""", SkillExecutionContext.AgentSandbox)]
+    [InlineData("""[{"skillId":"roll-dice","mode":2,"context":"OwnContextWithAgentFiles"}]""", SkillExecutionContext.WithEditableAgentFiles)]
+    [InlineData("""[{"skillId":"roll-dice","mode":2,"context":"OwnContextWithReadOnlyAgentFiles"}]""", SkillExecutionContext.WithAgentFiles)]
+    [InlineData("""[{"skillId":"roll-dice","mode":2,"context":"OwnContextWithEditableAgentFiles"}]""", SkillExecutionContext.WithEditableAgentFiles)]
     public void SavedSkillUsesItsExplicitContextOrTheIsolatedDefault(string attachmentJson, string expectedContext)
     {
         var agent = new AgentDefinition { Id = "agent-alpha", Name = "Agent Alpha" };

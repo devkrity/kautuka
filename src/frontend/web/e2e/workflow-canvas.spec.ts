@@ -1517,6 +1517,7 @@ test('Mortgage and five-step overviews fit every box and refit when opened in th
         );
       expect(clippedBoxes).toEqual([]);
       await page.getByRole('button', { name: 'Edit workflow' }).click();
+      await expect(page.getByRole('button', { name: 'Save workflow' })).toBeVisible();
       await expectNodesFitOrCanPan(page);
       await expectCanvasWithinViewport(page);
       await expectCanvasContentUnclipped(page);
@@ -3416,7 +3417,9 @@ test('delete an unrun workflow, archive one with runs, then restore it', async (
   await expect(page.locator('article')).toContainText('Agent removed');
   await expect(page.locator('article')).toContainText('Review the request.');
   await expect(page.locator('a[href$="/instances/run-kept"]')).toBeVisible();
+  const restored = page.waitForResponse('**/workflows/wf-has-runs/unarchive');
   await page.getByRole('button', { name: 'Restore' }).click();
+  expect((await restored).status()).toBe(204);
   await page.goto('/workflows/wf-has-runs/edit');
   await page.reload();
   await page.getByRole('button', { name: 'Start', exact: true }).click();

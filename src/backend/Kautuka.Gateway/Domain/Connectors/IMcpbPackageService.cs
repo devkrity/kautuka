@@ -240,10 +240,14 @@ internal sealed class McpbPackageService(KautukaDatabase database) : IMcpbPackag
         string digest = ComputeSha256Hex(sourceArchivePath);
         string destinationPath = Path.Combine(connectorDirectory, $"{digest}.mcpb");
 
-        // Only copy the archive file if not already persisted
         if (!File.Exists(destinationPath))
         {
             File.Copy(sourceArchivePath, destinationPath, overwrite: false);
+        }
+        else if (new FileInfo(destinationPath).LinkTarget is not null
+            || !string.Equals(ComputeSha256Hex(destinationPath), digest, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The stored connector package does not match the inspected archive.");
         }
 
         ApplyManagerReadableUnixMode(bundleRoot, connectorDirectory, destinationPath);

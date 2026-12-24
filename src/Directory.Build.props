@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
-    <!-- Exclude generated validation artifacts from SDK default item globbing to avoid recursive file growth and slow copy targets. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);artifacts\**</DefaultItemExcludes>
+    <!-- Exclude all local build outputs and validation artifacts from SDK default item globbing to avoid recursive file growth and slow copy targets. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin\**;obj\**;artifacts\**</DefaultItemExcludes>
     <AnalysisMode>All</AnalysisMode>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <EnableNETAnalyzers>true</EnableNETAnalyzers>

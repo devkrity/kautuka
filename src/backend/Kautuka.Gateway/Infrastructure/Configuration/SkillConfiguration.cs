@@ -40,7 +40,7 @@ internal enum SkillAttachmentMode
 
 internal sealed class AgentSkillAttachmentDefinition
 {
-    private string context = SkillExecutionContext.AgentSandbox;
+    private string context = SkillExecutionContext.Isolated;
 
     public string SkillId { get; init; } = string.Empty;
 
@@ -50,24 +50,35 @@ internal sealed class AgentSkillAttachmentDefinition
     {
         get => context;
         // Older saved attachments can omit context. Use the same isolated default as Settings.
-        init => context = value ?? SkillExecutionContext.Isolated;
+        init => context = value switch
+        {
+            null => SkillExecutionContext.Isolated,
+            // The original skill file grant migrates to edit. Connector grants are independent.
+            "OwnContextWithAgentFiles" => SkillExecutionContext.WithEditableAgentFiles,
+            _ => value,
+        };
     }
 }
 
 internal static class SkillExecutionContext
 {
     internal const string Isolated = "OwnContext";
-    internal const string WithAgentFiles = "OwnContextWithAgentFiles";
+    internal const string WithAgentFiles = "OwnContextWithReadOnlyAgentFiles";
+    internal const string WithEditableAgentFiles = "OwnContextWithEditableAgentFiles";
     internal const string AgentSandbox = "AgentContext";
 }
 
 internal enum EffectiveSkillSourceScope
 {
     Agent,
+    Connector,
 }
 
 internal sealed class EffectiveSkillManifestEntry
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Kautuka.Gateway.Domain.Connectors.ConnectorSkill? ConnectorSkill { get; init; }
+
     public string SkillId { get; init; } = string.Empty;
 
     public EffectiveSkillSourceScope SourceScope { get; init; }
@@ -76,7 +87,7 @@ internal sealed class EffectiveSkillManifestEntry
 
     public SkillAttachmentMode Mode { get; init; } = SkillAttachmentMode.Disabled;
 
-    public string Context { get; init; } = SkillExecutionContext.AgentSandbox;
+    public string Context { get; init; } = SkillExecutionContext.Isolated;
 
     public bool HasResources { get; init; }
 

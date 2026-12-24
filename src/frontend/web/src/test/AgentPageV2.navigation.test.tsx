@@ -23,6 +23,10 @@ const resolveInterruptMock = vi.fn();
 const stopActiveRootMock = vi.fn();
 const abortLocalDeliveryMock = vi.fn();
 
+const sharedFile = vi.hoisted(() => vi.fn());
+vi.mock('@/features/chat/api/sessions', async (load) => ({
+  ...await load<typeof import('@/features/chat/api/sessions')>(), fetchConversationAssetBlob: sharedFile,
+}));
 const downloadAgentFileMock = vi.hoisted(() => vi.fn());
 const openDownloadedFileMock = vi.hoisted(() => vi.fn());
 vi.mock('@/features/agent-files', () => ({
@@ -337,6 +341,7 @@ describe('AgentPageV2 deep-link and navigation', () => {
     const { AgentPageV2 } = await import('@/pages/AgentPageV2');
     const user = userEvent.setup();
     const blob = new Blob(['Field notes']);
+    sharedFile.mockResolvedValue(blob);
     const fileName = 'Field notes.txt';
     const path = 'view-files/b7c7d2d3f312/' + fileName;
     downloadAgentFileMock.mockResolvedValue({ blob, fileName });
@@ -345,6 +350,7 @@ describe('AgentPageV2 deep-link and navigation', () => {
       assistant: { id: 'answer', content: '[Save notes](sandbox:/mnt/files/Field%20notes.txt)', timestamp: '2026-08-04T00:00:00.000Z' },
       views: [{ viewId: 'view', title: 'Notes', blocks: [
         { type: 'file', role: 'primary', name: fileName, path },
+        { type: 'file', role: 'primary', name: 'Live.txt', assetId: 'asset-live' },
         { type: 'file', role: 'primary', name: 'Missing.txt' },
       ] }],
     }]);
@@ -369,6 +375,8 @@ describe('AgentPageV2 deep-link and navigation', () => {
       expect(downloadAgentFileMock).toHaveBeenLastCalledWith('agent-1', path);
       expect(click).toHaveBeenCalledTimes(2);
       expect(click.mock.contexts[1]).toMatchObject({ download: fileName, href: 'blob:notes' });
+      await user.click(screen.getByRole('button', { name: 'Download Live.txt' }));
+      expect(sharedFile).toHaveBeenCalledWith('/api/sessions/session-1/assets/asset-live');
     } finally {
       click.mockRestore();
       create.mockRestore();

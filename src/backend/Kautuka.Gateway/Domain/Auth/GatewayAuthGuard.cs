@@ -15,6 +15,12 @@ internal sealed class GatewayAuthGuard : IGatewayAuthGuard
 
     public bool TryAuthorize(HttpContext context, out GatewayUser? user)
     {
+        if (context.Features.Get<RemoteConnection>() is not null)
+        {
+            user = context.Features.Get<RemotePrincipal>() is { Revoked.IsCancellationRequested: false } remote
+                && !context.RequestAborted.IsCancellationRequested ? remote.User : null;
+            return user is { IsActive: true };
+        }
         user = null;
         string authHeader = context.Request.Headers.Authorization.ToString();
         if (!authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))

@@ -674,7 +674,8 @@ internal static class ThreadCommandTestSupport
             => throw new NotSupportedException();
 
         public IReadOnlyList<GatewaySession> ListSessions(string targetType, string targetId, string ownerUserId, bool includeArchived = false)
-            => throw new NotSupportedException();
+            => [.. sessions.Values.Where(item => item.TargetType == targetType && item.TargetId == targetId
+                && item.OwnerUserId == ownerUserId && (includeArchived || item.ArchivedAt is null))];
 
         public GatewaySession? UpdateSessionTitle(string sessionId, string title) => throw new NotSupportedException();
 

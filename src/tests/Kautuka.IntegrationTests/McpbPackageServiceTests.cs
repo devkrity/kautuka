@@ -75,6 +75,29 @@ public sealed class McpbPackageServiceTests
     }
 
     [Fact]
+    public async Task RepeatedInspectionChecksThePreviouslyStoredArchive()
+    {
+        var service = CreateService(CreateTempSqlitePath());
+        await using var bundle = CreateBundle("""
+            {
+              "manifest_version": "0.4", "name": "Sample", "version": "1.0.0",
+              "description": "Example", "author": { "name": "Example" },
+              "server": { "type": "node", "entry_point": "index.js",
+                "mcp_config": { "command": "node", "args": ["index.js"] } }
+            }
+            """);
+        var token = TestContext.Current.CancellationToken;
+        var first = await service.InspectAsync(bundle, "sample.mcpb", token);
+        bundle.Position = 0;
+        var second = await service.InspectAsync(bundle, "sample.mcpb", token);
+        Assert.Equal(first.Connector.BundlePath, second.Connector.BundlePath);
+        await File.WriteAllTextAsync(first.Connector.BundlePath!, "truncated", token);
+        bundle.Position = 0;
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => service.InspectAsync(bundle, "sample.mcpb", token));
+        Assert.Contains("stored connector package", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task InspectAsyncPersistsBundleReadableByUnixGroup()
     {
         if (OperatingSystem.IsWindows())

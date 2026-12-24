@@ -73,6 +73,63 @@ public sealed class ApplianceServiceSupervisorTests
     }
 
     [Theory]
+    [InlineData(true, true, false, true)]
+    [InlineData(false, true, false, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, true, true, false)]
+    public void GuidedRemoteHostWaitsForLocalConsent(bool offered, bool hasImage, bool verifying, bool expected)
+    {
+        var podman = new PodmanCommandRunner((_, _) => throw new InvalidOperationException());
+        var images = new Dictionary<string, string>();
+        if (hasImage) images.Add("remotehost", "registry.example/remotehost@sha256:" + Id);
+        var release = new VerifiedApplianceRelease("v1", "1", new ApplianceDeploymentDescriptor(1, 1, images));
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var supervisor = new ApplianceServiceSupervisor(podman, release, root.FullName, root.FullName, root.FullName,
+                NullLogger<ApplianceServiceSupervisor>.Instance, verificationMode: verifying, offerRemoteSetup: offered);
+            Assert.False(supervisor.RemoteEnabled);
+            string path = Path.Combine(root.CreateSubdirectory("gateway-remote").FullName, "owner-enabled");
+            File.WriteAllText(path, "invalid");
+            Assert.False(supervisor.RemoteEnabled);
+            File.WriteAllBytes(path, []);
+            Assert.Equal(expected, supervisor.RemoteEnabled);
+            File.Delete(path);
+            Assert.False(supervisor.RemoteEnabled);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(true, true, false)]
+    public async Task RemoteHostRequiresOptInSignedImageAndBoundary(bool enabled, bool hasSignedImage, bool verifying)
+    {
+        int calls = 0;
+        var podman = new PodmanCommandRunner((_, _) => { calls++; throw new InvalidOperationException("Unexpected Podman call."); });
+        var images = new Dictionary<string, string>();
+        if (hasSignedImage) images.Add("remotehost", "registry.example/remotehost@sha256:" + Id);
+        var release = new VerifiedApplianceRelease("v1", "1", new ApplianceDeploymentDescriptor(1, 1, images));
+        string temp = Path.GetTempPath();
+        using var supervisor = new ApplianceServiceSupervisor(podman, release, temp, temp, temp,
+            NullLogger<ApplianceServiceSupervisor>.Instance, verificationMode: verifying, enableRemoteHost: enabled);
+        if (enabled && hasSignedImage && !verifying)
+        {
+            InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => supervisor.EnsureRunningAsync("remotehost", TestContext.Current.CancellationToken));
+            Assert.Contains("egress boundary", error.Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+                () => supervisor.EnsureRunningAsync("remotehost", TestContext.Current.CancellationToken));
+        }
+        Assert.Equal(0, calls);
+    }
+
+    [Theory]
     [InlineData(0, true)]
     [InlineData(1, false)]
     public async Task MaintenanceDrainsOnlyOwnedContainersAfterManagerRestart(int stopExitCode, bool expected)
@@ -95,6 +152,38 @@ public sealed class ApplianceServiceSupervisorTests
         using var supervisor = CreateSupervisor(podman, release, Path.GetTempPath());
 
         Assert.Equal(expected, await supervisor.StopCohortAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(new[] { Id }, stopped);
+
+        PodmanCommandResult Stop(string id)
+        {
+            stopped.Add(id);
+            return new PodmanCommandResult(stopExitCode, "", "");
+        }
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public async Task StartupDrainsOnlyOwnedRelayEvenWhenNewReleaseDisablesRemoteAccess(int stopExitCode, bool expected)
+    {
+        List<string> stopped = [];
+        var podman = new PodmanCommandRunner((args, _) => Task.FromResult(args[0] switch
+        {
+            "ps" => new PodmanCommandResult(0, $$$"""
+                [
+                  {"Id":"{{{Id}}}","Names":["kautuka-appliance-remotehost"],"Labels":{"io.kautuka.appliance.service":"remotehost"}},
+                  {"Names":["kautuka-appliance-gateway"],"Labels":{"io.kautuka.appliance.service":"gateway"}},
+                  {"Names":["another-relay"],"Labels":{"io.kautuka.appliance.service":"remotehost"}},
+                  {"Names":["kautuka-appliance-remotehost"],"Labels":{"io.kautuka.appliance.service":"other"}}
+                ]
+                """, ""),
+            "stop" => Stop(args[^1]),
+            _ => throw new InvalidOperationException("Unexpected Podman call"),
+        }));
+        var release = new VerifiedApplianceRelease("v1", "1", new ApplianceDeploymentDescriptor(1, 1,
+            new Dictionary<string, string>()));
+        using var supervisor = CreateSupervisor(podman, release, Path.GetTempPath());
+        Assert.Equal(expected, await supervisor.DrainPreviousRemoteHostAsync(TestContext.Current.CancellationToken));
         Assert.Equal(new[] { Id }, stopped);
 
         PodmanCommandResult Stop(string id)
@@ -235,6 +324,28 @@ public sealed class ApplianceServiceSupervisorTests
             var rotated = Assert.IsType<List<string>>(build.Invoke(supervisor, [service, release.Deployment.Images["gateway"], "sha256:" + Id]));
             string rotatedFingerprint = Assert.Single(rotated, item => item.StartsWith("io.kautuka.appliance.peer-credentials=", StringComparison.Ordinal));
             Assert.NotEqual(firstFingerprint, rotatedFingerprint);
+            if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+            string issuer = Path.Combine(state, "security", "mobile-enrollment.json");
+            File.WriteAllText(issuer, "owner-secret-fixture");
+            File.SetUnixFileMode(issuer, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var images = new Dictionary<string, string>(release.Deployment.Images)
+            {
+                ["remotehost"] = "registry.example/remotehost@sha256:" + Id,
+            };
+            var signedRelease = new VerifiedApplianceRelease("v1", "1", new ApplianceDeploymentDescriptor(1, 1, images));
+            using var enabled = new ApplianceServiceSupervisor(podman, signedRelease, version, state, sockets,
+                NullLogger<ApplianceServiceSupervisor>.Instance, gatewayConnectDirectory: connect, enableRemoteHost: true);
+            List<string> Profile(object role, string image) =>
+                Assert.IsType<List<string>>(build.Invoke(enabled, [role, image, "sha256:" + Id]));
+            var gatewayArgs = Profile(service, images["gateway"]);
+            Assert.Contains(issuer + ":/run/kautuka/mobile-enrollment.json:ro,Z", gatewayArgs);
+            Assert.DoesNotContain(gatewayArgs, item => item.Contains("owner-secret-fixture", StringComparison.Ordinal));
+            object relay = typeof(ApplianceServiceSupervisor).GetField("remoteHost", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(enabled)!;
+            var relayArgs = Profile(relay, images["remotehost"]);
+            Assert.DoesNotContain(relayArgs, item => item.Contains("mobile-enrollment", StringComparison.Ordinal));
+            Assert.Contains(relayArgs, item => item.EndsWith(":/run/kautuka/gateway-remote:ro,z", StringComparison.Ordinal));
+            File.SetUnixFileMode(issuer, UnixFileMode.UserRead | UnixFileMode.OtherRead);
+            Assert.DoesNotContain(Profile(service, images["gateway"]), item => item.Contains("mobile-enrollment", StringComparison.Ordinal));
         }
         finally { Directory.Delete(root, true); }
     }

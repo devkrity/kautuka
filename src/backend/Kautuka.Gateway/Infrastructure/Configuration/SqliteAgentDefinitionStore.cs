@@ -247,7 +247,11 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
             return null;
         }
 
-        using var connection = OpenConnection(storageLocatorKey);
+        // A topology read visits every agent. Activate the schema on first access only.
+        // Always read the current revision from SQLite, never cache grants or definitions.
+        using var connection = SqliteAgentStoreSchema.IsValidated(databasePath)
+            ? OpenPooledConnection(databasePath, SqliteOpenMode.ReadOnly)
+            : OpenConnection(storageLocatorKey);
 
         long? currentVersion = GetCurrentVersion(connection);
         if (!currentVersion.HasValue)
@@ -389,6 +393,11 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
 
         try
         {
+            string path = GetDatabasePath(storageLocatorKey);
+            using var reader = CreatePooledConnection(path, SqliteOpenMode.ReadOnly);
+            using var writer = CreatePooledConnection(path, SqliteOpenMode.ReadWrite);
+            SqliteConnection.ClearPool(writer);
+            SqliteConnection.ClearPool(reader);
             Directory.Delete(directoryPath, recursive: true);
             SqliteAgentStoreSchema.Forget(GetDatabasePath(storageLocatorKey));
             return true;
@@ -400,6 +409,44 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
         catch (UnauthorizedAccessException)
         {
             return false;
+        }
+    }
+
+    private static SqliteConnection CreatePooledConnection(string path, SqliteOpenMode mode)
+        => new(new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = mode,
+            Pooling = true,
+        }.ToString());
+
+    // Journal, outbox and history statements never use vector functions. Keep schema
+    // activation on the original path and never pool a connection that loaded extensions.
+    private SqliteConnection OpenNaradConnection(string storageLocatorKey, bool write = false)
+    {
+        string path = GetDatabasePath(storageLocatorKey);
+        return SqliteAgentStoreSchema.IsValidated(path)
+            ? OpenPooledConnection(path, write ? SqliteOpenMode.ReadWrite : SqliteOpenMode.ReadOnly)
+            : OpenConnection(storageLocatorKey);
+    }
+
+    private static SqliteConnection OpenPooledConnection(string path, SqliteOpenMode mode)
+    {
+        SqliteConnection connection = CreatePooledConnection(path, mode);
+        try
+        {
+            connection.Open();
+            if (mode == SqliteOpenMode.ReadWrite)
+            {
+                ApplyConnectionPragmas(connection);
+            }
+
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
         }
     }
 
@@ -1075,6 +1122,9 @@ internal sealed partial class SqliteAgentDefinitionStore : IAtomicAgentDefinitio
         {
             payload["allowConcurrentInvocation"] = allowConcurrent;
         }
+
+        if (value.Reasoning is { } reasoning)
+            payload["reasoning"] = reasoning;
 
         if (value.MaxParallelTools is int maxParallel)
         {

@@ -6,7 +6,7 @@ namespace Kautuka.Manager.RuntimeContainer.Hosting.NetworkAccess;
 
 /// <summary>
 /// Independent renderer of the workload nftables ruleset (<c>table inet kautuka_workload</c>).
-/// Produces the exact ruleset applied by <c>kautuka_hook.py</c> in the workload network namespace (MF7).
+/// Produces the exact ruleset applied by the native OCI hook in the workload network namespace (MF7).
 /// </summary>
 public static class WorkloadRulesetRenderer
 {
@@ -19,6 +19,7 @@ public static class WorkloadRulesetRenderer
     public const string ApplianceCredentialsHostIp = "10.247.0.7";
     public const string ApplianceChannelHostIp = "10.247.0.8";
     public const string ApplianceUpdateServiceIp = "10.247.0.9";
+    public const string ApplianceRemoteHostIp = "10.247.0.12";
     public const int TelemetryIngressPort = 15005;
     public const int ObservabilityPort = 5080;
     public const int WebHostPort = 20229;
@@ -50,6 +51,7 @@ public static class WorkloadRulesetRenderer
         ("appliance-credentialshost", ApplianceCredentialsHostIp),
         ("appliance-channelhost", ApplianceChannelHostIp),
         ("appliance-updateservice", ApplianceUpdateServiceIp),
+        ("appliance-remotehost", ApplianceRemoteHostIp),
     ];
 
     public static string? FindApplianceAddress(string? role)
@@ -60,7 +62,7 @@ public static class WorkloadRulesetRenderer
 
     /// <summary>
     /// Renders the idempotent, atomic workload ruleset for a specific allocated IPv4 address.
-    /// Matches <c>kautuka_hook.py:render_ruleset</c> byte-for-byte.
+    /// Shared by the native OCI hook and Manager verification.
     /// </summary>
     public static string Render(string allocatedIp, bool isPackageProxy = false, string? applianceRole = null)
     {
@@ -80,7 +82,7 @@ public static class WorkloadRulesetRenderer
                 "appliance-webhost" => RenderApplianceWebHost(),
                 "appliance-observability" => RenderObservability(),
                 "appliance-credentialshost" => RenderTelemetryOnly(normalizedIp),
-                "appliance-channelhost" or "appliance-updateservice" => RenderTelemetryOnly(normalizedIp, providerTls: true),
+                "appliance-channelhost" or "appliance-updateservice" or "appliance-remotehost" => RenderTelemetryOnly(normalizedIp, providerTls: true),
                 _ => throw new ArgumentException("Unknown appliance network role.", nameof(applianceRole)),
             };
         }
@@ -221,7 +223,7 @@ public static class WorkloadRulesetRenderer
             string profile = applianceRole switch
             {
                 "appliance-credentialshost" => "appliance_telemetry_only",
-                "appliance-updateservice" => "appliance_channelhost",
+                "appliance-updateservice" or "appliance-remotehost" => "appliance_channelhost",
                 _ => applianceRole.Replace('-', '_'),
             };
             string golden = BoundaryRulesetRenderer.ResolveTemplate($"kautuka_{profile}.nft.json.tmpl")

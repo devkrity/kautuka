@@ -1,0 +1,9 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="ask_kautuka"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/ask_kautuka">
+        <intent android:action="android.intent.action.ASSIST"
+            android:targetPackage="dev.devkrity.kautuka"
+            android:targetClass="dev.devkrity.kautuka.MainActivity" />
+    </shortcut>
+</shortcuts>

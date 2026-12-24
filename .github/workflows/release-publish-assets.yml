@@ -212,6 +212,7 @@ jobs:
           copy_required "${root}/kautuka-release-asset-manifest-${scope}/kautuka-release-assets.sha256" "${release_dir}/kautuka-release-assets.sha256"
           copy_required "${root}/kautuka-release-asset-manifest-${scope}/kautuka-release-assets.json" "${release_dir}/kautuka-release-assets.json"
 
+          npm ci --prefix mcps/kautuka-office --ignore-scripts
           python3 -I mcps/kautuka-office/build_mcpb.py --output "$release_dir/kautuka-office.mcpb"
           node scripts/validate-mcpb-archive.mjs "$release_dir/kautuka-office.mcpb"
 

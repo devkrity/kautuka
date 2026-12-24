@@ -27,6 +27,29 @@ internal sealed partial class ChannelHostOutboxWorker
             }
 
             SendOutboundMessageResponse delivered = await channelHost.SendOutboundMessageAsync(request, cancellationToken).ConfigureAwait(false);
+            if (entry.ActionType == "send_file" && delivered.RequestFile && !delivered.Accepted)
+            {
+                // Only serve the reference from our original outbox entry. ChannelHost
+                // cannot substitute another file, user, thread or destination.
+                var file = JsonSerializer.Deserialize(entry.PayloadJson, ChannelContractsJsonContext.Default.ChannelOutboundFileAction);
+                if (fileTransfer is null || file is not { UploadId: "", SessionId: { } session, AssetId: { } asset }
+                    || request.Context.ActorUserId != registration.OwnerUserId || request.AttachmentId != registration.Id
+                    || file.ConversationId != request.ConversationId || (file.ConversationThreadId ?? "") != request.ConversationThreadId)
+                    throw new InvalidOperationException("Invalid channel file request.");
+                var transfer = await ChannelFileDelivery.StageAsync(fileTransfer, session, registration.OwnerUserId, asset,
+                    registration.Id, file.ConversationId, file.ConversationThreadId, entry.Id, cancellationToken).ConfigureAwait(false);
+                if (transfer is null)
+                    return new SendOutboundMessageResponse { FileFailure = FileDeliveryFailure.NotSent, Detail = "file_unavailable" };
+
+                request.Context = BuildOwnerContext(registration.OwnerUserId);
+                request.Content.PayloadJson = JsonSerializer.Serialize(file with
+                {
+                    UploadId = transfer.UploadId,
+                    DeclaredSizeBytes = transfer.ReceivedSizeBytes,
+                }, ChannelContractsJsonContext.Default.ChannelOutboundFileAction);
+                return await channelHost.SendOutboundMessageAsync(request, cancellationToken).ConfigureAwait(false);
+            }
+
             if (entry.ActionType == ChannelOutboundActionTypes.SendSemanticMessage && delivered.Accepted
                 && !string.IsNullOrWhiteSpace(delivered.TransportMessageId))
             {

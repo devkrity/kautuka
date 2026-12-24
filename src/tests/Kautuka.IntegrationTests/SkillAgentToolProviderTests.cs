@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 
 using Grpc.Core;
 
+using Kautuka.Gateway.Domain.Execution;
 using Kautuka.Gateway.Domain.Sandbox;
 using Kautuka.Gateway.Domain.Skills;
 using Kautuka.Gateway.Infrastructure.Credentials;
@@ -81,6 +82,111 @@ public sealed class SkillAgentToolProviderTests
         Assert.Equal("17", interpretedExecution.StdOut.Trim());
     }
 
+    private static (SkillAgentToolProvider Provider, AgentToolContext Context) ConnectorFixture(
+        TemporarySqliteDatabase temp, string instructions)
+    {
+        var workspace = new CapturingWorkspaceTool(temp.Workspace);
+        var agent = new AgentDefinition
+        {
+            Id = "demo",
+            SuperExecMode = "disabled",
+            Sandbox = new() { Enabled = false },
+            McpBindings = [new() { ConnectorId = "docs", Context = "OwnContext" }],
+        };
+        string digest = new('b', 64);
+        var config = new PlatformConfiguration
+        {
+            McpServers = [new()
+            {
+                Id = "docs", Name = "Docs", Scope = "system", Transport = McpTransport.Container,
+                RuntimeArtifactSourceDigest = digest, LocalArtifactDigest = digest, LocalImageDigest = "sha256:" + digest,
+                LocalSkills = [new("pdf", "PDF skill", instructions, new() { ["REFERENCE.md"] = "Example" })],
+            }],
+        };
+        var policy = new ToolExecutionPolicyService();
+        var provider = new SkillAgentToolProvider(
+            new StaticPlatformConfigurationProvider(config), CreateSkillPackageService(temp.Path),
+            CreateCredentialResolverService(), policy, NullLogger<SkillAgentToolProvider>.Instance);
+        var manifest = new EffectiveSkillManifestResolver(policy).Resolve(config, agent, "owner");
+        var context = new AgentToolContext(agent, agent.Id, "owner", workspace,
+            WorkspaceTooling.BuildAgentSessionBinding(workspace, agent.Id, "owner", null), manifest, Disclosure: new SkillToolDisclosure());
+        return (provider, context);
+    }
+
+    [Theory]
+    [InlineData("REFERENCE.md", true)]
+    [InlineData("missing.md", false)]
+    public async Task FollowUpResourceReadDisclosesToolsOnlyAfterSuccess(string path, bool success)
+    {
+        using var temp = new TemporarySqliteDatabase();
+        var (provider, context) = ConnectorFixture(temp, """
+            ---
+            name: pdf
+            description: PDF skill
+            metadata:
+              kautuka-tools: "edit_pdf"
+            ---
+            Read the reference.
+            """);
+        var ct = TestContext.Current.CancellationToken;
+        var tools = await provider.BuildToolsAsync(context, ct);
+        var options = new ChatOptions { Tools = [.. tools, AIFunctionFactory.Create(() => "ok", "edit_pdf")] };
+        var catalogue = new AgentToolSurfaceCatalogue
+        {
+            Entries = [new() { Source = AgentToolSurfaceSources.Mcp, SourceId = "docs", Name = "edit_pdf" }],
+        };
+        List<string> active = [];
+        Assert.True(context.Disclosure!.Configure(context.EffectiveSkillManifest!, catalogue, options, active));
+
+        using var handler = new ResourceReaderHandler(path);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://ollama.test/") };
+        using var client = new FunctionInvokingChatClient(new OllamaSharp.OllamaApiClient(http, "test"));
+        await foreach (var _ in client.GetStreamingResponseAsync(
+            [new ChatMessage(ChatRole.User, "Update the same file")], options, ct)) { }
+
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.DoesNotContain("edit_pdf", handler.Requests[0]);
+        Assert.Equal(success ? 1 : 0, handler.Requests[1].Count(n => n == "edit_pdf"));
+        Assert.Equal(success ? ["mcp:docs:pdf"] : Array.Empty<string>(), active);
+    }
+
+    private sealed class ResourceReaderHandler(string path) : HttpMessageHandler
+    {
+        public List<string[]> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            Requests.Add([.. body.RootElement.GetProperty("tools").EnumerateArray()
+                .Select(t => t.GetProperty("function").GetProperty("name").GetString()!)]);
+            string response = Requests.Count == 1
+                ? $$$$"""
+                  {"model":"test","message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"read_skill_resource","arguments":{"skillId":"mcp:docs:pdf","resourcePath":"{{{{path}}}}"}}}]},"done":true}
+                  """
+                : """{"model":"test","message":{"role":"assistant","content":"done"},"done":true}""";
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(response + "\n", System.Text.Encoding.UTF8, "application/x-ndjson"),
+            };
+        }
+    }
+
+    [Fact]
+    public async Task ConnectorSkillUsesExistingReadersWithoutShellOrScriptAccess()
+    {
+        using var temp = new TemporarySqliteDatabase();
+        var (provider, context) = ConnectorFixture(temp, "Read the reference.");
+        var ct = TestContext.Current.CancellationToken;
+        var tools = (await provider.BuildToolsAsync(context, ct)).ToDictionary(t => t.Name, StringComparer.Ordinal);
+        Assert.Equal(["load_skill", "read_skill_resource"], tools.Keys.Order(StringComparer.Ordinal));
+        var args = new AIFunctionArguments { ["skillId"] = "mcp:docs:pdf" };
+        var loaded = Assert.IsType<JsonElement>(await tools["load_skill"].InvokeAsync(args, ct));
+        Assert.Equal("Read the reference.", loaded.GetProperty("instructions_markdown").GetString());
+        args["resourcePath"] = "REFERENCE.md";
+        var resource = Assert.IsType<JsonElement>(await tools["read_skill_resource"].InvokeAsync(args, ct));
+        Assert.Equal("Example", resource.GetProperty("content").GetString());
+    }
+
     [Fact]
     public async Task LoadSkillReturnsMafScriptToolMetadataForCallableSkill()
     {
@@ -116,7 +222,7 @@ public sealed class SkillAgentToolProviderTests
                 new ToolExecutionPolicyService(),
                 NullLogger<SkillAgentToolProvider>.Instance);
 
-            var workspaceTool = new CapturingWorkspaceTool();
+            var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
             var context = new AgentToolContext(
                 new AgentDefinition
                 {
@@ -221,7 +327,7 @@ public sealed class SkillAgentToolProviderTests
                 new ToolExecutionPolicyService(),
                 NullLogger<SkillAgentToolProvider>.Instance);
 
-            var workspaceTool = new CapturingWorkspaceTool();
+            var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
             var context = new AgentToolContext(
                 new AgentDefinition
                 {
@@ -360,7 +466,7 @@ public sealed class SkillAgentToolProviderTests
                 new ToolExecutionPolicyService(),
                 NullLogger<SkillAgentToolProvider>.Instance);
 
-            var workspaceTool = new CapturingWorkspaceTool();
+            var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
             var context = new AgentToolContext(
                 new AgentDefinition
                 {
@@ -463,7 +569,7 @@ public sealed class SkillAgentToolProviderTests
                 new ToolExecutionPolicyService(),
                 NullLogger<SkillAgentToolProvider>.Instance);
 
-            var workspaceTool = new CapturingWorkspaceTool();
+            var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
             var context = new AgentToolContext(
                 new AgentDefinition
                 {
@@ -543,7 +649,7 @@ public sealed class SkillAgentToolProviderTests
                 ["MCP_AUTH_TOKEN"] = "system-token",
             };
             var systemOnly = new HashSet<string>(StringComparer.Ordinal) { "MCP_AUTH_TOKEN" };
-            CapturingWorkspaceTool workspaceTool = new();
+            CapturingWorkspaceTool workspaceTool = new(temp.Workspace);
             SkillAgentToolProvider userProvider = CreateScopedSkillProvider(temp.Path, skillRoot, "user", entries, systemOnly);
             await InvokeShowEnvAsync(userProvider, workspaceTool, "user-skill").ConfigureAwait(true);
             Assert.Equal("user-token", workspaceTool.LastEnvironment["SKILL_TOKEN"]);
@@ -688,7 +794,7 @@ public sealed class SkillAgentToolProviderTests
                 new ToolExecutionPolicyService(),
                 NullLogger<SkillAgentToolProvider>.Instance);
 
-            var workspaceTool = new CapturingWorkspaceTool();
+            var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
             var context = new AgentToolContext(
                 new AgentDefinition
                 {
@@ -776,7 +882,7 @@ public sealed class SkillAgentToolProviderTests
                 new ToolExecutionPolicyService(),
                 NullLogger<SkillAgentToolProvider>.Instance);
 
-            var workspaceTool = new CapturingWorkspaceTool();
+            var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
             var context = new AgentToolContext(
                 new AgentDefinition
                 {
@@ -870,7 +976,7 @@ public sealed class SkillAgentToolProviderTests
                 new ToolExecutionPolicyService(),
                 NullLogger<SkillAgentToolProvider>.Instance);
 
-            var workspaceTool = new CapturingWorkspaceTool(Path.Combine(Path.GetDirectoryName(temp.Path)!, "workspace"));
+            var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
             var context = new AgentToolContext(
                 new AgentDefinition
                 {
@@ -968,7 +1074,7 @@ public sealed class SkillAgentToolProviderTests
             new ToolExecutionPolicyService(),
             NullLogger<SkillAgentToolProvider>.Instance);
 
-        var workspaceTool = new CapturingWorkspaceTool();
+        var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
         var context = new AgentToolContext(
             new AgentDefinition
             {
@@ -1059,7 +1165,7 @@ public sealed class SkillAgentToolProviderTests
             new ToolExecutionPolicyService(),
             NullLogger<SkillAgentToolProvider>.Instance);
 
-        var workspaceTool = new CapturingWorkspaceTool();
+        var workspaceTool = new CapturingWorkspaceTool(temp.Workspace);
         var context = new AgentToolContext(
             new AgentDefinition
             {
@@ -1413,7 +1519,7 @@ public sealed class SkillAgentToolProviderTests
         Assert.Equal("echo tampered-script\n", await File.ReadAllTextAsync(stagedScript, TestContext.Current.CancellationToken));
     }
 
-    private sealed class CapturingWorkspaceTool(string hostWorkspacePath = "D:/temp/agent") : IWorkspaceRuntimeTool
+    private sealed class CapturingWorkspaceTool(string hostWorkspacePath) : IWorkspaceRuntimeTool
     {
         public string? LastAgentCommand { get; private set; }
         public string? LastIsolatedSkillContext { get; private set; }
@@ -1491,6 +1597,8 @@ public sealed class SkillAgentToolProviderTests
         }
 
         public string Path { get; }
+
+        public string Workspace => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, "workspace");
 
         public void Dispose()
         {

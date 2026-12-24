@@ -16,9 +16,30 @@ internal sealed class SessionQueueRejectedException : InvalidOperationException
     public SessionQueueRejectedException(string message, Exception innerException) : base(message, innerException) { }
 }
 
+internal sealed class SessionTurnConflictException : Exception
+{
+    public SessionTurnConflictException() { }
+    public SessionTurnConflictException(string message) : base(message) { }
+    public SessionTurnConflictException(string message, Exception innerException) : base(message, innerException) { }
+}
+
 internal sealed class SessionTurnQueueStore
 {
     private readonly string connectionString;
+    // One pending hint covers every committed row. The durable table remains authoritative.
+    private readonly System.Threading.Channels.Channel<bool> wake =
+        System.Threading.Channels.Channel.CreateBounded<bool>(1);
+
+    internal void SignalWork() => wake.Writer.TryWrite(true);
+
+    internal async Task WaitForWorkAsync(CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMilliseconds(500));
+        try { _ = await wake.Reader.ReadAsync(timeout.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+    }
+
     public SessionTurnQueueStore(KautukaDatabase database)
     {
         connectionString = new SqliteConnectionStringBuilder
@@ -35,6 +56,8 @@ internal sealed class SessionTurnQueueStore
                 id TEXT PRIMARY KEY, session_id TEXT NOT NULL, target_id TEXT NOT NULL,
                 payload_json TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL,
                 lease_id TEXT NULL, leased_until INTEGER NULL, error TEXT NULL);
+            CREATE TABLE IF NOT EXISTS narad_turn_receipts (
+                turn_id TEXT PRIMARY KEY, digest BLOB NOT NULL);
             CREATE INDEX IF NOT EXISTS idx_channel_pending_session ON channel_pending_turns(session_id, created_at, id);
             CREATE INDEX IF NOT EXISTS idx_channel_pending_status ON channel_pending_turns(status, created_at);
             """;
@@ -54,7 +77,10 @@ internal sealed class SessionTurnQueueStore
         payload["ownerUserId"] = owner;
         payload["message"] = request.TryGetProperty("message", out JsonElement text) ? text.GetString() : string.Empty;
         payload["request"] = JsonNode.Parse(request.GetRawText());
-        return Enqueue(id, session, target, payload.ToJsonString());
+        byte[]? digest = request.TryGetProperty("narad_request_id", out _)
+            ? SHA256.HashData(Encoding.UTF8.GetBytes(request.GetRawText()))
+            : null;
+        return Enqueue(id, session, target, payload.ToJsonString(), digest);
     }
 
     public IReadOnlyList<QueuedSessionTurn> ListSession(string owner, string sessionId)
@@ -95,7 +121,7 @@ internal sealed class SessionTurnQueueStore
         return command.ExecuteNonQuery();
     }
 
-    public bool Enqueue(string id, string sessionId, string targetId, string payloadJson)
+    public bool Enqueue(string id, string sessionId, string targetId, string payloadJson, byte[]? digest = null)
     {
         int payloadBytes = Encoding.UTF8.GetByteCount(payloadJson);
         if (payloadBytes > 1024 * 1024) throw new SessionQueueRejectedException("This message is too large to queue. Please send a smaller message.");
@@ -105,7 +131,26 @@ internal sealed class SessionTurnQueueStore
         command.Transaction = transaction;
         command.CommandText = "SELECT COUNT(*) FROM channel_pending_turns WHERE id=$id";
         command.Parameters.AddWithValue("$id", id);
-        if (Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) != 0) return false;
+        if (Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) != 0)
+        {
+            if (digest is not null)
+            {
+                command.CommandText = "SELECT digest FROM narad_turn_receipts WHERE turn_id=$id";
+                if (command.ExecuteScalar() is not byte[] existing || !CryptographicOperations.FixedTimeEquals(existing, digest))
+                    throw new SessionTurnConflictException();
+            }
+            return false;
+        }
+        if (digest is not null)
+        {
+            // Retain the digest after a completed turn's private payload is cleared.
+            using SqliteCommand receipt = connection.CreateCommand();
+            receipt.Transaction = transaction;
+            receipt.CommandText = "INSERT INTO narad_turn_receipts(turn_id, digest) VALUES ($id, $digest)";
+            receipt.Parameters.AddWithValue("$id", id);
+            receipt.Parameters.AddWithValue("$digest", digest);
+            receipt.ExecuteNonQuery();
+        }
         command.CommandText = "SELECT COUNT(*) FROM channel_pending_turns WHERE status IN ('pending','leased') AND session_id=$session";
         command.Parameters.AddWithValue("$session", sessionId);
         if (Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) >= 100)
@@ -124,6 +169,7 @@ internal sealed class SessionTurnQueueStore
         command.Parameters.AddWithValue("$payload", payloadJson);
         command.ExecuteNonQuery();
         transaction.Commit();
+        SignalWork();
         return true;
     }
 
@@ -193,7 +239,15 @@ internal sealed class SessionTurnQueueStore
     private SqliteConnection Open()
     {
         var connection = new SqliteConnection(connectionString);
-        connection.Open();
-        return connection;
+        try
+        {
+            connection.Open();
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 }

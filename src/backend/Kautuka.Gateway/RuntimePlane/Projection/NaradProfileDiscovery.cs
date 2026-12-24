@@ -15,6 +15,8 @@ internal static class NaradProfileDiscovery
     [
         "narad.core/v1",
         "narad.conversation/v1",
+        "narad.sessions/v1",
+        "narad.workspace/v1",
         "narad.graph/v1",
         "narad.progress/v1",
         "narad.ui/v1",

@@ -15,6 +15,7 @@ internal static class HookInput
             pid.ValueKind != JsonValueKind.Number || !pid.TryGetInt32(out int processId) || processId <= 0)
             throw new InvalidDataException("Invalid OCI state PID.");
         string id = ReadString(root, "id") ?? string.Empty;
+        string? offlineBundle = null;
         string? role = null;
         string? image = null;
         if (root.TryGetProperty("annotations", out JsonElement annotations) && annotations.ValueKind != JsonValueKind.Null)
@@ -23,8 +24,11 @@ internal static class HookInput
                 throw new InvalidDataException("Invalid OCI annotations.");
             role = ReadString(annotations, "io.kautuka.role");
             image = ReadString(annotations, "io.kautuka.image-id");
+            if (ReadString(root, "status") == "created" && ReadString(annotations, "io.container.manager") == "libpod"
+                && !annotations.EnumerateObject().Any(static a => a.Name.StartsWith("io.kautuka.", StringComparison.Ordinal)))
+                offlineBundle = ReadString(root, "bundle");
         }
-        return new(id, processId, role, image);
+        return new(id, processId, role, image, offlineBundle);
     }
 
     internal static Dictionary<string, HookPolicy.Infrastructure> ParseAllowlist(string json)
@@ -86,7 +90,7 @@ internal static class HookInput
         return values;
     }
 
-    private static void RejectDuplicateProperties(JsonElement value)
+    internal static void RejectDuplicateProperties(JsonElement value)
     {
         if (value.ValueKind == JsonValueKind.Object)
         {

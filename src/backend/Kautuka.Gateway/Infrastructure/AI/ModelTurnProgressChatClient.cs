@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 using Kautuka.Gateway.Domain.Execution;
@@ -11,25 +12,28 @@ namespace Kautuka.Gateway.Infrastructure.AI;
 /// request. Must sit inside MAF function-invocation middleware so HITL conversion
 /// happens after the generation completes.
 /// </summary>
-internal sealed class ModelTurnProgressChatClient(IChatClient inner) : DelegatingChatClient(inner)
+internal sealed class ModelTurnProgressChatClient(IChatClient inner, ModelTurnCompaction? compaction = null) : DelegatingChatClient(inner)
 {
     public override async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> chatMessages,
         ChatOptions? options = null,
         CancellationToken cancellationToken = default)
     {
-        if (!ModelTurnProgressContext.IsActive)
+        if (compaction is not null)
+            chatMessages = await compaction.PrepareAsync(chatMessages, options, cancellationToken).ConfigureAwait(false);
+        if (compaction is null && !ModelTurnProgressContext.IsActive)
         {
             return await base.GetResponseAsync(chatMessages, options, cancellationToken).ConfigureAwait(false);
         }
 
-        await ModelTurnProgressContext.RecordTurnStartedAsync(cancellationToken).ConfigureAwait(false);
+        await ModelTurnProgressContext.RecordTurnStartedAsync(options?.Tools, cancellationToken).ConfigureAwait(false);
         string status = "failed";
         var stats = new ToolCallStats();
         try
         {
             ChatResponse response = await base.GetResponseAsync(chatMessages, options, cancellationToken)
                 .ConfigureAwait(false);
+            stats.FinishReason = response.FinishReason;
             stats.Observe(response.Messages.SelectMany(static message => message.Contents));
             stats.ObserveUsage(response.Usage);
             status = "completed";
@@ -42,6 +46,8 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
         }
         finally
         {
+            compaction?.Observe(stats.TokenIn);
+            ModelTurnProgressContext.Observe(stats.Timing());
             await ModelTurnProgressContext.RecordTurnFinishedAsync(
                     status,
                     stats.ToSnapshot(),
@@ -57,7 +63,9 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
         ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        if (!ModelTurnProgressContext.IsActive)
+        if (compaction is not null)
+            chatMessages = await compaction.PrepareAsync(chatMessages, options, cancellationToken).ConfigureAwait(false);
+        if (compaction is null && !ModelTurnProgressContext.IsActive)
         {
             await foreach (ChatResponseUpdate update in base.GetStreamingResponseAsync(
                 chatMessages, options, cancellationToken).ConfigureAwait(false))
@@ -68,7 +76,7 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
             yield break;
         }
 
-        await ModelTurnProgressContext.RecordTurnStartedAsync(cancellationToken).ConfigureAwait(false);
+        await ModelTurnProgressContext.RecordTurnStartedAsync(options?.Tools, cancellationToken).ConfigureAwait(false);
         string status = "failed";
         var stats = new ToolCallStats();
         try
@@ -76,6 +84,7 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
             await foreach (ChatResponseUpdate update in base.GetStreamingResponseAsync(
                 chatMessages, options, cancellationToken).ConfigureAwait(false))
             {
+                stats.FinishReason = update.FinishReason ?? stats.FinishReason;
                 stats.Observe(update.Contents);
                 yield return update;
             }
@@ -89,6 +98,8 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
                 status = cancellationToken.IsCancellationRequested ? "cancelled" : "failed";
             }
 
+            compaction?.Observe(stats.TokenIn);
+            ModelTurnProgressContext.Observe(stats.Timing());
             await ModelTurnProgressContext.RecordTurnFinishedAsync(
                     status,
                     stats.ToSnapshot(),
@@ -101,6 +112,13 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
 
     private sealed class ToolCallStats
     {
+        private readonly long started = Stopwatch.GetTimestamp();
+        private long? firstReasoning, firstText, firstTool;
+        public ChatFinishReason? FinishReason { get; set; }
+        private long ElapsedMs => (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        public ModelTurnTiming Timing() => new(ElapsedMs, firstReasoning, firstText, firstTool,
+            FinishReason == ChatFinishReason.Length, TokenIn, TokenOut);
+
         private readonly List<string> uniqueSummaries = [];
         private readonly HashSet<string> uniqueKeys = new(StringComparer.Ordinal);
 
@@ -114,6 +132,8 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
         {
             foreach (AIContent content in contents)
             {
+                if (content is TextReasoningContent { Text.Length: > 0 }) firstReasoning ??= ElapsedMs;
+                if (content is TextContent { Text.Length: > 0 }) firstText ??= ElapsedMs;
                 if (content is UsageContent usage)
                 {
                     ObserveUsage(usage.Details);
@@ -125,6 +145,7 @@ internal sealed class ModelTurnProgressChatClient(IChatClient inner) : Delegatin
                     continue;
                 }
 
+                firstTool ??= ElapsedMs;
                 StreamedCount++;
                 string key = string.IsNullOrWhiteSpace(functionCall.CallId)
                     ? "name:" + functionCall.Name

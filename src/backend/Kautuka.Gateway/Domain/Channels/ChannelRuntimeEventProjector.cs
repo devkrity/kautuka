@@ -1,4 +1,5 @@
-using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -46,7 +47,14 @@ internal sealed partial class ChannelRuntimeEventProjector(
     IChannelOutboundAssetUploadService? assetUploads = null,
     IGatewaySettingsStore? settings = null) : IChannelRuntimeEventProjector, IRuntimeEventPublicationObserver
 {
-    private readonly ConcurrentDictionary<string, byte> projectedEventIds = new(StringComparer.Ordinal);
+    // The runtime publisher may replay a committed event after the channel outbox insert,
+    // including across restarts. Deduplicate at insertion, never before the write succeeds.
+    private static string ProjectionId(NaradPersistedEvent item, GatewayChannelRegistration registration,
+        string conversationId, string? threadId)
+    {
+        var key = new JsonArray(registration.OwnerUserId, registration.Id, conversationId, threadId, item.SessionId, item.EventId);
+        return "narad-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key.ToJsonString())));
+    }
 
     public ValueTask OnPublishedAsync(NaradPersistedEvent persistedEvent, CancellationToken cancellationToken = default)
         => ProjectAsync(persistedEvent, cancellationToken);
@@ -375,11 +383,6 @@ internal sealed partial class ChannelRuntimeEventProjector(
         string? conversationThreadId,
         CancellationToken cancellationToken)
     {
-        if (!projectedEventIds.TryAdd($"{registration.Id}:{persistedEvent.EventId}", 0))
-        {
-            return;
-        }
-
         using JsonDocument document = JsonDocument.Parse(persistedEvent.EventJson);
         if (!document.RootElement.TryGetProperty("model", out JsonElement model))
         {
@@ -441,7 +444,8 @@ internal sealed partial class ChannelRuntimeEventProjector(
                     {
                         lines.Add(ChannelFileDelivery.FailureNotice);
                     }
-                    else if (ReadBlockString(block, "path").StartsWith("view-files/", StringComparison.Ordinal))
+                    else if (ReadBlockString(block, "path").StartsWith("view-files/", StringComparison.Ordinal)
+                        || (ReadBlockString(block, "role") == "primary" && !string.IsNullOrEmpty(ReadBlockString(block, "assetId"))))
                     {
                         string assetId = ReadBlockString(block, "assetId");
                         if (!string.IsNullOrWhiteSpace(assetId)) files.Add(assetId);
@@ -480,18 +484,19 @@ internal sealed partial class ChannelRuntimeEventProjector(
         }
         if (buttons.Count == 0 && (lines.Count > 0 || files.Count == 0))
         {
-            outboxStore.Enqueue(
+            outboxStore.EnqueueOnce(
+                ProjectionId(persistedEvent, registration, conversationId, threadId),
                 registration.ChannelType,
                 registration.Id,
                 "send_text",
                 JsonSerializer.Serialize(new ChannelTextMessageAction(conversationId, threadId, textBody), ChannelContractsJsonContext.Default.ChannelTextMessageAction),
-                availableAtUtc: null,
                 runId: persistedEvent.RootRunId,
                 ownerUserId: registration.OwnerUserId);
         }
         else if (buttons.Count > 0)
         {
-            outboxStore.Enqueue(
+            outboxStore.EnqueueOnce(
+                ProjectionId(persistedEvent, registration, conversationId, threadId),
                 registration.ChannelType,
                 registration.Id,
                 "send_semantic_message",
@@ -500,7 +505,6 @@ internal sealed partial class ChannelRuntimeEventProjector(
                         ChannelSemanticContractVersions.MessageDocument, "view", null, textBody,
                         [new(ChannelSemanticBlockTypes.Section, Text: textBody), new(ChannelSemanticBlockTypes.Actions, Actions: buttons)])),
                     ChannelContractsJsonContext.Default.ChannelSemanticMessageAction),
-                availableAtUtc: null,
                 runId: persistedEvent.RootRunId,
                 ownerUserId: registration.OwnerUserId);
         }
@@ -523,14 +527,11 @@ internal sealed partial class ChannelRuntimeEventProjector(
         string? interactionId,
         string? agentIdOverride = null)
     {
-        if ((persistedEvent.EventType == NaradEventTypes.RunError && wireEventType == ChannelNaradProjectionPayload.WireEventTypes.RunFinished)
+        if ((persistedEvent.EventType == NaradEventTypes.RunError
+                && wireEventType == ChannelNaradProjectionPayload.WireEventTypes.RunFinished
+                && NaradPersistedEventReader.String(persistedEvent, "code") == "network_access_required")
             || wireEventType == ChannelNaradProjectionPayload.WireEventTypes.NetworkAccessRequired)
             payloadJson = new JsonObject { ["response"] = ChannelPublicAddress.NetworkRequestMessage(ChannelPublicAddress.Read(settings)) }.ToJsonString();
-        if (!projectedEventIds.TryAdd($"{registration.Id}:{persistedEvent.EventId}", 0))
-        {
-            return;
-        }
-
         // Always accumulate delta text in Gateway so completed / run.finished can stamp content.
         // Never outbox progressive deltas: ChannelHost translates them to an empty action list
         // and still counts SendOutboundMessage against the mutation window.
@@ -539,6 +540,7 @@ internal sealed partial class ChannelRuntimeEventProjector(
             ChannelNaradProjectionPayload.AccumulateTextDelta(
                 registration.Id,
                 persistedEvent.RootRunId ?? persistedEvent.RunId ?? string.Empty,
+                persistedEvent.EventId,
                 payloadJson);
             return;
         }
@@ -597,12 +599,12 @@ internal sealed partial class ChannelRuntimeEventProjector(
             PromptSessionId: promptSessionId, PromptRootRunId: promptRootRunId, PromptText: promptText,
             AgentIcon: ResolveAgentIcon(agentId), AgentColor: ResolveAgentColor(agentId));
 
-        outboxStore.Enqueue(
+        outboxStore.EnqueueOnce(
+            ProjectionId(persistedEvent, registration, conversationId, outboundThreadId),
             registration.ChannelType,
             registration.Id,
             ChannelOutboundActionTypes.RuntimeEvent,
             JsonSerializer.Serialize(action, ChannelContractsJsonContext.Default.ChannelRuntimeEventAction),
-            availableAtUtc: null,
             runId: persistedEvent.RootRunId ?? persistedEvent.RunId,
             ownerUserId: registration.OwnerUserId);
     }

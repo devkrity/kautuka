@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text.Json;
 using System.Threading.Channels;
 
+using Microsoft.Extensions.AI;
+
 using Narad.Contracts;
 
 namespace Kautuka.Gateway.Domain.Execution;
@@ -19,18 +21,38 @@ internal static class ModelTurnProgressContext
         IRuntimeEventPublisher publisher,
         NaradEventContext context,
         ChannelWriter<NaradPersistedEvent>? streamWriter = null,
-        Func<ValueTask>? completeDeltas = null)
+        Func<ValueTask>? completeDeltas = null,
+        Action<ModelTurnTiming>? observe = null)
     {
         ArgumentNullException.ThrowIfNull(publisher);
         ArgumentNullException.ThrowIfNull(context);
         Scope? prior = current.Value;
-        current.Value = new Scope(publisher, context, streamWriter, completeDeltas);
+        current.Value = new Scope(publisher, context, streamWriter, completeDeltas, observe);
         return new Restore(prior);
     }
 
+    public static void Observe(ModelTurnTiming timing) => current.Value?.Observe?.Invoke(timing);
+
     public static bool IsActive => current.Value is not null;
 
-    public static async Task RecordTurnStartedAsync(CancellationToken cancellationToken)
+    // MEAI represents an unknown function as an ordinary string result. Require both
+    // the framework diagnostic and absence from this request's catalog. A registered
+    // tool returning the same text is still an ordinary result.
+    public static bool IsMissingFunction(string name, object? result)
+        => result is string text && text == $"Error: Requested function \"{name}\" not found."
+            && current.Value is { } scope && scope.Tools?.Any(tool =>
+                string.Equals(tool.Name, name, StringComparison.OrdinalIgnoreCase)) != true;
+
+    public static async Task RecordCompactionAsync(CancellationToken ct)
+    {
+        if (current.Value is not { } scope || scope.CompactionReported) return;
+        scope.CompactionReported = true;
+        await scope.PublishAsync($"compaction:{scope.Context.RunId}", "Context compacted", "completed",
+            "Older tool exchanges were shortened for this request. Saved history is unchanged.", null, ct,
+            category: "context.compaction").ConfigureAwait(false);
+    }
+
+    public static async Task RecordTurnStartedAsync(IList<AITool>? tools, CancellationToken cancellationToken)
     {
         Scope? scope = current.Value;
         if (scope is null)
@@ -38,6 +60,7 @@ internal static class ModelTurnProgressContext
             return;
         }
 
+        scope.Tools = tools;
         await scope.PublishAsync(
             BuildProgressId(scope.Context.RunId, ++scope.Ordinal),
             BuildLabel(scope.Context.ParentRunId, scope.Ordinal),
@@ -115,12 +138,16 @@ internal static class ModelTurnProgressContext
         IRuntimeEventPublisher publisher,
         NaradEventContext context,
         ChannelWriter<NaradPersistedEvent>? streamWriter,
-        Func<ValueTask>? completeDeltas)
+        Func<ValueTask>? completeDeltas,
+        Action<ModelTurnTiming>? observe)
     {
         public NaradEventContext Context { get; } = context;
         public Func<ValueTask>? CompleteDeltas { get; } = completeDeltas;
 
+        public Action<ModelTurnTiming>? Observe { get; } = observe;
+        public IList<AITool>? Tools { get; set; }
         public int Ordinal;
+        public bool CompactionReported { get; set; }
 
         public string? ActiveProgressId { get; set; }
 
@@ -137,7 +164,8 @@ internal static class ModelTurnProgressContext
             string? detail,
             JsonElement? usage,
             CancellationToken cancellationToken,
-            bool started = false)
+            bool started = false,
+            string category = NaradProgressCategories.AgentTurn)
         {
             try
             {
@@ -145,7 +173,7 @@ internal static class ModelTurnProgressContext
                     NaradEventTypes.ProgressRecorded,
                     NaradEventBodies.ProgressRecorded(
                         progressId,
-                        NaradProgressCategories.AgentTurn,
+                        category,
                         label,
                         status,
                         "public",
@@ -193,3 +221,23 @@ internal static class ModelTurnProgressContext
 internal readonly record struct ModelTurnToolCallSnapshot(
     int StreamedCount,
     IReadOnlyList<string> UniqueToolSummaries);
+
+internal readonly record struct ModelTurnTiming(long ElapsedMs, long? FirstReasoningMs, long? FirstTextMs,
+    long? FirstToolMs, bool ReachedLength, int InputTokens, int OutputTokens)
+{
+    public void Record(System.Diagnostics.Activity? run)
+    {
+        if (run?.IsAllDataRequested != true) return;
+        var tags = new System.Diagnostics.ActivityTagsCollection
+        {
+            ["duration_ms"] = ElapsedMs,
+            ["length_limit"] = ReachedLength,
+            ["input_tokens"] = InputTokens,
+            ["output_tokens"] = OutputTokens,
+        };
+        if (FirstReasoningMs.HasValue) tags["first_reasoning_ms"] = FirstReasoningMs.Value;
+        if (FirstTextMs.HasValue) tags["first_text_ms"] = FirstTextMs.Value;
+        if (FirstToolMs.HasValue) tags["first_tool_ms"] = FirstToolMs.Value;
+        run.AddEvent(new System.Diagnostics.ActivityEvent("model.turn", tags: tags));
+    }
+}

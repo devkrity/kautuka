@@ -39,7 +39,16 @@ internal sealed partial class GatewayCatalogStore
     public async Task<GatewayMcpServer> SaveSystemMcpServerAsync(string serverId, GatewayConnectorUpsertRequest request, CancellationToken cancellationToken = default)
     {
         SemaphoreSlim mutex = ConnectorMutationLock(serverId); await mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { return await SaveMcpServerCoreAsync(serverId, request, GatewayOwnershipScopes.System, null, false, cancellationToken).ConfigureAwait(false); }
+        try
+        {
+            // Bootstrap reads can race an administrator edit. Recheck ownership under the mutation lock.
+            if (state.McpServers.TryGetValue(serverId, out GatewayMcpServer? current)
+                && (current.Scope != GatewayOwnershipScopes.System || current.OwnerUserId is not null
+                    || (request.PresetId is not null && current.PresetId != request.PresetId)))
+                throw new InvalidOperationException("A different connector already owns this registration.");
+
+            return await SaveMcpServerCoreAsync(serverId, request, GatewayOwnershipScopes.System, null, false, cancellationToken).ConfigureAwait(false);
+        }
         finally { mutex.Release(); }
     }
 
@@ -140,7 +149,9 @@ internal sealed partial class GatewayCatalogStore
         int? healthcheckIntervalMilliseconds = request.HealthcheckIntervalMilliseconds;
         string? mcpProtocolVersion = McpProtocolVersions.Normalize(request.McpProtocolVersion);
         string[]? envKeys = request.EnvKeys is null ? null : NormalizeStringArray(request.EnvKeys);
-        bool enabled = request.Enabled ?? true;
+        bool enabled = isInternalSystemConnectorOverride == false && hasExisting && request.PresetId == serverId
+            ? existingServer!.Enabled
+            : request.Enabled ?? true;
         int? toolCount = request.ToolCount;
         string[]? toolNames = request.ToolNames is null ? null : NormalizeStringArray(request.ToolNames);
         bool isInternalSystemConnector = isInternalSystemConnectorOverride
@@ -175,29 +186,17 @@ internal sealed partial class GatewayCatalogStore
         {
             ConnectorEnvironmentKeyPolicy.EnsureSupported(envKeysFinal);
         }
-        if (bundlePath is null && state.McpServers.TryGetValue(serverId, out GatewayMcpServer? prevForBundle))
+        // A successfully discovered image replaces the old package under the same connector ID.
+        bool replacingBundle = bundlePath is null && containerImage is not null
+            && request.LocalDiscoveryAttempted && ConnectorImportRequests.IsCanonicalImageDigest(request.LocalImageDigest)
+            && !string.IsNullOrWhiteSpace(existingServer?.BundlePath);
+        if (!replacingBundle && existingServer is not null)
         {
-            bundlePath = prevForBundle.BundlePath;
-        }
-
-        if (serverType is null && state.McpServers.TryGetValue(serverId, out GatewayMcpServer? prevForServerType))
-        {
-            serverType = prevForServerType.ServerType;
-        }
-
-        if (runtimeArtifactType is null && state.McpServers.TryGetValue(serverId, out GatewayMcpServer? prevForArtifactType))
-        {
-            runtimeArtifactType = prevForArtifactType.RuntimeArtifactType;
-        }
-
-        if (runtimeArtifactSourceDigest is null && state.McpServers.TryGetValue(serverId, out GatewayMcpServer? prevForArtifactDigest))
-        {
-            runtimeArtifactSourceDigest = prevForArtifactDigest.RuntimeArtifactSourceDigest;
-        }
-
-        if (runtimeArtifactBuildStatus is null && state.McpServers.TryGetValue(serverId, out GatewayMcpServer? prevForArtifactStatus))
-        {
-            runtimeArtifactBuildStatus = prevForArtifactStatus.RuntimeArtifactBuildStatus;
+            bundlePath ??= existingServer.BundlePath;
+            serverType ??= existingServer.ServerType;
+            runtimeArtifactType ??= existingServer.RuntimeArtifactType;
+            runtimeArtifactSourceDigest ??= existingServer.RuntimeArtifactSourceDigest;
+            runtimeArtifactBuildStatus ??= existingServer.RuntimeArtifactBuildStatus;
         }
         string now = Timestamp();
         string createdAt = state.McpServers.TryGetValue(serverId, out GatewayMcpServer? existing)
@@ -275,7 +274,8 @@ internal sealed partial class GatewayCatalogStore
             requiresCredentialReentry,
             request.LocalToolDefinitions ?? (retainLocalTools ? existingServer!.LocalToolDefinitions : null),
             request.LocalArtifactDigest ?? (retainLocalTools ? existingServer!.LocalArtifactDigest : null),
-            request.LocalImageDigest ?? (retainLocalTools ? existingServer!.LocalImageDigest : null));
+            request.LocalImageDigest ?? (retainLocalTools ? existingServer!.LocalImageDigest : null),
+            request.LocalSkills ?? (retainLocalTools ? existingServer!.LocalSkills : null));
 
         McpServerDefinition candidate = ToDefinition(server);
         if (candidate.RequiresIsolation(authCatalog) && state.Agents.Values.Any(agent =>
@@ -369,7 +369,7 @@ internal sealed partial class GatewayCatalogStore
         finally { mutex.Release(); }
     }
 
-    public async Task<GatewayMcpServer> SaveVerifiedLocalToolsAsync(string serverId, string expectedUpdatedAt, IReadOnlyList<Kautuka.Gateway.Domain.Connectors.ConnectorToolDefinition> definitions, string? digest, string imageDigest, CancellationToken cancellationToken = default)
+    public async Task<GatewayMcpServer> SaveVerifiedLocalToolsAsync(string serverId, string expectedUpdatedAt, IReadOnlyList<Kautuka.Gateway.Domain.Connectors.ConnectorToolDefinition> definitions, string? digest, string imageDigest, Kautuka.Gateway.Domain.Connectors.ConnectorSkill[]? skills = null, CancellationToken cancellationToken = default)
     {
         SemaphoreSlim mutex = ConnectorMutationLock(serverId);
         await mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -378,7 +378,7 @@ internal sealed partial class GatewayCatalogStore
             if (!state.McpServers.TryGetValue(serverId, out GatewayMcpServer? existing)
                 || existing is null || !string.Equals(existing.UpdatedAt, expectedUpdatedAt, StringComparison.Ordinal))
                 throw new InvalidOperationException("Connector changed during discovery. Test it again.");
-            GatewayMcpServer updated = existing with { LocalToolDefinitions = [.. definitions], LocalArtifactDigest = digest, LocalImageDigest = imageDigest, RuntimeArtifactSourceDigest = digest, ToolCount = definitions.Count, ToolNames = [.. definitions.Select(static tool => tool.Name)], UpdatedAt = Timestamp() };
+            GatewayMcpServer updated = existing with { LocalToolDefinitions = [.. definitions], LocalSkills = skills, LocalArtifactDigest = digest, LocalImageDigest = imageDigest, RuntimeArtifactSourceDigest = digest, ToolCount = definitions.Count, ToolNames = [.. definitions.Select(static tool => tool.Name)], UpdatedAt = Timestamp() };
             topologyWriter.SaveMcpServer(ToDefinition(updated));
             state.McpServers[serverId] = updated;
             return updated;
@@ -443,6 +443,7 @@ internal sealed partial class GatewayCatalogStore
             LocalArtifactDigest = server.LocalArtifactDigest,
             EnvKeys = [.. server.EnvKeys ?? []],
             LocalImageDigest = server.LocalImageDigest,
+            LocalSkills = server.LocalSkills,
             Credentials = [.. server.Credentials ?? []],
             HttpHeaders = [.. server.HttpHeaders ?? []],
             CredentialNamespace = server.CredentialNamespace,
@@ -497,6 +498,7 @@ internal sealed partial class GatewayCatalogStore
             LocalArtifactDigest = server.LocalArtifactDigest,
             EnvKeys = [.. server.EnvKeys ?? []],
             LocalImageDigest = server.LocalImageDigest,
+            LocalSkills = server.LocalSkills,
             Credentials = [.. server.Credentials ?? []],
             HttpHeaders = [.. server.HttpHeaders ?? []],
             CredentialNamespace = server.CredentialNamespace,

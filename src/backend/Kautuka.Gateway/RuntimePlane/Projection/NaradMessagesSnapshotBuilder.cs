@@ -38,13 +38,22 @@ internal static class NaradMessagesSnapshotBuilder
         var messageRuns = new Dictionary<string, string>(StringComparer.Ordinal);
         var messageTimestamps = new Dictionary<string, string>(StringComparer.Ordinal);
         var messageStartSequence = new Dictionary<string, long>(StringComparer.Ordinal);
+        var replacements = new Dictionary<string, string>(StringComparer.Ordinal);
         long conversationCoversThrough = 0;
 
         foreach (NaradPersistedEvent persistedEvent in sessionHistory.OrderBy(static item => item.SessionSequence))
         {
-            JsonElement body = NaradEventJsonParser.ParseBody(persistedEvent);
+            if (persistedEvent.EventType is not (NaradEventTypes.MessageUserRecorded or NaradEventTypes.MessageTextStarted
+                or NaradEventTypes.MessageTextDelta or NaradEventTypes.MessageTextCompleted or "message.redacted"))
+                continue;
+            JsonElement body = NaradEventJsonParser.ParseEnvelope(persistedEvent);
             switch (persistedEvent.EventType)
             {
+                case "message.redacted":
+                    if (NaradEventJsonParser.String(body, "messageId") is string id)
+                        replacements[id] = NaradEventJsonParser.String(body, "displayReplacement") ?? "Message hidden";
+                    conversationCoversThrough = Math.Max(conversationCoversThrough, persistedEvent.SessionSequence);
+                    break;
                 case NaradEventTypes.MessageUserRecorded:
                     {
                         conversationCoversThrough = Math.Max(conversationCoversThrough, persistedEvent.SessionSequence);
@@ -169,7 +178,9 @@ internal static class NaradMessagesSnapshotBuilder
             ["messages"] = new JsonArray([.. messages
                 .OrderBy(static message => message.SessionSequence)
                 .ThenBy(static message => message.MessageId, StringComparer.Ordinal)
-                .Select(static message => ToSnapshotRecord(message))]),
+                .Select(message => replacements.TryGetValue(message.MessageId, out string? replacement)
+                    ? ToSnapshotRecord(message with { Content = replacement, AttachmentIds = null, Completed = true })
+                    : ToSnapshotRecord(message))]),
         };
     }
 

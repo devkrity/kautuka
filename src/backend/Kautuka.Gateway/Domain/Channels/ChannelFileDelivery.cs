@@ -47,9 +47,8 @@ internal sealed class ChannelFileDelivery(IChannelOutboxStore deliveryOutbox, Ga
             conversationId, threadId, retryToken);
         if (outbox.ContainsAction(key)) return false;
 
-        // The writer already persisted the bytes. Reopening the workspace would
-        // race later edits, duplicate the asset per mirror and change its storage name.
-        GatewayConversationAsset? file = assets?.ListSessionAssets(sessionId, registration.OwnerUserId, [assetId]).SingleOrDefault();
+        var stored = assets?.GetAssetsByIds(sessionId, [assetId], registration.OwnerUserId).SingleOrDefault();
+        GatewayConversationAsset? file = stored?.Public;
         if (file is null || file.Id != assetId || uploads is null
             || !(file.Origin == "agentOutput" || (ownerRequested && file.Origin == "userUpload")))
         {
@@ -59,6 +58,14 @@ internal sealed class ChannelFileDelivery(IChannelOutboxStore deliveryOutbox, Ga
 
         var action = new ChannelOutboundFileAction("", conversationId, threadId,
             file.FileName, file.ContentType, file.SizeBytes, null, null, viewId, sessionId, assetId);
+        if (stored!.IsWorkingLink)
+        {
+            outbox.EnqueueOnce(key, registration.ChannelType, registration.Id, "send_file",
+                JsonSerializer.Serialize(action, ChannelContractsJsonContext.Default.ChannelOutboundFileAction),
+                registration.OwnerUserId);
+            return true;
+        }
+
         UploadOutboundAssetResponse? upload = await StageAsync(uploads, sessionId, registration.OwnerUserId, assetId,
             registration.Id, conversationId, threadId, retryToken, cancellationToken).ConfigureAwait(false);
         if (upload is null)
@@ -73,7 +80,7 @@ internal sealed class ChannelFileDelivery(IChannelOutboxStore deliveryOutbox, Ga
         return true;
     }
 
-    private static async Task<UploadOutboundAssetResponse?> StageAsync(
+    internal static async Task<UploadOutboundAssetResponse?> StageAsync(
         IChannelOutboundAssetUploadService uploads,
         string sessionId,
         string ownerUserId,

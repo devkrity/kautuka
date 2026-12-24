@@ -4,6 +4,14 @@ This directory explains the system that the current code implements. Code, schem
 
 ## Start here
 
+- [Agent run decisions and regression checks](architecture/agent-run-decisions.md) covers ownership, mobile, file sharing, Office and channel delivery.
+
+- [Mobile sessions](architecture/mobile-sessions.md) — the Narad session directory, replay and channel delivery.
+- [Android streaming](architecture/android-streaming.md) — transcript snapshots, protected caching and same-run browser comparisons.
+
+- [Android remote access readiness](plans/mobile-remote-readiness.md) — engineering and live acceptance checks.
+- [Android remote access preview](operations/android-remote-access.md) — private networking, pairing and recovery.
+
 - [User getting started guide](getting-started.md) — installation, first run, and troubleshooting.
 - [Developer guide](development/README.md) — clean checkout, launch, tests, and contributions.
 
