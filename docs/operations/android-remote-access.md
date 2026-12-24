@@ -2,6 +2,20 @@
 
 The feature is opt-in. Keep the local browser available during setup and recovery. Use a test installation and a dedicated tailnet until live relay and device checks have passed.
 
+## Publishing an Android preview
+
+Use the latest **Kautuka Android** prerelease on GitHub. Install its APK over the existing preview. If Android reports a conflicting signature, stop and check the signing key. Uninstalling clears pairing. This is a development-signed preview.
+
+1. Increment the Android version code and version name in `src/frontend/mobile/android/app/build.gradle` and bump the npm package and lockfile to the same version. Each published preview uses a fresh version and a separate `mobile-vX.Y.Z-preview.1` tag.
+2. Merge the tested changes. **Android Preview Build** runs on mobile changes, or dispatch it manually on main. It tests the client and Go transport, checks dependencies, runs Android lint and builds an unsigned APK. The existing Narad contract checks run in Dotnet Quality.
+3. On the original Windows signing machine with a clean checkout of that main commit, Android SDK 37, a JDK, PowerShell 7.4+ and authenticated GitHub CLI, run the following from the repository root. Use the numeric Actions run ID and the last trusted preview APK. Keep the original preview keystore private and backed up. Never upload it to GitHub.
+
+```powershell
+./src/frontend/mobile/sign-preview.ps1 -RunId $runId -PreviousApk $previousApk -Publish
+```
+
+Omit `-Publish` for a local check. Publication creates a draft and dispatches **Publish Android Preview**. It checks the build commit, original signing certificate, manifest, ABIs, alignment and unsigned payload, attests the APK and publishes it with a SHA-256 checksum. If a check fails, inspect the draft before retrying. A new preview does not replace the latest stable platform release. Production signing remains separate.
+
 ## Chats and agent settings
 
 **Home** shows up to six recent conversations and highlights requests that need attention. Use **View all** to browse by agent, or **New chat** to start a conversation.

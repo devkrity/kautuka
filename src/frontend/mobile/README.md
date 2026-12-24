@@ -16,7 +16,7 @@ Set-Location android
 ./gradlew.bat :app:assemblePreview
 ```
 
-The build script installs the Go tools pinned in go.mod into the local Android build directory. It runs the transport tests and builds the ignored app/libs/transport.aar for arm64 and x86_64. Rebuild it after changing Go code, dependencies or build tags. The preview APK is in android/app/build/outputs/apk/preview/app-preview.apk. It bundles JavaScript, uses the local Android debug signing key and disables developer support. Keep it for local evaluation. Release signing is intentionally unconfigured.
+The build script installs the Go tools pinned in go.mod into the local Android build directory. It runs the transport tests and builds the ignored app/libs/transport.aar for arm64 and x86_64. Rebuild it after changing Go code, dependencies or build tags. The preview APK is in android/app/build/outputs/apk/preview/app-preview.apk. It bundles JavaScript, uses the local Android debug signing key and disables developer support. Keep it for local evaluation. Production signing is intentionally unconfigured. For public previews use the offline signing process below.
 
 The mobile npm project applies the same journal replay patch as the browser. Both clients implement the HTTP binding of narad.sessions/v1 against Gateway. The new session SDK is on the Narad enhancement/session-lifecycle branch. The clients still use the published 0.1.0 reducer while the SDK changes await a release.
 
@@ -56,6 +56,10 @@ Use a matching Gateway and rebuild the Android transport when upgrading to previ
 In More → Agents, open the agent that will do the work. Under Main, turn on Expose as tool and describe what it does. Save the change. In the calling agent’s Connectors section, Agent Tools lists exposed agents separately from ordinary connectors. Disabled prevents calls, Ask first requires approval, and Trusted allows a call without a separate delegation prompt. Other tool and network policies still apply. An exposed agent cannot delegate to another agent.
 
 The Android settings editor uses the existing Gateway settings API. It reads both agentToolIds and approvalRequiredAgentToolIds, rechecks the caller and target before a grant, and preserves unrelated permissions. In the offline fixture check My Assistant → Connectors → Roller in both themes, inspect the confirmation when changing Ask first to Trusted, and check the delegation restriction in Roller’s own settings.
+
+## Preview 0.0.33
+
+Android previews now use an independent GitHub release channel. This update preserves the package and preview signing identity and updates the SVG selector dependencies. See [Android release instructions](../../../docs/operations/android-remote-access.md#publishing-an-android-preview).
 
 ## Preview 0.0.32
 

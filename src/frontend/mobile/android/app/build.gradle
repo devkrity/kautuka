@@ -85,8 +85,8 @@ android {
         applicationId "dev.devkrity.kautuka"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 32
-        versionName "0.0.32"
+        versionCode 33
+        versionName "0.0.33"
     }
     buildTypes {
         if (visualOnly) {
@@ -113,7 +113,7 @@ android {
         preview {
             initWith release
             matchingFallbacks = ["release"]
-            signingConfig signingConfigs.debug
+            signingConfig project.hasProperty("unsignedPreview") ? null : signingConfigs.debug
             versionNameSuffix "-preview"
         }
         release {
