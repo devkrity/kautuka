@@ -18,6 +18,7 @@
 - [ ] Verify live recovery after the owner enables Slack under **Settings → Advanced → Service network access**. Confirm disabling a channel stops retries. Keep network policy changes under owner control.
 - [x] Keep the Windows development hook active for every Podman launch. Require a private namespace and verified IPv4/IPv6 loopback-only firewall for eligible standalone offline containers. Keep denying managed loopback-only launches, ambiguous identity and inspection failures.
 - [x] Exercise a delayed interface on Fedora. A disposable control pair exchanged traffic. With the offline policy installed, loopback worked and both directions over the new interface were blocked. See [hook diagnostics](../operations/network-access.md).
+- [ ] During the next performance review, evaluate whether Podman network events can trigger targeted reconciliation. Compare CPU use, Podman calls and time to detect network changes against the current approach. Preserve pre-start enforcement and periodic verification for missed events.
 
 ## Purpose
 
