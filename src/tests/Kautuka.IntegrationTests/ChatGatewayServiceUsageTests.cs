@@ -436,6 +436,20 @@ public sealed class ChatGatewayServiceUsageTests
         }
     }
 
+    [Theory]
+    [InlineData("failed", "Model unavailable", "Model unavailable")]
+    [InlineData("failed", "", "Ollama returned HTTP 404. Check the provider address and selected model.")]
+    [InlineData("completed", null, null)]
+    public void PersistRunCarriesTerminalFailureToTheSessionStore(string phase, string? message, string? expected)
+    {
+        var sessions = new FakeSessionStore();
+        var service = CreateService(new CapturingUsageQueue(), sessions);
+        var result = new GatewayChatResult("agent", "agent-a", "session-1", "partial", false,
+            new GatewayMetrics(1, 0, 100), Run: new GatewayRunState(phase, ErrorCode: "ollama_not_found", ErrorMessage: message));
+        service.PersistRun("session-1", "Hello", result, sourceChannel: "chat");
+        Assert.Equal(expected, Assert.Single(sessions.Runs).Error);
+    }
+
     [Fact]
     public void PersistRunDerivesSingleModelTurnWhenProviderTelemetryIsUnavailable()
     {

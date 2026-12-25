@@ -58,6 +58,8 @@ A normal delivery records or resumes the user context, streams assistant/reasoni
 
 A streamed turn can finish with a visible answer, a delivered file or a nonempty view. If the model ends with only reasoning, whitespace or a tool call that produced no deliverable, the Gateway emits `run.error` with code `empty_response`. A provider request deadline produces `run.error` with code `timed_out`.
 
+When Narad reports a failed run, Gateway saves the failure for both initial and resumed runs and skips memory extraction. An Ollama 404 that identifies the configured model as missing prompts the user to install it or change the agent model. Other 404 responses point to the provider endpoint without exposing its response body.
+
 ### HITL durable commands
 
 `trustThisRun` and `stopRun` share one authority across `POST /api/narad/v1/commands/resolve-interrupt`, thread commands, channel callbacks, and Narad resume:

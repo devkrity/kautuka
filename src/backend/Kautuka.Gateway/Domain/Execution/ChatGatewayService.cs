@@ -423,12 +423,13 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
                     done.Result.Metrics,
                     done.Result.EffectiveBehavior,
                     runId: null,
+                    error: TerminalError(done.Result),
                     traceId: done.Result.TraceId);
                 if (!persistedTurnUsage)
                 {
                     EnqueueUsageFact(continuationRun, done.Result, userId, "hitl");
                 }
-                if (!string.IsNullOrWhiteSpace(done.Result.Response))
+                if (continuationRun.Error is null && !string.IsNullOrWhiteSpace(done.Result.Response))
                 {
                     QueueFactExtraction(
                         done.Result.TargetType,
@@ -580,6 +581,11 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         return [.. resolved];
     }
 
+    private static string? TerminalError(GatewayChatResult result)
+        => result.Run is { Phase: GatewayRunPhases.Failed } failure
+            ? string.IsNullOrWhiteSpace(failure.ErrorMessage) ? RunFailureNotice.For(failure.ErrorCode) : failure.ErrorMessage
+            : null;
+
     private void PersistCompletedRun(
         string sessionId,
         string userMessage,
@@ -593,12 +599,12 @@ internal sealed partial class ChatGatewayService : IChatGatewayService, IMemoryE
         bool? captureMessageContent = null)
     {
         PersistMessages(sessionId, userMessage, result, source, userAssetIds, userId);
-        GatewayRun run = sessions.AppendRun(result.TargetType, result.TargetId, userId ?? string.Empty, sessionId, userMessage, result.Response, result.Metrics, result.EffectiveBehavior, runId, traceId: result.TraceId);
+        GatewayRun run = sessions.AppendRun(result.TargetType, result.TargetId, userId ?? string.Empty, sessionId, userMessage, result.Response, result.Metrics, result.EffectiveBehavior, runId, error: TerminalError(result), traceId: result.TraceId);
         if (enqueueUsage)
         {
             EnqueueUsageFact(run, result, userId, source);
         }
-        if (queueFacts)
+        if (queueFacts && run.Error is null)
         {
             QueueFactExtraction(result.TargetType, result.TargetId, sessionId, userMessage, result.Response,
                 captureMessageContent ?? GatewayFailureDiagnostics.CaptureEnabled(state.SystemSettings.CaptureMessageContent), run.Id);
