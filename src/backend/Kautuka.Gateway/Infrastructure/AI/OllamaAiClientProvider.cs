@@ -74,7 +74,7 @@ internal sealed class OllamaAiClientProvider(
         var address = new Uri(EnsureTrailingSlash(baseUrl));
 #pragma warning disable CA2000 // StreamingClient owns the native client and HttpClient, which owns the handler.
         var bodyCancellation = new AsyncLocal<CancellationToken>();
-        var http = CreateHttpClient(ResolveHttpTimeout(settings), address, bodyCancellation);
+        var http = CreateHttpClient(ResolveHttpTimeout(settings), address, bodyCancellation, modelName);
         try
         {
             var native = new OllamaApiClient(http, modelName, ollamaJsonContext);
@@ -249,7 +249,7 @@ internal sealed class OllamaAiClientProvider(
 #pragma warning restore CA2000
     }
 
-    private HttpClient CreateHttpClient(TimeSpan timeout, Uri? baseAddress = null, AsyncLocal<CancellationToken>? bodyCancellation = null)
+    private HttpClient CreateHttpClient(TimeSpan timeout, Uri? baseAddress = null, AsyncLocal<CancellationToken>? bodyCancellation = null, string? modelName = null)
     {
 #pragma warning disable CA2000 // Caller disposes or client owns
         HttpMessageHandler handler = transportFactory is null
@@ -265,7 +265,7 @@ internal sealed class OllamaAiClientProvider(
                 {
                     throw new InvalidOperationException("Streaming requires a network access checked model transport.");
                 }
-                access.InnerHandler = new StreamingHandler(inner, bodyCancellation);
+                access.InnerHandler = new StreamingHandler(inner, bodyCancellation, modelName!);
             }
             client.Timeout = timeout;
             client.BaseAddress = baseAddress;
@@ -282,12 +282,38 @@ internal sealed class OllamaAiClientProvider(
     // OllamaSharp 5.5.2 streams lines without passing the caller token to ReadLineAsync.
     // HttpClient's transport token ends at the headers. Keep the caller's cancellation
     // scoped to this enumeration so stopping one chat cannot close a concurrent chat.
-    private sealed class StreamingHandler(HttpMessageHandler inner, AsyncLocal<CancellationToken> bodyCancellation) : DelegatingHandler(inner)
+    private sealed class StreamingHandler(HttpMessageHandler inner, AsyncLocal<CancellationToken> bodyCancellation, string modelName) : DelegatingHandler(inner)
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             CancellationToken bodyToken = bodyCancellation.Value;
             HttpResponseMessage response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                using (response)
+                {
+                    // A reverse proxy can also return a 404. Never relay an arbitrary body to chat.
+                    if (response.Content.Headers.ContentLength is > 0 and <= 4096)
+                    {
+                        try
+                        {
+                            using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false));
+                            if (body.RootElement.ValueKind == JsonValueKind.Object &&
+                                body.RootElement.TryGetProperty("error", out JsonElement error) &&
+                                error.ValueKind == JsonValueKind.String && error.ValueEquals($"model '{modelName}' not found"))
+                            {
+                                throw new ModelToolCallException("ollama_model_missing",
+                                    $"Ollama could not find model '{modelName}'. Install it or choose another model in the agent settings.");
+                            }
+                        }
+                        catch (JsonException)
+                        {
+                            // Non-JSON 404s use the safe provider notice below.
+                        }
+                    }
+                    throw new ModelToolCallException("ollama_not_found", RunFailureNotice.For("ollama_not_found"));
+                }
+            }
             if (bodyToken.CanBeCanceled)
             {
                 // The enumeration's short-lived token source owns this registration.

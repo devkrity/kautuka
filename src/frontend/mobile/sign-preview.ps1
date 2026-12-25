@@ -28,7 +28,7 @@ $apk = "$dir/Kautuka-$version-preview.apk"
 & "$PSScriptRoot/verify-apk.ps1" -Apk $apk -PreviousApk $PreviousApk
 Write-Host "Verified APK saved to $apk"
 if ($Publish) {
-    $notes = "Android preview $version. Install over your existing Kautuka preview to keep your pairing. If Android rejects the update, keep the installed app and check the signing identity. This preview uses the original development signing key. Requires a compatible Kautuka Gateway."
-    gh release create $tag $apk -R $repo --draft --prerelease --latest=false --target $sha --title "Kautuka Android $version preview" --notes $notes
+    $notes = "[Latest stable](https://github.com/$repo/releases/latest) · [Stable history](https://github.com/$repo/releases?q=prerelease%3Afalse+draft%3Afalse) · [Platform previews](https://github.com/$repo/releases?q=tag%3Av0+prerelease%3Atrue) · [Android app](https://github.com/$repo/releases?q=tag%3Amobile-v0)`n`nAndroid preview $version. Install over your existing Kautuka preview to keep your pairing. If Android rejects the update, keep the installed app and check the signing identity. This preview uses the original development signing key. Requires a compatible Kautuka Gateway."
+    gh release create $tag $apk -R $repo --draft --prerelease --latest=false --target $sha --title "Kautuka Android Preview · $version" --notes $notes
     gh workflow run mobile-release.yml -R $repo --ref main -f "build_run=$RunId"
 }

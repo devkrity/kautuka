@@ -6,6 +6,8 @@ internal static class RunFailureNotice
     internal static string For(string? code) => code switch
     {
         "invalid_tool_arguments" => "Ollama could not read the model's tool arguments. That tool call was not executed.",
+        "ollama_model_missing" => "Ollama could not find the selected model. Install it or choose another model in the agent settings.",
+        "ollama_not_found" => "Ollama returned HTTP 404. Check the provider address and selected model.",
         "provider_stream_error" => "Ollama reported an error while generating the response.",
         "empty_response" => "The model ended its reply without returning an answer or delivering any output.",
         "context_budget_exceeded" => "The request leaves too little room for an answer. Reduce the input or select a model with a larger context window.",

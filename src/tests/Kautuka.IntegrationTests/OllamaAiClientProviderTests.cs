@@ -36,6 +36,26 @@ public sealed class OllamaAiClientProviderTests
     }
 
     [Theory]
+    [InlineData("{\"error\":\"model 'test' not found\"}", "ollama_model_missing", "model 'test'")]
+    [InlineData("{\"error\":\"model 'private-value' not found\"}", "ollama_not_found", "provider address")]
+    [InlineData("<html>private-value</html>", "ollama_not_found", "provider address")]
+    public async Task ChatNotFoundDistinguishesMissingModelFromProxy(string body, string code, string expected)
+    {
+        var address = new Uri("http://localhost:11434");
+        var checker = new FixtureChecker(address);
+        var provider = new OllamaAiClientProvider(defaultBaseUrl: address.AbsoluteUri, checker: checker,
+            transportFactory: _ => new NetworkAccessCheckHandler(checker, new CapturingHandler(body, HttpStatusCode.NotFound)));
+        using var client = provider.TryCreate(new JsonObject(), "test", null)!;
+        var error = await Assert.ThrowsAsync<ModelToolCallException>(async () =>
+        {
+            await foreach (var _ in client.GetStreamingResponseAsync("hello", cancellationToken: TestContext.Current.CancellationToken)) { }
+        });
+        Assert.Equal(code, error.Code);
+        Assert.Contains(expected, error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-value", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("invalid arguments in call to tool private-value", "invalid_tool_arguments")]
     [InlineData("unexpected failure private-value", "provider_stream_error")]
     public async Task TerminalErrorFrameSurvivesStreamingWithoutLeakingPayload(string diagnostic, string code)
@@ -259,7 +279,7 @@ public sealed class OllamaAiClientProviderTests
                 : NetworkAccessCheckResult.CreateDenied("fixture"));
     }
 
-    internal sealed class CapturingHandler(string responseBody) : HttpMessageHandler
+    internal sealed class CapturingHandler(string responseBody, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
     {
         public string? RequestPath { get; private set; }
         public string? LastRequestBody { get; private set; }
@@ -274,7 +294,7 @@ public sealed class OllamaAiClientProviderTests
                 LastRequestBody = await request.Content.ReadAsStringAsync(cancellationToken);
             }
 
-            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            var response = new HttpResponseMessage(status)
             {
                 Content = new StringContent(responseBody, Encoding.UTF8, "application/x-ndjson"),
             };

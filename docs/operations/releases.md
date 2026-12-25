@@ -18,6 +18,10 @@ The OpenObserve and package-proxy images are mirrored from their pinned upstream
 
 **Cutover status:** Code changes alone do not prove a live release/install path. Keep `KAUTUKA_RELEASES_ENABLED` unset or false until the repository is public and live release, signing, attestation, and install/update checks pass. Clients require anonymous access to Releases, so private repository releases cannot be consumed by ordinary installs.
 
+## Finding releases
+
+The README and release notes link to Stable, platform previews and the Android app. Stable keeps the GitHub Latest badge. Titles start with Kautuka Stable, Kautuka Preview or Kautuka Android Preview. Tags remain the source of version and channel information. The GitHub search links use the current v0 and mobile-v0 tag prefixes. Update both filters when a product reaches version 1.
+
 ## Scheduled release gate
 
 The `resolve-channel` job runs for `workflow_dispatch` so maintainers can perform a manual dry run. Scheduled releases stay disabled unless the repository variable `KAUTUKA_RELEASES_ENABLED` is exactly `true`; an unset or other value skips channel resolution before tag creation. Set it to `true` only after the source repository is public, release immutability is configured, signing and attestation work, and a live signed install/update rehearsal succeeds. Before Stable publication, verify the `stable` GitHub Environment requires owner approval.

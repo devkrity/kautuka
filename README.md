@@ -22,9 +22,13 @@ Capabilities and security controls vary by tool and configuration. See the [secu
 
 ## Quick start for users
 
-Download a Windows or Linux installer from [Kautuka releases](https://github.com/devkrity/kautuka/releases). If no release is listed, an installer has not been published. Windows requires Windows 10 or later with WSL 2. Linux support is defined by the published release. Allow about 2 GB of memory for Kautuka, plus additional disk space for models, documents, and session data. Agent chat requires Podman.
+[Latest stable](https://github.com/devkrity/kautuka/releases/latest) · [Stable history](https://github.com/devkrity/kautuka/releases?q=prerelease%3Afalse+draft%3Afalse) · [Platform previews](https://github.com/devkrity/kautuka/releases?q=tag%3Av0+prerelease%3Atrue) · [Android app](https://github.com/devkrity/kautuka/releases?q=tag%3Amobile-v0)
 
-Before running the Linux installer with `sudo`, verify its GitHub Actions attestation using the command in [release verification](docs/operations/releases.md#linux-installer-verification-before-sudo). Windows Preview installers may be unsigned until Authenticode signing is configured, in which case SmartScreen can display a warning. No live GitHub release has been verified for this release workflow yet.
+Choose Stable for a regular Windows or Linux installation. Platform previews include upcoming changes. Download the Android APK separately from the Android app releases.
+
+Windows requires Windows 10 or later with WSL 2. Linux support is defined by the published release. Allow about 2 GB of memory for Kautuka, plus additional disk space for models, documents, and session data. Agent chat requires Podman.
+
+Before running the Linux installer with `sudo`, verify its GitHub Actions attestation using the command in [release verification](docs/operations/releases.md#linux-installer-verification-before-sudo). Windows Preview installers may be unsigned until Authenticode signing is configured, in which case SmartScreen can display a warning.
 
 After installation, open the local address shown by Kautuka, create the first administrator, connect a provider and model, create an agent, and start a session. The [user guide](docs/getting-started.md) describes installation, initial configuration, approvals, and troubleshooting.
 
