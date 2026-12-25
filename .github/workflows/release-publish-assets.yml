@@ -105,6 +105,8 @@ jobs:
         run: |
           repository_url="https://github.com/${GITHUB_REPOSITORY}"
           cat > kautuka-release-entrypoints.md <<EOF
+          [Latest stable](${repository_url}/releases/latest) · [Stable history](${repository_url}/releases?q=prerelease%3Afalse+draft%3Afalse) · [Platform previews](${repository_url}/releases?q=tag%3Av0+prerelease%3Atrue) · [Android app](${repository_url}/releases?q=tag%3Amobile-v0)
+
           ## Install Kautuka
 
           **Windows (64-bit)** — [Download the Kautuka installer](${repository_url}/releases/download/${RELEASE_TAG}/Kautuka.Installer.exe) and run it. The installer downloads and verifies the WSL appliance for you; do not download the appliance archive manually.
@@ -367,7 +369,7 @@ jobs:
             echo "error: release $RELEASE_TAG already has assets; refusing to replace draft assets." >&2
             exit 1
           fi
-          gh release edit "$RELEASE_TAG" --title "$RELEASE_VERSION" --notes-file release-notes/kautuka-release-entrypoints.md
+          gh release edit "$RELEASE_TAG" --title "Kautuka ${CHANNEL^} · $RELEASE_VERSION" --notes-file release-notes/kautuka-release-entrypoints.md
 
       - name: Upload public release assets to the GitHub draft
         env:

@@ -664,7 +664,7 @@ jobs:
           else
             release_flags=(--draft)
             if [[ "$CHANNEL" == 'preview' ]]; then release_flags+=(--prerelease); fi
-            gh release create "$RELEASE_TAG" "${release_flags[@]}" --verify-tag --title "$RELEASE_VERSION" \
+            gh release create "$RELEASE_TAG" "${release_flags[@]}" --verify-tag --title "Kautuka ${CHANNEL^} · $RELEASE_VERSION" \
               --target "$SOURCE_SHA" --notes "${CHANNEL^} release build and artifact verification are in progress."
           fi
 
